@@ -2,7 +2,7 @@ name: magic-release
 
 # Tag `v<version>` builds magic archives named like site/public/install.sh expects:
 #   magic-<version>-<target>.tar.gz (+ .sha256) containing magic-<version>-<target>/magic
-# Push to main deploys site/ to Cloudflare Workers static assets.
+# Push to main deploys site/ to Cloudflare Pages (project magic).
 on:
   push:
     tags: ["v[0-9]*"]
@@ -88,4 +88,4 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           cascivo-web build
-          npx --yes wrangler@4 deploy
+          npx --yes wrangler@4 pages deploy dist --project-name magic --branch main

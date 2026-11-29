@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install magic (env/repo/run/term/share) — https://github.com/boringdevtools/magic
 #
-#   curl -fsSL https://magic.urbanisierung.workers.dev/install.sh | sh
+#   curl -fsSL https://magic-7zg.pages.dev/install.sh | sh
 #
 # Downloads a release archive from GitHub, verifies its checksum, installs
 # `magic`, symlinks ee/eee/rr/bt to it, and (unless --no-shell) adds

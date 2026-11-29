@@ -11,7 +11,7 @@ One tiny Rust binary for the terminal chores you repeat all day: load env files,
 ## Install
 
 ```bash
-curl -fsSL https://magic.urbanisierung.workers.dev/install.sh | sh
+curl -fsSL https://magic-7zg.pages.dev/install.sh | sh
 ```
 
 Linux and macOS, x86_64 and aarch64. Installs `magic` to `~/.local/bin`, symlinks `ee`, `eee`, `rr` and `bt`, and adds one line to your shell rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`. Pin a version with `MAGIC_VERSION=v0.1.0`.
