@@ -1,11 +1,14 @@
-//! `magic share`: share a desktop window or screen in the browser (read-only MJPEG).
+//! `magic share`: share a desktop window or screen in the browser (MJPEG; read-only by
+//! default, `--control` lets the browser drive mouse and keyboard).
 //!
 //! Capture -> JPEG frames -> [`mjpeg::Hub`] -> tiny HTTP server (`/stream` multipart MJPEG).
+//! Input: viewer JS -> `POST /input` -> [`input::Inject`] (RemoteDesktop portal or xdotool).
 //! Backends: Wayland xdg-desktop-portal + gst-launch-1.0 (feature `portal`), grim (wlroots),
 //! X11/macOS/Windows via ffmpeg. State: `$XDG_RUNTIME_DIR/share-sessions`.
 
 mod args;
 mod capture;
+mod input;
 mod mjpeg;
 #[cfg(all(target_os = "linux", feature = "portal"))]
 mod portal;
@@ -132,7 +135,8 @@ enum Plan {
     #[cfg(all(target_os = "linux", feature = "portal"))]
     Portal,
     Grim,
-    Ffmpeg(Vec<String>, String),
+    /// args, source label, X11 capture region (w, h, x, y)
+    Ffmpeg(Vec<String>, String, Option<(u32, u32, i32, i32)>),
 }
 
 fn resolve(o: &Opts) -> Result<Backend> {
@@ -178,18 +182,19 @@ fn plan(o: &Opts, b: Backend) -> Result<Plan> {
                 Some(q) => {
                     let wins = capture::x11_windows()?;
                     let w = capture::pick_window(&wins, q)?;
-                    let src = format!("window: {}", w.title);
-                    (
-                        capture::x11_args(&display, Some((w.w, w.h, w.x, w.y)), o.fps, o.quality),
-                        src,
+                    let region = Some((w.w, w.h, w.x, w.y));
+                    Plan::Ffmpeg(
+                        capture::x11_args(&display, region, o.fps, o.quality),
+                        format!("window: {}", w.title),
+                        region,
                     )
                 }
-                None => (
+                None => Plan::Ffmpeg(
                     capture::x11_args(&display, None, o.fps, o.quality),
                     format!("screen {display}"),
+                    None,
                 ),
             }
-            .into_plan()
         }
         Backend::GdiGrab => (
             capture::gdigrab_args(o.window.as_deref(), o.fps, o.quality),
@@ -217,7 +222,7 @@ trait IntoPlan {
 }
 impl IntoPlan for (Vec<String>, String) {
     fn into_plan(self) -> Plan {
-        Plan::Ffmpeg(self.0, self.1)
+        Plan::Ffmpeg(self.0, self.1, None)
     }
 }
 
@@ -227,16 +232,36 @@ fn share(o: Opts) -> Result<()> {
 
     // Portal picker first, so the URL is printed once something is selected.
     #[cfg(all(target_os = "linux", feature = "portal"))]
-    let cast = match plan {
+    let mut cast = match plan {
         Plan::Portal => {
             if o.window.is_some() {
                 eprintln!("share: Wayland: choose the window in the portal picker");
             }
             eprintln!("share: waiting for the screen-share picker...");
-            let c = portal::open(o.window.is_none(), !o.screen)?;
+            let c = portal::open(o.window.is_none(), !o.screen, o.control)?;
             Some(c)
         }
         _ => None,
+    };
+
+    let control: server::Control = if o.control {
+        #[cfg(all(target_os = "linux", feature = "portal"))]
+        let portal_input = cast.as_mut().and_then(|c| c.input.take());
+        #[cfg(not(all(target_os = "linux", feature = "portal")))]
+        let portal_input: Option<input::Xdo> = None;
+        let inj: Box<dyn input::Inject> = match (&plan, portal_input) {
+            (_, Some(i)) => Box::new(i),
+            (Plan::Ffmpeg(_, _, region), None) if backend == Backend::X11 => {
+                Box::new(input::Xdo::new(*region)?)
+            }
+            _ => bail!(
+                "--control is not supported with the {backend:?} backend \
+                 (use Wayland with --backend portal, or X11)"
+            ),
+        };
+        Some(Arc::new(std::sync::Mutex::new(inj)))
+    } else {
+        None
     };
 
     let bind: IpAddr = o.bind.parse().context("--bind: not an IP address")?;
@@ -244,9 +269,16 @@ fn share(o: Opts) -> Result<()> {
         TcpListener::bind((bind, o.port)).with_context(|| format!("bind {}:{}", o.bind, o.port))?;
     let port = listener.local_addr()?.port();
     if !bind.is_loopback() {
-        eprintln!(
-            "share: WARNING bound to {bind}: anyone on the network with the URL (key) can watch"
-        );
+        if o.control {
+            eprintln!(
+                "share: WARNING!!! bound to {bind} with --control: anyone on the network with \
+                 the URL (key) can CONTROL this desktop (mouse + keyboard), over plain HTTP"
+            );
+        } else {
+            eprintln!(
+                "share: WARNING bound to {bind}: anyone on the network with the URL (key) can watch"
+            );
+        }
     }
     let key = token();
     let url = format!("http://{}:{port}/?k={key}", url_host(bind));
@@ -258,13 +290,13 @@ fn share(o: Opts) -> Result<()> {
             None => "portal".into(),
         },
         Plan::Grim => "screen (grim)".into(),
-        Plan::Ffmpeg(_, s) => s.clone(),
+        Plan::Ffmpeg(_, s, _) => s.clone(),
     };
 
     let hub = Arc::new(mjpeg::Hub::default());
     {
         let (hub, title, key) = (hub.clone(), source.clone(), key.clone());
-        std::thread::spawn(move || server::serve(listener, hub, title, key));
+        std::thread::spawn(move || server::serve(listener, hub, title, key, control));
     }
 
     let dir = state::dir();
@@ -277,13 +309,22 @@ fn share(o: Opts) -> Result<()> {
         &state::Session {
             pid,
             url: url.clone(),
-            source: source.clone(),
+            source: if o.control {
+                format!("{source} [control]")
+            } else {
+                source.clone()
+            },
             started,
         },
     )?;
     println!("{url}");
     eprintln!(
-        "share: {source} (read-only, {} fps); Ctrl-C or `magic share --kill {pid}` to stop",
+        "share: {source} ({}, {} fps); Ctrl-C or `magic share --kill {pid}` to stop",
+        if o.control {
+            "INTERACTIVE"
+        } else {
+            "read-only"
+        },
         o.fps
     );
     if o.open {
@@ -301,7 +342,7 @@ fn share(o: Opts) -> Result<()> {
             )
         }
         Plan::Grim => capture::pump_grim(None, o.fps, o.quality, &hub),
-        Plan::Ffmpeg(a, _) => capture::pump_child("ffmpeg", &a, &hub),
+        Plan::Ffmpeg(a, _, _) => capture::pump_child("ffmpeg", &a, &hub),
     };
     hub.close();
     state::remove(&dir, pid);
@@ -354,6 +395,17 @@ mod tests {
             ..Opts::default()
         };
         assert!(plan(&o, Backend::Grim).is_err());
+    }
+
+    #[test]
+    fn control_unsupported_backend() {
+        let o = Opts {
+            backend: Backend::GdiGrab,
+            control: true,
+            ..Opts::default()
+        };
+        let e = share(o).unwrap_err().to_string();
+        assert!(e.contains("--control is not supported"), "{e}");
     }
 
     #[cfg(unix)]

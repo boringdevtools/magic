@@ -88,7 +88,7 @@ Share your terminal in the browser via `ttyd` and `tmux`. Run `bt`, open the URL
 
 ### share: share a desktop window
 
-`magic share` shares any desktop window in the browser, the same way `term` shares a terminal.
+`magic share` shares any desktop window in the browser, the same way `term` shares a terminal. It is read-only by default; `magic share --control` (alias `--present`) lets the browser use the window with mouse and keyboard (Wayland via the RemoteDesktop portal, X11 via `xdotool`). Anyone with the URL gets control, so keep the default `127.0.0.1` bind.
 
 <a id="shell"></a>
 

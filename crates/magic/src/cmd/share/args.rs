@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 
 pub const USAGE: &str = "\
 usage: magic share [options]          share a window/screen in the browser (read-only)
+       magic share --control [opts]   same, but the browser can use it (mouse + keyboard)
        magic share --list             list running shares
        magic share --kill <pid|all>   stop shares
        magic share --windows          list capturable windows (X11)
@@ -11,6 +12,8 @@ usage: magic share [options]          share a window/screen in the browser (read
 options:
   -w, --window <title>   window whose title contains <title> (X11/Windows; Wayland uses the picker)
   -s, --screen           share a whole screen
+  -c, --control          interactive: viewers with the URL get mouse/keyboard (alias --present)
+                           Wayland: RemoteDesktop portal; X11: xdotool; macOS/Windows: unsupported
   -b, --backend <name>   auto|portal|x11|grim|avfoundation|gdigrab (default auto)
       --fps <n>          frames per second (default 10)
   -q, --quality <1-100>  JPEG quality (default 70)
@@ -47,6 +50,7 @@ impl Backend {
 pub struct Opts {
     pub window: Option<String>,
     pub screen: bool,
+    pub control: bool,
     pub backend: Backend,
     pub fps: u32,
     pub quality: u8,
@@ -60,6 +64,7 @@ impl Default for Opts {
         Self {
             window: None,
             screen: false,
+            control: false,
             backend: Backend::Auto,
             fps: 10,
             quality: 70,
@@ -103,6 +108,7 @@ pub fn parse(args: &[String]) -> Result<Action> {
             "-k" | "--kill" | "kill" => return Ok(Action::Kill(val("--kill")?)),
             "-w" | "--window" => o.window = Some(val("--window")?),
             "-s" | "--screen" => o.screen = true,
+            "-c" | "--control" | "--present" => o.control = true,
             "-b" | "--backend" => o.backend = Backend::parse(&val("--backend")?)?,
             "--fps" => {
                 o.fps = val("--fps")?.parse().context("--fps: not a number")?;
@@ -171,6 +177,13 @@ mod tests {
         assert_eq!(o.bind, "0.0.0.0");
         assert_eq!(o.backend, Backend::X11);
         assert!(!o.open);
+        assert!(!o.control);
+        for f in ["--control", "--present", "-c"] {
+            let Action::Share(o) = p(&[f]).unwrap() else {
+                panic!()
+            };
+            assert!(o.control, "{f}");
+        }
     }
 
     #[test]
