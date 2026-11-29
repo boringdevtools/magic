@@ -11,3 +11,4 @@ workspace = true
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 cascivo-tui = "0.2"
+ratatui = "0.30"
