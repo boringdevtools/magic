@@ -12,4 +12,4 @@ it.
   - share backends: xdg portal ScreenCast + gst-launch (Wayland, feature `portal`), grim, ffmpeg; MJPEG over plain HTTP, 127.0.0.1 by default, random per-run `?k=` key.
   - share `--control`: viewer JS posts text lines to `POST /input` (`share/input.rs`, keysym table tested there); injection reuses the portal session (RemoteDesktop + ScreenCast on one session) or runs `xdotool`; macOS/Windows unsupported (enigo unverifiable here).
   - `pp` (cmd/power): powerprofilesctl → PowerProfiles D-Bus via busctl (ppd/tuned-ppd) → tuned-adm → macOS pmset; `ap` (cmd/apps): sysinfo + /proc cgroup units (app-*.scope/service → .desktop Name), else process-tree root/exe; grouping pure in `apps/group.rs`, `ap --once` prints a table.
-  - Site in `site/` is built with cascivo-web and deployed to Cloudflare Pages (project `magic`, magic-7zg.pages.dev) by `magic-release.yml`; release archives come from `v*` tags (human pushes).
+  - Site in `site/` is built with cascivo-web and deployed to Cloudflare Pages (project `magic`, magic.boringdevtools.com; also magic-7zg.pages.dev) by `magic-release.yml`; release archives come from `v*` tags (human pushes).

@@ -104,7 +104,7 @@ pub fn extract_binary(targz: &[u8]) -> Result<Vec<u8>> {
 
 fn perm_hint(dir: &Path) -> String {
     format!(
-        "cannot write to {}.\n  fix: run `sudo magic update`, or reinstall into a directory you own:\n       curl -fsSL https://magic-7zg.pages.dev/install.sh | sh",
+        "cannot write to {}.\n  fix: run `sudo magic update`, or reinstall into a directory you own:\n       curl -fsSL https://magic.boringdevtools.com/install.sh | sh",
         dir.display()
     )
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install magic (ee/eee/rr/bt/share/pp/ap) — https://github.com/boringdevtools/magic
 #
-#   curl -fsSL https://magic-7zg.pages.dev/install.sh | sh
+#   curl -fsSL https://magic.boringdevtools.com/install.sh | sh
 #
 # Downloads a release archive from GitHub, verifies its checksum, installs
 # `magic`, symlinks ee/eee/rr/bt/pp/ap to it, and (unless --no-shell) adds

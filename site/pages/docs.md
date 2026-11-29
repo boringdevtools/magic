@@ -16,7 +16,7 @@ structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env f
 ## Install, update, check
 
 ```bash
-curl -fsSL https://magic-7zg.pages.dev/install.sh | sh
+curl -fsSL https://magic.boringdevtools.com/install.sh | sh
 magic doctor     # check PATH, shell hook and optional tools
 magic update     # replace the binary with the latest release
 ```
