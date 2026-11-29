@@ -1,17 +1,19 @@
-# magic
-
-One Rust binary for terminal chores: `env` (pick and load env files), `repo` (jump into cloned
-repos), `run` (right command per directory), `term` (share terminal in browser via ttyd+tmux),
-`share` (share any desktop window), `init <bash|zsh|fish>` (shell functions).
+<p align="center"><img src="site/public/logo.svg" width="72" height="72" alt="magic logo"></p>
+<h1 align="center">magic</h1>
+<p align="center"><b>Seven terminal chores. One tiny binary.</b><br>
+<code>ee</code> env files · <code>eee</code> repo jump · <code>rr</code> per-dir commands · <code>bt</code> share terminal ·
+<code>share</code> share a window · <code>pp</code> power profiles · <code>ap</code> per-app resources</p>
+<p align="center"><a href="https://magic-7zg.pages.dev">Website</a> · <a href="https://magic-7zg.pages.dev/docs/">Docs</a> · <a href="https://github.com/boringdevtools/magic/releases/latest">Releases</a></p>
 
 ```sh
 curl -fsSL https://magic-7zg.pages.dev/install.sh | sh
+magic doctor    # check setup and optional dependencies
+magic update    # replace the binary with the latest release
 ```
 
-Installs `magic` to `~/.local/bin`, symlinks `ee` (env), `eee` (repo), `rr` (run), `bt` (term), and
-adds `eval "$(magic init <shell>)"` to your rc file. Flags: `--no-shell`, `--bin-dir DIR`,
-`--uninstall`; pin with `MAGIC_VERSION=v0.1.0`. Site: https://magic-7zg.pages.dev (source in `site/`,
-built with `cascivo-web`).
+Installs `magic` to `~/.local/bin`, symlinks the short aliases and adds `eval "$(magic init <shell>)"`
+to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `MAGIC_VERSION=v0.1.0`.
+Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).
 
 ## Repo template notes
 
