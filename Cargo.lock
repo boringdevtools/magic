@@ -728,6 +728,7 @@ dependencies = [
  "anyhow",
  "cascivo-tui",
  "clap",
+ "ratatui",
 ]
 
 [[package]]
