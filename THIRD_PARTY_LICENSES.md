@@ -13,16 +13,16 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | Apache-2.0 AND ISC | 1 |
 | Apache-2.0 OR BSL-1.0 | 1 |
 | Apache-2.0 OR ISC OR MIT | 1 |
-| Apache-2.0 OR MIT | 9 |
+| Apache-2.0 OR MIT | 10 |
 | Apache-2.0 WITH LLVM-exception | 1 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 5 |
 | Apache-2.0/MIT | 1 |
 | BSD-3-Clause | 2 |
 | CDLA-Permissive-2.0 | 1 |
 | ISC | 4 |
-| MIT | 203 |
+| MIT | 204 |
 | MIT AND Unicode-DFS-2016 | 1 |
-| MIT OR Apache-2.0 | 142 |
+| MIT OR Apache-2.0 | 152 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |
 | MIT OR MPL-2.0 | 1 |
 | MIT OR Zlib OR Apache-2.0 | 1 |
@@ -31,6 +31,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | Unlicense OR MIT | 2 |
 | WTFPL | 1 |
 | Zlib | 2 |
+| Zlib OR Apache-2.0 OR MIT | 2 |
 
 | Ecosystem | Name | Version | License | Direct | Dev | Source |
 | --------- | ---- | ------- | ------- | ------ | --- | ------ |
@@ -143,10 +144,13 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | nix | 0.29.0 | MIT | no | no | https://github.com/nix-rust/nix |
 | cargo | nix | 0.31.4 | MIT | yes | no | https://github.com/nix-rust/nix |
 | cargo | nom | 7.1.3 | MIT | no | no | https://github.com/Geal/nom |
+| cargo | ntapi | 0.4.3 | Apache-2.0 OR MIT | no | no | https://github.com/MSxDOS/ntapi |
 | cargo | num-conv | 0.2.2 | MIT OR Apache-2.0 | no | no | https://github.com/jhpratt/num-conv |
 | cargo | num-derive | 0.4.2 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num-derive |
 | cargo | num-traits | 0.2.19 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num-traits |
 | cargo | num_threads | 0.1.8 | MIT OR Apache-2.0 | no | no | https://github.com/jhpratt/num_threads |
+| cargo | objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | no | no | https://github.com/madsmtm/objc2 |
+| cargo | objc2-io-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | no | no | https://github.com/madsmtm/objc2 |
 | cargo | object | 0.39.1 | Apache-2.0 OR MIT | no | no | https://github.com/gimli-rs/object |
 | cargo | once_cell | 1.21.4 | MIT OR Apache-2.0 | no | no | https://github.com/matklad/once_cell |
 | cargo | once_cell_polyfill | 1.70.2 | MIT OR Apache-2.0 | no | no | https://github.com/polyfill-rs/once_cell_polyfill |
@@ -223,6 +227,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | syn | 1.0.109 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/syn |
 | cargo | syn | 2.0.119 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/syn |
 | cargo | syn | 3.0.10 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/syn |
+| cargo | sysinfo | 0.40.4 | MIT | yes | no | https://github.com/GuillaumeGomez/sysinfo |
 | cargo | tar | 0.4.46 | MIT OR Apache-2.0 | yes | no | https://github.com/composefs/tar-rs |
 | cargo | tempfile | 3.27.0 | MIT OR Apache-2.0 | yes | no | https://github.com/Stebalien/tempfile |
 | cargo | termina | 0.3.3 | MIT OR MPL-2.0 | no | no | https://github.com/helix-editor/termina |
@@ -267,10 +272,20 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | winapi | 0.3.9 | MIT/Apache-2.0 | no | no | https://github.com/retep998/winapi-rs |
 | cargo | winapi-i686-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | no | no | https://github.com/retep998/winapi-rs |
 | cargo | winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | no | no | https://github.com/retep998/winapi-rs |
+| cargo | windows | 0.62.2 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
+| cargo | windows-collections | 0.3.2 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
+| cargo | windows-core | 0.62.2 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
+| cargo | windows-future | 0.3.2 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
+| cargo | windows-implement | 0.60.2 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
+| cargo | windows-interface | 0.59.3 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
 | cargo | windows-link | 0.2.1 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
+| cargo | windows-numerics | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
+| cargo | windows-result | 0.4.1 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
+| cargo | windows-strings | 0.5.1 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
 | cargo | windows-sys | 0.52.0 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
 | cargo | windows-sys | 0.61.2 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
 | cargo | windows-targets | 0.52.6 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
+| cargo | windows-threading | 0.2.1 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
 | cargo | windows_aarch64_gnullvm | 0.52.6 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
 | cargo | windows_aarch64_msvc | 0.52.6 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
 | cargo | windows_i686_gnu | 0.52.6 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |

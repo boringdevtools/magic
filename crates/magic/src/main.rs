@@ -24,25 +24,25 @@ Per-tool help: `magic <tool> --help`. Update: `magic update`.";
 #[derive(Subcommand)]
 enum Cmd {
     /// ee   switch environments (env files)
-    #[command(disable_help_flag = true)]
+    #[command(disable_help_flag = true, visible_alias = "ee")]
     Env(Raw),
     /// eee  switch between repositories
-    #[command(disable_help_flag = true)]
+    #[command(disable_help_flag = true, visible_alias = "eee")]
     Repo(Raw),
     /// rr   run per-directory commands
-    #[command(disable_help_flag = true)]
+    #[command(disable_help_flag = true, visible_alias = "rr")]
     Run(Raw),
     /// bt   share a tmux terminal in the browser
-    #[command(disable_help_flag = true)]
+    #[command(disable_help_flag = true, visible_alias = "bt")]
     Term(Raw),
     /// share a window or screen in the browser (--control: interactive)
     #[command(disable_help_flag = true)]
     Share(Raw),
     /// pp   show or switch the power profile
-    #[command(disable_help_flag = true)]
+    #[command(disable_help_flag = true, visible_alias = "pp")]
     Power(Raw),
     /// ap   live per-app CPU and memory view
-    #[command(disable_help_flag = true)]
+    #[command(disable_help_flag = true, visible_alias = "ap")]
     Apps(Raw),
     /// update magic to the latest release
     #[command(disable_help_flag = true)]
