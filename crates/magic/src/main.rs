@@ -28,6 +28,18 @@ enum Cmd {
     /// share
     #[command(disable_help_flag = true)]
     Share(Raw),
+    /// power profile switcher (pp)
+    #[command(disable_help_flag = true)]
+    Power(Raw),
+    /// live per-app resource view (ap)
+    #[command(disable_help_flag = true)]
+    Apps(Raw),
+    /// update magic in place
+    #[command(disable_help_flag = true)]
+    Update(Raw),
+    /// check dependencies and setup
+    #[command(disable_help_flag = true)]
+    Doctor(Raw),
     /// print shell integration
     Init { shell: String },
 }
@@ -47,6 +59,8 @@ fn alias(name: &str) -> Option<Handler> {
         "eee" => Some(cmd::repo::run),
         "rr" => Some(cmd::run::run),
         "bt" => Some(cmd::term::run),
+        "pp" => Some(cmd::power::run),
+        "ap" => Some(cmd::apps::run),
         _ => None,
     }
 }
@@ -70,6 +84,10 @@ fn main() -> anyhow::Result<()> {
         Cmd::Run(r) => cmd::run::run(r.args),
         Cmd::Term(r) => cmd::term::run(r.args),
         Cmd::Share(r) => cmd::share::run(r.args),
+        Cmd::Power(r) => cmd::power::run(r.args),
+        Cmd::Apps(r) => cmd::apps::run(r.args),
+        Cmd::Update(r) => cmd::update::run(r.args),
+        Cmd::Doctor(r) => cmd::doctor::run(r.args),
         Cmd::Init { shell } => cmd::init::run(vec![shell]),
     }
 }
