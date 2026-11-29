@@ -4,17 +4,26 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{{ page.title }} · {{ site.title }}</title>
+    <meta name="description" content="magic: one tiny Rust binary for env files, repos, per-directory commands and terminal/window sharing." />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <link rel="alternate" type="application/rss+xml" href="/rss.xml" />
+    <style>
+      main { max-width: 52rem; margin: 0 auto; padding: 1rem 1.25rem 4rem; }
+      nav a { margin-right: 1rem; }
+      img { max-width: 100%; height: auto; border-radius: 8px; }
+      pre { overflow-x: auto; }
+    </style>
   </head>
   <body>
-    <header>
+    <main>
       <nav>
-        <a href="/">Home</a>
-        <a href="/about/">About</a>
-        <a href="/blog/">Blog</a>
+        <a href="/"><strong>magic</strong></a>
+        <a href="#install">Install</a>
+        <a href="#tools">Tools</a>
+        <a href="#shell">Shell</a>
+        <a href="#migrate">Migrate</a>
+        <a href="https://github.com/boringdevtools/magic">GitHub</a>
       </nav>
-    </header>
-    <main>{% block body %}{{ content }}{% endblock %}</main>
+      {% block body %}{{ content }}{% endblock %}
+    </main>
   </body>
 </html>

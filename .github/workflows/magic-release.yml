@@ -1,0 +1,91 @@
+name: magic-release
+
+# Tag `v<version>` builds magic archives named like site/public/install.sh expects:
+#   magic-<version>-<target>.tar.gz (+ .sha256) containing magic-<version>-<target>/magic
+# Push to main deploys site/ to Cloudflare Workers static assets.
+on:
+  push:
+    tags: ["v[0-9]*"]
+    branches: [main]
+    paths: ["site/**", ".github/workflows/magic-release.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, cross: false }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, cross: true }
+          - { target: x86_64-apple-darwin, os: macos-13, cross: false }
+          - { target: aarch64-apple-darwin, os: macos-latest, cross: false }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust toolchain
+        run: rustup toolchain install stable --profile minimal && rustup target add ${{ matrix.target }}
+      - name: Install musl tools
+        if: contains(matrix.target, 'linux-musl')
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Install cross
+        if: matrix.cross
+        run: cargo install cross --locked
+      - name: Build
+        run: |
+          if [ "${{ matrix.cross }}" = true ]; then
+            cross build --release -p magic --target ${{ matrix.target }}
+          else
+            cargo build --release -p magic --target ${{ matrix.target }}
+          fi
+      - name: Package
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          name="magic-${v}-${{ matrix.target }}"
+          mkdir "$name"
+          cp "target/${{ matrix.target }}/release/magic" "$name/"
+          tar -czf "$name.tar.gz" "$name"
+          if command -v sha256sum >/dev/null; then sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"; else shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: magic-${{ matrix.target }}
+          path: magic-*.tar.gz*
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: magic-*
+          merge-multiple: true
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes magic-*.tar.gz*
+
+  deploy-site:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Install cascivo-web
+        run: cargo install cascivo-web --locked
+      - name: Build and deploy
+        working-directory: site
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          cascivo-web build
+          npx --yes wrangler@4 deploy

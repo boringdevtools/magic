@@ -1,4 +1,19 @@
-# boringdevtools
+# magic
+
+One Rust binary for terminal chores: `env` (pick and load env files), `repo` (jump into cloned
+repos), `run` (right command per directory), `term` (share terminal in browser via ttyd+tmux),
+`share` (share any desktop window), `init <bash|zsh|fish>` (shell functions).
+
+```sh
+curl -fsSL https://magic.workers.dev/install.sh | sh
+```
+
+Installs `magic` to `~/.local/bin`, symlinks `ee` (env), `eee` (repo), `rr` (run), `bt` (term), and
+adds `eval "$(magic init <shell>)"` to your rc file. Flags: `--no-shell`, `--bin-dir DIR`,
+`--uninstall`; pin with `MAGIC_VERSION=v0.1.0`. Site: https://magic.workers.dev (source in `site/`,
+built with `cascivo-web`).
+
+## Repo template notes
 
 Generated from hull 0.25.0.
 

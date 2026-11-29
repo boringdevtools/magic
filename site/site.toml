@@ -1,7 +1,4 @@
-title = "site"
-base_url = "https://example.com"
+title = "magic"
+base_url = "https://magic.workers.dev"
 lang = "en"
 theme = "light"
-
-[[feeds]]
-collection = "posts"
