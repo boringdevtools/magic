@@ -1,1 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><rect width="16" height="16" rx="3" fill="#2563eb"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="32" height="32" role="img" aria-label="magic">
+  <style>
+    .t{fill:#17191f}.s{stroke:#fafafa}.k{fill:#f0a43a}
+    @media (prefers-color-scheme:dark){.t{fill:#f4f4f6}.s{stroke:#17191f}}
+  </style>
+  <rect class="t" width="32" height="32" rx="8"/>
+  <path class="s" d="M8.5 10.5 14 16l-5.5 5.5M16.5 22h7" fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+  <path class="k" d="M24 3.5c.5 3.2 1.3 4 4.5 4.5-3.2.5-4 1.3-4.5 4.5-.5-3.2-1.3-4-4.5-4.5 3.2-.5 4-1.3 4.5-4.5Z"/>
+</svg>
