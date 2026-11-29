@@ -128,9 +128,7 @@ fn have(cmd: &str) -> bool {
 fn require_tools() -> Result<()> {
     for cmd in ["ttyd", "tmux"] {
         if !have(cmd) {
-            bail!(
-                "'{cmd}' is not installed (install it with your package manager, e.g. apt/pacman/brew)"
-            );
+            bail!("'{cmd}' is not installed (run `magic doctor` for the install command)");
         }
     }
     Ok(())

@@ -1,6 +1,420 @@
-//! `magic doctor`: stub, filled by its own agent.
+//! `magic doctor`: check PATH, alias symlinks, shell integration and optional tool deps.
 
-pub fn run(_args: Vec<String>) -> anyhow::Result<()> {
-    eprintln!("todo: doctor");
+use super::update::{ALIASES, refresh_links};
+use std::io::{IsTerminal, Write};
+
+/// println! that ignores a closed pipe (`magic doctor | head`).
+macro_rules! out {
+    () => { let _ = writeln!(std::io::stdout()); };
+    ($($t:tt)*) => { let _ = writeln!(std::io::stdout(), $($t)*); };
+}
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pm {
+    Dnf,
+    Apt,
+    Pacman,
+    Brew,
+    Unknown,
+}
+
+/// Pick a package manager from os-release `ID`/`ID_LIKE` words (or macOS).
+pub fn detect_pm(os: &str, os_release: &str) -> Pm {
+    if os == "macos" {
+        return Pm::Brew;
+    }
+    let words: Vec<String> = os_release
+        .lines()
+        .filter_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            matches!(k, "ID" | "ID_LIKE").then(|| v.trim_matches('"').to_string())
+        })
+        .flat_map(|v| v.split_whitespace().map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    let has = |n: &[&str]| words.iter().any(|w| n.contains(&w.as_str()));
+    if has(&["fedora", "rhel", "centos", "rocky", "almalinux"]) {
+        Pm::Dnf
+    } else if has(&["debian", "ubuntu", "linuxmint", "pop"]) {
+        Pm::Apt
+    } else if has(&["arch", "manjaro", "endeavouros"]) {
+        Pm::Pacman
+    } else {
+        Pm::Unknown
+    }
+}
+
+struct Dep {
+    /// Any one of these binaries satisfies the dep.
+    bins: &'static [&'static str],
+    what: &'static str,
+    /// (dnf, apt, pacman, brew); empty = not packaged there.
+    pkgs: [&'static str; 4],
+    linux_only: bool,
+}
+
+struct Tool {
+    name: &'static str,
+    deps: &'static [Dep],
+}
+
+const TOOLS: &[Tool] = &[
+    Tool {
+        name: "bt (terminal in the browser)",
+        deps: &[
+            Dep {
+                bins: &["ttyd"],
+                what: "ttyd",
+                pkgs: ["ttyd", "ttyd", "ttyd", "ttyd"],
+                linux_only: false,
+            },
+            Dep {
+                bins: &["tmux"],
+                what: "tmux",
+                pkgs: ["tmux", "tmux", "tmux", "tmux"],
+                linux_only: false,
+            },
+        ],
+    },
+    Tool {
+        name: "share (window/screen in the browser)",
+        deps: &[
+            Dep {
+                bins: &["ffmpeg"],
+                what: "ffmpeg (X11 capture)",
+                pkgs: ["ffmpeg-free", "ffmpeg", "ffmpeg", "ffmpeg"],
+                linux_only: false,
+            },
+            Dep {
+                bins: &["gst-launch-1.0"],
+                what: "gst-launch (Wayland portal capture)",
+                pkgs: [
+                    "gstreamer1 pipewire-gstreamer",
+                    "gstreamer1.0-tools gstreamer1.0-pipewire",
+                    "gstreamer gst-plugin-pipewire",
+                    "",
+                ],
+                linux_only: true,
+            },
+            Dep {
+                bins: &["pipewire"],
+                what: "pipewire",
+                pkgs: ["pipewire", "pipewire", "pipewire", ""],
+                linux_only: true,
+            },
+            Dep {
+                bins: &[
+                    "xdg-desktop-portal",
+                    "/usr/libexec/xdg-desktop-portal",
+                    "/usr/lib/xdg-desktop-portal",
+                ],
+                what: "xdg-desktop-portal (plus your desktop's backend)",
+                pkgs: [
+                    "xdg-desktop-portal",
+                    "xdg-desktop-portal",
+                    "xdg-desktop-portal",
+                    "",
+                ],
+                linux_only: true,
+            },
+            Dep {
+                bins: &["xdotool"],
+                what: "xdotool (--control on X11)",
+                pkgs: ["xdotool", "xdotool", "xdotool", "xdotool"],
+                linux_only: true,
+            },
+            Dep {
+                bins: &["xwininfo"],
+                what: "xwininfo (window picking on X11)",
+                pkgs: ["xwininfo", "x11-utils", "xorg-xwininfo", ""],
+                linux_only: true,
+            },
+            Dep {
+                bins: &["grim"],
+                what: "grim (wlroots screenshots)",
+                pkgs: ["grim", "grim", "grim", ""],
+                linux_only: true,
+            },
+        ],
+    },
+    Tool {
+        name: "pp (power profiles)",
+        deps: &[Dep {
+            bins: &["powerprofilesctl", "tuned-adm"],
+            what: "powerprofilesctl or tuned-adm",
+            pkgs: [
+                "power-profiles-daemon",
+                "power-profiles-daemon",
+                "power-profiles-daemon",
+                "",
+            ],
+            linux_only: true,
+        }],
+    },
+];
+
+pub fn install_cmd(pm: Pm, pkgs: &[&str; 4]) -> Option<String> {
+    let (idx, prefix) = match pm {
+        Pm::Dnf => (0, "sudo dnf install"),
+        Pm::Apt => (1, "sudo apt install"),
+        Pm::Pacman => (2, "sudo pacman -S"),
+        Pm::Brew => (3, "brew install"),
+        Pm::Unknown => return None,
+    };
+    (!pkgs[idx].is_empty()).then(|| format!("{prefix} {}", pkgs[idx]))
+}
+
+fn find_in(path_var: &str, name: &str) -> Option<PathBuf> {
+    if name.contains('/') {
+        return Path::new(name).exists().then(|| PathBuf::from(name));
+    }
+    std::env::split_paths(path_var)
+        .map(|d| d.join(name))
+        .find(|p| p.is_file())
+}
+
+fn which(name: &str) -> Option<PathBuf> {
+    find_in(&std::env::var("PATH").unwrap_or_default(), name)
+}
+
+/// rc files that load integration for `shell`, and whether any contains `magic init`.
+pub fn rc_candidates(shell: &str, home: &Path) -> Vec<PathBuf> {
+    match shell {
+        "zsh" => vec![
+            home.join(".zshrc"),
+            home.join(".zprofile"),
+            home.join(".zshenv"),
+        ],
+        "fish" => vec![home.join(".config/fish/config.fish")],
+        _ => vec![
+            home.join(".bashrc"),
+            home.join(".bash_profile"),
+            home.join(".profile"),
+        ],
+    }
+}
+
+pub fn has_integration(text: &str) -> bool {
+    text.lines()
+        .any(|l| !l.trim_start().starts_with('#') && l.contains("magic init"))
+}
+
+struct Out {
+    color: bool,
+    required_fail: u32,
+    optional_missing: u32,
+}
+
+impl Out {
+    fn paint(&self, code: &str, s: &str) -> String {
+        if self.color {
+            format!("\x1b[{code}m{s}\x1b[0m")
+        } else {
+            s.to_string()
+        }
+    }
+    fn ok(&self, msg: &str) {
+        out!("  {} {msg}", self.paint("32", "✓"));
+    }
+    fn fail(&self, msg: &str, fix: &str) {
+        out!("  {} {msg}", self.paint("31", "✗"));
+        if !fix.is_empty() {
+            out!("      {} {fix}", self.paint("2", "fix:"));
+        }
+    }
+    fn warn(&self, msg: &str, fix: &str) {
+        out!("  {} {msg}", self.paint("33", "!"));
+        if !fix.is_empty() {
+            out!("      {} {fix}", self.paint("2", "fix:"));
+        }
+    }
+    fn head(&self, s: &str) {
+        out!("\n{}", self.paint("1", s));
+    }
+}
+
+pub fn run(args: Vec<String>) -> anyhow::Result<()> {
+    let fix = args.iter().any(|a| a == "--fix");
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        out!(
+            "Usage: magic doctor [--fix]\n\nChecks PATH, alias symlinks (ee eee rr bt pp ap), shell integration and\noptional tool dependencies. Exits 1 if a required check fails.\n--fix creates missing alias symlinks."
+        );
+        return Ok(());
+    }
+    if let Some(bad) = args.iter().find(|a| *a != "--fix") {
+        anyhow::bail!("unknown argument '{bad}' (try: magic doctor --help)");
+    }
+    let mut o = Out {
+        color: std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none(),
+        required_fail: 0,
+        optional_missing: 0,
+    };
+    let exe = std::env::current_exe().and_then(|p| p.canonicalize())?;
+    out!("magic {}  ({})", env!("CARGO_PKG_VERSION"), exe.display());
+
+    // PATH + aliases
+    o.head("Install");
+    let in_path = which("magic");
+    let bin_dir = in_path
+        .as_deref()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .or_else(|| exe.parent().map(Path::to_path_buf))
+        .unwrap_or_default();
+    match &in_path {
+        Some(p) => o.ok(&format!("magic on PATH: {}", p.display())),
+        None => {
+            o.required_fail += 1;
+            o.fail(
+                "magic is not on PATH",
+                &format!(
+                    "add to your shell rc: export PATH=\"{}:$PATH\"",
+                    bin_dir.display()
+                ),
+            );
+        }
+    }
+    let missing: Vec<&str> = ALIASES
+        .iter()
+        .copied()
+        .filter(|a| !bin_dir.join(a).exists())
+        .collect();
+    if missing.is_empty() {
+        o.ok(&format!("aliases present: {}", ALIASES.join(" ")));
+    } else if fix && !refresh_links(&bin_dir).is_empty() {
+        o.ok(&format!(
+            "created aliases in {}: {}",
+            bin_dir.display(),
+            missing.join(" ")
+        ));
+    } else {
+        o.required_fail += 1;
+        o.fail(
+            &format!(
+                "missing aliases in {}: {}",
+                bin_dir.display(),
+                missing.join(" ")
+            ),
+            "run: magic doctor --fix   (or: magic update)",
+        );
+    }
+
+    // shell integration
+    o.head("Shell");
+    let shell = std::env::var("SHELL").unwrap_or_default();
+    let sh = shell.rsplit('/').next().unwrap_or("bash");
+    let sh = if matches!(sh, "zsh" | "fish") {
+        sh
+    } else {
+        "bash"
+    };
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let found = rc_candidates(sh, &home)
+        .into_iter()
+        .find(|p| std::fs::read_to_string(p).is_ok_and(|t| has_integration(&t)));
+    match found {
+        Some(p) => o.ok(&format!("{sh}: `magic init` found in {}", p.display())),
+        None => {
+            o.required_fail += 1;
+            let line = if sh == "fish" {
+                "magic init fish | source".to_string()
+            } else {
+                format!("eval \"$(magic init {sh})\"")
+            };
+            o.fail(
+                &format!("{sh}: ee/eee need shell integration (not found in rc files)"),
+                &format!("add to your rc file: {line}   then open a new shell"),
+            );
+        }
+    }
+
+    // deps
+    let os = std::env::consts::OS;
+    let rel = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let pm = detect_pm(os, &rel);
+    if pm == Pm::Unknown {
+        out!("\n(unknown distro: install the packages named below with your package manager)");
+    }
+    for t in TOOLS {
+        o.head(t.name);
+        for d in t.deps.iter().filter(|d| !(d.linux_only && os != "linux")) {
+            if let Some(p) = d.bins.iter().find_map(|b| which(b)) {
+                o.ok(&format!("{}: {}", d.what, p.display()));
+            } else {
+                o.optional_missing += 1;
+                let fix = install_cmd(pm, &d.pkgs).unwrap_or_else(|| {
+                    format!("install `{}` with your package manager", d.bins[0])
+                });
+                o.warn(&format!("{} not found", d.what), &fix);
+            }
+        }
+    }
+
+    out!();
+    if o.required_fail > 0 {
+        out!(
+            "{}",
+            o.paint(
+                "31",
+                &format!("{} required check(s) failed.", o.required_fail)
+            )
+        );
+        std::process::exit(1);
+    }
+    if o.optional_missing > 0 {
+        out!(
+            "{}",
+            o.paint("33", &format!("Core setup OK. {} optional dependency(ies) missing: only the tool that needs each is affected.", o.optional_missing))
+        );
+    } else {
+        out!("{}", o.paint("32", "All good."));
+    }
+    super::update::maybe_hint();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pm_detect() {
+        assert_eq!(detect_pm("linux", "ID=fedora\nVERSION=40"), Pm::Dnf);
+        assert_eq!(detect_pm("linux", "ID=ubuntu\nID_LIKE=debian"), Pm::Apt);
+        assert_eq!(
+            detect_pm("linux", "ID=pop\nID_LIKE=\"ubuntu debian\""),
+            Pm::Apt
+        );
+        assert_eq!(detect_pm("linux", "ID=cachyos\nID_LIKE=arch"), Pm::Pacman);
+        assert_eq!(detect_pm("linux", "ID=nixos"), Pm::Unknown);
+        assert_eq!(detect_pm("macos", ""), Pm::Brew);
+    }
+
+    #[test]
+    fn install_cmds() {
+        let p = ["ttyd", "ttyd", "ttyd", "ttyd"];
+        assert_eq!(install_cmd(Pm::Dnf, &p).unwrap(), "sudo dnf install ttyd");
+        assert_eq!(install_cmd(Pm::Brew, &p).unwrap(), "brew install ttyd");
+        assert_eq!(install_cmd(Pm::Unknown, &p), None);
+        assert_eq!(install_cmd(Pm::Brew, &["a", "b", "c", ""]), None);
+    }
+
+    #[test]
+    fn integration_detect() {
+        assert!(has_integration("export X=1\neval \"$(magic init bash)\"\n"));
+        assert!(has_integration("magic init fish | source"));
+        assert!(!has_integration("# eval \"$(magic init bash)\"\n"));
+        assert!(!has_integration("alias foo=bar"));
+    }
+
+    #[test]
+    fn path_lookup() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("tool"), b"").unwrap();
+        let p = d.path().to_str().unwrap();
+        assert!(find_in(p, "tool").is_some());
+        assert!(find_in(p, "nope").is_none());
+    }
 }

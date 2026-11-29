@@ -96,7 +96,7 @@ pub fn x11_windows() -> Result<Vec<XWindow>> {
     let out = Command::new("xwininfo")
         .args(["-root", "-tree"])
         .output()
-        .context("run xwininfo (dnf install xwininfo)")?;
+        .context("run xwininfo (missing? run `magic doctor`)")?;
     if !out.status.success() {
         bail!("xwininfo failed: {}", String::from_utf8_lossy(&out.stderr));
     }
@@ -208,7 +208,7 @@ pub fn pump_child(prog: &str, args: &[String], hub: &Hub) -> Result<()> {
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .spawn()
-        .with_context(|| format!("spawn {prog} (is it installed?)"))?;
+        .with_context(|| format!("spawn {prog} (is it installed? run `magic doctor`)"))?;
     let mut out = child.stdout.take().context("child stdout")?;
     let mut sp = JpegSplitter::default();
     let mut buf = vec![0u8; 1 << 16];
@@ -240,7 +240,10 @@ pub fn pump_grim(output: Option<&str>, fps: u32, q: u8, hub: &Hub) -> Result<()>
         if let Some(o) = output {
             c.args(["-o", o]);
         }
-        let out = c.arg("-").output().context("run grim (dnf install grim)")?;
+        let out = c
+            .arg("-")
+            .output()
+            .context("run grim (missing? run `magic doctor`)")?;
         if !out.status.success() {
             bail!(
                 "grim failed: {}",

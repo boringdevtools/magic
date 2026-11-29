@@ -1,15 +1,18 @@
 #!/bin/sh
-# Install magic (env/repo/run/term/share) — https://github.com/boringdevtools/magic
+# Install magic (ee/eee/rr/bt/share/pp/ap) — https://github.com/boringdevtools/magic
 #
 #   curl -fsSL https://magic-7zg.pages.dev/install.sh | sh
 #
 # Downloads a release archive from GitHub, verifies its checksum, installs
-# `magic`, symlinks ee/eee/rr/bt to it, and (unless --no-shell) adds
+# `magic`, symlinks ee/eee/rr/bt/pp/ap to it, and (unless --no-shell) adds
 # `eval "$(magic init <shell>)"` to your shell rc file. Linux and macOS only.
 #
 # Env vars:
 #   MAGIC_VERSION      pin a release tag, e.g. v0.1.0 (default: latest)
 #   MAGIC_INSTALL_DIR  install directory (default: ~/.local/bin)
+#   MAGIC_DOWNLOAD_BASE / MAGIC_API_URL  override release locations (testing)
+#
+# Re-running upgrades in place.
 #
 # Flags:
 #   --no-shell       skip rc-file editing; print the integration line instead
@@ -20,7 +23,7 @@
 set -eu
 
 REPO="boringdevtools/magic"
-LINKS="ee eee rr bt"
+LINKS="ee eee rr bt pp ap"
 MARKER_BEGIN="# >>> magic shell integration >>>"
 MARKER_END="# <<< magic shell integration <<<"
 
@@ -40,7 +43,7 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [--no-shell] [--bin-dir DIR] [--uninstall]
 
-Installs the magic binary, symlinks ee/eee/rr/bt to it, and wires up shell
+Installs the magic binary, symlinks ee/eee/rr/bt/pp/ap to it, and wires up shell
 integration via `magic init`.
 
 Env vars:
@@ -98,7 +101,7 @@ fetch_stdout() {
   fi
 }
 
-# Must match the target names in .github/workflows/release.yml.
+# Must match the target names in .github/workflows/magic-release.yml.
 detect_target() {
   os="$(uname -s)"
   arch="$(uname -m)"
@@ -131,10 +134,10 @@ resolve_version() {
     esac
     return
   fi
-  tag=$(fetch_stdout "https://api.github.com/repos/${REPO}/releases/latest" \
+  tag=$(fetch_stdout "${MAGIC_API_URL:-https://api.github.com/repos/${REPO}/releases/latest}" \
     | grep -m1 '"tag_name"' \
     | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/')
-  [ -n "$tag" ] || die "could not resolve the latest release; set MAGIC_VERSION to pin one"
+  [ -n "$tag" ] || die "could not look up the latest release (offline, or GitHub rate limit?). Retry later, or pin one: MAGIC_VERSION=v0.1.0"
   echo "$tag"
 }
 
@@ -253,7 +256,7 @@ do_install() {
   name="magic-${version_num}-${target}"
   archive="${name}.tar.gz"
   sumfile="${archive}.sha256"
-  base_url="https://github.com/${REPO}/releases/download/${version}"
+  base_url="${MAGIC_DOWNLOAD_BASE:-https://github.com/${REPO}/releases/download/${version}}"
 
   tmpdir=$(mktemp -d)
   trap 'rm -rf "$tmpdir"' EXIT
@@ -266,14 +269,29 @@ do_install() {
   log "Extracting..."
   tar -xzf "${tmpdir}/${archive}" -C "$tmpdir"
 
-  mkdir -p "$INSTALL_DIR"
-  cp "${tmpdir}/${name}/magic" "${INSTALL_DIR}/magic"
-  chmod +x "${INSTALL_DIR}/magic"
+  [ -f "${tmpdir}/${name}/magic" ] || die "archive did not contain ${name}/magic"
+  mkdir -p "$INSTALL_DIR" || die "cannot create ${INSTALL_DIR} (set MAGIC_INSTALL_DIR to a writable directory)"
+  [ -w "$INSTALL_DIR" ] || die "${INSTALL_DIR} is not writable (set MAGIC_INSTALL_DIR to a directory you own)"
+  previous=""
+  if [ -x "${INSTALL_DIR}/magic" ]; then
+    previous=$("${INSTALL_DIR}/magic" --version 2>/dev/null || true)
+  fi
+  # Copy beside, then rename: safe to re-run while magic is running.
+  cp "${tmpdir}/${name}/magic" "${INSTALL_DIR}/.magic.new.$$"
+  chmod +x "${INSTALL_DIR}/.magic.new.$$"
+  mv -f "${INSTALL_DIR}/.magic.new.$$" "${INSTALL_DIR}/magic"
   for l in $LINKS; do
     ln -sf magic "${INSTALL_DIR}/${l}"
   done
 
-  log "Installed magic (+ ee, eee, rr, bt) to ${INSTALL_DIR}"
+  previous="${previous#magic }"
+  if [ "$previous" = "$version_num" ]; then
+    log "magic ${version_num} was already installed; refreshed ${INSTALL_DIR}"
+  elif [ -n "$previous" ]; then
+    log "Upgraded (${previous} -> ${version_num}) in ${INSTALL_DIR}"
+  else
+    log "Installed magic ${version_num} (+ ${LINKS}) to ${INSTALL_DIR}"
+  fi
 
   case ":$PATH:" in
     *":$INSTALL_DIR:"*) ;;
@@ -295,7 +313,20 @@ do_install() {
   fi
 
   log ""
-  log "Done. Restart your shell (or run: exec \$SHELL) and try: magic --help"
+  log "Next steps:"
+  step=1
+  case ":$PATH:" in
+    *":$INSTALL_DIR:"*) ;;
+    *)
+      log "  ${step}. add ${INSTALL_DIR} to your PATH (see above)"
+      step=$((step + 1))
+      ;;
+  esac
+  log "  ${step}. open a new shell (or run: exec \$SHELL) so ee/eee are available"
+  step=$((step + 1))
+  log "  ${step}. run: magic doctor    (checks setup and optional dependencies)"
+  log ""
+  log "Update later with: magic update"
 }
 
 do_uninstall() {
@@ -310,7 +341,8 @@ do_uninstall() {
     remove_block "$f"
   done
 
-  log "Uninstalled."
+  rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/magic"
+  log "Uninstalled. Open a new shell to drop the ee/eee functions."
 }
 
 main() {

@@ -266,7 +266,7 @@ impl Xdo {
                 let out = std::process::Command::new("xdotool")
                     .arg("getdisplaygeometry")
                     .output()
-                    .context("run xdotool (dnf install xdotool)")?;
+                    .context("run xdotool (missing? run `magic doctor`)")?;
                 if !out.status.success() {
                     bail!(
                         "xdotool failed: {}",
@@ -336,7 +336,7 @@ impl Inject for Xdo {
             .args(&a)
             .stdin(std::process::Stdio::null())
             .status()
-            .context("run xdotool (dnf install xdotool)")?;
+            .context("run xdotool (missing? run `magic doctor`)")?;
         if !st.success() {
             bail!("xdotool exited {st}");
         }
