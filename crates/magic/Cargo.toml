@@ -7,8 +7,20 @@ publish = false
 [lints]
 workspace = true
 
+[features]
+default = ["portal"]
+# Wayland capture via xdg-desktop-portal ScreenCast (pure-Rust D-Bus; frames read by gst-launch-1.0).
+portal = ["dep:ashpd", "dep:tokio"]
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 cascivo-tui = "0.2"
 ratatui = "0.30"
+
+[target.'cfg(unix)'.dependencies]
+nix = { version = "0.31", features = ["signal", "fs"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast"], optional = true }
+tokio = { version = "1", features = ["rt"], optional = true }
