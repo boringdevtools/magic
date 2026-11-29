@@ -10,7 +10,7 @@ use std::process;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::text::Line;
 
-use super::tui::{ListNav, Screen, Tty, body_height, is_ctrl, read_key, row_line};
+use crate::tui::{ListNav, Screen, Tty, body_height, is_ctrl, read_key, row_line};
 
 const COMMANDS_FILE: &str = "commands";
 const COUNTS_FILE: &str = "counts";

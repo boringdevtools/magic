@@ -11,11 +11,11 @@ use anyhow::Result;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::text::Line;
 
-use super::tui::util::{
+use crate::tui::util::{
     filter_by_substring, home, increment_count, load_counts, load_history, parse_windowed_counts,
     record_mru, usage_entries,
 };
-use super::tui::{
+use crate::tui::{
     ListNav, Screen, Tty, body_height, is_ctrl, read_key, report_screen, row_line, scroll_key,
     tty_message,
 };
@@ -52,7 +52,7 @@ fn load_3day_counts(path: &Path) -> HashMap<String, u64> {
 fn record_usage(hist: &Path, ulog: &Path, name: &str) {
     let mut history = load_history(hist);
     record_mru(&mut history, name);
-    let _ = fs::write(hist, super::tui::util::format_history(&history));
+    let _ = fs::write(hist, crate::tui::util::format_history(&history));
     append_usage_log(ulog, name);
 }
 
@@ -237,6 +237,10 @@ fn pick(cfg: &Path, repos: Vec<String>) -> io::Result<Option<String>> {
     }
 }
 
+fn cd_line(path: &Path) -> String {
+    format!("cd {}", crate::tui::util::sh_quote(&path.to_string_lossy()))
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
     let _ = args;
     let home = home()?;
@@ -254,13 +258,21 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     if let Some(repo) = pick(&cfg, repos)? {
         tty_message(&format!("\u{2713} {repo}"));
-        println!("cd {}", base.join(&repo).display());
+        println!("{}", cd_line(&base.join(&repo)));
     }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cd_line_quotes_path() {
+        assert_eq!(
+            super::cd_line(std::path::Path::new("/a b/c")),
+            "cd '/a b/c'"
+        );
+    }
+
     use super::*;
 
     fn repos(names: &[&str]) -> Vec<String> {

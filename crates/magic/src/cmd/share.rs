@@ -93,6 +93,17 @@ fn terminate(pid: u32) {
 }
 
 fn token() -> String {
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut b = [0u8; 16];
+        if std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut b))
+            .is_ok()
+        {
+            return b.iter().map(|x| format!("{x:02x}")).collect();
+        }
+    }
     use std::hash::{BuildHasher, RandomState};
     let a = RandomState::new().hash_one(std::process::id());
     let b = RandomState::new().hash_one(std::time::SystemTime::now());

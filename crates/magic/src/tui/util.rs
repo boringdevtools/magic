@@ -168,8 +168,19 @@ pub fn edit_file(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Single-quote `s` for POSIX shells and fish (`'\''` works in both).
+pub fn sh_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sh_quote_escapes() {
+        assert_eq!(super::sh_quote("a b"), "'a b'");
+        assert_eq!(super::sh_quote("it's"), "'it'\\''s'");
+    }
+
     use super::*;
 
     fn s(v: &[&str]) -> Vec<String> {

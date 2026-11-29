@@ -1,4 +1,5 @@
 mod cmd;
+mod tui;
 
 use clap::{Parser, Subcommand};
 use std::path::Path;

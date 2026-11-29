@@ -11,11 +11,11 @@ use anyhow::Result;
 use ratatui::crossterm::event::KeyCode;
 use ratatui::text::Line;
 
-use super::tui::util::{
+use crate::tui::util::{
     filter_by_substring, home, increment_count, load_counts, load_history, mru_order, record_usage,
     usage_entries,
 };
-use super::tui::{
+use crate::tui::{
     ListNav, Screen, Tty, body_height, is_ctrl, read_key, report_screen, row_line, scroll_key,
     tty_message,
 };
@@ -226,9 +226,16 @@ fn pick(dir: &Path, files: Vec<String>) -> io::Result<Option<String>> {
 
 fn edit(tty: &mut Tty, path: &Path) -> io::Result<()> {
     tty.suspend()?;
-    let r = super::tui::util::edit_file(path);
+    let r = crate::tui::util::edit_file(path);
     tty.resume()?;
     r
+}
+
+fn source_line(path: &Path) -> String {
+    format!(
+        "source {}",
+        crate::tui::util::sh_quote(&path.to_string_lossy())
+    )
 }
 
 fn envvars_dir() -> Result<PathBuf> {
@@ -246,7 +253,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     if let Some(name) = pick(&dir, files)? {
         tty_message(&format!("\u{2713} sourced {name}"));
-        println!("source {}", dir.join(&name).display());
+        println!("{}", source_line(&dir.join(&name)));
     }
     Ok(())
 }
@@ -254,6 +261,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn source_line_quotes_path() {
+        assert_eq!(
+            source_line(Path::new("/h/my envs/a'b")),
+            "source '/h/my envs/a'\\''b'"
+        );
+    }
 
     #[test]
     fn filter_files_is_case_insensitive_substring() {
