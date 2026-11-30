@@ -7,10 +7,11 @@ usage: magic share [options]          share a window/screen in the browser (read
        magic share --control [opts]   same, but the browser can use it (mouse + keyboard)
        magic share --list             list running shares
        magic share --kill <pid|all>   stop shares
-       magic share --windows          list capturable windows (X11)
+       magic share --windows          list capturable windows (X11, Hyprland)
 
 options:
-  -w, --window <title>   window whose title contains <title> (X11/Windows; Wayland uses the picker)
+  -w, --window <title>   window whose title/class contains <title> (X11/Windows; Wayland uses the picker;
+                           Hyprland/sway + --backend grim follow the window; \"\" = active window)
   -s, --screen           share a whole screen
   -c, --control          interactive: viewers with the URL get mouse/keyboard (alias --present)
                            Wayland: RemoteDesktop portal; X11: xdotool; macOS/Windows: unsupported

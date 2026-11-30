@@ -14,6 +14,7 @@ mod mjpeg;
 mod portal;
 mod server;
 mod state;
+mod wm;
 
 use anyhow::{Context, Result, bail};
 use args::{Action, Backend, Opts};
@@ -26,8 +27,20 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Action::List => list(),
         Action::Kill(id) => kill(&id)?,
         Action::Windows => {
-            for w in capture::x11_windows()? {
-                println!("{:>10}  {}x{}  {}", w.id, w.w, w.h, w.title);
+            if let Some(wm) = wm::Wm::detect() {
+                for c in wm.clients()? {
+                    println!("{}", wm::list_line(&c));
+                }
+            } else if std::env::var_os("WAYLAND_DISPLAY").is_some()
+                && std::env::var_os("DISPLAY").is_none()
+            {
+                eprintln!(
+                    "window list: X11 or Hyprland only; plain `magic share` uses the portal picker"
+                );
+            } else {
+                for w in capture::x11_windows()? {
+                    println!("{:>10}  {}x{}  {}", w.id, w.w, w.h, w.title);
+                }
             }
         }
         Action::Share(o) => share(o)?,
@@ -135,6 +148,7 @@ enum Plan {
     #[cfg(all(target_os = "linux", feature = "portal"))]
     Portal,
     Grim,
+    GrimWindow(wm::Wm, String),
     /// args, source label, X11 capture region (w, h, x, y)
     Ffmpeg(Vec<String>, String, Option<(u32, u32, i32, i32)>),
 }
@@ -170,12 +184,14 @@ fn plan(o: &Opts, b: Backend) -> Result<Plan> {
             #[cfg(not(all(target_os = "linux", feature = "portal")))]
             bail!("portal backend not built (Linux + feature `portal`)")
         }
-        Backend::Grim => {
-            if o.window.is_some() {
-                bail!("grim captures outputs only; use --backend portal for a window");
-            }
-            Plan::Grim
-        }
+        Backend::Grim => match (&o.window, wm::Wm::detect()) {
+            (Some(q), Some(wm)) => Plan::GrimWindow(wm, q.clone()),
+            (Some(_), None) => bail!(
+                "grim --window needs Hyprland or sway (HYPRLAND_INSTANCE_SIGNATURE / SWAYSOCK); \
+                     use --backend portal for a window"
+            ),
+            (None, _) => Plan::Grim,
+        },
         Backend::X11 => {
             let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into());
             match &o.window {
@@ -290,6 +306,7 @@ fn share(o: Opts) -> Result<()> {
             None => "portal".into(),
         },
         Plan::Grim => "screen (grim)".into(),
+        Plan::GrimWindow(_, q) => format!("window: {q} (grim)"),
         Plan::Ffmpeg(_, s, _) => s.clone(),
     };
 
@@ -346,6 +363,9 @@ fn share(o: Opts) -> Result<()> {
             )
         }
         Plan::Grim => capture::pump_grim(None, o.fps, o.quality, &hub),
+        Plan::GrimWindow(wm, q) => {
+            capture::pump_grim(Some(wm::Follower::new(wm, &q)?), o.fps, o.quality, &hub)
+        }
         Plan::Ffmpeg(a, _, _) => capture::pump_child("ffmpeg", &a, &hub, None, o.debug),
     };
     hub.close();
