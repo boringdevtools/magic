@@ -20,7 +20,17 @@ options:
   -p, --port <n>         HTTP port (default 0 = pick a free one)
       --bind <addr>      bind address (default 127.0.0.1; 0.0.0.0 shares on LAN)
       --no-open          do not open the browser
-  -h, --help             this help";
+      --debug            print the capture command, negotiated caps (gst -v) and frame sizes
+  -h, --help             this help
+
+Troubleshooting a black picture (Wayland portal, e.g. Fedora GNOME/KDE):
+  - packages: xdg-desktop-portal plus -gnome or -kde, pipewire-gstreamer,
+    gstreamer1-plugins-base + -good (jpegenc); `magic doctor` checks the binaries
+  - `magic share --debug`: look for pipewiresrc errors and the caps after it
+  - MAGIC_SHARE_GST_CAPS='video/x-raw,format=BGRx' magic share   (force a pixel format)
+  - share a whole screen (--screen) instead of a window; minimised windows send no frames
+  - test PipeWire alone: gst-launch-1.0 pipewiresrc ! videoconvert ! autovideosink
+  - X11 apps only: --backend x11 (XWayland); wlroots (sway/Hyprland): --backend grim";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backend {
@@ -57,6 +67,7 @@ pub struct Opts {
     pub port: u16,
     pub bind: String,
     pub open: bool,
+    pub debug: bool,
 }
 
 impl Default for Opts {
@@ -71,6 +82,7 @@ impl Default for Opts {
             port: 0,
             bind: "127.0.0.1".into(),
             open: true,
+            debug: false,
         }
     }
 }
@@ -128,6 +140,7 @@ pub fn parse(args: &[String]) -> Result<Action> {
             "--bind" => o.bind = val("--bind")?,
             "--lan" => o.bind = "0.0.0.0".into(),
             "--no-open" => o.open = false,
+            "--debug" => o.debug = true,
             other if !other.starts_with('-') && o.window.is_none() => {
                 o.window = Some(other.to_string())
             }
@@ -178,6 +191,11 @@ mod tests {
         assert_eq!(o.backend, Backend::X11);
         assert!(!o.open);
         assert!(!o.control);
+        assert!(!o.debug);
+        let Action::Share(o) = p(&["--debug"]).unwrap() else {
+            panic!()
+        };
+        assert!(o.debug);
         for f in ["--control", "--present", "-c"] {
             let Action::Share(o) = p(&[f]).unwrap() else {
                 panic!()
