@@ -1,0 +1,12 @@
+{
+  "name": "@boringdevtools/magic",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "cargo build --release -p magic",
+    "lint": "cargo clippy -p magic --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p magic --check",
+    "typecheck": "cargo check -p magic --all-targets",
+    "test": "cargo nextest run -p magic"
+  }
+}

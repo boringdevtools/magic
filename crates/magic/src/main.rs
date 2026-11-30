@@ -1,0 +1,135 @@
+mod cmd;
+mod tui;
+
+use clap::{CommandFactory, Parser, Subcommand};
+use std::path::Path;
+
+#[derive(Parser)]
+#[command(
+    name = "magic",
+    version,
+    about = "Small terminal tools in one binary",
+    after_help = OVERVIEW,
+    disable_help_subcommand = true
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Cmd>,
+}
+
+const OVERVIEW: &str = "First time? Run `magic doctor` to check your setup and see what to install.
+Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap).
+Per-tool help: `magic <tool> --help`. Update: `magic update`.";
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// ee   switch environments (env files)
+    #[command(disable_help_flag = true, visible_alias = "ee")]
+    Env(Raw),
+    /// eee  switch between repositories
+    #[command(disable_help_flag = true, visible_alias = "eee")]
+    Repo(Raw),
+    /// rr   run per-directory commands
+    #[command(disable_help_flag = true, visible_alias = "rr")]
+    Run(Raw),
+    /// bt   share a tmux terminal in the browser
+    #[command(disable_help_flag = true, visible_alias = "bt")]
+    Term(Raw),
+    /// share a window or screen in the browser (--control: interactive)
+    #[command(disable_help_flag = true)]
+    Share(Raw),
+    /// pp   show or switch the power profile
+    #[command(disable_help_flag = true, visible_alias = "pp")]
+    Power(Raw),
+    /// ap   live per-app CPU and memory view
+    #[command(disable_help_flag = true, visible_alias = "ap")]
+    Apps(Raw),
+    /// update magic to the latest release
+    #[command(disable_help_flag = true)]
+    Update(Raw),
+    /// check PATH, aliases, shell integration, dependencies
+    #[command(disable_help_flag = true)]
+    Doctor(Raw),
+    /// print shell integration (bash, zsh, fish)
+    Init { shell: String },
+}
+
+#[derive(clap::Args)]
+struct Raw {
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    args: Vec<String>,
+}
+
+type Handler = fn(Vec<String>) -> anyhow::Result<()>;
+
+/// Map argv[0] basename to a subcommand handler.
+fn alias(name: &str) -> Option<Handler> {
+    match name {
+        "ee" => Some(cmd::env::run),
+        "eee" => Some(cmd::repo::run),
+        "rr" => Some(cmd::run::run),
+        "bt" => Some(cmd::term::run),
+        "pp" => Some(cmd::power::run),
+        "ap" => Some(cmd::apps::run),
+        _ => None,
+    }
+}
+
+fn main() {
+    if let Err(e) = real_main() {
+        eprintln!("magic: {e:#}");
+        std::process::exit(1);
+    }
+}
+
+fn real_main() -> anyhow::Result<()> {
+    let mut argv = std::env::args();
+    let name = argv
+        .next()
+        .and_then(|a| {
+            Path::new(&a)
+                .file_name()
+                .map(|f| f.to_string_lossy().into_owned())
+        })
+        .unwrap_or_default();
+    if let Some(h) = alias(&name) {
+        return h(argv.collect());
+    }
+    let cli = Cli::parse();
+    let Some(command) = cli.command else {
+        let _ = Cli::command().print_help();
+        eprintln!();
+        cmd::update::maybe_hint();
+        return Ok(());
+    };
+    if matches!(command, Cmd::Share(_) | Cmd::Term(_)) {
+        cmd::update::maybe_hint();
+    }
+    match command {
+        Cmd::Env(r) => cmd::env::run(r.args),
+        Cmd::Repo(r) => cmd::repo::run(r.args),
+        Cmd::Run(r) => cmd::run::run(r.args),
+        Cmd::Term(r) => cmd::term::run(r.args),
+        Cmd::Share(r) => cmd::share::run(r.args),
+        Cmd::Power(r) => cmd::power::run(r.args),
+        Cmd::Apps(r) => cmd::apps::run(r.args),
+        Cmd::Update(r) => cmd::update::run(r.args),
+        Cmd::Doctor(r) => cmd::doctor::run(r.args),
+        Cmd::Init { shell } => cmd::init::run(vec![shell]),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn aliases() {
+        assert!(alias("ee").is_some());
+        assert!(alias("bt").is_some());
+        assert!(alias("magic").is_none());
+        for a in cmd::update::ALIASES {
+            assert!(alias(a).is_some(), "{a}");
+        }
+    }
+}

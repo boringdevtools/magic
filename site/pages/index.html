@@ -1,0 +1,186 @@
+{% extends "default.html" %}
+{% import "icons.html" as i %}
+{% set install = "curl -fsSL https://magic.boringdevtools.com/install.sh | sh" %}
+{% set tools = [
+  {"id": "ee", "cmd": "magic env", "name": "Env files", "line": "Fuzzy-pick an env file and load it into this shell."},
+  {"id": "eee", "cmd": "magic repo", "name": "Repo jump", "line": "Pick any cloned repo and cd straight into it."},
+  {"id": "rr", "cmd": "magic run", "name": "Run", "line": "Set a command once per directory. Type rr."},
+  {"id": "bt", "cmd": "magic term", "name": "Share terminal", "line": "Open this terminal in a browser tab."},
+  {"id": "share", "cmd": "magic share", "name": "Share window", "line": "Stream any window. Add --control to drive it."},
+  {"id": "pp", "cmd": "magic power", "name": "Power", "line": "Switch power profile without a settings app.", "new": true},
+  {"id": "ap", "cmd": "magic apps", "name": "Apps", "line": "Live CPU and memory, grouped per app.", "new": true},
+] %}
+{% block body %}
+<section class="mg-hero">
+  <div class="mg-wrap mg-hero-grid">
+    <div class="mg-hero-copy">
+      <span class="cv-badge-badge" data-variant="outline" data-size="md">Linux &amp; macOS · x86_64 &amp; arm64 · MIT</span>
+      <h1 class="mg-hero-title">Seven terminal chores.<br />One tiny binary.</h1>
+      <p class="mg-hero-sub">magic loads env files, jumps into repos, runs the right command per directory, shares your terminal or any window in the browser, switches power profiles and shows what each app is using. No daemon, no config to start.</p>
+      <div class="mg-install cv-card-card" data-variant="outlined" data-padding="none">
+        <code class="mg-install-cmd"><span class="mg-prompt" aria-hidden="true">$</span> {{ install }}</code>
+        <button type="button" class="cv-button-button" data-variant="primary" data-size="sm" data-copy="{{ install }}">{{ i.glyph("copy") }}<span class="mg-copy-label">Copy</span></button>
+      </div>
+      <p class="mg-hero-note">Installs to <code class="cv-code-code" data-size="sm">~/.local/bin</code> and hooks your shell. Then run <code class="cv-code-code" data-size="sm">magic doctor</code>.</p>
+    </div>
+    <div class="mg-term cv-card-card" data-variant="elevated" data-padding="none" role="img" aria-label="Terminal illustration: the seven magic commands">
+      <div class="mg-term-bar"><span></span><span></span><span></span><em>~/github.com/you/app</em></div>
+<pre class="mg-term-body"><span class="mg-c"># jump into a repo</span>
+<b>$</b> eee app
+<span class="mg-c"># load staging credentials</span>
+<b>$</b> ee staging
+<span class="mg-c"># run this project's dev command</span>
+<b>$</b> rr
+<span class="mg-c"># pair: share this terminal, or a window</span>
+<b>$</b> bt
+<b>$</b> magic share --control
+<span class="mg-c"># on battery? then: who is using the CPU?</span>
+<b>$</b> pp
+<b>$</b> ap</pre>
+    </div>
+  </div>
+  <div class="mg-wrap">
+    <ul class="mg-tools" id="tools" aria-label="The seven tools">
+      {% for t in tools %}
+      <li><a class="mg-tool cv-card-card" data-variant="default" data-padding="sm" href="#{{ t.id }}">
+        <span class="mg-tool-head">{{ i.glyph(t.id) }}<strong>{{ t.id }}</strong>{% if t.new %}<span class="cv-badge-badge" data-variant="success" data-size="sm">new</span>{% endif %}</span>
+        <span class="mg-tool-name"><b>{{ t.id }}</b> {{ t.name }}{% if t.new %} <span class="cv-badge-badge" data-variant="success" data-size="sm">new</span>{% endif %}</span>
+        <span class="mg-tool-line">{{ t.line }}</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+  </div>
+</section>
+
+<section class="mg-section" aria-labelledby="tools-h">
+  <div class="mg-wrap">
+    <header class="mg-section-head">
+      <h2 id="tools-h" class="mg-h2">One install, seven commands</h2>
+      <p class="mg-lede">Each tool is a short alias for the same binary. Use <code class="cv-code-code" data-size="sm">magic &lt;name&gt;</code> or the alias; <a class="cv-link-link" data-variant="inline" data-size="md" href="/docs/">the docs</a> list every key and flag.</p>
+    </header>
+
+    <article class="mg-feature" id="ee">
+      <div class="mg-feature-copy">
+        <h3 class="mg-h3">{{ i.glyph("ee") }}<span>ee</span><span class="cv-tag-tag" data-variant="default" data-size="sm">magic env</span></h3>
+        <p>Fuzzy-pick a file from <code class="cv-code-code" data-size="sm">~/.config/envvars/</code> and load it into the shell you are in. Most recently used comes first. No more hand-sourcing.</p>
+        <p class="mg-keys"><kbd class="cv-kbd-kbd" data-size="sm">Enter</kbd> load <kbd class="cv-kbd-kbd" data-size="sm">→</kbd> preview <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-E</kbd> edit <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-R</kbd> usage</p>
+      </div>
+      <figure class="mg-shot cv-card-card" data-variant="default" data-padding="none"><img src="/ee.png" width="900" height="420" alt="ee: a fuzzy list of env files with a preview pane" loading="lazy" /></figure>
+    </article>
+
+    <article class="mg-feature" id="eee">
+      <div class="mg-feature-copy">
+        <h3 class="mg-h3">{{ i.glyph("eee") }}<span>eee</span><span class="cv-tag-tag" data-variant="default" data-size="sm">magic repo</span></h3>
+        <p>Pick a repo from <code class="cv-code-code" data-size="sm">~/github.com/&lt;org&gt;/&lt;repo&gt;</code> and <code class="cv-code-code" data-size="sm">cd</code> into it. Nothing to register: clone it and it shows up.</p>
+        <p class="mg-keys"><kbd class="cv-kbd-kbd" data-size="sm">Enter</kbd> cd <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-E</kbd> recent / A–Z <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-R</kbd> usage</p>
+      </div>
+      <figure class="mg-shot cv-card-card" data-variant="default" data-padding="none"><img src="/eee.png" width="900" height="420" alt="eee: a fuzzy list of cloned repositories" loading="lazy" /></figure>
+    </article>
+
+    <article class="mg-feature" id="rr">
+      <div class="mg-feature-copy">
+        <h3 class="mg-h3">{{ i.glyph("rr") }}<span>rr</span><span class="cv-tag-tag" data-variant="default" data-size="sm">magic run</span></h3>
+        <p>Save the command a project needs once, then type <code class="cv-code-code" data-size="sm">rr</code>. Lookups walk up to the nearest parent with commands, so one config at a monorepo root covers every package.</p>
+        <p class="mg-keys"><code class="cv-code-code" data-size="sm">rr set pnpm dev</code> <code class="cv-code-code" data-size="sm">rr build</code> <code class="cv-code-code" data-size="sm">rr list</code></p>
+      </div>
+      <figure class="mg-shot cv-card-card" data-variant="default" data-padding="none"><img src="/rr.png" width="900" height="420" alt="rr: saved commands for the current directory" loading="lazy" /></figure>
+    </article>
+
+    <article class="mg-feature" id="bt">
+      <div class="mg-feature-copy">
+        <h3 class="mg-h3">{{ i.glyph("bt") }}<span>bt</span><span class="cv-tag-tag" data-variant="default" data-size="sm">magic term</span></h3>
+        <p>Share your terminal in a browser tab through <code class="cv-code-code" data-size="sm">ttyd</code> and <code class="cv-code-code" data-size="sm">tmux</code>. Run <code class="cv-code-code" data-size="sm">bt</code>, open the URL it prints, keep working.</p>
+        <p class="mg-keys"><span class="cv-tag-tag" data-variant="info" data-size="sm">needs ttyd + tmux</span></p>
+      </div>
+      <figure class="mg-mock cv-card-card" data-variant="default" data-padding="none" aria-label="Illustration of a shared terminal in a browser tab">
+        <div class="mg-browser"><span class="mg-url">127.0.0.1 · terminal</span></div>
+<pre class="mg-term-body mg-term-sm"><b>$</b> cargo test -p magic
+   Compiling magic
+    Finished test profile
+<b>$</b> <span class="mg-cursor"></span></pre>
+        <figcaption>Illustration</figcaption>
+      </figure>
+    </article>
+
+    <article class="mg-feature" id="share">
+      <div class="mg-feature-copy">
+        <h3 class="mg-h3">{{ i.glyph("share") }}<span>share</span><span class="cv-tag-tag" data-variant="default" data-size="sm">magic share</span></h3>
+        <p>Stream any desktop window to a browser. Read-only by default. Add <code class="cv-code-code" data-size="sm">--control</code> and the viewer can click and type into it (Wayland portal or X11 <code class="cv-code-code" data-size="sm">xdotool</code>).</p>
+        <p class="mg-keys"><span class="cv-tag-tag" data-variant="warning" data-size="sm">binds 127.0.0.1 · random key per run</span></p>
+      </div>
+      <figure class="mg-mock cv-card-card" data-variant="default" data-padding="none" aria-label="Illustration of a window shared to a browser">
+        <div class="mg-browser"><span class="mg-url">127.0.0.1 · shared window</span><span class="cv-badge-badge" data-variant="secondary" data-size="sm">read-only</span></div>
+        <div class="mg-window">
+          <div class="mg-window-side"><i></i><i></i><i></i><i></i></div>
+          <div class="mg-window-main"><i></i><i></i><i class="mg-short"></i><span class="mg-pointer">{{ i.glyph("share") }}</span></div>
+        </div>
+        <figcaption>Illustration</figcaption>
+      </figure>
+    </article>
+
+    <article class="mg-feature" id="pp">
+      <div class="mg-feature-copy">
+        <h3 class="mg-h3">{{ i.glyph("pp") }}<span>pp</span><span class="cv-tag-tag" data-variant="default" data-size="sm">magic power</span><span class="cv-badge-badge" data-variant="success" data-size="sm">new</span></h3>
+        <p>Switch power profile from the prompt: save battery on the train, go fast when plugged in. No settings app, no menu hunting. <code class="cv-code-code" data-size="sm">pp</code> opens a picker; <code class="cv-code-code" data-size="sm">pp s</code> / <code class="cv-code-code" data-size="sm">b</code> / <code class="cv-code-code" data-size="sm">p</code> or <code class="cv-code-code" data-size="sm">pp next</code> switch instantly.</p>
+      </div>
+      <figure class="mg-mock cv-card-card" data-variant="default" data-padding="md" aria-label="Illustration of the three power profiles">
+        <div class="mg-profiles">
+          <span class="mg-profile">{{ i.glyph("pp") }}power-saver</span>
+          <span class="mg-profile" data-active>{{ i.glyph("pp") }}balanced<span class="cv-badge-badge" data-variant="default" data-size="sm">active</span></span>
+          <span class="mg-profile">{{ i.glyph("pp") }}performance</span>
+        </div>
+        <figcaption>Illustration</figcaption>
+      </figure>
+    </article>
+
+    <article class="mg-feature" id="ap">
+      <div class="mg-feature-copy">
+        <h3 class="mg-h3">{{ i.glyph("ap") }}<span>ap</span><span class="cv-tag-tag" data-variant="default" data-size="sm">magic apps</span><span class="cv-badge-badge" data-variant="success" data-size="sm">new</span></h3>
+        <p>Like btop, but one row per app instead of fifty browser helper processes. See which app is using the CPU, memory and disk, live. Sort, filter, drill into an app, or close it.</p>
+      </div>
+      <figure class="mg-mock cv-card-card" data-variant="default" data-padding="md" aria-label="Illustration of per-app CPU and memory">
+        <div class="mg-apps">
+          <span class="mg-apps-h">app</span><span class="mg-apps-h">cpu</span><span class="mg-apps-h">mem</span>
+          <span>browser</span>{{ cv('meter 64 label="64%"') }}{{ cv('meter 48 label="3.1 GB"') }}
+          <span>editor</span>{{ cv('meter 22 label="22%"') }}{{ cv('meter 18 label="1.2 GB"') }}
+          <span>chat</span>{{ cv('meter 9 label="9%"') }}{{ cv('meter 12 label="0.8 GB"') }}
+        </div>
+        <figcaption>Illustration</figcaption>
+      </figure>
+    </article>
+  </div>
+</section>
+
+<section class="mg-section mg-section-alt" id="install" aria-labelledby="install-h">
+  <div class="mg-wrap">
+    <header class="mg-section-head">
+      <h2 id="install-h" class="mg-h2">Install in one line. Fix in one more.</h2>
+      <p class="mg-lede">Linux and macOS, x86_64 and aarch64. No root, no package manager, nothing outside your home directory.</p>
+    </header>
+    <ol class="mg-steps">
+      <li class="cv-card-card" data-variant="default" data-padding="md">
+        <span class="mg-step-n">1</span>
+        <h3 class="mg-h4">Install</h3>
+        <div class="mg-install cv-card-card" data-variant="outlined" data-padding="none">
+          <code class="mg-install-cmd">{{ install }}</code>
+          <button type="button" class="cv-button-button" data-variant="secondary" data-size="sm" data-copy="{{ install }}">{{ i.glyph("copy") }}<span class="mg-copy-label">Copy</span></button>
+        </div>
+        <p>Puts <code class="cv-code-code" data-size="sm">magic</code> in <code class="cv-code-code" data-size="sm">~/.local/bin</code>, links the short aliases and adds one line to your shell rc. Open a new shell.</p>
+      </li>
+      <li class="cv-card-card" data-variant="default" data-padding="md">
+        <span class="mg-step-n">2</span>
+        <h3 class="mg-h4">{{ i.glyph("doctor") }} Check</h3>
+        <div class="mg-install cv-card-card" data-variant="outlined" data-padding="none"><code class="mg-install-cmd">magic doctor</code></div>
+        <p>Checks your PATH, the shell hook and the optional tools some commands use, and prints the fix for anything missing.</p>
+      </li>
+      <li class="cv-card-card" data-variant="default" data-padding="md">
+        <span class="mg-step-n">3</span>
+        <h3 class="mg-h4">{{ i.glyph("update") }} Stay current</h3>
+        <div class="mg-install cv-card-card" data-variant="outlined" data-padding="none"><code class="mg-install-cmd">magic update</code></div>
+        <p>Fetches the latest release and replaces the binary in place. Your env files, repos and saved commands stay put.</p>
+      </li>
+    </ol>
+    <p class="mg-flags">Installer flags: <code class="cv-code-code" data-size="sm">--no-shell</code> <code class="cv-code-code" data-size="sm">--bin-dir DIR</code> <code class="cv-code-code" data-size="sm">--uninstall</code> · pin a version with <code class="cv-code-code" data-size="sm">MAGIC_VERSION=v0.1.0</code> · <a class="cv-link-link" data-variant="inline" data-size="md" href="/docs/#shell">manual shell setup</a></p>
+  </div>
+</section>
+{% endblock %}

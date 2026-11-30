@@ -1,0 +1,75 @@
+{% import "icons.html" as i -%}
+<!doctype html>
+<html lang="{{ site.lang }}">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    {{ theme_script(default_light="light", default_dark="dark") }}
+    {% block head %}{{ head(
+      title=(page.title ~ " · magic") if page.title else "magic: seven terminal tools, one binary",
+      description=page.description or "magic is one small Rust binary with seven tools: env file picker, repo jumper, per-directory commands, terminal and window sharing, power profiles and a per-app resource monitor.",
+      og_image=site.base_url ~ "/og.png", og_image_width=1200, og_image_height=630,
+      og_image_alt="magic: seven terminal tools, one binary",
+      twitter_card="summary_large_image",
+      theme_color={"light": "#ffffff", "dark": "#131418"}
+    ) }}{% endblock %}
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@400;500;700&display=swap" />
+    <link rel="stylesheet" href="/cascivo-dark.css" />
+    <link rel="stylesheet" href="/site.css" />
+  </head>
+  <body>
+    <a class="mg-skip cv-link-link" data-variant="standalone" data-size="md" href="#main">Skip to content</a>
+    <header class="mg-nav">
+      <nav class="mg-wrap mg-nav-row" aria-label="Main">
+        <a class="mg-brand" href="/" aria-label="magic home">{{ i.logo(28) }}<span>magic</span></a>
+        <div class="mg-nav-links">
+          <a class="cv-button-button" data-variant="ghost" data-size="sm" href="/#tools">Tools</a>
+          <a class="cv-button-button" data-variant="ghost" data-size="sm" href="/#install">Install</a>
+          <a class="cv-button-button" data-variant="ghost" data-size="sm" href="/docs/">Docs</a>
+        </div>
+        <div class="mg-nav-end">
+          <a class="cv-button-button" data-variant="ghost" data-size="sm" href="https://github.com/boringdevtools/magic" aria-label="magic on GitHub">{{ i.glyph("github") }}<span class="mg-hide-sm">GitHub</span></a>
+          <button type="button" class="cv-button-button mg-theme" data-variant="ghost" data-size="sm" aria-label="Toggle dark mode">{{ i.glyph("sun") }}</button>
+          <a class="cv-button-button" data-variant="primary" data-size="sm" href="/#install">Install</a>
+        </div>
+      </nav>
+    </header>
+    <main id="main">{% block body %}<div class="mg-wrap mg-doc">{{ content }}</div>{% endblock %}</main>
+    <footer class="mg-footer">
+      <div class="mg-wrap mg-footer-row">
+        <a class="mg-brand" href="/">{{ i.logo(22) }}<span>magic</span></a>
+        <span class="mg-muted">One Rust binary. MIT licensed.</span>
+        <span class="mg-footer-links">
+          <a class="cv-link-link" data-variant="standalone" data-size="md" href="/docs/">Docs</a>
+          <a class="cv-link-link" data-variant="standalone" data-size="md" href="https://github.com/boringdevtools/magic">GitHub</a>
+          <a class="cv-link-link" data-variant="standalone" data-size="md" href="https://github.com/boringdevtools/magic/releases/latest">Releases</a>
+        </span>
+      </div>
+    </footer>
+    {#- Pulls the CSS of components the layout writes by hand into cascivo.css. -#}
+    <template>{{ cv('button "x"\nlink "/" "x"\ncard "x"\ntag "x"\nbadge "x"\ncode "x"\nkbd "x"') }}</template>
+    <script>
+      (function () {
+        var b = document.querySelector(".mg-theme");
+        if (b) b.addEventListener("click", function () {
+          var r = document.documentElement;
+          var next = r.getAttribute("data-theme") === "dark" ? "light" : "dark";
+          r.setAttribute("data-theme", next);
+          try { localStorage.setItem("cascade-theme", JSON.stringify({ v: 1, value: next })); } catch (_) {}
+        });
+        document.querySelectorAll("[data-copy]").forEach(function (btn) {
+          btn.addEventListener("click", function () {
+            var text = btn.getAttribute("data-copy");
+            var label = btn.querySelector(".mg-copy-label");
+            var done = function (msg) { if (label) { label.textContent = msg; setTimeout(function () { label.textContent = "Copy"; }, 1600); } };
+            if (navigator.clipboard) navigator.clipboard.writeText(text).then(function () { done("Copied"); }, function () { done("Select & copy"); });
+            else done("Select & copy");
+          });
+        });
+      })();
+    </script>
+  </body>
+</html>
