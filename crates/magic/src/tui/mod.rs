@@ -75,6 +75,17 @@ pub fn body_height(height: u16) -> usize {
     height.saturating_sub(3) as usize
 }
 
+/// Clear the screen and force a full repaint without `Terminal::clear`, which asks the
+/// backend for the cursor position (`ESC[6n` on stdout, reply from stdin): stdout is
+/// captured by the shell wrappers' `$(...)`, so that leaks the query into eval.
+fn clear_screen<W: io::Write>(term: &mut Terminal<CrosstermBackend<W>>) -> io::Result<()> {
+    let size = term.size()?;
+    // Resizing clears the region (no cursor query for a fullscreen viewport) and the
+    // zero-size hop drops the stale "previous" buffer so every cell is redrawn.
+    term.resize(Rect::new(0, 0, 0, 0))?;
+    term.resize(Rect::new(0, 0, size.width, size.height))
+}
+
 /// A ratatui terminal on `/dev/tty`: raw mode + alternate screen, restored on drop.
 pub struct Tty {
     term: Terminal<CrosstermBackend<File>>,
@@ -111,7 +122,7 @@ impl Tty {
             enable_raw_mode()?;
             self.active = true;
             execute!(self.term.backend_mut(), EnterAlternateScreen, Hide)?;
-            self.term.clear()?;
+            clear_screen(&mut self.term)?;
         }
         Ok(())
     }
@@ -407,5 +418,28 @@ mod tests {
         assert_eq!(s, 1);
         scroll_key(&key(KeyCode::Down), &mut s, 7, 10);
         assert_eq!(s, 1);
+    }
+
+    #[derive(Clone, Default)]
+    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+    impl io::Write for Sink {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Regression: `ee`/`eee` printed "cursor position could not be read" because
+    /// `Terminal::clear` queried the cursor via the process stdout/stdin.
+    #[test]
+    fn clear_screen_never_queries_cursor() {
+        let sink = Sink::default();
+        let mut term = Terminal::new(CrosstermBackend::new(sink.clone())).unwrap();
+        clear_screen(&mut term).unwrap();
+        let out = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
+        assert!(!out.contains("\x1b[6n"), "{out:?}");
     }
 }
