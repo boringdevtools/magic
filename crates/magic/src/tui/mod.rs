@@ -79,7 +79,7 @@ pub fn body_height(height: u16) -> usize {
 /// backend for the cursor position (`ESC[6n` on stdout, reply from stdin): stdout is
 /// captured by the shell wrappers' `$(...)`, so that leaks the query into eval.
 fn clear_screen<W: io::Write>(term: &mut Terminal<CrosstermBackend<W>>) -> io::Result<()> {
-    let size = term.size()?;
+    let size = term.get_frame().area();
     // Resizing clears the region (no cursor query for a fullscreen viewport) and the
     // zero-size hop drops the stale "previous" buffer so every cell is redrawn.
     term.resize(Rect::new(0, 0, 0, 0))?;
@@ -437,7 +437,13 @@ mod tests {
     #[test]
     fn clear_screen_never_queries_cursor() {
         let sink = Sink::default();
-        let mut term = Terminal::new(CrosstermBackend::new(sink.clone())).unwrap();
+        let mut term = Terminal::with_options(
+            CrosstermBackend::new(sink.clone()),
+            ratatui::TerminalOptions {
+                viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 10, 4)),
+            },
+        )
+        .unwrap();
         clear_screen(&mut term).unwrap();
         let out = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
         assert!(!out.contains("\x1b[6n"), "{out:?}");
