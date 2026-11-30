@@ -258,6 +258,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     if let Some(repo) = pick(&cfg, repos)? {
         tty_message(&format!("\u{2713} {repo}"));
+        crate::tui::util::warn_if_not_wrapped();
         println!("{}", cd_line(&base.join(&repo)));
     }
     Ok(())

@@ -253,6 +253,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     if let Some(name) = pick(&dir, files)? {
         tty_message(&format!("\u{2713} sourced {name}"));
+        crate::tui::util::warn_if_not_wrapped();
         println!("{}", source_line(&dir.join(&name)));
     }
     Ok(())

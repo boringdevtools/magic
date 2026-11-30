@@ -173,6 +173,18 @@ pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
 }
 
+/// When stdout is a terminal the binary was run directly (not via the `ee`/`eee`
+/// wrapper), so its `cd`/`source` line is just printed, never eval'd. Say how to fix it.
+pub fn warn_if_not_wrapped() {
+    use std::io::IsTerminal;
+    if io::stdout().is_terminal() {
+        eprintln!(
+            "magic: not run through the shell wrapper, so the shell cannot cd/source; \
+             add `eval \"$(magic init zsh)\"` (or bash/fish) to your rc file and use ee/eee"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
