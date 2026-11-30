@@ -84,6 +84,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+          package-manager-cache: false
       - name: Install cascivo-web
         run: cargo install cascivo-web --locked
       - name: Build and deploy
