@@ -75,6 +75,17 @@ pub fn body_height(height: u16) -> usize {
     height.saturating_sub(3) as usize
 }
 
+/// Clear the screen and force a full repaint without `Terminal::clear`, which asks the
+/// backend for the cursor position (`ESC[6n` on stdout, reply from stdin): stdout is
+/// captured by the shell wrappers' `$(...)`, so that leaks the query into eval.
+fn clear_screen<B: ratatui::backend::Backend>(term: &mut Terminal<B>) -> Result<(), B::Error> {
+    let size = term.get_frame().area();
+    // Resizing clears the region (no cursor query for a fullscreen viewport) and the
+    // zero-size hop drops the stale "previous" buffer so every cell is redrawn.
+    term.resize(Rect::new(0, 0, 0, 0))?;
+    term.resize(Rect::new(0, 0, size.width, size.height))
+}
+
 /// A ratatui terminal on `/dev/tty`: raw mode + alternate screen, restored on drop.
 pub struct Tty {
     term: Terminal<CrosstermBackend<File>>,
@@ -111,7 +122,7 @@ impl Tty {
             enable_raw_mode()?;
             self.active = true;
             execute!(self.term.backend_mut(), EnterAlternateScreen, Hide)?;
-            self.term.clear()?;
+            clear_screen(&mut self.term)?;
         }
         Ok(())
     }
@@ -407,5 +418,56 @@ mod tests {
         assert_eq!(s, 1);
         scroll_key(&key(KeyCode::Down), &mut s, 7, 10);
         assert_eq!(s, 1);
+    }
+
+    use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
+    use ratatui::buffer::Cell;
+    use ratatui::layout::Size;
+
+    /// TestBackend that panics on a cursor query (crossterm sends `ESC[6n` for it).
+    struct NoCursorQuery(TestBackend);
+    impl Backend for NoCursorQuery {
+        type Error = <TestBackend as Backend>::Error;
+        fn draw<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
+            &mut self,
+            c: I,
+        ) -> Result<(), Self::Error> {
+            self.0.draw(c)
+        }
+        fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+            self.0.hide_cursor()
+        }
+        fn show_cursor(&mut self) -> Result<(), Self::Error> {
+            self.0.show_cursor()
+        }
+        fn get_cursor_position(&mut self) -> Result<Position, Self::Error> {
+            panic!("cursor position queried")
+        }
+        fn set_cursor_position<P: Into<Position>>(&mut self, p: P) -> Result<(), Self::Error> {
+            self.0.set_cursor_position(p)
+        }
+        fn clear(&mut self) -> Result<(), Self::Error> {
+            self.0.clear()
+        }
+        fn clear_region(&mut self, t: ClearType) -> Result<(), Self::Error> {
+            self.0.clear_region(t)
+        }
+        fn size(&self) -> Result<Size, Self::Error> {
+            self.0.size()
+        }
+        fn window_size(&mut self) -> Result<WindowSize, Self::Error> {
+            self.0.window_size()
+        }
+        fn flush(&mut self) -> Result<(), Self::Error> {
+            self.0.flush()
+        }
+    }
+
+    /// Regression: `ee`/`eee` printed "cursor position could not be read" because
+    /// `Terminal::clear` queried the cursor via the process stdout/stdin.
+    #[test]
+    fn clear_screen_never_queries_cursor() {
+        let mut term = Terminal::new(NoCursorQuery(TestBackend::new(10, 4))).unwrap();
+        clear_screen(&mut term).unwrap();
     }
 }

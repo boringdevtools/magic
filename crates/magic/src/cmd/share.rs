@@ -335,14 +335,18 @@ fn share(o: Opts) -> Result<()> {
         #[cfg(all(target_os = "linux", feature = "portal"))]
         Plan::Portal => {
             let c = cast.as_ref().context("portal session")?;
+            let caps = std::env::var("MAGIC_SHARE_GST_CAPS").unwrap_or_default();
             capture::pump_child(
                 "gst-launch-1.0",
-                &capture::gst_args(c.raw_fd(), c.node, o.fps, o.quality),
+                &capture::gst_args(c.raw_fd(), c.node, o.fps, o.quality, &caps, o.debug),
                 &hub,
+                c.size
+                    .map(|(w, h)| u64::try_from(i64::from(w) * i64::from(h)).unwrap_or(0)),
+                o.debug,
             )
         }
         Plan::Grim => capture::pump_grim(None, o.fps, o.quality, &hub),
-        Plan::Ffmpeg(a, _, _) => capture::pump_child("ffmpeg", &a, &hub),
+        Plan::Ffmpeg(a, _, _) => capture::pump_child("ffmpeg", &a, &hub, None, o.debug),
     };
     hub.close();
     state::remove(&dir, pid);
