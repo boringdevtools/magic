@@ -78,7 +78,7 @@ pub fn body_height(height: u16) -> usize {
 /// Clear the screen and force a full repaint without `Terminal::clear`, which asks the
 /// backend for the cursor position (`ESC[6n` on stdout, reply from stdin): stdout is
 /// captured by the shell wrappers' `$(...)`, so that leaks the query into eval.
-fn clear_screen<W: io::Write>(term: &mut Terminal<CrosstermBackend<W>>) -> io::Result<()> {
+fn clear_screen<B: ratatui::backend::Backend>(term: &mut Terminal<B>) -> Result<(), B::Error> {
     let size = term.get_frame().area();
     // Resizing clears the region (no cursor query for a fullscreen viewport) and the
     // zero-size hop drops the stale "previous" buffer so every cell is redrawn.
@@ -420,15 +420,46 @@ mod tests {
         assert_eq!(s, 1);
     }
 
-    #[derive(Clone, Default)]
-    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-    impl io::Write for Sink {
-        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(b);
-            Ok(b.len())
+    use ratatui::backend::{Backend, ClearType, TestBackend, WindowSize};
+    use ratatui::buffer::Cell;
+    use ratatui::layout::Size;
+
+    /// TestBackend that panics on a cursor query (crossterm sends `ESC[6n` for it).
+    struct NoCursorQuery(TestBackend);
+    impl Backend for NoCursorQuery {
+        type Error = <TestBackend as Backend>::Error;
+        fn draw<'a, I: Iterator<Item = (u16, u16, &'a Cell)>>(
+            &mut self,
+            c: I,
+        ) -> Result<(), Self::Error> {
+            self.0.draw(c)
         }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
+        fn hide_cursor(&mut self) -> Result<(), Self::Error> {
+            self.0.hide_cursor()
+        }
+        fn show_cursor(&mut self) -> Result<(), Self::Error> {
+            self.0.show_cursor()
+        }
+        fn get_cursor_position(&mut self) -> Result<Position, Self::Error> {
+            panic!("cursor position queried")
+        }
+        fn set_cursor_position<P: Into<Position>>(&mut self, p: P) -> Result<(), Self::Error> {
+            self.0.set_cursor_position(p)
+        }
+        fn clear(&mut self) -> Result<(), Self::Error> {
+            self.0.clear()
+        }
+        fn clear_region(&mut self, t: ClearType) -> Result<(), Self::Error> {
+            self.0.clear_region(t)
+        }
+        fn size(&self) -> Result<Size, Self::Error> {
+            self.0.size()
+        }
+        fn window_size(&mut self) -> Result<WindowSize, Self::Error> {
+            self.0.window_size()
+        }
+        fn flush(&mut self) -> Result<(), Self::Error> {
+            self.0.flush()
         }
     }
 
@@ -436,16 +467,7 @@ mod tests {
     /// `Terminal::clear` queried the cursor via the process stdout/stdin.
     #[test]
     fn clear_screen_never_queries_cursor() {
-        let sink = Sink::default();
-        let mut term = Terminal::with_options(
-            CrosstermBackend::new(sink.clone()),
-            ratatui::TerminalOptions {
-                viewport: ratatui::Viewport::Fixed(Rect::new(0, 0, 10, 4)),
-            },
-        )
-        .unwrap();
+        let mut term = Terminal::new(NoCursorQuery(TestBackend::new(10, 4))).unwrap();
         clear_screen(&mut term).unwrap();
-        let out = String::from_utf8_lossy(&sink.0.lock().unwrap()).into_owned();
-        assert!(!out.contains("\x1b[6n"), "{out:?}");
     }
 }
