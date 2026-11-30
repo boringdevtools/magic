@@ -187,22 +187,61 @@ pub fn avfoundation_args(fps: u32, q: u8) -> Vec<String> {
     a
 }
 
-/// gst-launch-1.0 pipeline reading a portal PipeWire node.
+/// Caps forced right after `pipewiresrc`: plain `video/x-raw` = system memory, so PipeWire
+/// negotiates SHM/memfd buffers instead of DMA-BUF (tiled/modifier DMA-BUFs copied by the CPU
+/// are a known source of black frames). Override with `MAGIC_SHARE_GST_CAPS`.
+pub const GST_SRC_CAPS: &str = "video/x-raw";
+
+/// gst-launch-1.0 pipeline reading a portal PipeWire node. `debug` swaps `-q` for `-v`
+/// (prints negotiated caps). Output is I420 so an alpha channel (BGRA, alpha 0) can't leak.
 #[cfg_attr(not(all(target_os = "linux", feature = "portal")), allow(dead_code))]
-pub fn gst_args(fd: i32, node: u32, fps: u32, q: u8) -> Vec<String> {
-    format!(
-        "-q pipewiresrc fd={fd} path={node} do-timestamp=true keepalive-time=500 always-copy=true \
-         ! videoconvert ! videorate drop-only=true ! video/x-raw,framerate={fps}/1 \
-         ! jpegenc quality={q} ! fdsink fd=1 sync=false"
-    )
-    .split_whitespace()
-    .map(String::from)
-    .collect()
+pub fn gst_args(fd: i32, node: u32, fps: u32, q: u8, caps: &str, debug: bool) -> Vec<String> {
+    let caps = if caps.trim().is_empty() {
+        GST_SRC_CAPS
+    } else {
+        caps.trim()
+    };
+    let mut a = vec![if debug { "-v" } else { "-q" }.to_string()];
+    a.extend(
+        format!(
+            "pipewiresrc fd={fd} path={node} do-timestamp=true keepalive-time=500 always-copy=true \
+             ! {caps} ! videoconvert ! videorate drop-only=true \
+             ! video/x-raw,format=I420,framerate={fps}/1 \
+             ! jpegenc quality={q} ! fdsink fd=1 sync=false"
+        )
+        .split_whitespace()
+        .map(String::from),
+    );
+    a
 }
 
+/// Heuristic: the first frames are all tiny JPEGs for their pixel count (a flat black
+/// 1159x580 frame is a few KB; real content is usually tens of KB).
+pub fn looks_black(sizes: &[usize], pixels: u64) -> bool {
+    pixels > 0 && !sizes.is_empty() && sizes.iter().all(|&n| (n as u64) * 64 < pixels)
+}
+
+pub const BLACK_HINT: &str = "share: frames look black/empty. Try: `magic share --debug` \
+(shows negotiated caps), MAGIC_SHARE_GST_CAPS='video/x-raw,format=BGRx', share a whole screen \
+(--screen) instead of a window, or see `magic share --help` (Troubleshooting)";
+
 /// Run `prog args`, split its stdout into JPEG frames, publish them. Returns on EOF.
-pub fn pump_child(prog: &str, args: &[String], hub: &Hub) -> Result<()> {
-    let mut child = Command::new(prog)
+/// `pixels` (w*h, if known) enables the black-frame hint; `debug` logs the first frame sizes.
+pub fn pump_child(
+    prog: &str,
+    args: &[String],
+    hub: &Hub,
+    pixels: Option<u64>,
+    debug: bool,
+) -> Result<()> {
+    if debug {
+        eprintln!("share: debug: {prog} {}", args.join(" "));
+    }
+    let mut c = Command::new(prog);
+    if debug && std::env::var_os("GST_DEBUG").is_none() {
+        c.env("GST_DEBUG", "2,pipewiresrc:4");
+    }
+    let mut child = c
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -213,6 +252,7 @@ pub fn pump_child(prog: &str, args: &[String], hub: &Hub) -> Result<()> {
     let mut sp = JpegSplitter::default();
     let mut buf = vec![0u8; 1 << 16];
     let mut frames = 0u64;
+    let mut sizes: Vec<usize> = Vec::new();
     loop {
         let n = out.read(&mut buf)?;
         if n == 0 {
@@ -220,6 +260,15 @@ pub fn pump_child(prog: &str, args: &[String], hub: &Hub) -> Result<()> {
         }
         for f in sp.push(&buf[..n]) {
             frames += 1;
+            if sizes.len() < 20 {
+                sizes.push(f.len());
+                if debug {
+                    eprintln!("share: debug: frame {frames}: {} bytes", f.len());
+                }
+                if sizes.len() == 20 && pixels.is_some_and(|p| looks_black(&sizes, p)) {
+                    eprintln!("{BLACK_HINT}");
+                }
+            }
             hub.publish(f);
         }
     }
@@ -323,9 +372,41 @@ xwininfo: Window id: 0x1e1 (the root window) (has no name)
         assert!(gdigrab_args(Some("Note pad"), 5, 70).contains(&"title=Note pad".to_string()));
         assert!(gdigrab_args(None, 5, 70).contains(&"desktop".to_string()));
         assert!(avfoundation_args(5, 70).join(" ").contains("avfoundation"));
-        let g = gst_args(7, 42, 15, 80).join(" ");
+        let g = gst_args(7, 42, 15, 80, "", false).join(" ");
         assert!(g.starts_with("-q pipewiresrc fd=7 path=42 "), "{g}");
         assert!(g.contains("framerate=15/1") && g.contains("jpegenc quality=80"));
+    }
+
+    #[test]
+    fn gst_pipeline() {
+        let g = gst_args(3, 9, 10, 70, "", false).join(" ");
+        assert!(g.contains("keepalive-time=500 always-copy=true"), "{g}");
+        // system-memory caps straight after the source (no DMA-BUF)
+        assert!(
+            g.contains("always-copy=true ! video/x-raw ! videoconvert !"),
+            "{g}"
+        );
+        assert!(
+            g.contains("video/x-raw,format=I420,framerate=10/1 ! jpegenc"),
+            "{g}"
+        );
+        assert!(g.ends_with("fdsink fd=1 sync=false"), "{g}");
+        let d = gst_args(3, 9, 10, 70, " video/x-raw,format=BGRx ", true);
+        assert_eq!(d[0], "-v");
+        assert!(
+            d.join(" ")
+                .contains("! video/x-raw,format=BGRx ! videoconvert")
+        );
+        assert!(!d.contains(&"-q".to_string()));
+    }
+
+    #[test]
+    fn black_heuristic() {
+        let px = 1159 * 580;
+        assert!(looks_black(&[4000, 4100], px));
+        assert!(!looks_black(&[4000, 40_000], px));
+        assert!(!looks_black(&[], px));
+        assert!(!looks_black(&[10], 0));
     }
 
     #[cfg(unix)]
@@ -334,8 +415,8 @@ xwininfo: Window id: 0x1e1 (the root window) (has no name)
         let hub = Hub::default();
         // two JPEG-ish frames via printf octal escapes
         let script = r"printf '\377\330a\377\331\377\330b\377\331'";
-        pump_child("sh", &["-c".into(), script.into()], &hub).unwrap();
+        pump_child("sh", &["-c".into(), script.into()], &hub, None, false).unwrap();
         assert_eq!(hub.latest().unwrap().as_slice(), b"\xFF\xD8b\xFF\xD9");
-        assert!(pump_child("sh", &["-c".into(), "true".into()], &hub).is_err());
+        assert!(pump_child("sh", &["-c".into(), "true".into()], &hub, None, false).is_err());
     }
 }
