@@ -88,9 +88,13 @@ Shares your terminal in the browser through `ttyd` and `tmux`. Run `bt`, open th
 
 `magic share` streams a desktop window to the browser as MJPEG over plain HTTP. It binds `127.0.0.1` and adds a random key to the URL on every run.
 
+- On a terminal, `magic share` opens a picker: Windows (title · class), Monitors (name · size), All screens, System picker (portal). `--pick` forces it.
+- Picker keys: Up/Down or `j`/`k` move, type or `/` filters, `c` toggles read-only and control, Enter shares, `q`/Esc quits.
 - Read-only by default.
 - `--control` (alias `--present`) lets the viewer use mouse and keyboard: Wayland through the RemoteDesktop portal, X11 through `xdotool`. Anyone with the URL gets control, so keep the default bind.
-- Capture backends: xdg portal ScreenCast with GStreamer (Wayland), `grim`, `ffmpeg`.
+- Window and monitor listing on Wayland needs Hyprland or sway; other compositors use the portal's own picker.
+
+structured-list Flag,What it does | --window <query>,share one window by title or class via grim (Hyprland or sway); "" = the active window | --output <name>,share one monitor | --windows,list windows and monitors | --backend <name>,force a backend: grim, portal or ffmpeg | --control,let the viewer click and type | --pick,force the picker | --debug,verbose capture output
 
 Run `magic share --help` for every flag.
 
