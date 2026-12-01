@@ -1,0 +1,14 @@
+# release-plz: on every push to main it opens/updates a release PR (version bump + changelog from
+# conventional commits); merging it tags `v<version>` and creates the GitHub release.
+# .github/workflows/release-plz.yml then builds and uploads the binaries (magic-release.yml).
+[workspace]
+git_only = true # versions come from git tags, never crates.io
+git_tag_name = "v{{ version }}"
+git_release_enable = true
+semver_check = false
+dependencies_update = false
+pr_labels = ["release"]
+
+[[package]]
+name = "magic"
+changelog_path = "crates/magic/CHANGELOG.md"
