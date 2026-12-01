@@ -387,6 +387,8 @@ mod tests {
             w: 10,
             h: 10,
             focused: false,
+            toplevel: None,
+            visible: true,
         }
     }
 

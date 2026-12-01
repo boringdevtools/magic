@@ -213,10 +213,34 @@ fn wlrctl_name(b: Button) -> Option<&'static str> {
     }
 }
 
-fn move_cmd(t: Tools, (x, y): (i32, i32)) -> Vec<String> {
+/// How `hyprctl dispatch` spells the cursor move: Hyprland with a Lua config evaluates
+/// `hl.dispatch(<args>)`, so the legacy `movecursor X Y` is a Lua syntax error (exit 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HyprSyntax {
+    Legacy,
+    Lua,
+}
+
+impl HyprSyntax {
+    pub fn other(self) -> Self {
+        match self {
+            Self::Legacy => Self::Lua,
+            Self::Lua => Self::Legacy,
+        }
+    }
+}
+
+fn move_cmd(t: Tools, syn: HyprSyntax, (x, y): (i32, i32)) -> Vec<String> {
     let (xs, ys) = (x.to_string(), y.to_string());
     match t.wm {
-        Wm::Hypr => cmd(&["hyprctl", "dispatch", "movecursor", &xs, &ys]),
+        Wm::Hypr => match syn {
+            HyprSyntax::Legacy => cmd(&["hyprctl", "dispatch", "movecursor", &xs, &ys]),
+            HyprSyntax::Lua => cmd(&[
+                "hyprctl",
+                "dispatch",
+                &format!("hl.dsp.cursor.move({{ x = {x}, y = {y} }})"),
+            ]),
+        },
         Wm::Sway => cmd(&["swaymsg", "seat", "-", "cursor", "set", &xs, &ys]),
     }
 }
@@ -232,11 +256,73 @@ fn sway_button(n: u8, action: &str) -> Vec<String> {
     ])
 }
 
+/// Coordinates of a Hyprland move command in either syntax.
+fn hypr_move_coords(argv: &[String]) -> Option<(i32, i32)> {
+    if argv.first().map(String::as_str) != Some("hyprctl") || argv.get(1)? != "dispatch" {
+        return None;
+    }
+    let rest = argv[2..].join(" ");
+    if !(rest.starts_with("movecursor ") || rest.starts_with("hl.dsp.cursor.move(")) {
+        return None;
+    }
+    let n: Vec<i32> = rest
+        .split(|c: char| !(c.is_ascii_digit() || c == '-'))
+        .filter_map(|t| t.parse().ok())
+        .collect();
+    match n.as_slice() {
+        [.., x, y] => Some((*x, *y)),
+        _ => None,
+    }
+}
+
+/// Which syntax to use after trying `cur` first: runs `attempt` with `cur`, then (on failure)
+/// with the other syntax. Returns the syntax to remember and whether any attempt worked.
+pub fn resolve_syntax(
+    cur: HyprSyntax,
+    mut attempt: impl FnMut(HyprSyntax) -> bool,
+) -> (HyprSyntax, bool) {
+    if attempt(cur) {
+        (cur, true)
+    } else if attempt(cur.other()) {
+        (cur.other(), true)
+    } else {
+        (cur, false)
+    }
+}
+
+/// Remembers which command names already had their failure reported.
+#[derive(Default)]
+pub struct Reported(Vec<String>);
+
+impl Reported {
+    /// True the first time `name` is seen.
+    pub fn first(&mut self, name: &str) -> bool {
+        if self.0.iter().any(|n| n == name) {
+            false
+        } else {
+            self.0.push(name.to_string());
+            true
+        }
+    }
+}
+
 /// Commands (program + args) for a batch of events over the logical `rect`. `wheel` carries
 /// the sub-notch remainder (h, v) between batches. Only the last move before a non-move
 /// event is sent.
+#[cfg(test)]
 pub fn commands(
     t: Tools,
+    evs: &[Event],
+    rect: Rect,
+    wheel: &mut (f64, f64),
+    held: &mut Vec<&'static str>,
+) -> Vec<Vec<String>> {
+    commands_with(t, HyprSyntax::Legacy, evs, rect, wheel, held)
+}
+
+pub fn commands_with(
+    t: Tools,
+    syn: HyprSyntax,
     evs: &[Event],
     rect: Rect,
     wheel: &mut (f64, f64),
@@ -249,7 +335,7 @@ pub fn commands(
         if let Some(p) = pending.take()
             && last != Some(p)
         {
-            out.push(move_cmd(t, p));
+            out.push(move_cmd(t, syn, p));
             last = Some(p);
         }
     };
@@ -377,11 +463,39 @@ pub struct WlInput {
     held: Vec<&'static str>,
     /// Exported as YDOTOOL_SOCKET to every `ydotool` process.
     socket: Option<String>,
+    syntax: HyprSyntax,
+    debug: bool,
+    reported: Reported,
+}
+
+/// Run one command, capturing its output; the inner `Err` carries exit status and output.
+fn run_cmd(c: &[String], socket: Option<&str>) -> Result<std::result::Result<(), String>> {
+    let mut proc = std::process::Command::new(&c[0]);
+    if let ("ydotool", Some(sock)) = (c[0].as_str(), socket) {
+        proc.env("YDOTOOL_SOCKET", sock);
+    }
+    let out = proc
+        .args(&c[1..])
+        .stdin(std::process::Stdio::null())
+        .output()
+        .with_context(|| format!("run {} (missing?)", c[0]))?;
+    if out.status.success() {
+        return Ok(Ok(()));
+    }
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    Ok(Err(format!("exited {}: {}", out.status, text.trim())))
 }
 
 impl WlInput {
-    pub fn new(tools: Tools, area: Area) -> Self {
+    pub fn new(tools: Tools, area: Area, debug: bool) -> Self {
         Self {
+            syntax: HyprSyntax::Legacy,
+            debug,
+            reported: Reported::default(),
             tools,
             area,
             cached: None,
@@ -426,19 +540,59 @@ impl WlInput {
 impl Inject for WlInput {
     fn inject(&mut self, evs: &[Event]) -> Result<()> {
         let rect = self.rect()?;
-        for c in commands(self.tools, evs, rect, &mut self.wheel, &mut self.held) {
-            let mut child = std::process::Command::new(&c[0]);
-            if let ("ydotool", Some(sock)) = (c[0].as_str(), &self.socket) {
-                child.env("YDOTOOL_SOCKET", sock);
+        let cmds = commands_with(
+            self.tools,
+            self.syntax,
+            evs,
+            rect,
+            &mut self.wheel,
+            &mut self.held,
+        );
+        for c in cmds {
+            let sock = self.socket.clone();
+            let mut errs: Vec<(Vec<String>, String)> = Vec::new();
+            let ok = if let Some(p) = hypr_move_coords(&c) {
+                let (syn, ok) = resolve_syntax(self.syntax, |s| {
+                    let argv = move_cmd(self.tools, s, p);
+                    match run_cmd(&argv, sock.as_deref()) {
+                        Ok(Ok(())) => true,
+                        Ok(Err(e)) => {
+                            errs.push((argv, e));
+                            false
+                        }
+                        Err(e) => {
+                            errs.push((argv, format!("{e:#}")));
+                            false
+                        }
+                    }
+                });
+                self.syntax = syn;
+                ok
+            } else {
+                match run_cmd(&c, sock.as_deref())? {
+                    Ok(()) => true,
+                    Err(e) => {
+                        errs.push((c.clone(), e));
+                        false
+                    }
+                }
+            };
+            if self.debug {
+                for (argv, e) in &errs {
+                    eprintln!("share: debug: {} -> {e}", argv.join(" "));
+                }
             }
-            let st = child
-                .args(&c[1..])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .status()
-                .with_context(|| format!("run {} (missing?)", c[0]))?;
-            if !st.success() {
-                bail!("{} exited {st}", c[0]);
+            if !ok {
+                let (argv, e) = errs.swap_remove(0);
+                if self.reported.first(&argv[0]) {
+                    eprintln!(
+                        "share: input: `{}` failed, {e} (later {} failures are not repeated; \
+                         --debug shows each)",
+                        argv.join(" "),
+                        argv[0]
+                    );
+                }
+                bail!("{} failed", argv[0]);
             }
         }
         Ok(())
@@ -593,6 +747,75 @@ mod tests {
         assert_eq!(probe_socket(ps), Probe::Usable);
         drop(sock);
         assert_eq!(probe_socket(ps), Probe::Stale);
+    }
+
+    #[test]
+    fn move_cmd_syntaxes() {
+        let h = t(Wm::Hypr, Mouse::Ydotool);
+        assert_eq!(
+            move_cmd(h, HyprSyntax::Legacy, (-5, 7)).join(" "),
+            "hyprctl dispatch movecursor -5 7"
+        );
+        let lua = move_cmd(h, HyprSyntax::Lua, (-5, 7));
+        assert_eq!(lua.len(), 3);
+        assert_eq!(lua[2], "hl.dsp.cursor.move({ x = -5, y = 7 })");
+        assert_eq!(hypr_move_coords(&lua), Some((-5, 7)));
+        assert_eq!(
+            hypr_move_coords(&move_cmd(h, HyprSyntax::Legacy, (-5, -7))),
+            Some((-5, -7))
+        );
+        assert_eq!(hypr_move_coords(&cmd(&["ydotool", "click", "0x40"])), None);
+        let evs = [Event::Move { x: 0.0, y: 0.0 }];
+        let c = commands_with(
+            h,
+            HyprSyntax::Lua,
+            &evs,
+            (100, 50, 200, 100),
+            &mut (0.0, 0.0),
+            &mut Vec::new(),
+        );
+        assert_eq!(c[0][2], "hl.dsp.cursor.move({ x = 100, y = 50 })");
+    }
+
+    #[test]
+    fn syntax_fallback_and_caching() {
+        use HyprSyntax::{Legacy, Lua};
+        let mut tried = Vec::new();
+        assert_eq!(
+            resolve_syntax(Legacy, |s| {
+                tried.push(s);
+                true
+            }),
+            (Legacy, true)
+        );
+        assert_eq!(tried, [Legacy]);
+        // legacy fails, lua works: remembered, next call tries lua first
+        let (s, ok) = resolve_syntax(Legacy, |s| s == Lua);
+        assert_eq!((s, ok), (Lua, true));
+        let mut tried = Vec::new();
+        resolve_syntax(s, |x| {
+            tried.push(x);
+            true
+        });
+        assert_eq!(tried, [Lua]);
+        assert_eq!(resolve_syntax(Lua, |s| s == Legacy), (Legacy, true));
+        assert_eq!(resolve_syntax(Lua, |_| false), (Lua, false));
+    }
+
+    #[test]
+    fn reports_each_command_once() {
+        let mut r = Reported::default();
+        assert!(r.first("hyprctl"));
+        assert!(!r.first("hyprctl"));
+        assert!(r.first("ydotool"));
+    }
+
+    #[test]
+    fn mapping_is_normalized_against_logical_rect() {
+        // A `grim -T` frame may be physical-sized (2x); viewer coords are normalized, so the
+        // cursor target depends only on the logical rect, not the frame size.
+        assert_eq!(to_pixels(0.5, 0.5, (100, 50, 200, 100)), (200, 100));
+        assert_eq!(to_pixels(1.0, 1.0, (-1920, 0, 1000, 700)), (-921, 699));
     }
 
     #[test]
