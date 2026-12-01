@@ -7,14 +7,22 @@ usage: magic share [options]          share a window/screen in the browser (read
        magic share --control [opts]   same, but the browser can use it (mouse + keyboard)
        magic share --list             list running shares
        magic share --kill <pid|all>   stop shares
-       magic share --windows          list capturable windows (X11, Hyprland)
+       magic share --windows          list capturable windows and monitors (X11, Hyprland, sway)
+
+With no target on a terminal, `magic share` opens a picker (windows, monitors, all screens,
+portal) on Hyprland/sway; it also chooses read-only or CONTROL. `--pick` forces it.
 
 options:
   -w, --window <title>   window whose title/class contains <title> (X11/Windows; Wayland uses the picker;
                            Hyprland/sway + --backend grim follow the window; \"\" = active window)
   -s, --screen           share a whole screen
+  -o, --output <name>    share one monitor with grim (e.g. DP-1; see --windows)
+      --pick             force the interactive picker (needs Hyprland or sway)
   -c, --control          interactive: viewers with the URL get mouse/keyboard (alias --present)
-                           Wayland: RemoteDesktop portal; X11: xdotool; macOS/Windows: unsupported
+                           Wayland portal: RemoteDesktop portal; X11: xdotool; macOS/Windows: unsupported
+                           grim on Hyprland: wtype (keys) + ydotool with ydotoold running, or wlrctl (mouse)
+                           grim on sway: wtype (keys); the mouse goes through swaymsg
+                           (wlrctl fallback sends clicks on release only: no dragging)
   -b, --backend <name>   auto|portal|x11|grim|avfoundation|gdigrab (default auto)
       --fps <n>          frames per second (default 10)
   -q, --quality <1-100>  JPEG quality (default 70)
@@ -61,6 +69,12 @@ impl Backend {
 pub struct Opts {
     pub window: Option<String>,
     pub screen: bool,
+    /// `--output`: one monitor via grim.
+    pub output: Option<String>,
+    /// `--pick`: force the interactive picker.
+    pub pick: bool,
+    /// Picker choice: exact compositor client id to follow (with `window` as its label).
+    pub target_id: Option<String>,
     pub control: bool,
     pub backend: Backend,
     pub fps: u32,
@@ -76,6 +90,9 @@ impl Default for Opts {
         Self {
             window: None,
             screen: false,
+            output: None,
+            pick: false,
+            target_id: None,
             control: false,
             backend: Backend::Auto,
             fps: 10,
@@ -121,6 +138,8 @@ pub fn parse(args: &[String]) -> Result<Action> {
             "-k" | "--kill" | "kill" => return Ok(Action::Kill(val("--kill")?)),
             "-w" | "--window" => o.window = Some(val("--window")?),
             "-s" | "--screen" => o.screen = true,
+            "-o" | "--output" => o.output = Some(val("--output")?),
+            "--pick" => o.pick = true,
             "-c" | "--control" | "--present" => o.control = true,
             "-b" | "--backend" => o.backend = Backend::parse(&val("--backend")?)?,
             "--fps" => {
@@ -150,6 +169,9 @@ pub fn parse(args: &[String]) -> Result<Action> {
     }
     if o.screen && o.window.is_some() {
         bail!("--screen and --window are exclusive");
+    }
+    if o.output.is_some() && (o.screen || o.window.is_some()) {
+        bail!("--output is exclusive with --window and --screen");
     }
     Ok(Action::Share(o))
 }
@@ -224,5 +246,23 @@ mod tests {
         assert!(p(&["--backend", "nope"]).is_err());
         assert!(p(&["--bogus"]).is_err());
         assert!(p(&["-s", "-w", "x"]).is_err());
+        assert!(p(&["-o", "DP-1", "-w", "x"]).is_err());
+        assert!(p(&["--output", "DP-1", "-s"]).is_err());
+        assert!(p(&["--output"]).is_err());
+    }
+
+    #[test]
+    fn output_and_pick() {
+        for f in [&["-o", "DP-1"][..], &["--output=DP-1"]] {
+            let Action::Share(o) = p(f).unwrap() else {
+                panic!()
+            };
+            assert_eq!(o.output.as_deref(), Some("DP-1"));
+            assert!(!o.pick);
+        }
+        let Action::Share(o) = p(&["--pick"]).unwrap() else {
+            panic!()
+        };
+        assert!(o.pick);
     }
 }
