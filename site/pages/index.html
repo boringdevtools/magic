@@ -94,7 +94,7 @@
         <p class="mg-keys"><span class="cv-tag-tag" data-variant="info" data-size="sm">needs ttyd + tmux</span></p>
       </div>
       <figure class="mg-mock cv-card-card" data-variant="default" data-padding="none" aria-label="Illustration of a shared terminal in a browser tab">
-        <pre class="mg-term-body" aria-hidden="true"><span class="mg-c"># magic share · read-only  (c: control)</span>
+        <pre class="mg-term-body" aria-hidden="true"><span class="mg-c"># magic share · read-only  (alt+c: control)</span>
 <b>Windows</b>
  &gt; Firefox · firefox
    Terminal · kitty
@@ -102,7 +102,7 @@
    DP-1 · 2560x1440
 <b>All screens</b>
 <b>System picker</b>
-<span class="mg-c">↑↓ move · type to filter · Enter share · q quit</span></pre>
+<span class="mg-c">↑↓ move · type to filter · alt+c control · alt+m windows/monitors · Enter share · q quit</span></pre>
         <figcaption>Illustration</figcaption>
       </figure>
     </article>
@@ -110,7 +110,7 @@
     <article class="mg-feature" id="share">
       <div class="mg-feature-copy">
         <h3 class="mg-h3">{{ i.glyph("share") }}<span>share</span><span class="cv-tag-tag" data-variant="default" data-size="sm">magic share</span></h3>
-        <p>Run <code class="cv-code-code" data-size="sm">magic share</code> in a terminal and pick a window, a monitor or all screens. Read-only by default; press <code class="cv-code-code" data-size="sm">c</code> or pass <code class="cv-code-code" data-size="sm">--control</code> and the viewer can click and type (Wayland portal or X11 <code class="cv-code-code" data-size="sm">xdotool</code>). Window and monitor pick on Wayland needs Hyprland or sway; other desktops use the system picker.</p>
+        <p>Run <code class="cv-code-code" data-size="sm">magic share</code> in a terminal and pick a window, a monitor or all screens. Read-only by default; press <code class="cv-code-code" data-size="sm">Alt+C</code> (<code class="cv-code-code" data-size="sm">Alt+M</code> switches windows/monitors) or pass <code class="cv-code-code" data-size="sm">--control</code> and the viewer can click and type (Wayland portal or X11 <code class="cv-code-code" data-size="sm">xdotool</code>). Window and monitor pick on Wayland needs Hyprland or sway (<code class="cv-code-code" data-size="sm">--output DP-1</code> for one monitor); control there needs <code class="cv-code-code" data-size="sm">wtype</code> plus <code class="cv-code-code" data-size="sm">ydotool</code> or <code class="cv-code-code" data-size="sm">wlrctl</code>, and <code class="cv-code-code" data-size="sm">magic doctor</code> prints the fix (<a class="cv-link-link" data-variant="inline" data-size="md" href="/docs/#share">Fedora setup</a>). Other desktops use the system picker.</p>
         <p class="mg-keys"><span class="cv-tag-tag" data-variant="warning" data-size="sm">binds 127.0.0.1 · random key per run</span></p>
       </div>
       <figure class="mg-mock cv-card-card" data-variant="default" data-padding="none" aria-label="Illustration of a window shared to a browser">

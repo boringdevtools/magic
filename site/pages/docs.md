@@ -89,12 +89,38 @@ Shares your terminal in the browser through `ttyd` and `tmux`. Run `bt`, open th
 `magic share` streams a desktop window to the browser as MJPEG over plain HTTP. It binds `127.0.0.1` and adds a random key to the URL on every run.
 
 - On a terminal, `magic share` opens a picker: Windows (title · class), Monitors (name · size), All screens, System picker (portal). `--pick` forces it.
-- Picker keys: Up/Down or `j`/`k` move, type or `/` filters, `c` toggles read-only and control, Enter shares, `q`/Esc quits.
+- Picker keys: Up/Down or `j`/`k` move, type or `/` filters, `Alt+C` toggles read-only and control (also while filtering; plain `c` works when not filtering), `Alt+M` switches the list: all → windows → monitors → all, Enter shares, `q`/Esc quits. The footer shows these keys.
 - Read-only by default.
-- `--control` (alias `--present`) lets the viewer use mouse and keyboard: Wayland through the RemoteDesktop portal, X11 through `xdotool`. Anyone with the URL gets control, so keep the default bind.
+- `--control` (alias `--present`) lets the viewer use mouse and keyboard: Wayland through the RemoteDesktop portal, X11 through `xdotool`, Hyprland/sway window and monitor shares through the tools below. Anyone with the URL gets control, so keep the default bind.
+- `--output <name>` shares one monitor (`grim -o`); `magic share --windows` lists the names.
 - Window and monitor listing on Wayland needs Hyprland or sway; other compositors use the portal's own picker.
 
 structured-list Flag,What it does | --window <query>,share one window by title or class via grim (Hyprland or sway); "" = the active window | --output <name>,share one monitor | --windows,list windows and monitors | --backend <name>,force a backend: grim, portal or ffmpeg | --control,let the viewer click and type | --pick,force the picker | --debug,verbose capture output
+
+### Control on Hyprland and sway
+
+Window and monitor shares (grim) inject input with helper tools:
+
+- Keyboard: `wtype` (Hyprland and sway).
+- Mouse on Hyprland: `ydotool` with a running `ydotoold` that your user can reach, or `wlrctl` (clicks on release only, no drag). sway moves the pointer itself.
+
+`magic doctor` checks the same things as the picker and prints the fix. magic looks for the ydotoold socket at `$YDOTOOL_SOCKET`, `$XDG_RUNTIME_DIR/.ydotool_socket`, `/run/user/<uid>/.ydotool_socket` and `/tmp/.ydotool_socket`, and passes the one that works to `ydotool`.
+
+Fedora setup:
+
+1. Install: `sudo dnf install wtype ydotool` (or `sudo dnf install wtype wlrctl` for no daemon, no drag).
+2. Fedora's `ydotool.service` runs as root and makes `/tmp/.ydotool_socket` readable by root only. Give the socket to your user: `sudo systemctl edit ydotool` and add
+
+   ```ini
+   [Service]
+   ExecStart=
+   ExecStart=/usr/bin/ydotoold --socket-path=/tmp/.ydotool_socket --socket-own=1000:1000
+   ```
+
+   (use your `id -u`:`id -g`), then `sudo systemctl enable --now ydotool` and `sudo systemctl restart ydotool`.
+3. To use `ydotool` by hand too: `export YDOTOOL_SOCKET=/tmp/.ydotool_socket` (magic sets it for you).
+4. Without a root service: add `KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"` to `/etc/udev/rules.d/80-uinput.rules`, run `sudo usermod -aG input $USER`, log out and in, then start `ydotoold &` in your session (for example `exec-once = ydotoold` in `hyprland.conf`). The socket goes to `$XDG_RUNTIME_DIR/.ydotool_socket`.
+5. Check with `magic doctor`.
 
 Run `magic share --help` for every flag.
 
