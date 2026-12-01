@@ -31,25 +31,138 @@ pub struct Tools {
     pub mouse: Mouse,
 }
 
-/// Which helper binaries exist for `wm`; `Err(reason)` says what is missing.
+/// Result of probing one ydotoold socket path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Probe {
+    Usable,
+    /// No such file.
+    Absent,
+    /// Exists but not connectable by us (root-owned 0600).
+    Denied,
+    /// File exists but nobody listens (ydotoold not running).
+    Stale,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum YdotoolSocket {
+    Usable(String),
+    NotUsable { tried: Vec<(String, Probe)> },
+}
+
+/// Socket paths to try, in order, deduped. ydotool itself only knows `$YDOTOOL_SOCKET`,
+/// `$XDG_RUNTIME_DIR/.ydotool_socket` and `/tmp/.ydotool_socket`.
+pub fn ydotool_candidates(env: impl Fn(&str) -> Option<String>, uid: Option<u32>) -> Vec<String> {
+    let mut v: Vec<String> = Vec::new();
+    let mut add = |p: String| {
+        if !v.contains(&p) {
+            v.push(p);
+        }
+    };
+    if let Some(s) = env("YDOTOOL_SOCKET").filter(|s| !s.is_empty()) {
+        add(s);
+    }
+    if let Some(d) = env("XDG_RUNTIME_DIR").filter(|s| !s.is_empty()) {
+        add(format!("{}/.ydotool_socket", d.trim_end_matches('/')));
+    }
+    if let Some(u) = uid {
+        add(format!("/run/user/{u}/.ydotool_socket"));
+    }
+    add("/tmp/.ydotool_socket".to_string());
+    v
+}
+
+/// First usable candidate wins.
+pub fn find_ydotool_socket(cands: &[String], probe: impl Fn(&str) -> Probe) -> YdotoolSocket {
+    let mut tried = Vec::new();
+    for c in cands {
+        match probe(c) {
+            Probe::Usable => return YdotoolSocket::Usable(c.clone()),
+            p => tried.push((c.clone(), p)),
+        }
+    }
+    YdotoolSocket::NotUsable { tried }
+}
+
+/// Connect to a datagram socket the way the ydotool client does.
+pub fn probe_socket(path: &str) -> Probe {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound, PermissionDenied};
+    let Ok(s) = std::os::unix::net::UnixDatagram::unbound() else {
+        return Probe::Absent;
+    };
+    match s.connect(path) {
+        Ok(()) => Probe::Usable,
+        Err(e) => match e.kind() {
+            PermissionDenied => Probe::Denied,
+            ConnectionRefused => Probe::Stale,
+            NotFound => Probe::Absent,
+            _ if std::path::Path::new(path).exists() => Probe::Stale,
+            _ => Probe::Absent,
+        },
+    }
+}
+
+/// (uid, gid) of this process.
+pub fn uid_gid() -> Option<(u32, u32)> {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(m) = std::fs::metadata("/proc/self") {
+            return Some((m.uid(), m.gid()));
+        }
+    }
+    let id = |f: &str| {
+        let o = std::process::Command::new("id").arg(f).output().ok()?;
+        String::from_utf8_lossy(&o.stdout)
+            .trim()
+            .parse::<u32>()
+            .ok()
+    };
+    Some((id("-u")?, id("-g")?))
+}
+
+/// Probe the real environment.
+pub fn detect_socket() -> YdotoolSocket {
+    let cands = ydotool_candidates(|k| std::env::var(k).ok(), uid_gid().map(|i| i.0));
+    find_ydotool_socket(&cands, probe_socket)
+}
+
+/// One-line description of why no socket is usable.
+pub fn socket_problem(tried: &[(String, Probe)]) -> String {
+    if let Some((p, _)) = tried.iter().find(|(_, p)| *p == Probe::Denied) {
+        return format!("ydotoold socket {p} permission denied (root-owned?)");
+    }
+    if let Some((p, _)) = tried.iter().find(|(_, p)| *p == Probe::Stale) {
+        return format!("ydotoold not running (stale socket {p})");
+    }
+    let list: Vec<&str> = tried.iter().map(|(p, _)| p.as_str()).collect();
+    format!("no ydotoold socket (tried {})", list.join(", "))
+}
+
+/// Which helper binaries exist for `wm`; `Err(reason)` is one line saying what is missing.
 pub fn tools_reason(
     wm: Wm,
     have: impl Fn(&str) -> bool,
-    ydotool_socket: bool,
+    socket: &YdotoolSocket,
 ) -> Result<Tools, String> {
-    let mut missing: Vec<&str> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
     if !have("wtype") {
-        missing.push("wtype (keyboard)");
+        missing.push("keyboard: wtype not installed".into());
     }
     let mouse = match wm {
         Wm::Sway => Mouse::Sway,
         Wm::Hypr => {
-            if have("ydotool") && ydotool_socket {
+            let usable = matches!(socket, YdotoolSocket::Usable(_));
+            if have("ydotool") && usable {
                 Mouse::Ydotool
             } else if have("wlrctl") {
                 Mouse::Wlrctl
             } else {
-                missing.push("ydotool+ydotoold or wlrctl (mouse)");
+                let why = match socket {
+                    _ if !have("ydotool") => "ydotool not installed".to_string(),
+                    YdotoolSocket::NotUsable { tried } => socket_problem(tried),
+                    YdotoolSocket::Usable(_) => String::new(),
+                };
+                missing.push(format!("mouse: {why} and no wlrctl"));
                 Mouse::Ydotool
             }
         }
@@ -57,34 +170,23 @@ pub fn tools_reason(
     if missing.is_empty() {
         Ok(Tools { wm, mouse })
     } else {
-        Err(format!("needs {}", missing.join(" and ")))
+        Err(missing.join("; "))
     }
 }
 
-/// Detect from the real environment.
+/// Detect from the real environment (the picker and `magic doctor` share this).
 pub fn detect_tools(wm: Wm) -> Result<Tools, String> {
-    let sock = ydotool_socket_exists(
-        |k| std::env::var(k).ok(),
-        |p| std::path::Path::new(p).exists(),
-    );
-    tools_reason(wm, on_path, sock)
+    let sock = if on_path("ydotool") {
+        detect_socket()
+    } else {
+        YdotoolSocket::NotUsable { tried: Vec::new() }
+    };
+    tools_reason(wm, on_path, &sock)
 }
 
-fn on_path(bin: &str) -> bool {
+pub fn on_path(bin: &str) -> bool {
     std::env::var_os("PATH")
         .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
-}
-
-/// `$YDOTOOL_SOCKET`, `/run/user/$UID/.ydotool_socket` or `/tmp/.ydotool_socket` exists.
-pub fn ydotool_socket_exists(
-    env: impl Fn(&str) -> Option<String>,
-    exists: impl Fn(&str) -> bool,
-) -> bool {
-    if let Some(s) = env("YDOTOOL_SOCKET").filter(|s| !s.is_empty()) {
-        return exists(&s);
-    }
-    let run = env("XDG_RUNTIME_DIR").filter(|s| !s.is_empty());
-    run.is_some_and(|d| exists(&format!("{d}/.ydotool_socket"))) || exists("/tmp/.ydotool_socket")
 }
 
 fn cmd(parts: &[&str]) -> Vec<String> {
@@ -273,6 +375,8 @@ pub struct WlInput {
     cached: Option<(Instant, Rect)>,
     wheel: (f64, f64),
     held: Vec<&'static str>,
+    /// Exported as YDOTOOL_SOCKET to every `ydotool` process.
+    socket: Option<String>,
 }
 
 impl WlInput {
@@ -283,6 +387,10 @@ impl WlInput {
             cached: None,
             wheel: (0.0, 0.0),
             held: Vec::new(),
+            socket: match (tools.mouse, detect_socket()) {
+                (Mouse::Ydotool, YdotoolSocket::Usable(p)) => Some(p),
+                _ => None,
+            },
         }
     }
 
@@ -319,7 +427,11 @@ impl Inject for WlInput {
     fn inject(&mut self, evs: &[Event]) -> Result<()> {
         let rect = self.rect()?;
         for c in commands(self.tools, evs, rect, &mut self.wheel, &mut self.held) {
-            let st = std::process::Command::new(&c[0])
+            let mut child = std::process::Command::new(&c[0]);
+            if let ("ydotool", Some(sock)) = (c[0].as_str(), &self.socket) {
+                child.env("YDOTOOL_SOCKET", sock);
+            }
+            let st = child
                 .args(&c[1..])
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::null())
@@ -338,7 +450,17 @@ mod tests {
     use super::*;
 
     fn tools(wm: Wm, bins: &[&str], sock: bool) -> Result<Tools, String> {
-        tools_reason(wm, |b| bins.contains(&b), sock)
+        let s = if sock {
+            YdotoolSocket::Usable("/tmp/.ydotool_socket".into())
+        } else {
+            YdotoolSocket::NotUsable {
+                tried: vec![
+                    ("/run/user/1000/.ydotool_socket".into(), Probe::Absent),
+                    ("/tmp/.ydotool_socket".into(), Probe::Absent),
+                ],
+            }
+        };
+        tools_reason(wm, |b| bins.contains(&b), &s)
     }
 
     fn t(wm: Wm, mouse: Mouse) -> Tools {
@@ -394,34 +516,83 @@ mod tests {
     fn tool_reasons() {
         assert_eq!(
             tools(Wm::Hypr, &[], false).unwrap_err(),
-            "needs wtype (keyboard) and ydotool+ydotoold or wlrctl (mouse)"
-        );
-        assert_eq!(
-            tools(Wm::Hypr, &["ydotool"], false).unwrap_err(),
-            "needs wtype (keyboard) and ydotool+ydotoold or wlrctl (mouse)"
+            "keyboard: wtype not installed; mouse: ydotool not installed and no wlrctl"
         );
         assert_eq!(
             tools(Wm::Hypr, &["wtype", "ydotool"], false).unwrap_err(),
-            "needs ydotool+ydotoold or wlrctl (mouse)"
+            "mouse: no ydotoold socket (tried /run/user/1000/.ydotool_socket, /tmp/.ydotool_socket) and no wlrctl"
         );
         assert_eq!(
             tools(Wm::Sway, &[], true).unwrap_err(),
-            "needs wtype (keyboard)"
+            "keyboard: wtype not installed"
+        );
+        let denied = YdotoolSocket::NotUsable {
+            tried: vec![("/tmp/.ydotool_socket".into(), Probe::Denied)],
+        };
+        assert_eq!(
+            tools_reason(Wm::Hypr, |_| true, &denied).unwrap().mouse,
+            Mouse::Wlrctl
+        );
+        assert_eq!(
+            tools_reason(Wm::Hypr, |b| b != "wlrctl", &denied).unwrap_err(),
+            "mouse: ydotoold socket /tmp/.ydotool_socket permission denied (root-owned?) and no wlrctl"
+        );
+        let stale = YdotoolSocket::NotUsable {
+            tried: vec![("/tmp/s".into(), Probe::Stale)],
+        };
+        assert_eq!(
+            tools_reason(Wm::Hypr, |b| b != "wlrctl", &stale).unwrap_err(),
+            "mouse: ydotoold not running (stale socket /tmp/s) and no wlrctl"
         );
     }
 
     #[test]
-    fn socket_lookup() {
+    fn candidates() {
         let env = |k: &str| match k {
             "XDG_RUNTIME_DIR" => Some("/run/user/1000".to_string()),
+            "YDOTOOL_SOCKET" => Some("/x/s".to_string()),
             _ => None,
         };
-        assert!(ydotool_socket_exists(env, |p| p == "/run/user/1000/.ydotool_socket"));
-        assert!(ydotool_socket_exists(env, |p| p == "/tmp/.ydotool_socket"));
-        assert!(!ydotool_socket_exists(env, |_| false));
-        let env2 = |k: &str| (k == "YDOTOOL_SOCKET").then(|| "/x/s".to_string());
-        assert!(ydotool_socket_exists(env2, |p| p == "/x/s"));
-        assert!(!ydotool_socket_exists(env2, |p| p == "/tmp/.ydotool_socket"));
+        assert_eq!(
+            ydotool_candidates(env, Some(1000)),
+            [
+                "/x/s",
+                "/run/user/1000/.ydotool_socket",
+                "/tmp/.ydotool_socket"
+            ]
+        );
+        assert_eq!(
+            ydotool_candidates(|_| None, Some(1000)),
+            ["/run/user/1000/.ydotool_socket", "/tmp/.ydotool_socket"]
+        );
+        assert_eq!(ydotool_candidates(|_| None, None), ["/tmp/.ydotool_socket"]);
+        let c = vec!["/a".to_string(), "/b".to_string()];
+        assert_eq!(
+            find_ydotool_socket(&c, |p| if p == "/b" {
+                Probe::Usable
+            } else {
+                Probe::Denied
+            }),
+            YdotoolSocket::Usable("/b".into())
+        );
+        assert_eq!(
+            find_ydotool_socket(&c, |_| Probe::Absent),
+            YdotoolSocket::NotUsable {
+                tried: vec![("/a".into(), Probe::Absent), ("/b".into(), Probe::Absent)]
+            }
+        );
+    }
+
+    #[test]
+    fn real_socket_probe() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s");
+        let ps = p.to_str().unwrap();
+        assert_eq!(probe_socket(ps), Probe::Absent);
+        let sock = std::os::unix::net::UnixDatagram::bind(&p).unwrap();
+        assert_eq!(probe_socket(ps), Probe::Usable);
+        drop(sock);
+        assert_eq!(probe_socket(ps), Probe::Stale);
     }
 
     #[test]

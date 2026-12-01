@@ -15,8 +15,8 @@ mod picker;
 mod portal;
 mod server;
 mod state;
-mod wlinput;
-mod wm;
+pub(crate) mod wlinput;
+pub(crate) mod wm;
 
 use anyhow::{Context, Result, anyhow, bail};
 use args::{Action, Backend, Opts};

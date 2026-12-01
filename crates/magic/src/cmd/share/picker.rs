@@ -230,7 +230,7 @@ impl State {
             )
         } else {
             format!(
-                "  {mode}{view}  ↑↓/jk move  / filter  alt+c control  alt+m windows/monitors  enter share  q quit"
+                "  {mode}{view}  ↑↓/jk move  / filter  alt+c control  alt+m all/windows/monitors  enter share  q quit"
             )
         }
     }
@@ -604,7 +604,7 @@ mod tests {
     fn footer_shows_hints() {
         let mut s = state();
         let f = s.footer();
-        for h in ["alt+c control", "alt+m windows/monitors", "enter share"] {
+        for h in ["alt+c control", "alt+m all/windows/monitors", "enter share"] {
             assert!(f.contains(h), "{f}");
         }
         typ(&mut s, "/a");
