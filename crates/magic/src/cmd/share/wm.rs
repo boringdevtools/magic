@@ -18,6 +18,43 @@ pub struct Client {
     pub focused: bool,
 }
 
+/// One output. `x`/`y` are layout (logical) coordinates; `w`/`h` physical pixels.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Monitor {
+    pub name: String,
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    /// Logical (layout) size, rotation applied.
+    pub lw: u32,
+    pub lh: u32,
+    pub scale: f64,
+    pub focused: bool,
+}
+
+impl Monitor {
+    /// Layout rect `(x, y, w, h)` in logical pixels (what the compositor's cursor uses).
+    pub fn logical_rect(&self) -> (i32, i32, u32, u32) {
+        (self.x, self.y, self.lw.max(1), self.lh.max(1))
+    }
+}
+
+/// Bounding box `(x, y, w, h)` of all monitors' logical rects.
+pub fn bounding_rect(ms: &[Monitor]) -> Option<(i32, i32, u32, u32)> {
+    let rs: Vec<_> = ms.iter().map(Monitor::logical_rect).collect();
+    let x0 = rs.iter().map(|r| r.0).min()?;
+    let y0 = rs.iter().map(|r| r.1).min()?;
+    let x1 = rs.iter().map(|r| i64::from(r.0) + i64::from(r.2)).max()?;
+    let y1 = rs.iter().map(|r| i64::from(r.1) + i64::from(r.3)).max()?;
+    Some((
+        x0,
+        y0,
+        u32::try_from(x1 - i64::from(x0)).unwrap_or(1),
+        u32::try_from(y1 - i64::from(y0)).unwrap_or(1),
+    ))
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wm {
     Hypr,
@@ -40,6 +77,13 @@ impl Wm {
         match self {
             Wm::Hypr => parse_hypr_clients(&run("hyprctl", &["clients", "-j"])?),
             Wm::Sway => parse_sway_tree(&run("swaymsg", &["-t", "get_tree"])?),
+        }
+    }
+
+    pub fn monitors(self) -> Result<Vec<Monitor>> {
+        match self {
+            Wm::Hypr => parse_hypr_monitors(&run("hyprctl", &["monitors", "-j"])?),
+            Wm::Sway => parse_sway_outputs(&run("swaymsg", &["-t", "get_outputs"])?),
         }
     }
 
@@ -107,6 +151,72 @@ pub fn parse_hypr_clients(json: &str) -> Result<Vec<Client>> {
         });
     }
     Ok(out)
+}
+
+pub fn parse_hypr_monitors(json: &str) -> Result<Vec<Monitor>> {
+    let v: Value = serde_json::from_str(json).context("parse hyprctl json")?;
+    let arr = v.as_array().context("hyprctl: expected a JSON array")?;
+    Ok(arr
+        .iter()
+        .filter(|m| m["disabled"].as_bool() != Some(true))
+        .filter_map(|m| {
+            let (mut w, mut h) = (m["width"].as_u64()? as u32, m["height"].as_u64()? as u32);
+            // Odd transforms (90/270, flipped or not) swap the axes.
+            if m["transform"].as_u64().unwrap_or(0) % 2 == 1 {
+                std::mem::swap(&mut w, &mut h);
+            }
+            let scale = m["scale"].as_f64().filter(|s| *s > 0.0).unwrap_or(1.0);
+            let l = |v: u32| ((f64::from(v) / scale).round() as u32).max(1);
+            Some(Monitor {
+                name: m["name"].as_str()?.to_string(),
+                x: m["x"].as_i64().unwrap_or(0) as i32,
+                y: m["y"].as_i64().unwrap_or(0) as i32,
+                w,
+                h,
+                lw: l(w),
+                lh: l(h),
+                scale,
+                focused: m["focused"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect())
+}
+
+pub fn parse_sway_outputs(json: &str) -> Result<Vec<Monitor>> {
+    let v: Value = serde_json::from_str(json).context("parse swaymsg json")?;
+    let arr = v.as_array().context("swaymsg: expected a JSON array")?;
+    Ok(arr
+        .iter()
+        .filter(|o| o["active"].as_bool() == Some(true))
+        .filter_map(|o| {
+            let r = o.get("rect")?;
+            let scale = o["scale"].as_f64().unwrap_or(1.0);
+            let phys = |mode: &str, logical: &str| {
+                o["current_mode"][mode]
+                    .as_u64()
+                    .or_else(|| Some((r[logical].as_f64()? * scale).round() as u64))
+                    .map(|v| v as u32)
+            };
+            let (lw, lh) = (r["width"].as_u64()? as u32, r["height"].as_u64()? as u32);
+            let (mut w, mut h) = (phys("width", "width")?, phys("height", "height")?);
+            // current_mode is unrotated; `rect` is already logical and rotated.
+            let t = o["transform"].as_str().unwrap_or("normal");
+            if t.ends_with("90") || t.ends_with("270") {
+                std::mem::swap(&mut w, &mut h);
+            }
+            Some(Monitor {
+                name: o["name"].as_str()?.to_string(),
+                x: r["x"].as_i64().unwrap_or(0) as i32,
+                y: r["y"].as_i64().unwrap_or(0) as i32,
+                w,
+                h,
+                lw,
+                lh,
+                scale,
+                focused: o["focused"].as_bool().unwrap_or(false),
+            })
+        })
+        .collect())
 }
 
 pub fn parse_sway_tree(json: &str) -> Result<Vec<Client>> {
@@ -185,6 +295,13 @@ pub fn list_line(c: &Client) -> String {
     format!("{:>10}  {}x{}  {}  [{}]", c.id, c.w, c.h, c.title, c.class)
 }
 
+pub fn monitor_line(m: &Monitor) -> String {
+    format!(
+        "monitor  {}  {}x{}  @{},{}  scale {}",
+        m.name, m.w, m.h, m.x, m.y, m.scale
+    )
+}
+
 /// Follows one window across frames; re-reads geometry at most once per `ttl`.
 pub struct Follower {
     wm: Wm,
@@ -214,6 +331,26 @@ impl Follower {
             at: Instant::now(),
             ttl: Duration::from_secs(1),
         })
+    }
+
+    /// Track exactly this client (picker choice).
+    pub fn by_id(wm: Wm, id: &str) -> Result<Self> {
+        let c = wm
+            .clients()?
+            .into_iter()
+            .find(|c| c.id == id)
+            .context("chosen window is gone")?;
+        Ok(Self {
+            wm,
+            geo: geometry(&c),
+            id: c.id,
+            at: Instant::now(),
+            ttl: Duration::from_secs(1),
+        })
+    }
+
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     pub fn geometry(&mut self) -> Result<&str> {
@@ -294,6 +431,59 @@ mod tests {
             ..c[0].clone()
         };
         assert_eq!(geometry(&z), "10,20 1x1");
+    }
+
+    const HYPR_MON: &str = r#"[
+ {"name":"DP-1","x":0,"y":0,"width":3840,"height":2160,"scale":2.0,"focused":true},
+ {"name":"HDMI-A-1","x":1920,"y":-200,"width":1920,"height":1080,"scale":1.0,"focused":false},
+ {"name":"rot","x":0,"y":2160,"width":1920,"height":1080,"scale":1.0,"transform":3},
+ {"name":"off","x":0,"y":0,"width":10,"height":10,"scale":1.0,"disabled":true}
+]"#;
+
+    const SWAY_OUT: &str = r#"[
+ {"name":"eDP-1","active":true,"focused":true,"scale":1.5,"rect":{"x":0,"y":0,"width":1280,"height":720},"current_mode":{"width":1920,"height":1080}},
+ {"name":"HDMI-A-1","active":false,"rect":{"x":0,"y":0,"width":1,"height":1},"scale":1.0},
+ {"name":"DP-2","active":true,"focused":false,"scale":1.0,"rect":{"x":1280,"y":0,"width":800,"height":600}}
+]"#;
+
+    #[test]
+    fn parses_hypr_monitors() {
+        let m = parse_hypr_monitors(HYPR_MON).unwrap();
+        assert_eq!(m.len(), 3);
+        // odd transform: axes swapped for display and logical size
+        assert_eq!((m[2].w, m[2].h), (1080, 1920));
+        assert_eq!(m[2].logical_rect(), (0, 2160, 1080, 1920));
+        assert_eq!((m[0].w, m[0].h), (3840, 2160));
+        assert_eq!(m[0].logical_rect(), (0, 0, 1920, 1080));
+        assert!(m[0].focused && !m[1].focused);
+        assert_eq!(m[1].logical_rect(), (1920, -200, 1920, 1080));
+        assert!(monitor_line(&m[0]).starts_with("monitor  DP-1  3840x2160"));
+    }
+
+    #[test]
+    fn parses_sway_outputs_skipping_inactive() {
+        let m = parse_sway_outputs(SWAY_OUT).unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!((m[0].w, m[0].h), (1920, 1080));
+        assert_eq!(m[0].logical_rect(), (0, 0, 1280, 720));
+        assert_eq!((m[1].w, m[1].h, m[1].x), (800, 600, 1280));
+        assert!(parse_sway_outputs("{}").is_err());
+    }
+
+    #[test]
+    fn sway_rect_is_taken_as_is_when_rotated() {
+        let j = r#"[{"name":"R","active":true,"scale":2.0,"transform":"90",
+          "rect":{"x":10,"y":20,"width":540,"height":960},"current_mode":{"width":1920,"height":1080}}]"#;
+        let m = parse_sway_outputs(j).unwrap();
+        assert_eq!((m[0].w, m[0].h), (1080, 1920));
+        assert_eq!(m[0].logical_rect(), (10, 20, 540, 960));
+    }
+
+    #[test]
+    fn bounding_box_of_monitors() {
+        let m = parse_hypr_monitors(HYPR_MON).unwrap();
+        assert_eq!(bounding_rect(&m), Some((0, -200, 3840, 4280)));
+        assert_eq!(bounding_rect(&[]), None);
     }
 
     #[test]

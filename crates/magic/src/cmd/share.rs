@@ -10,14 +10,17 @@ mod args;
 mod capture;
 mod input;
 mod mjpeg;
+mod picker;
 #[cfg(all(target_os = "linux", feature = "portal"))]
 mod portal;
 mod server;
 mod state;
+mod wlinput;
 mod wm;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use args::{Action, Backend, Opts};
+use std::io::IsTerminal;
 use std::net::{IpAddr, TcpListener, UdpSocket};
 use std::sync::Arc;
 
@@ -31,6 +34,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 for c in wm.clients()? {
                     println!("{}", wm::list_line(&c));
                 }
+                for m in wm.monitors()? {
+                    println!("{}", wm::monitor_line(&m));
+                }
             } else if std::env::var_os("WAYLAND_DISPLAY").is_some()
                 && std::env::var_os("DISPLAY").is_none()
             {
@@ -43,9 +49,70 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 }
             }
         }
-        Action::Share(o) => share(o)?,
+        Action::Share(o) => {
+            if let Some(o) = pick_target(o)? {
+                share(o)?;
+            }
+        }
     }
     Ok(())
+}
+
+/// Run the picker when it applies; `None` = cancelled.
+fn pick_target(mut o: Opts) -> Result<Option<Opts>> {
+    let tty = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+    if !picker::should_pick(&o, tty, tty) {
+        return Ok(Some(o));
+    }
+    let Some(wm) = wm::Wm::detect() else {
+        if o.pick {
+            bail!("--pick needs Hyprland or sway (HYPRLAND_INSTANCE_SIGNATURE / SWAYSOCK)");
+        }
+        return Ok(Some(o));
+    };
+    let portal = cfg!(all(target_os = "linux", feature = "portal"))
+        && std::env::var_os("WAYLAND_DISPLAY").is_some();
+    let listed = wm.clients().and_then(|c| Ok((c, wm.monitors()?)));
+    let (clients, monitors) = match listed {
+        Ok(l) => l,
+        Err(e) if o.pick => return Err(e),
+        Err(e) => {
+            eprintln!("share: picker unavailable ({e}); using the default target");
+            return Ok(Some(o));
+        }
+    };
+    let items = picker::build_items(clients, monitors, portal);
+    let st = picker::State::new(
+        items,
+        o.control,
+        wlinput::detect_tools(wm).err(),
+        (!portal).then(|| "portal not available".to_string()),
+    );
+    Ok(picker::run(st)?.map(|(item, control)| {
+        picker::apply(&item, control, &mut o);
+        o
+    }))
+}
+
+/// Injector for grim targets on Hyprland/sway; `None` when the plan is not a grim one.
+fn grim_injector(
+    plan: &Plan,
+    follower: Option<&wm::Follower>,
+) -> Result<Option<Box<dyn input::Inject>>> {
+    let (wm, area) = match plan {
+        Plan::GrimWindow(wm, _, _) => (
+            Some(*wm),
+            wlinput::Area::Window(follower.map(|f| f.id().to_string()).unwrap_or_default()),
+        ),
+        Plan::GrimOutput(n) => (wm::Wm::detect(), wlinput::Area::Monitor(n.clone())),
+        Plan::Grim => (wm::Wm::detect(), wlinput::Area::All),
+        _ => return Ok(None),
+    };
+    let Some(wm) = wm else {
+        return Ok(None);
+    };
+    let tools = wlinput::detect_tools(wm).map_err(|r| anyhow!("--control with grim: {r}"))?;
+    Ok(Some(Box::new(wlinput::WlInput::new(tools, area))))
 }
 
 fn list() {
@@ -148,12 +215,20 @@ enum Plan {
     #[cfg(all(target_os = "linux", feature = "portal"))]
     Portal,
     Grim,
-    GrimWindow(wm::Wm, String),
+    GrimOutput(String),
+    /// compositor, title query, exact client id (picker)
+    GrimWindow(wm::Wm, String, Option<String>),
     /// args, source label, X11 capture region (w, h, x, y)
     Ffmpeg(Vec<String>, String, Option<(u32, u32, i32, i32)>),
 }
 
 fn resolve(o: &Opts) -> Result<Backend> {
+    if o.output.is_some() {
+        return match o.backend {
+            Backend::Auto | Backend::Grim => Ok(Backend::Grim),
+            b => bail!("--output uses grim (Wayland); it cannot be combined with --backend {b:?}"),
+        };
+    }
     if o.backend != Backend::Auto {
         return Ok(o.backend);
     }
@@ -184,13 +259,14 @@ fn plan(o: &Opts, b: Backend) -> Result<Plan> {
             #[cfg(not(all(target_os = "linux", feature = "portal")))]
             bail!("portal backend not built (Linux + feature `portal`)")
         }
-        Backend::Grim => match (&o.window, wm::Wm::detect()) {
-            (Some(q), Some(wm)) => Plan::GrimWindow(wm, q.clone()),
-            (Some(_), None) => bail!(
+        Backend::Grim => match (&o.window, &o.output, wm::Wm::detect()) {
+            (Some(q), _, Some(wm)) => Plan::GrimWindow(wm, q.clone(), o.target_id.clone()),
+            (Some(_), _, None) => bail!(
                 "grim --window needs Hyprland or sway (HYPRLAND_INSTANCE_SIGNATURE / SWAYSOCK); \
                      use --backend portal for a window"
             ),
-            (None, _) => Plan::Grim,
+            (None, Some(n), _) => Plan::GrimOutput(n.clone()),
+            (None, None, _) => Plan::Grim,
         },
         Backend::X11 => {
             let display = std::env::var("DISPLAY").unwrap_or_else(|_| ":0".into());
@@ -260,6 +336,12 @@ fn share(o: Opts) -> Result<()> {
         _ => None,
     };
 
+    let mut follower = match &plan {
+        Plan::GrimWindow(wm, _, Some(id)) => Some(wm::Follower::by_id(*wm, id)?),
+        Plan::GrimWindow(wm, q, None) => Some(wm::Follower::new(*wm, q)?),
+        _ => None,
+    };
+
     let control: server::Control = if o.control {
         #[cfg(all(target_os = "linux", feature = "portal"))]
         let portal_input = cast.as_mut().and_then(|c| c.input.take());
@@ -270,10 +352,13 @@ fn share(o: Opts) -> Result<()> {
             (Plan::Ffmpeg(_, _, region), None) if backend == Backend::X11 => {
                 Box::new(input::Xdo::new(*region)?)
             }
-            _ => bail!(
-                "--control is not supported with the {backend:?} backend \
-                 (use Wayland with --backend portal, or X11)"
-            ),
+            _ => match grim_injector(&plan, follower.as_ref())? {
+                Some(i) => i,
+                None => bail!(
+                    "--control is not supported with the {backend:?} backend \
+                     (use Wayland with --backend portal, or X11; grim needs Hyprland or sway)"
+                ),
+            },
         };
         Some(Arc::new(std::sync::Mutex::new(inj)))
     } else {
@@ -306,7 +391,8 @@ fn share(o: Opts) -> Result<()> {
             None => "portal".into(),
         },
         Plan::Grim => "screen (grim)".into(),
-        Plan::GrimWindow(_, q) => format!("window: {q} (grim)"),
+        Plan::GrimOutput(n) => format!("monitor: {n} (grim)"),
+        Plan::GrimWindow(_, q, _) => format!("window: {q} (grim)"),
         Plan::Ffmpeg(_, s, _) => s.clone(),
     };
 
@@ -362,10 +448,9 @@ fn share(o: Opts) -> Result<()> {
                 o.debug,
             )
         }
-        Plan::Grim => capture::pump_grim(None, o.fps, o.quality, &hub),
-        Plan::GrimWindow(wm, q) => {
-            capture::pump_grim(Some(wm::Follower::new(wm, &q)?), o.fps, o.quality, &hub)
-        }
+        Plan::Grim => capture::pump_grim(None, None, o.fps, o.quality, &hub),
+        Plan::GrimOutput(n) => capture::pump_grim(None, Some(&n), o.fps, o.quality, &hub),
+        Plan::GrimWindow(..) => capture::pump_grim(follower.take(), None, o.fps, o.quality, &hub),
         Plan::Ffmpeg(a, _, _) => capture::pump_child("ffmpeg", &a, &hub, None, o.debug),
     };
     hub.close();
@@ -419,6 +504,24 @@ mod tests {
             ..Opts::default()
         };
         assert!(plan(&o, Backend::Grim).is_err());
+    }
+
+    #[test]
+    fn output_implies_grim() {
+        let o = Opts {
+            output: Some("DP-1".into()),
+            ..Opts::default()
+        };
+        assert_eq!(resolve(&o).unwrap(), Backend::Grim);
+        assert!(matches!(
+            plan(&o, Backend::Grim).unwrap(),
+            Plan::GrimOutput(n) if n == "DP-1"
+        ));
+        let o = Opts {
+            backend: Backend::X11,
+            ..o
+        };
+        assert!(resolve(&o).unwrap_err().to_string().contains("--output"));
     }
 
     #[test]

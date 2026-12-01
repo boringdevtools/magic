@@ -282,6 +282,7 @@ pub fn pump_child(
 /// wlroots fallback without a portal: poll `grim` for screenshots.
 pub fn pump_grim(
     mut follow: Option<super::wm::Follower>,
+    output: Option<&str>,
     fps: u32,
     q: u8,
     hub: &Hub,
@@ -293,6 +294,8 @@ pub fn pump_grim(
         c.args(["-t", "jpeg", "-q", &q.to_string()]);
         if let Some(f) = follow.as_mut() {
             c.args(["-g", f.geometry()?]);
+        } else if let Some(o) = output {
+            c.args(["-o", o]);
         }
         let out = c
             .arg("-")
