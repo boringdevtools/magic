@@ -280,14 +280,19 @@ pub fn pump_child(
 }
 
 /// wlroots fallback without a portal: poll `grim` for screenshots.
-pub fn pump_grim(output: Option<&str>, fps: u32, q: u8, hub: &Hub) -> Result<()> {
+pub fn pump_grim(
+    mut follow: Option<super::wm::Follower>,
+    fps: u32,
+    q: u8,
+    hub: &Hub,
+) -> Result<()> {
     let period = Duration::from_secs_f64(1.0 / f64::from(fps));
     loop {
         let t = Instant::now();
         let mut c = Command::new("grim");
         c.args(["-t", "jpeg", "-q", &q.to_string()]);
-        if let Some(o) = output {
-            c.args(["-o", o]);
+        if let Some(f) = follow.as_mut() {
+            c.args(["-g", f.geometry()?]);
         }
         let out = c
             .arg("-")
