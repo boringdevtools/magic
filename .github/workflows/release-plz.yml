@@ -66,8 +66,36 @@ jobs:
           persist-credentials: false
       - name: Rust toolchain
         run: rustup toolchain install stable --profile minimal
-      - uses: release-plz/action@v0.5
+      - id: rp
+        uses: release-plz/action@v0.5
         with:
           command: release-pr
         env:
           GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+      # The bump changes Cargo.lock, so ci's `licenses.mjs --check` would fail after the merge:
+      # regenerate the license files on the release PR branch.
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        if: steps.rp.outputs.pr != '' && steps.rp.outputs.pr != '{}'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        if: steps.rp.outputs.pr != '' && steps.rp.outputs.pr != '{}'
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - name: Refresh third-party licenses on the release PR
+        if: steps.rp.outputs.pr != '' && steps.rp.outputs.pr != '{}'
+        env:
+          PR: ${{ steps.rp.outputs.pr }}
+          TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          branch=$(jq -r '.head_branch // empty' <<<"$PR")
+          [ -n "$branch" ] || exit 0
+          url="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q "$url" "$branch"
+          git checkout -q -B "$branch" FETCH_HEAD
+          pnpm install --frozen-lockfile --prefer-offline
+          node scripts/licenses.mjs
+          if git diff --quiet; then exit 0; fi
+          git -c user.name='github-actions[bot]' \
+            -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -qam "chore: refresh third-party licenses"
+          git push -q "$url" "HEAD:$branch"
