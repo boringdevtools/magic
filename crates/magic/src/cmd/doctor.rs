@@ -8,6 +8,8 @@ macro_rules! out {
     () => { let _ = writeln!(std::io::stdout()); };
     ($($t:tt)*) => { let _ = writeln!(std::io::stdout(), $($t)*); };
 }
+use super::share::wlinput::{Probe, YdotoolSocket, detect_socket, socket_problem, uid_gid};
+use super::share::wm::Wm;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -199,6 +201,115 @@ pub fn has_integration(text: &str) -> bool {
         .any(|l| !l.trim_start().starts_with('#') && l.contains("magic init"))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    Ok,
+    Warn,
+}
+
+fn pkg_fix(pm: Pm, pkgs: [&str; 4], bin: &str) -> String {
+    install_cmd(pm, &pkgs).unwrap_or_else(|| format!("install `{bin}` with your package manager"))
+}
+
+/// Lines (status, message, fix) for the `share --control` checks on Hyprland/sway.
+pub fn share_control_lines(
+    wm: Wm,
+    have: &dyn Fn(&str) -> bool,
+    sock: &YdotoolSocket,
+    pm: Pm,
+    ids: Option<(u32, u32)>,
+) -> Vec<(Status, String, String)> {
+    let mut v = Vec::new();
+    if have("wtype") {
+        v.push((Status::Ok, "wtype (keyboard)".to_string(), String::new()));
+    } else {
+        v.push((
+            Status::Warn,
+            "wtype not found (keyboard)".to_string(),
+            pkg_fix(pm, ["wtype", "wtype", "wtype", ""], "wtype"),
+        ));
+    }
+    if wm == Wm::Sway {
+        v.push((
+            Status::Ok,
+            "mouse: built-in (swaymsg seat - cursor)".to_string(),
+            String::new(),
+        ));
+        return v;
+    }
+    let (ydotool, wlrctl) = (have("ydotool"), have("wlrctl"));
+    let own = ids.map_or("<uid>:<gid>".to_string(), |(u, g)| format!("{u}:{g}"));
+    let override_fix = format!(
+        "sudo systemctl edit ydotool, add `[Service]` `ExecStart=` `ExecStart=/usr/bin/ydotoold --socket-path=/tmp/.ydotool_socket --socket-own={own}`, then sudo systemctl restart ydotool"
+    );
+    let socket_fix = |tried: &[(String, Probe)]| {
+        if tried.iter().any(|(_, p)| *p == Probe::Denied) {
+            override_fix.clone()
+        } else {
+            format!(
+                "sudo systemctl enable --now ydotool (Fedora: then {override_fix}); or per user: add KERNEL==\"uinput\", GROUP=\"input\", MODE=\"0660\", OPTIONS+=\"static_node=uinput\" to /etc/udev/rules.d/80-uinput.rules, sudo usermod -aG input $USER, log in again, run `ydotoold &` (socket in $XDG_RUNTIME_DIR)"
+            )
+        }
+    };
+    match sock {
+        YdotoolSocket::Usable(p) if ydotool => {
+            v.push((
+                Status::Ok,
+                format!("mouse: ydotool, socket {p}"),
+                String::new(),
+            ));
+            v.push((
+                Status::Ok,
+                format!(
+                    "by hand: export YDOTOOL_SOCKET={p} (magic sets it for its own ydotool calls)"
+                ),
+                String::new(),
+            ));
+        }
+        _ => {
+            let problem = match sock {
+                YdotoolSocket::NotUsable { tried } if ydotool => {
+                    Some((socket_problem(tried), socket_fix(tried)))
+                }
+                _ => None,
+            };
+            if wlrctl {
+                v.push((
+                    Status::Ok,
+                    "mouse: wlrctl (click on release only, no drag)".to_string(),
+                    String::new(),
+                ));
+                if let Some((m, f)) = problem {
+                    v.push((
+                        Status::Warn,
+                        format!("ydotool unusable: {m} (drag needs it)"),
+                        f,
+                    ));
+                } else if !ydotool {
+                    v.push((
+                        Status::Warn,
+                        "ydotool not found (drag support)".to_string(),
+                        pkg_fix(pm, ["ydotool", "ydotool", "ydotool", ""], "ydotool"),
+                    ));
+                }
+            } else if let Some((m, f)) = problem {
+                v.push((Status::Warn, format!("mouse: {m}, no wlrctl"), f));
+            } else {
+                v.push((
+                    Status::Warn,
+                    "mouse: ydotool and wlrctl not found".to_string(),
+                    format!(
+                        "{} (drag support) or {} (click on release only)",
+                        pkg_fix(pm, ["ydotool", "ydotool", "ydotool", ""], "ydotool"),
+                        pkg_fix(pm, ["wlrctl", "wlrctl", "wlrctl", ""], "wlrctl")
+                    ),
+                ));
+            }
+        }
+    }
+    v
+}
+
 struct Out {
     color: bool,
     required_fail: u32,
@@ -352,6 +463,25 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    if let Some(wm) = Wm::detect() {
+        o.head("share --control (Wayland)");
+        let have = |b: &str| which(b).is_some();
+        let sock = if have("ydotool") {
+            detect_socket()
+        } else {
+            YdotoolSocket::NotUsable { tried: Vec::new() }
+        };
+        for (st, msg, fix) in share_control_lines(wm, &have, &sock, pm, uid_gid()) {
+            match st {
+                Status::Ok => o.ok(&msg),
+                Status::Warn => {
+                    o.optional_missing += 1;
+                    o.warn(&msg, &fix);
+                }
+            }
+        }
+    }
+
     out!();
     if o.required_fail > 0 {
         out!(
@@ -407,6 +537,70 @@ mod tests {
         assert!(has_integration("magic init fish | source"));
         assert!(!has_integration("# eval \"$(magic init bash)\"\n"));
         assert!(!has_integration("alias foo=bar"));
+    }
+
+    fn lines(wm: Wm, bins: &[&str], sock: YdotoolSocket, pm: Pm) -> Vec<(Status, String, String)> {
+        share_control_lines(wm, &|b| bins.contains(&b), &sock, pm, Some((1000, 1001)))
+    }
+
+    fn not_usable(p: Probe) -> YdotoolSocket {
+        YdotoolSocket::NotUsable {
+            tried: vec![("/tmp/.ydotool_socket".into(), p)],
+        }
+    }
+
+    #[test]
+    fn share_control_all_good() {
+        let l = lines(
+            Wm::Hypr,
+            &["wtype", "ydotool"],
+            YdotoolSocket::Usable("/run/user/1000/.ydotool_socket".into()),
+            Pm::Dnf,
+        );
+        assert!(l.iter().all(|(s, ..)| *s == Status::Ok));
+        assert!(l[1].1.contains("/run/user/1000/.ydotool_socket"));
+        assert!(l[2].1.contains("export YDOTOOL_SOCKET="));
+        let l = lines(Wm::Sway, &["wtype"], not_usable(Probe::Absent), Pm::Dnf);
+        assert!(l.iter().all(|(s, ..)| *s == Status::Ok));
+    }
+
+    #[test]
+    fn share_control_fixes() {
+        let l = lines(Wm::Sway, &[], not_usable(Probe::Absent), Pm::Dnf);
+        assert_eq!(l[0].0, Status::Warn);
+        assert_eq!(l[0].2, "sudo dnf install wtype");
+        let l = lines(Wm::Hypr, &["wtype"], not_usable(Probe::Absent), Pm::Dnf);
+        assert_eq!(l[1].0, Status::Warn);
+        assert_eq!(
+            l[1].2,
+            "sudo dnf install ydotool (drag support) or sudo dnf install wlrctl (click on release only)"
+        );
+        let l = lines(
+            Wm::Hypr,
+            &["wtype", "ydotool"],
+            not_usable(Probe::Denied),
+            Pm::Dnf,
+        );
+        assert!(l[1].1.contains("permission denied"));
+        assert!(l[1].2.contains("--socket-own=1000:1001"));
+        assert!(l[1].2.contains("sudo systemctl restart ydotool"));
+        let l = lines(
+            Wm::Hypr,
+            &["wtype", "ydotool"],
+            not_usable(Probe::Stale),
+            Pm::Dnf,
+        );
+        assert!(l[1].2.contains("sudo systemctl enable --now ydotool"));
+        assert!(l[1].2.contains("80-uinput.rules"));
+        // wlrctl works but ydotool is unusable: ok mouse line plus a warning
+        let l = lines(
+            Wm::Hypr,
+            &["wtype", "ydotool", "wlrctl"],
+            not_usable(Probe::Denied),
+            Pm::Dnf,
+        );
+        assert_eq!(l[1].0, Status::Ok);
+        assert_eq!(l[2].0, Status::Warn);
     }
 
     #[test]

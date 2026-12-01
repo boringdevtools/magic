@@ -15,8 +15,8 @@ mod picker;
 mod portal;
 mod server;
 mod state;
-mod wlinput;
-mod wm;
+pub(crate) mod wlinput;
+pub(crate) mod wm;
 
 use anyhow::{Context, Result, anyhow, bail};
 use args::{Action, Backend, Opts};
@@ -98,6 +98,7 @@ fn pick_target(mut o: Opts) -> Result<Option<Opts>> {
 fn grim_injector(
     plan: &Plan,
     follower: Option<&wm::Follower>,
+    debug: bool,
 ) -> Result<Option<Box<dyn input::Inject>>> {
     let (wm, area) = match plan {
         Plan::GrimWindow(wm, _, _) => (
@@ -112,7 +113,7 @@ fn grim_injector(
         return Ok(None);
     };
     let tools = wlinput::detect_tools(wm).map_err(|r| anyhow!("--control with grim: {r}"))?;
-    Ok(Some(Box::new(wlinput::WlInput::new(tools, area))))
+    Ok(Some(Box::new(wlinput::WlInput::new(tools, area, debug))))
 }
 
 fn list() {
@@ -352,7 +353,7 @@ fn share(o: Opts) -> Result<()> {
             (Plan::Ffmpeg(_, _, region), None) if backend == Backend::X11 => {
                 Box::new(input::Xdo::new(*region)?)
             }
-            _ => match grim_injector(&plan, follower.as_ref())? {
+            _ => match grim_injector(&plan, follower.as_ref(), o.debug)? {
                 Some(i) => i,
                 None => bail!(
                     "--control is not supported with the {backend:?} backend \

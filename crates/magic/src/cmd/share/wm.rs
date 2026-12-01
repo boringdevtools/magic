@@ -16,6 +16,10 @@ pub struct Client {
     pub w: u32,
     pub h: u32,
     pub focused: bool,
+    /// Hyprland `stableId` (hex): the ext-foreign-toplevel identifier for `grim -T`.
+    pub toplevel: Option<String>,
+    /// False when the window is not on a visible workspace (Hyprland `visible`).
+    pub visible: bool,
 }
 
 /// One output. `x`/`y` are layout (logical) coordinates; `w`/`h` physical pixels.
@@ -148,6 +152,11 @@ pub fn parse_hypr_clients(json: &str) -> Result<Vec<Client>> {
             w: w.max(0) as u32,
             h: h.max(0) as u32,
             focused: false,
+            toplevel: c["stableId"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .map(String::from),
+            visible: c["visible"].as_bool() != Some(false),
         });
     }
     Ok(out)
@@ -246,6 +255,8 @@ fn walk_sway(n: &Value, out: &mut Vec<Client>) {
                 w: r["width"].as_u64().unwrap_or(0) as u32,
                 h: r["height"].as_u64().unwrap_or(0) as u32,
                 focused: n["focused"].as_bool().unwrap_or(false),
+                toplevel: None,
+                visible: true,
             });
         }
         return;
@@ -291,6 +302,59 @@ pub fn geometry(c: &Client) -> String {
     format!("{},{} {}x{}", c.x, c.y, c.w.max(1), c.h.max(1))
 }
 
+/// How to make grim capture a followed window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum GrimTarget {
+    /// `grim -T <id>`: the window itself, whatever covers it.
+    Toplevel(String),
+    /// `grim -g <region>`: the screen area; `warn` says what is imperfect (print once).
+    Region {
+        geometry: String,
+        warn: Option<Warn>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Warn {
+    NoToplevelCapture,
+    NotVisible,
+}
+
+impl Warn {
+    pub fn text(self) -> &'static str {
+        match self {
+            Warn::NoToplevelCapture => {
+                "region capture: windows covering it are captured too (grim ≥1.5 captures the window itself)"
+            }
+            Warn::NotVisible => {
+                "the shared window is not visible (other workspace?): the region shows whatever is there"
+            }
+        }
+    }
+}
+
+/// Choose grim's capture arguments for `c`. Input mapping is unaffected: it uses the logical
+/// rect and normalized viewer coordinates, never the frame's pixel size.
+pub fn grim_target(c: &Client, grim_has_t: bool) -> GrimTarget {
+    match (&c.toplevel, grim_has_t, c.visible) {
+        (Some(id), true, true) => GrimTarget::Toplevel(id.clone()),
+        (_, _, false) => GrimTarget::Region {
+            geometry: geometry(c),
+            warn: Some(Warn::NotVisible),
+        },
+        _ => GrimTarget::Region {
+            geometry: geometry(c),
+            warn: Some(Warn::NoToplevelCapture),
+        },
+    }
+}
+
+/// Does this `grim` accept `-T`? (`grim -h` lists its options.)
+pub fn grim_help_has_t(help: &str) -> bool {
+    help.split_whitespace()
+        .any(|w| w == "-T" || w.starts_with("-T"))
+}
+
 pub fn list_line(c: &Client) -> String {
     format!("{:>10}  {}x{}  {}  [{}]", c.id, c.w, c.h, c.title, c.class)
 }
@@ -302,16 +366,24 @@ pub fn monitor_line(m: &Monitor) -> String {
     )
 }
 
-/// Follows one window across frames; re-reads geometry at most once per `ttl`.
+/// Follows one window across frames; re-reads it at most once per `ttl`.
 pub struct Follower {
     wm: Wm,
-    id: String,
-    geo: String,
+    c: Client,
     at: Instant,
     ttl: Duration,
 }
 
 impl Follower {
+    fn from(wm: Wm, c: Client) -> Self {
+        Self {
+            wm,
+            c,
+            at: Instant::now(),
+            ttl: Duration::from_secs(1),
+        }
+    }
+
     /// Empty `q` = the active window.
     pub fn new(wm: Wm, q: &str) -> Result<Self> {
         let c = if q.is_empty() {
@@ -324,13 +396,7 @@ impl Follower {
             }
             c.clone()
         };
-        Ok(Self {
-            wm,
-            geo: geometry(&c),
-            id: c.id,
-            at: Instant::now(),
-            ttl: Duration::from_secs(1),
-        })
+        Ok(Self::from(wm, c))
     }
 
     /// Track exactly this client (picker choice).
@@ -340,30 +406,24 @@ impl Follower {
             .into_iter()
             .find(|c| c.id == id)
             .context("chosen window is gone")?;
-        Ok(Self {
-            wm,
-            geo: geometry(&c),
-            id: c.id,
-            at: Instant::now(),
-            ttl: Duration::from_secs(1),
-        })
+        Ok(Self::from(wm, c))
     }
 
     pub fn id(&self) -> &str {
-        &self.id
+        &self.c.id
     }
 
-    pub fn geometry(&mut self) -> Result<&str> {
+    /// The window, re-read when stale.
+    pub fn client(&mut self) -> Result<&Client> {
         if self.at.elapsed() >= self.ttl {
             let cs = self.wm.clients()?;
-            let c = cs
-                .iter()
-                .find(|c| c.id == self.id)
+            self.c = cs
+                .into_iter()
+                .find(|c| c.id == self.c.id)
                 .context("shared window is gone")?;
-            self.geo = geometry(c);
             self.at = Instant::now();
         }
-        Ok(&self.geo)
+        Ok(&self.c)
     }
 }
 
@@ -372,8 +432,8 @@ mod tests {
     use super::*;
 
     const HYPR: &str = r#"[
- {"address":"0xaa","mapped":true,"hidden":false,"at":[10,20],"size":[800,600],"title":"~ : fish","class":"kitty"},
- {"address":"0xbb","mapped":true,"hidden":false,"at":[-1920,0],"size":[1000,700],"title":"Mozilla Firefox","class":"firefox"},
+ {"address":"0xaa","stableId":"1a2b","mapped":true,"hidden":false,"at":[10,20],"size":[800,600],"title":"~ : fish","class":"kitty"},
+ {"address":"0xbb","visible":false,"mapped":true,"hidden":false,"at":[-1920,0],"size":[1000,700],"title":"Mozilla Firefox","class":"firefox"},
  {"address":"0xcc","mapped":false,"hidden":false,"at":[0,0],"size":[1,1],"title":"ghost","class":"x"},
  {"address":"0xdd","mapped":true,"hidden":false,"at":[0,0],"size":[10,10],"title":"Firefox Dev","class":"firefox-dev"}
 ]"#;
@@ -389,6 +449,67 @@ mod tests {
         assert_eq!(c.len(), 3);
         assert_eq!((c[1].x, c[1].y, c[1].w, c[1].h), (-1920, 0, 1000, 700));
         assert_eq!(c[0].class, "kitty");
+    }
+
+    #[test]
+    fn parses_stable_id_and_visible() {
+        let c = parse_hypr_clients(HYPR).unwrap();
+        assert_eq!(c[0].toplevel.as_deref(), Some("1a2b"));
+        assert!(c[0].visible);
+        assert_eq!(c[1].toplevel, None);
+        assert!(!c[1].visible);
+        assert_eq!(parse_sway_tree(SWAY).unwrap()[0].toplevel, None);
+    }
+
+    #[test]
+    fn grim_target_choice() {
+        let c = parse_hypr_clients(HYPR).unwrap();
+        assert_eq!(
+            grim_target(&c[0], true),
+            GrimTarget::Toplevel("1a2b".into())
+        );
+        assert_eq!(
+            grim_target(&c[0], false),
+            GrimTarget::Region {
+                geometry: "10,20 800x600".into(),
+                warn: Some(Warn::NoToplevelCapture)
+            }
+        );
+        // no stableId: region (old Hyprland / sway)
+        assert!(matches!(
+            grim_target(&c[2], true),
+            GrimTarget::Region {
+                warn: Some(Warn::NoToplevelCapture),
+                ..
+            }
+        ));
+        // not visible: region with the visibility warning, even when -T exists
+        let hidden = Client {
+            toplevel: Some("ff".into()),
+            ..c[1].clone()
+        };
+        assert!(matches!(
+            grim_target(&hidden, true),
+            GrimTarget::Region {
+                warn: Some(Warn::NotVisible),
+                ..
+            }
+        ));
+        assert!(
+            Warn::NoToplevelCapture
+                .text()
+                .contains("windows covering it")
+        );
+    }
+
+    #[test]
+    fn grim_help_detection() {
+        assert!(grim_help_has_t(
+            "Usage: grim [options...] [output-file]\n  -T <identifier>  Set the identifier"
+        ));
+        assert!(!grim_help_has_t(
+            "  -t <format>  -g <geometry>  -o <output>"
+        ));
     }
 
     #[test]

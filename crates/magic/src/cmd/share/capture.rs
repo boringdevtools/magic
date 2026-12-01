@@ -279,6 +279,21 @@ pub fn pump_child(
     Ok(())
 }
 
+/// Detect once whether `grim` supports `-T` (grim >= 1.5).
+fn grim_supports_t() -> bool {
+    Command::new("grim")
+        .arg("-h")
+        .output()
+        .map(|o| {
+            super::wm::grim_help_has_t(&format!(
+                "{}{}",
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            ))
+        })
+        .unwrap_or(false)
+}
+
 /// wlroots fallback without a portal: poll `grim` for screenshots.
 pub fn pump_grim(
     mut follow: Option<super::wm::Follower>,
@@ -287,13 +302,28 @@ pub fn pump_grim(
     q: u8,
     hub: &Hub,
 ) -> Result<()> {
+    let has_t = follow.is_some() && grim_supports_t();
+    let mut warned: Vec<super::wm::Warn> = Vec::new();
     let period = Duration::from_secs_f64(1.0 / f64::from(fps));
     loop {
         let t = Instant::now();
         let mut c = Command::new("grim");
         c.args(["-t", "jpeg", "-q", &q.to_string()]);
         if let Some(f) = follow.as_mut() {
-            c.args(["-g", f.geometry()?]);
+            match super::wm::grim_target(f.client()?, has_t) {
+                super::wm::GrimTarget::Toplevel(id) => {
+                    c.args(["-T", &id]);
+                }
+                super::wm::GrimTarget::Region { geometry, warn } => {
+                    if let Some(w) = warn
+                        && !warned.contains(&w)
+                    {
+                        warned.push(w);
+                        eprintln!("share: {}", w.text());
+                    }
+                    c.args(["-g", &geometry]);
+                }
+            }
         } else if let Some(o) = output {
             c.args(["-o", o]);
         }

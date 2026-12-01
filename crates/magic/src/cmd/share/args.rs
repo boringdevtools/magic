@@ -32,6 +32,15 @@ options:
       --debug            print the capture command, negotiated caps (gst -v) and frame sizes
   -h, --help             this help
 
+Control on Hyprland/sway (--backend grim):
+  - Hyprland: wtype + (ydotool with a reachable ydotoold socket, or wlrctl: click on release only)
+  - sway: wtype; the mouse goes through swaymsg
+  - Fedora: sudo dnf install wtype ydotool. Its ydotool.service runs as root, so its
+    /tmp/.ydotool_socket is unusable for you: `sudo systemctl edit ydotool`, set ExecStart= then
+    ExecStart=/usr/bin/ydotoold --socket-path=/tmp/.ydotool_socket --socket-own=<uid>:<gid>,
+    then `sudo systemctl restart ydotool`. magic sets YDOTOOL_SOCKET for the ydotool it runs.
+  - run `magic doctor` to check and get the exact fix for your setup
+
 Troubleshooting a black picture (Wayland portal, e.g. Fedora GNOME/KDE):
   - packages: xdg-desktop-portal plus -gnome or -kde, pipewire-gstreamer,
     gstreamer1-plugins-base + -good (jpegenc); `magic doctor` checks the binaries

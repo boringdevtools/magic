@@ -1,9 +1,11 @@
 //! Interactive target picker for `magic share` (ratatui on /dev/tty, same look as ee/eee).
 //!
-//! Keys: ↑↓ always move. With an empty filter and no `/` pressed: `j`/`k` move, `c` toggles
-//! control, `q` quits, `/` starts filtering and any other printable character starts the
-//! filter with that character. While filtering every printable character is typed (so
-//! `j k c q` are filter text); Backspace edits, Esc clears the filter (then Esc quits).
+//! Keys: ↑↓ always move. Alt+C toggles control and Alt+M cycles the view (all → windows →
+//! monitors/other → all), also while filtering. With an empty filter and no `/` pressed:
+//! `j`/`k` move, `c` toggles control, `q` quits, `/` starts filtering and any other printable
+//! character starts the filter with that character. While filtering every printable character
+//! is typed (so `j k c q` are filter text); Backspace edits, Esc clears the filter (then Esc
+//! quits).
 
 use super::args::{Backend, Opts};
 use super::wm::{Client, Monitor};
@@ -92,6 +94,25 @@ pub enum Row {
     Item(usize),
 }
 
+/// Which items are listed (Alt+M cycles).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum View {
+    All,
+    Windows,
+    /// Everything that is not a window: monitors, all screens, portal.
+    Screens,
+}
+
+impl View {
+    fn name(self) -> &'static str {
+        match self {
+            View::All => "all",
+            View::Windows => "windows",
+            View::Screens => "monitors",
+        }
+    }
+}
+
 pub struct State {
     items: Vec<Item>,
     pub query: String,
@@ -99,6 +120,7 @@ pub struct State {
     /// Position among the selectable (visible) items.
     pub sel: usize,
     pub control: bool,
+    pub view: View,
     grim_reason: Option<String>,
     portal_reason: Option<String>,
     pub msg: Option<String>,
@@ -119,6 +141,7 @@ impl State {
             filtering: false,
             sel: 0,
             control,
+            view: View::All,
             grim_reason,
             portal_reason,
             msg: None,
@@ -130,6 +153,14 @@ impl State {
     fn matching(&self) -> Vec<usize> {
         let q = self.query.to_lowercase();
         (0..self.items.len())
+            .filter(|&i| {
+                let is_win = matches!(self.items[i], Item::Window(_));
+                match self.view {
+                    View::All => true,
+                    View::Windows => is_win,
+                    View::Screens => !is_win,
+                }
+            })
             .filter(|&i| self.items[i].label().to_lowercase().contains(&q))
             .collect()
     }
@@ -189,11 +220,29 @@ impl State {
         if let (true, Some(r)) = (self.control, self.control_reason()) {
             return format!("  {mode}  control unavailable: {r}");
         }
+        let view = match self.view {
+            View::All => String::new(),
+            v => format!("  view: {}", v.name()),
+        };
         if self.filtering {
-            format!("  {mode}  type to filter  ↑↓ move  enter share  esc clear")
+            format!(
+                "  {mode}{view}  type to filter  ↑↓ move  alt+c control  alt+m view  enter share  esc clear"
+            )
         } else {
-            format!("  {mode}  ↑↓/jk move  / filter  c control  enter share  q quit")
+            format!(
+                "  {mode}{view}  ↑↓/jk move  / filter  alt+c control  alt+m all/windows/monitors  enter share  q quit"
+            )
         }
+    }
+
+    fn cycle_view(&mut self) {
+        self.view = match self.view {
+            View::All => View::Windows,
+            View::Windows => View::Screens,
+            View::Screens => View::All,
+        };
+        self.sel = 0;
+        self.scroll = 0;
     }
 }
 
@@ -232,6 +281,16 @@ pub fn key(s: &mut State, k: KeyEvent) -> Outcome {
                 return Outcome::Continue;
             }
             return Outcome::Choose(item, s.control);
+        }
+        KeyCode::Char(c)
+            if k.modifiers.contains(KeyModifiers::ALT)
+                && !k.modifiers.contains(KeyModifiers::CONTROL) =>
+        {
+            match c.to_ascii_lowercase() {
+                'c' => s.control = !s.control,
+                'm' => s.cycle_view(),
+                _ => {}
+            }
         }
         KeyCode::Char(c)
             if k.modifiers == KeyModifiers::NONE || k.modifiers == KeyModifiers::SHIFT =>
@@ -328,6 +387,8 @@ mod tests {
             w: 10,
             h: 10,
             focused: false,
+            toplevel: None,
+            visible: true,
         }
     }
 
@@ -488,6 +549,72 @@ mod tests {
             press(&mut s, KeyCode::Enter),
             Outcome::Choose(_, false)
         ));
+    }
+
+    fn alt(s: &mut State, c: char) -> Outcome {
+        key(s, KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT))
+    }
+
+    #[test]
+    fn alt_c_toggles_while_filtering() {
+        let mut s = state();
+        typ(&mut s, "/ab");
+        alt(&mut s, 'c');
+        assert!(s.control);
+        assert_eq!(s.query, "ab");
+        let k = KeyEvent::new(KeyCode::Char('C'), KeyModifiers::ALT | KeyModifiers::SHIFT);
+        key(&mut s, k);
+        assert!(!s.control);
+        assert_eq!(s.query, "ab");
+        // plain c still toggles when not filtering
+        let mut s = state();
+        press(&mut s, KeyCode::Char('c'));
+        assert!(s.control);
+    }
+
+    #[test]
+    fn alt_m_cycles_views() {
+        let mut s = state();
+        press(&mut s, KeyCode::Down);
+        alt(&mut s, 'm');
+        assert_eq!(s.view, View::Windows);
+        assert_eq!(s.sel, 0);
+        assert_eq!(
+            s.rows(),
+            [Row::Header("Windows"), Row::Item(0), Row::Item(1)]
+        );
+        assert!(s.footer().contains("view: windows"));
+        alt(&mut s, 'm');
+        assert_eq!(s.view, View::Screens);
+        assert_eq!(s.selected(), Some(&Item::Monitor(mon("DP-1"))));
+        assert_eq!(s.rows().len(), 6);
+        assert!(s.footer().contains("view: monitors"));
+        alt(&mut s, 'm');
+        assert_eq!(s.view, View::All);
+        assert_eq!(s.rows().len(), 9);
+        assert!(!s.footer().contains("view:"));
+        // while filtering, view combines with the filter
+        typ(&mut s, "/DP");
+        alt(&mut s, 'm');
+        assert_eq!(s.query, "DP");
+        assert!(s.rows().is_empty());
+        alt(&mut s, 'm');
+        assert_eq!(s.rows(), [Row::Header("Monitors"), Row::Item(2)]);
+    }
+
+    #[test]
+    fn footer_shows_hints() {
+        let mut s = state();
+        let f = s.footer();
+        for h in ["alt+c control", "alt+m all/windows/monitors", "enter share"] {
+            assert!(f.contains(h), "{f}");
+        }
+        typ(&mut s, "/a");
+        let f = s.footer();
+        assert!(
+            f.contains("alt+c control") && f.contains("alt+m view"),
+            "{f}"
+        );
     }
 
     #[test]
