@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3](https://github.com/boringdevtools/magic/compare/v0.1.2...v0.1.3) - 2026-12-01
+
+### Added
+
+- *(share)* TUI picker, --output and Wayland control for grim shares ([#11](https://github.com/boringdevtools/magic/pull/11))
+
 ## [0.1.2](https://github.com/boringdevtools/magic/compare/v0.1.1...v0.1.2) - 2026-12-01
 
 ### Added
