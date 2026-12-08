@@ -41,13 +41,39 @@ The other tools need no wrapper.
 
 <a id="ee"></a>
 
-## ee: env file picker
+## ee: encrypted env files
 
-Pick a file from `~/.config/envvars/` and load it into this shell. Files are plain `.env` style. Most recently used comes first; usage counts are kept for the report.
+`ee` keeps env files encrypted at rest and loads one into this shell. Every file in the store ends up encrypted: files are stored as `<name>.age` (age, scrypt passphrase = one random master key), plain files left from older versions are listed with a `plain` tag and migrated on request (`ee migrate`; the picker asks "encrypt now?"). Most recently used comes first; usage counts are kept for the report.
+
+First run: `ee key init` (also started by `ee new` when no key exists). It generates the master key, asks a recovery passphrase twice (at least 10 characters), writes the passphrase slot `key.age` and, when reachable, stores the key in the OS keyring (`--no-keyring` skips that).
 
 ```cv
-structured-list Key,Action | Type,filter the list | Up / Down,move the selection | Right,preview the file | Enter,source the selected file | Ctrl-E,open the file in $EDITOR | Ctrl-R,usage report (most-sourced files) | Esc,quit without output
+structured-list Command,Action | ee,pick a file and load it | ee <name>; ee use <name>,load a file without the picker (use for names equal to a subcommand) | ee new <name> [--from <file|->],create in $EDITOR or import a file or stdin | ee edit [<name>],edit in $EDITOR (temp copy in a private runtime dir) | ee rm <name>; ee mv <old> <new>,delete or rename | ee ls,list names; plain files are tagged and make it exit 1 | ee show <name> [--reveal],masked view on /dev/tty | magic env decrypt <name>,plaintext on stdout (refused on a tty) | magic env exec <name>... -- <cmd>,run a command with the files loaded | ee key init|status|export|import|passwd|rotate,key management | ee key keyring on|off,add or remove the OS keyring slot | ee lock,drop the cached key | ee migrate [--dry-run] [--keep-plain],encrypt plain files | ee help,usage on stderr
 ```
+
+```cv
+structured-list Key,Action | Type,filter the list | Up / Down,move the selection | Right,masked preview (unlocks on first use) | v,reveal values in the preview | Enter,load the selected file | Ctrl-N,new file | Ctrl-E,edit | Ctrl-D,delete (asks to confirm) | Ctrl-R,usage report | Esc,quit without output
+```
+
+Backup and recovery:
+
+- Keep the `key.age` file (in `~/.local/share/magic/ee/`) and its passphrase, or run `ee key export` (shows the text key `EEK1...` on /dev/tty; `--out <file>` writes it with mode 0600). `ee key import --from <file>` rebuilds the slots. `ee key passwd` changes the passphrase.
+- Without the OS keyring, `age -d key.age` with the passphrase lists the key, and a file can be opened by hand with that key as passphrase: `age -d <name>.age`. Manual check with age 1.1.1 is pending (unverified).
+- Losing every slot without an export loses the data.
+- `ee key rotate` re-encrypts every file with a new key; it is restartable. It is refused when the key comes only from the environment: replace the key file by hand.
+- `ee migrate`: encrypts plain files and removes the originals (`--keep-plain` keeps them; `--dry-run` only lists). Old plaintext may survive in backups, snapshots or sync: rotate the values.
+
+Unlock order: `MAGIC_EE_KEY_FILE`, `MAGIC_EE_KEY`, kernel-keyring cache (Linux, 8 h by default), OS keyring, `key_cmd` from `config.json` (argv array, no shell), passphrase prompt on /dev/tty. `MAGIC_EE_NO_KEYRING=1` and `MAGIC_EE_NO_CACHE=1` switch the keyring and cache off. Exit codes: 0 ok, 1 error, 2 usage, 3 no key source worked, 4 file or key rejected (wrong key, damaged, wrong name).
+
+CI and scripts:
+
+- Set `MAGIC_EE_KEY_FILE` (or `MAGIC_EE_KEY`) to the text key; no init is needed.
+- In scripts use `magic env exec prod -- ./deploy.sh`, or `eval "$(MAGIC_EE_WRAP=2 magic env prod)"`.
+- After updating magic, open a new shell: the wrapper from `magic init` is version 2 (`MAGIC_INIT_V=2`); an old shell prints a hint instead of loading. `magic doctor` checks this.
+
+Limits (not solved by design): malware running as you, rollback of a file to an older version, swap and hibernation, old plaintext blocks after migration, editors that copy the buffer elsewhere, terminal scrollback after `--reveal`.
+
+Unverified: macOS Keychain, Secret Service on a real desktop (locked or absent), kernel keyring over SSH or in containers, zsh and fish wrappers outside CI, `ee sync` and `ee key store --op` (1Password feature `onepassword`, off in release builds; the `op` flags are assumptions).
 
 <a id="eee"></a>
 
@@ -118,6 +144,7 @@ Fedora setup:
    ```
 
    (use your `id -u`:`id -g`), then `sudo systemctl enable --now ydotool` and `sudo systemctl restart ydotool`.
+
 3. To use `ydotool` by hand too: `export YDOTOOL_SOCKET=/tmp/.ydotool_socket` (magic sets it for you).
 4. Without a root service: add `KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"` to `/etc/udev/rules.d/80-uinput.rules`, run `sudo usermod -aG input $USER`, log out and in, then start `ydotoold &` in your session (for example `exec-once = ydotoold` in `hyprland.conf`). The socket goes to `$XDG_RUNTIME_DIR/.ydotool_socket`.
 5. Check with `magic doctor`.
@@ -141,7 +168,7 @@ Run `magic share --help` for every flag.
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,env files + recent list + usage counts,~/.config/envvars/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/
 ```
 
 Nothing is written outside these directories.
@@ -152,5 +179,5 @@ Nothing is written outside these directories.
 
 1. Run the installer. It links `ee`, `eee`, `rr` and `bt` in `~/.local/bin` to `magic`.
 2. Remove the old `ee()` and `eee()` functions from your rc file; `magic init` defines them now.
-3. Your data stays where it is: `~/.config/envvars/`, `~/.config/eee/` and `~/.config/rr/` are read as before.
+3. Your data stays where it is (plain env files show as `plain`; run `ee migrate`): `~/.config/envvars/`, `~/.config/eee/` and `~/.config/rr/` are read as before.
 4. Delete the old binaries once the new aliases work.

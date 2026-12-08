@@ -12,3 +12,9 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
 - Crate graph: split a kitchen-sink crate whose parts change apart; keep proc-macro crates and
   heavy derive deps at the leaves, not in a crate everything depends on. Local rebuilds: set
   `RUSTC_WRAPPER=sccache` if you have it (CI restores `target/` with its cache instead).
+
+## ee secrets (`src/cmd/env/`)
+
+- Pure logic beside the source; integration tests in `tests/it` (one module per topic, fake `$HOME`/`XDG_*`, `MAGIC_EE_KEY_FILE` as key source).
+- Optional feature: `cargo test -p magic --features onepassword` (`sync.rs`, `op.rs`, stub `op`).
+- No `derive(Debug)` on key types; secrets only in `Zeroizing` / `SecretString`, never in argv, errors or a child's environment.
