@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.6](https://github.com/boringdevtools/magic/compare/v0.1.5...v0.1.6) - 2026-12-08
+
+### Fixed
+
+- ee builds on macOS (no pipe2 there) ([#17](https://github.com/boringdevtools/magic/pull/17))
+
+### Other
+
+- Add backup and sync commands with encrypted archives and file watching ([#18](https://github.com/boringdevtools/magic/pull/18))
+
 ## [0.1.5](https://github.com/boringdevtools/magic/compare/v0.1.4...v0.1.5) - 2026-12-08
 
 ### Added
