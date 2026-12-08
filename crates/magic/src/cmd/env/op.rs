@@ -142,6 +142,27 @@ pub fn key_cmd(bin: &str, id: &str, vault: &str, account: Option<&str>) -> Vec<S
     v
 }
 
+/// `whoami`: succeeds when signed in.
+pub fn argv_whoami(account: Option<&str>) -> Vec<String> {
+    with_account(words(&["whoami", "--format", "json"]), account)
+}
+
+pub fn argv_vault_get(name: &str, account: Option<&str>) -> Vec<String> {
+    with_account(words(&["vault", "get", name, "--format", "json"]), account)
+}
+
+pub fn argv_vault_create(name: &str, account: Option<&str>) -> Vec<String> {
+    with_account(
+        words(&["vault", "create", name, "--format", "json"]),
+        account,
+    )
+}
+
+/// A failed `vault get` because the vault does not exist.
+pub fn is_missing_vault(e: &OpError) -> bool {
+    matches!(e, OpError::Failed(m) if m.contains("isn't a vault"))
+}
+
 /// A failed call from its stderr.
 pub fn classify_failure(stderr: &str) -> OpError {
     let low = stderr.to_lowercase();
@@ -210,6 +231,8 @@ pub struct OpSettings {
     pub vault: String,
     /// `op.key_vault`: the `ee key store --op` vault.
     pub key_vault: String,
+    /// `op.auto_sync`: set by `ee op setup`, cleared by `ee op off`.
+    pub auto_sync: bool,
 }
 
 impl OpSettings {
@@ -219,6 +242,7 @@ impl OpSettings {
             account: None,
             vault: SYNC_VAULT.into(),
             key_vault: KEY_VAULT.into(),
+            auto_sync: false,
         };
         let Some(v) = v else { return Ok(s) };
         let o = v.as_object().ok_or("config.json: op must be an object")?;
@@ -239,7 +263,44 @@ impl OpSettings {
         if let Some(x) = get("key_vault")? {
             s.key_vault = x;
         }
+        match o.get("auto_sync") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(serde_json::Value::Bool(b)) => s.auto_sync = *b,
+            Some(_) => return Err("config.json: op.auto_sync must be true or false".into()),
+        }
         Ok(s)
+    }
+}
+
+/// The `op` object with `vault`, `auto_sync` and (when given) `account` set;
+/// every other key stays.
+pub fn merge_op_config(
+    old: Option<&serde_json::Value>,
+    vault: &str,
+    account: Option<&str>,
+    auto_sync: bool,
+) -> serde_json::Value {
+    let mut m = old.and_then(|v| v.as_object().cloned()).unwrap_or_default();
+    m.insert("vault".into(), vault.into());
+    if let Some(a) = account {
+        m.insert("account".into(), a.into());
+    }
+    m.insert("auto_sync".into(), auto_sync.into());
+    serde_json::Value::Object(m)
+}
+
+/// Makes sure vault `name` exists; true = created now.
+pub fn ensure_vault(
+    runner: &dyn OpRunner,
+    name: &str,
+    account: Option<&str>,
+) -> Result<bool, OpError> {
+    match runner.run(&argv_vault_get(name, account), None) {
+        Ok(_) => Ok(false),
+        Err(e) if is_missing_vault(&e) => runner
+            .run(&argv_vault_create(name, account), None)
+            .map(|_| true),
+        Err(e) => Err(e),
     }
 }
 
@@ -567,6 +628,119 @@ pub fn run_key_store(
     key_store(ctx, prompt, cache, &runner, &set)
 }
 
+fn setup_err(e: OpError) -> EeError {
+    match e {
+        OpError::Missing(m) if m.ends_with("not found") => EeError::new(
+            Exit::Error,
+            "1Password CLI `op` not found; install it (https://developer.1password.com/docs/cli/get-started/) \
+             or set op.bin in config.json",
+        ),
+        e => op_err(e),
+    }
+}
+
+fn save_config(ctx: &Ctx) -> Result<(), EeError> {
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&ctx.paths.store)
+        .and_then(|()| store::write_state(&ctx.paths.store, "config.json", &ctx.cfg.to_json()))
+        .map_err(|e| EeError::new(Exit::Error, format!("writing config.json failed: {e}")))
+}
+
+/// `ee op setup`: vault, config, key, first sync.
+pub fn run_setup(
+    ctx: &mut Ctx,
+    vault: Option<String>,
+    account: Option<String>,
+    no_key: bool,
+    prompt: &dyn Prompt,
+    cache: &dyn KeyCache,
+) -> Result<(), EeError> {
+    let set =
+        OpSettings::from_config(ctx.cfg.op.as_ref()).map_err(|m| EeError::new(Exit::Error, m))?;
+    let vault = vault.unwrap_or_else(|| set.vault.clone());
+    let account = account.or_else(|| set.account.clone());
+    let runner = RealOp::new(set.bin.clone());
+    runner
+        .run(&argv_whoami(account.as_deref()), None)
+        .map_err(setup_err)?;
+    let created = ensure_vault(&runner, &vault, account.as_deref()).map_err(setup_err)?;
+    eprintln!(
+        "vault {vault}: {}",
+        if created { "created" } else { "already exists" }
+    );
+    ctx.cfg.op = Some(merge_op_config(
+        ctx.cfg.op.as_ref(),
+        &vault,
+        account.as_deref(),
+        true,
+    ));
+    save_config(ctx)?;
+    eprintln!("config.json: op.vault = {vault}, op.auto_sync = true");
+    if !no_key {
+        run_key_store(ctx, prompt, cache).map_err(|e| {
+            EeError::new(
+                e.code,
+                format!(
+                    "{}\nsetup saved the config; rerun `ee op setup` or `ee key store --op` \
+                     once the key can be stored",
+                    e.msg
+                ),
+            )
+        })?;
+    }
+    super::sync::run(ctx, false)
+}
+
+/// `ee op status`: config, vault reachability, local counts.
+pub fn run_status(ctx: &Ctx) -> Result<(), EeError> {
+    if ctx.cfg.op.is_none() {
+        return Err(EeError::new(
+            Exit::Error,
+            "1Password sync is not set up; run `ee op setup`",
+        ));
+    }
+    let set =
+        OpSettings::from_config(ctx.cfg.op.as_ref()).map_err(|m| EeError::new(Exit::Error, m))?;
+    eprintln!("vault: {}", set.vault);
+    eprintln!("account: {}", set.account.as_deref().unwrap_or("(default)"));
+    eprintln!("auto_sync: {}", set.auto_sync);
+    let counts = super::sync::local_counts(ctx, &set.vault)?;
+    eprintln!(
+        "files: {} synced, {} pending, {} conflicts",
+        counts.synced, counts.pending, counts.conflicts
+    );
+    if counts.plain > 0 {
+        eprintln!("plain (not synced, run ee migrate): {}", counts.plain);
+    }
+    let runner = RealOp::new(set.bin.clone());
+    match runner.run(&argv_vault_get(&set.vault, set.account.as_deref()), None) {
+        Ok(_) => {
+            eprintln!("vault reachable: yes");
+            Ok(())
+        }
+        Err(e) => {
+            eprintln!("vault reachable: no");
+            Err(setup_err(e))
+        }
+    }
+}
+
+/// `ee op off`: auto_sync = false, everything else stays.
+pub fn run_off(ctx: &mut Ctx) -> Result<(), EeError> {
+    let Some(old) = ctx.cfg.op.as_ref().and_then(|v| v.as_object()) else {
+        eprintln!("1Password sync is not set up; nothing to turn off");
+        return Ok(());
+    };
+    let mut m = old.clone();
+    m.insert("auto_sync".into(), false.into());
+    ctx.cfg.op = Some(serde_json::Value::Object(m));
+    save_config(ctx)?;
+    eprintln!("op.auto_sync = false; `ee sync` still works by hand");
+    Ok(())
+}
+
 #[cfg(test)]
 pub(super) mod fake {
     use std::cell::RefCell;
@@ -663,6 +837,71 @@ mod tests {
             key_cmd("op", "abc", "Private", None),
             s(&["op", "document", "get", "abc", "--vault", "Private"])
         );
+    }
+
+    #[test]
+    fn setup_argv_builders_are_exact() {
+        assert_eq!(argv_whoami(None), s(&["whoami", "--format", "json"]));
+        assert_eq!(
+            argv_whoami(Some("a")),
+            s(&["whoami", "--format", "json", "--account", "a"])
+        );
+        assert_eq!(
+            argv_vault_get("V", None),
+            s(&["vault", "get", "V", "--format", "json"])
+        );
+        assert_eq!(
+            argv_vault_create("V", Some("a")),
+            s(&["vault", "create", "V", "--format", "json", "--account", "a"])
+        );
+    }
+
+    #[test]
+    fn missing_vault_detected() {
+        let e = classify_failure("[ERROR] 2026/01/01 \"V\" isn't a vault in this account.\n");
+        assert!(is_missing_vault(&e));
+        assert!(!is_missing_vault(&OpError::SignedOut));
+        assert!(!is_missing_vault(&OpError::Failed("boom".into())));
+    }
+
+    #[test]
+    fn merged_config_keeps_other_keys() {
+        let old = serde_json::json!({"bin": "/x/op", "key_vault": "K", "vault": "old"});
+        let m = merge_op_config(Some(&old), "V", Some("acc"), true);
+        assert_eq!(
+            m,
+            serde_json::json!({"bin": "/x/op", "key_vault": "K", "vault": "V",
+                "account": "acc", "auto_sync": true})
+        );
+        // no account given: an existing one stays
+        let old = serde_json::json!({"account": "keep"});
+        let m = merge_op_config(Some(&old), "V", None, true);
+        assert_eq!(m["account"], "keep");
+        let m = merge_op_config(None, "V", None, true);
+        assert_eq!(m, serde_json::json!({"vault": "V", "auto_sync": true}));
+        // a non-object is replaced
+        let m = merge_op_config(Some(&serde_json::json!(3)), "V", None, false);
+        assert_eq!(m, serde_json::json!({"vault": "V", "auto_sync": false}));
+    }
+
+    #[test]
+    fn ensure_vault_creates_only_when_missing() {
+        let fake = FakeOp::default()
+            .reply(Err(OpError::Failed(
+                "\"V\" isn't a vault in this account".into(),
+            )))
+            .reply(Ok(b"{}"));
+        assert_eq!(ensure_vault(&fake, "V", None), Ok(true));
+        let calls = fake.calls.borrow();
+        assert_eq!(calls[0].0, argv_vault_get("V", None));
+        assert_eq!(calls[1].0, argv_vault_create("V", None));
+        drop(calls);
+        let fake = FakeOp::default().reply(Ok(b"{}"));
+        assert_eq!(ensure_vault(&fake, "V", None), Ok(false));
+        assert_eq!(fake.calls.borrow().len(), 1);
+        let fake = FakeOp::default().reply(Err(OpError::SignedOut));
+        assert_eq!(ensure_vault(&fake, "V", None), Err(OpError::SignedOut));
+        assert_eq!(fake.calls.borrow().len(), 1);
     }
 
     #[test]
@@ -788,9 +1027,17 @@ mod tests {
                 bin: "/x/op".into(),
                 account: Some("a".into()),
                 vault: "v".into(),
-                key_vault: "k".into()
+                key_vault: "k".into(),
+                auto_sync: false
             }
         );
+        assert!(!d.auto_sync);
+        let v = serde_json::json!({"auto_sync": true});
+        assert!(OpSettings::from_config(Some(&v)).unwrap().auto_sync);
+        let v = serde_json::json!({"auto_sync": null});
+        assert!(!OpSettings::from_config(Some(&v)).unwrap().auto_sync);
+        assert!(OpSettings::from_config(Some(&serde_json::json!({"auto_sync": "yes"}))).is_err());
+        assert!(OpSettings::from_config(Some(&serde_json::json!({"auto_sync": 1}))).is_err());
         assert!(OpSettings::from_config(Some(&serde_json::json!({"vault": 1}))).is_err());
         assert!(OpSettings::from_config(Some(&serde_json::json!({"vault": ""}))).is_err());
         assert!(OpSettings::from_config(Some(&serde_json::json!([1]))).is_err());

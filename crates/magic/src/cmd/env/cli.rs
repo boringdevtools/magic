@@ -4,7 +4,7 @@
 /// Every subcommand word (`ee <word>`); none may be a new/mv target name.
 pub const WORDS: &[&str] = &[
     "use", "new", "edit", "rm", "mv", "ls", "show", "decrypt", "exec", "key", "lock", "migrate",
-    "help", "sync",
+    "help", "sync", "op",
 ];
 
 pub const USAGE: &str = "usage: ee [<name>]\n\
@@ -67,6 +67,17 @@ pub enum KeyCmd {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+pub enum OpCmd {
+    Setup {
+        vault: Option<String>,
+        account: Option<String>,
+        no_key: bool,
+    },
+    Status,
+    Off,
+}
+
+#[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Pick,
     Use(String),
@@ -96,6 +107,7 @@ pub enum Command {
     Sync {
         dry_run: bool,
     },
+    Op(OpCmd),
     Help,
 }
 
@@ -238,10 +250,48 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
                 dry_run: !fl.is_empty(),
             })
         }
+        "op" if !rest.is_empty() => parse_op(rest),
         n if n.starts_with('-') => usage(format!("unknown option {n:?}")),
         n if rest.is_empty() => Ok(Command::Use(name(n)?)),
         n => usage(format!("unknown subcommand {n:?}")),
     }
+}
+
+fn parse_op(rest: &[String]) -> Result<Command, Usage> {
+    let args = &rest[1..];
+    let o = match rest[0].as_str() {
+        "setup" => {
+            let (mut vault, mut account, mut no_key) = (None, None, false);
+            let mut it = args.iter();
+            while let Some(a) = it.next() {
+                let slot = match a.as_str() {
+                    "--no-key" => {
+                        no_key = true;
+                        continue;
+                    }
+                    "--vault" => &mut vault,
+                    "--account" => &mut account,
+                    _ => return usage(format!("op setup: unexpected {a:?}")),
+                };
+                match it.next() {
+                    Some(v) if !v.is_empty() && !v.starts_with("--") && slot.is_none() => {
+                        *slot = Some(v.clone())
+                    }
+                    _ => return usage(format!("op setup: {a} needs one value")),
+                }
+            }
+            OpCmd::Setup {
+                vault,
+                account,
+                no_key,
+            }
+        }
+        "status" if args.is_empty() => OpCmd::Status,
+        "off" if args.is_empty() => OpCmd::Off,
+        "status" | "off" => return usage(format!("op {} takes no arguments", rest[0])),
+        other => return usage(format!("op: unknown subcommand {other:?}")),
+    };
+    Ok(Command::Op(o))
 }
 
 /// `[<opt> <value>] [--passphrase-stdin]` in any order.
@@ -451,6 +501,25 @@ mod tests {
             (vec!["help"], Help),
             (vec!["--help"], Help),
             (vec!["sync", "--dry-run"], Sync { dry_run: true }),
+            (
+                vec!["op", "setup"],
+                Op(OpCmd::Setup {
+                    vault: None,
+                    account: None,
+                    no_key: false,
+                }),
+            ),
+            (
+                vec!["op", "setup", "--no-key", "--account", "a", "--vault", "v"],
+                Op(OpCmd::Setup {
+                    vault: Some(s("v")),
+                    account: Some(s("a")),
+                    no_key: true,
+                }),
+            ),
+            (vec!["op", "status"], Op(OpCmd::Status)),
+            (vec!["op", "off"], Op(OpCmd::Off)),
+            (vec!["op"], Use(s("op"))),
         ];
         for (args, want) in cases {
             assert_eq!(p(&args), Ok(want), "{args:?}");
@@ -467,6 +536,12 @@ mod tests {
             vec!["new", "ls"],
             vec!["mv", "a", "ls"],
             vec!["new", ".x"],
+            vec!["op", "bogus"],
+            vec!["op", "setup", "--vault"],
+            vec!["op", "setup", "--vault", "a", "--vault", "b"],
+            vec!["op", "setup", "x"],
+            vec!["op", "status", "x"],
+            vec!["new", "op"],
         ] {
             assert!(matches!(p(&args), Err(Usage(_))), "{args:?}");
         }
@@ -476,7 +551,7 @@ mod tests {
     fn words_cover_every_subcommand() {
         for w in [
             "use", "new", "edit", "rm", "mv", "ls", "show", "decrypt", "exec", "key", "lock",
-            "migrate", "help", "sync",
+            "migrate", "help", "sync", "op",
         ] {
             assert!(WORDS.contains(&w), "{w}");
         }

@@ -509,3 +509,163 @@ fn archive_race_pulls_instead() {
     assert_eq!(documents(&w, VAULT).len(), 1);
     assert_eq!(content(&w, "prod"), body("one"));
 }
+
+// ---- ee op setup / status / off ----
+
+fn cfg(w: &World) -> serde_json::Value {
+    serde_json::from_str(&fs::read_to_string(w.store().join("config.json")).unwrap()).unwrap()
+}
+
+fn assert_cfg_private(w: &World) {
+    use std::os::unix::fs::PermissionsExt;
+    let m = fs::metadata(w.store().join("config.json")).unwrap();
+    assert_eq!(m.permissions().mode() & 0o777, 0o600);
+}
+
+fn op_cmd(w: &World, args: &[&str]) -> Output {
+    let mut a = vec!["op"];
+    a.extend_from_slice(args);
+    let o = run(ee_op(w, &a));
+    assert_eq!(out(&o), "", "ee op printed on stdout");
+    o
+}
+
+#[test]
+fn op_setup_creates_vault_config_key_and_syncs() {
+    let w = World::new();
+    w.seed("prod", body("one").as_bytes());
+    let o = op_cmd(&w, &["setup"]);
+    ok(&o);
+    assert!(
+        argv_log(&w).contains("vault create magic-ee"),
+        "{}",
+        argv_log(&w)
+    );
+    let c = cfg(&w);
+    assert_eq!(c["op"]["auto_sync"], true);
+    assert_eq!(c["op"]["vault"], "magic-ee");
+    assert_cfg_private(&w);
+    assert!(c["key_cmd"].is_array(), "{c}");
+    assert_eq!(documents(&w, "Private").len(), 1);
+    assert_eq!(documents(&w, VAULT).len(), 1);
+    assert!(state(&w).is_some());
+    assert_stub_clean(&stub_dir(&w).join(VAULT));
+    assert!(!argv_log(&w).contains("EEK1"));
+}
+
+#[test]
+fn op_setup_no_key_and_custom_vault() {
+    let w = World::new();
+    w.seed("prod", body("one").as_bytes());
+    let o = op_cmd(
+        &w,
+        &["setup", "--no-key", "--vault", "mine", "--account", "acc"],
+    );
+    ok(&o);
+    let c = cfg(&w);
+    assert_eq!(c["op"]["vault"], "mine");
+    assert_eq!(c["op"]["account"], "acc");
+    assert!(c.get("key_cmd").is_none(), "{c}");
+    assert!(documents(&w, "Private").is_empty());
+    assert_eq!(documents(&w, "mine").len(), 1);
+    assert!(argv_log(&w).contains("vault create mine --format json --account acc"));
+}
+
+#[test]
+fn op_setup_is_idempotent() {
+    let w = World::new();
+    w.seed("prod", body("one").as_bytes());
+    ok(&op_cmd(&w, &["setup", "--no-key"]));
+    let before = argv_log(&w).matches("vault create").count();
+    assert_eq!(before, 1);
+    ok(&op_cmd(&w, &["setup", "--no-key"]));
+    let log = argv_log(&w);
+    assert_eq!(log.matches("vault create").count(), 1, "{log}");
+    assert_eq!(log.matches("vault get").count(), 2, "{log}");
+    assert_eq!(documents(&w, VAULT).len(), 1);
+}
+
+#[test]
+fn op_setup_keeps_other_config_keys() {
+    let w = World::new();
+    w.seed("prod", body("one").as_bytes());
+    fs::write(
+        w.store().join("config.json"),
+        r#"{"cache_ttl_min": 480, "op": {"key_vault": "K", "bin": "op"}}"#,
+    )
+    .unwrap();
+    ok(&op_cmd(&w, &["setup", "--no-key"]));
+    let c = cfg(&w);
+    assert_eq!(c["op"]["key_vault"], "K");
+    assert_eq!(c["op"]["bin"], "op");
+    assert_eq!(c["op"]["auto_sync"], true);
+}
+
+#[test]
+fn op_setup_signed_out() {
+    let w = World::new();
+    w.seed("prod", body("one").as_bytes());
+    let cfgp = w.store().join("config.json");
+    let before = fs::read(&cfgp).ok();
+    let mut c = ee_op(&w, &["op", "setup"]);
+    c.env("OP_STUB_FAIL", "signedout");
+    let o = run(c);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("signed in"), "{}", err(&o));
+    assert_eq!(fs::read(&cfgp).ok(), before);
+}
+
+#[test]
+fn op_setup_missing_binary() {
+    let w = World::new();
+    let mut c = w.ee(&["op", "setup"]);
+    c.env("PATH", w.tmp.path().join("nothing-here"));
+    let o = run(c);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(
+        err(&o).contains("`op` not found; install it"),
+        "{}",
+        err(&o)
+    );
+}
+
+#[test]
+fn op_status_counts_and_off() {
+    let w = World::new();
+    // not set up
+    let o = op_cmd(&w, &["status"]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("ee op setup"), "{}", err(&o));
+
+    w.seed("a", body("one").as_bytes());
+    w.seed("b", body("two").as_bytes());
+    ok(&op_cmd(&w, &["setup", "--no-key"]));
+    let o = op_cmd(&w, &["status"]);
+    ok(&o);
+    let e = err(&o);
+    assert!(e.contains("auto_sync: true"), "{e}");
+    assert!(e.contains("vault reachable: yes"), "{e}");
+    assert!(e.contains("2 synced, 0 pending, 0 conflicts"), "{e}");
+
+    change(&w, "b", &body("three"));
+    w.seed("c-conflict-5", body("x").as_bytes());
+    w.seed("d-conflict-y", body("y").as_bytes());
+    let e = err(&op_cmd(&w, &["status"]));
+    assert!(e.contains("1 synced, 2 pending, 1 conflicts"), "{e}");
+    assert!(!e.contains("plain (not synced"), "{e}");
+    w.plain("legacy", &body("plain"));
+    let e = err(&op_cmd(&w, &["status"]));
+    assert!(e.contains("plain (not synced, run ee migrate): 1"), "{e}");
+
+    // unreachable vault: error exit
+    fs::remove_dir_all(stub_dir(&w).join(VAULT)).unwrap();
+    let o = op_cmd(&w, &["status"]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("vault reachable: no"), "{}", err(&o));
+
+    ok(&op_cmd(&w, &["off"]));
+    assert_cfg_private(&w);
+    let c = cfg(&w);
+    assert_eq!(c["op"]["auto_sync"], false);
+    assert_eq!(c["op"]["vault"], "magic-ee");
+}

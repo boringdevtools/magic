@@ -105,6 +105,65 @@ pub fn decide(local: Option<&str>, base: Option<&Base>, remote: Option<&Remote>)
     }
 }
 
+/// Local files by sync state (`ee op status`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Same sha as the last sync and a remote id on record.
+    pub synced: usize,
+    /// Not yet pushed: no state entry, or the sha differs.
+    pub pending: usize,
+    /// Conflict copies (`<name>-conflict-<time>`), counted apart from the rest.
+    pub conflicts: usize,
+    /// Plain files: never synced.
+    pub plain: usize,
+}
+
+/// Whether `name` is a copy made by [`conflict_name`]:
+/// `<base>-conflict-<digits>` with an optional `-<digits>`.
+pub fn is_conflict_name(name: &str) -> bool {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let Some(i) = name.rfind("-conflict-") else {
+        return false;
+    };
+    let rest = &name[i + "-conflict-".len()..];
+    match rest.split_once('-') {
+        Some((a, b)) => digits(a) && digits(b),
+        None => digits(rest),
+    }
+}
+
+/// Counts `(name, local sha)` pairs against the sync state.
+pub fn count_status(local: &[(String, String)], state: &State) -> Counts {
+    let mut c = Counts::default();
+    for (name, sha) in local {
+        if is_conflict_name(name) {
+            c.conflicts += 1;
+        } else if state
+            .files
+            .get(name)
+            .is_some_and(|b| !b.id.is_empty() && b.sha == *sha)
+        {
+            c.synced += 1;
+        } else {
+            c.pending += 1;
+        }
+    }
+    c
+}
+
+/// Counts of the local encrypted files of `ctx` against `.ee_sync.json`.
+pub fn local_counts(ctx: &Ctx, vault: &str) -> Result<Counts, EeError> {
+    let state = State::load(&ctx.paths.store, vault)?;
+    let mut local = Vec::new();
+    for e in ctx.entries.iter().filter(|e| e.kind == Kind::Age) {
+        let bytes = fs::read(ctx.paths.store.join(age_file(&e.name)))?;
+        local.push((e.name.clone(), sha_hex(&bytes)));
+    }
+    let mut c = count_status(&local, &state);
+    c.plain = ctx.entries.iter().filter(|e| e.kind == Kind::Plain).count();
+    Ok(c)
+}
+
 /// Contents of `.ee_sync.json`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
@@ -158,7 +217,7 @@ impl State {
     }
 
     /// Missing or for another vault = empty (every name compares fresh).
-    fn load(store: &Path, vault: &str) -> Result<State, EeError> {
+    pub(super) fn load(store: &Path, vault: &str) -> Result<State, EeError> {
         let empty = State {
             vault: vault.into(),
             files: BTreeMap::new(),
@@ -652,6 +711,45 @@ mod tests {
             version: 3,
         };
         assert_eq!(decide(Some("aa"), Some(&base), Some(&other)), Action::Pull);
+    }
+
+    #[test]
+    fn status_counts() {
+        let mut st = State {
+            vault: "V".into(),
+            files: BTreeMap::new(),
+        };
+        st.files.insert("a".into(), b("aa", 1));
+        st.files.insert("b".into(), b("old", 1));
+        let l = |n: &str, h: &str| (n.to_string(), h.to_string());
+        let local = [
+            l("a", "aa"),
+            l("b", "new"),
+            l("c", "cc"),
+            l("a-conflict-12", "aa"),
+            l("a-conflict-12-2", "aa"),
+            l("x-conflict-y", "xx"),
+        ];
+        assert_eq!(
+            count_status(&local, &st),
+            Counts {
+                synced: 1,
+                pending: 3,
+                conflicts: 2,
+                plain: 0
+            }
+        );
+        assert_eq!(count_status(&[], &st), Counts::default());
+        // an entry without an id never counts as synced
+        st.files.insert(
+            "d".into(),
+            Base {
+                id: String::new(),
+                version: 0,
+                sha: "dd".into(),
+            },
+        );
+        assert_eq!(count_status(&[l("d", "dd")], &st).pending, 1);
     }
 
     #[test]

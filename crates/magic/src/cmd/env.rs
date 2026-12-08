@@ -846,6 +846,26 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
         } => migrate::run(&ctx, dry_run, keep_plain)?,
         #[cfg(feature = "onepassword")]
         Command::Sync { dry_run } => sync::run(&ctx, dry_run)?,
+        #[cfg(feature = "onepassword")]
+        Command::Op(cmd) => match cmd {
+            cli::OpCmd::Setup {
+                vault,
+                account,
+                no_key,
+            } => {
+                let cache = unlock::default_cache(ctx.cfg.cache_ttl_min);
+                op::run_setup(&mut ctx, vault, account, no_key, &prompt, &*cache)?
+            }
+            cli::OpCmd::Status => op::run_status(&ctx)?,
+            cli::OpCmd::Off => op::run_off(&mut ctx)?,
+        },
+        #[cfg(not(feature = "onepassword"))]
+        Command::Op(_) => {
+            return Err(EeError::new(
+                Exit::Error,
+                "ee op needs a build with the onepassword feature",
+            ));
+        }
         #[cfg(not(feature = "onepassword"))]
         Command::Sync { .. } => {
             return Err(EeError::new(

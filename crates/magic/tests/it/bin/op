@@ -67,6 +67,16 @@ parse "$@"
 set -- $pos
 
 case $cmd in
+"vault get")
+	[ -n "${1:-}" ] || die "vault name required"
+	[ -d "$dir/$1" ] || die "\"$1\" isn't a vault in this account. Check the spelling and try again."
+	printf '{"id":"%s","name":"%s"}\n' "$1" "$1"
+	;;
+"vault create")
+	[ -n "${1:-}" ] || die "vault name required"
+	mkdir -p "$dir/$1"
+	printf '{"id":"%s","name":"%s"}\n' "$1" "$1"
+	;;
 "document create")
 	[ "${1:-}" = - ] || die "stub reads documents from stdin only"
 	[ -n "$vault" ] && [ -n "$title" ] || die "--vault and --title are required"
