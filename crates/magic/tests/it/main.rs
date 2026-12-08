@@ -4,5 +4,7 @@ mod common;
 mod edit;
 mod key;
 mod migrate;
+#[cfg(feature = "onepassword")]
+mod op;
 mod rotate;
 mod source;

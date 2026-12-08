@@ -650,6 +650,18 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
         Command::Key(KeyCmd::Rotate { passphrase_stdin }) => {
             rotate::run(&mut ctx, passphrase_stdin, &prompt)?
         }
+        #[cfg(feature = "onepassword")]
+        Command::Key(KeyCmd::Store { op: true }) => {
+            let cache = unlock::default_cache(ctx.cfg.cache_ttl_min);
+            op::run_key_store(&mut ctx, &prompt, &*cache)?
+        }
+        #[cfg(not(feature = "onepassword"))]
+        Command::Key(KeyCmd::Store { op: true }) => {
+            return Err(EeError::new(
+                Exit::Error,
+                "ee key store --op needs a build with the onepassword feature",
+            ));
+        }
         Command::Key(k) => {
             let cache = unlock::default_cache(ctx.cfg.cache_ttl_min);
             let os = keycmd::store_from_env();

@@ -153,7 +153,7 @@ pub(super) fn record_id(ctx: &mut Ctx, id: &str) -> Result<(), EeError> {
     store::write_state(&ctx.paths.store, KEYID_FILE, &format!("{id}\n")).map_err(err_io)
 }
 
-fn unlock_keys(
+pub(super) fn unlock_keys(
     ctx: &Ctx,
     prompt: &dyn Prompt,
     cache: &dyn KeyCache,
