@@ -2,7 +2,7 @@
 {% import "icons.html" as i %}
 {% set install = "curl -fsSL https://magic.boringdevtools.com/install.sh | sh" %}
 {% set tools = [
-  {"id": "ee", "cmd": "magic env", "name": "Env files", "line": "Fuzzy-pick an env file and load it into this shell."},
+  {"id": "ee", "cmd": "magic env", "name": "Env files", "line": "Encrypted env files: pick one, load it into this shell."},
   {"id": "eee", "cmd": "magic repo", "name": "Repo jump", "line": "Pick any cloned repo and cd straight into it."},
   {"id": "rr", "cmd": "magic run", "name": "Run", "line": "Set a command once per directory. Type rr."},
   {"id": "bt", "cmd": "magic term", "name": "Share terminal", "line": "Open this terminal in a browser tab."},
@@ -16,7 +16,7 @@
     <div class="mg-hero-copy">
       <span class="cv-badge-badge" data-variant="outline" data-size="md">Linux &amp; macOS · x86_64 &amp; arm64 · MIT</span>
       <h1 class="mg-hero-title">Seven terminal chores.<br />One tiny binary.</h1>
-      <p class="mg-hero-sub">magic loads env files, jumps into repos, runs the right command per directory, shares your terminal or any window in the browser, switches power profiles and shows what each app is using. No daemon, no config to start.</p>
+      <p class="mg-hero-sub">magic keeps env files encrypted and loads them, jumps into repos, runs the right command per directory, shares your terminal or any window in the browser, switches power profiles and shows what each app is using. No daemon, no config to start.</p>
       <div class="mg-install cv-card-card" data-variant="outlined" data-padding="none">
         <code class="mg-install-cmd"><span class="mg-prompt" aria-hidden="true">$</span> {{ install }}</code>
         <button type="button" class="cv-button-button" data-variant="primary" data-size="sm" data-copy="{{ install }}">{{ i.glyph("copy") }}<span class="mg-copy-label">Copy</span></button>
@@ -27,7 +27,7 @@
       <div class="mg-term-bar"><span></span><span></span><span></span><em>~/github.com/you/app</em></div>
 <pre class="mg-term-body"><span class="mg-c"># jump into a repo</span>
 <b>$</b> eee app
-<span class="mg-c"># load staging credentials</span>
+<span class="mg-c"># decrypt + load staging credentials</span>
 <b>$</b> ee staging
 <span class="mg-c"># run this project's dev command</span>
 <b>$</b> rr
@@ -64,9 +64,11 @@
       <div class="mg-feature-copy">
         <h3 class="mg-h3">{{ i.glyph("ee") }}<span>ee</span><span class="cv-tag-tag" data-variant="default" data-size="sm">magic env</span></h3>
         <p>Fuzzy-pick a file from <code class="cv-code-code" data-size="sm">~/.config/envvars/</code> and load it into the shell you are in. Most recently used comes first. No more hand-sourcing.</p>
-        <p class="mg-keys"><kbd class="cv-kbd-kbd" data-size="sm">Enter</kbd> load <kbd class="cv-kbd-kbd" data-size="sm">→</kbd> preview <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-E</kbd> edit <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-R</kbd> usage</p>
+        <p>Every file is encrypted at rest with age; plaintext never touches the disk. Unlock once per session via your OS keyring or a short-lived cache, no long password each time. <code class="cv-code-code" data-size="sm">ee migrate</code> encrypts existing files; <code class="cv-code-code" data-size="sm">ee new</code> and <code class="cv-code-code" data-size="sm">ee edit</code> work on a safe temp copy.</p>
+        <p>Optional 1Password: <code class="cv-code-code" data-size="sm">ee op setup</code> keeps every file as a Document in a dedicated vault, synced on each change.</p>
+        <p class="mg-keys"><kbd class="cv-kbd-kbd" data-size="sm">Enter</kbd> load <kbd class="cv-kbd-kbd" data-size="sm">→</kbd> preview <kbd class="cv-kbd-kbd" data-size="sm">v</kbd> reveal <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-N</kbd> new <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-E</kbd> edit <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-D</kbd> delete <kbd class="cv-kbd-kbd" data-size="sm">Ctrl-R</kbd> usage</p>
       </div>
-      <figure class="mg-shot cv-card-card" data-variant="default" data-padding="none"><img src="/ee.png" width="900" height="420" alt="ee: a fuzzy list of env files with a preview pane" loading="lazy" /></figure>
+      <figure class="mg-shot cv-card-card" data-variant="default" data-padding="none"><img src="/ee.png" width="900" height="420" alt="ee: a fuzzy list of encrypted env files with a masked preview pane" loading="lazy" /></figure>
     </article>
 
     <article class="mg-feature" id="eee">
