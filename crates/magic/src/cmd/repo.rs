@@ -238,7 +238,10 @@ fn pick(cfg: &Path, repos: Vec<String>) -> io::Result<Option<String>> {
 }
 
 fn cd_line(path: &Path) -> String {
-    format!("cd {}", crate::tui::util::sh_quote(&path.to_string_lossy()))
+    format!(
+        "cd {}",
+        crate::tui::util::shell_quote(&path.to_string_lossy())
+    )
 }
 
 pub fn run(args: Vec<String>) -> Result<()> {

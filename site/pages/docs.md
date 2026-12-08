@@ -41,13 +41,49 @@ The other tools need no wrapper.
 
 <a id="ee"></a>
 
-## ee: env file picker
+## ee: encrypted env files
 
-Pick a file from `~/.config/envvars/` and load it into this shell. Files are plain `.env` style. Most recently used comes first; usage counts are kept for the report.
+`ee` keeps env files encrypted at rest and loads one into this shell. Every file in the store ends up encrypted: files are stored as `<name>.age` (age, scrypt passphrase = one random master key), plain files left from older versions are listed with a `plain` tag and migrated on request (`ee migrate`; the picker asks "encrypt now?"). Most recently used comes first; usage counts are kept for the report.
+
+First run: `ee key init` (`ee new` without a key stops and tells you to run it). It generates the master key, asks a recovery passphrase twice (at least 10 characters), writes the passphrase slot `key.age` and, when reachable, stores the key in the OS keyring (`--no-keyring` skips that).
 
 ```cv
-structured-list Key,Action | Type,filter the list | Up / Down,move the selection | Right,preview the file | Enter,source the selected file | Ctrl-E,open the file in $EDITOR | Ctrl-R,usage report (most-sourced files) | Esc,quit without output
+structured-list Command,Action | ee,pick a file and load it | ee <name>; ee use <name>,load a file without the picker (use for names equal to a subcommand) | ee new <name> [--from <file or ->],create in $EDITOR or import a file or stdin (- is stdin) | ee edit [<name>],edit in $EDITOR (temp copy in a private runtime dir) | ee rm <name>; ee mv <old> <new>,delete or rename | ee ls,list names on stderr; plain files are tagged and make it exit 1 | magic env decrypt <name>,plaintext on stdout (refused on a tty) | magic env exec <name>... -- <cmd>,run a command with the files loaded | ee key init or status or export or import or passwd or rotate,key management (--passphrase-stdin reads the passphrase from stdin instead of the tty) | ee key keyring on or off,add or remove the OS keyring slot | ee lock,drop the cached key | ee migrate [--dry-run] [--keep-plain],encrypt plain files | ee op setup [--vault <v>] [--account <a>] [--no-key],connect a 1Password vault (see 1Password below) | ee op status; ee op off,show sync state; stop auto-sync | ee sync [--dry-run],sync encrypted files with 1Password | ee key store --op,save the key in 1Password | ee help,usage on stderr
 ```
+
+```cv
+structured-list Key,Action | Type,filter the list | Up / Down,move the selection | Right,masked preview (unlocks on first use) | v,reveal values in the preview | Enter,load the selected file | Ctrl-N,new file | Ctrl-E,edit | Ctrl-D,delete (asks to confirm) | Ctrl-R,usage report | Esc,quit without output
+```
+
+Backup and recovery:
+
+- Keep the `key.age` file (in `~/.local/share/magic/ee/`) and its passphrase, or run `ee key export` (shows the text key `EEK1...` on /dev/tty; `--out <file>` writes it with mode 0600). `ee key import --from <file>` rebuilds the slots. `ee key passwd` changes the passphrase.
+- Recovery by hand: files use scrypt work factor 10, the key slot 18. Decrypting a stored file with age and the key text (`EEK1...`) as passphrase prints the content with a first line `#ee1 <name>`; drop that line. Decrypting the slot with the recovery passphrase prints the key list. Unverified with age 1.1.1 (it reads a passphrase only from a tty).
+- Losing every slot without an export loses the data.
+- `ee key rotate` re-encrypts every file with a new key; it is restartable. It is refused when `key_cmd` is set in `config.json` (remove it, rotate, point it at the new key from `ee key export`), when the key slot is missing (run `ee key init`), and when the key comes only from the environment (replace the key file by hand).
+- `ee migrate`: encrypts plain files and removes the originals (`--keep-plain` keeps them; `--dry-run` only lists). Old plaintext may survive in backups, snapshots or sync: rotate the values.
+
+### 1Password
+
+Optional: keep every ee file in a dedicated 1Password vault. Nothing talks to 1Password until you run `ee op setup`.
+
+- Setup: install the 1Password CLI `op` and sign in (`op signin`), then run `ee op setup`. It creates the vault `magic-ee` if missing (`--vault <name>` picks another, `--account <a>` an account), writes the `op` section of `config.json` (`vault`, `account`, `auto_sync: true`), stores the master key as a Document in the `Private` vault (`op.key_vault` changes it; `ee key store --op`; skip with `--no-key`) and runs a first `ee sync`.
+- What is stored: one Document per file, titled `ee/<name>`. The content is the same age ciphertext as the file on disk; 1Password never sees plaintext, and the Documents are useless without the master key. Plain files are not uploaded (run `ee migrate`).
+- Auto-sync: after `ee new`, `edit`, `rm`, `mv`, `migrate` and `key rotate`, the changed files are pushed (`rm` archives the Document). Loading a file never calls `op`. It never prompts: a failure (also a locked key) prints one warning, keeps the exit code 0 and marks the names pending in `.ee_sync.json`; the next `ee sync` retries them. `ee op off` turns auto-sync off; `ee sync` still works by hand.
+- `ee op status`: config, whether the vault is reachable, and counts of synced, pending and conflict files. When both sides changed, `ee sync` keeps the remote copy as `<name>-conflict-<time>`; merge and remove it.
+- Recovery on a new machine: install magic and `op` and sign in. Get the key first: the `magic ee key <id>` Document in the `Private` vault holds the key list (`op document get <id> --vault Private --out-file <file>`, then `ee key import --from <file>` and delete the file). Then `ee op setup --no-key` pulls every file. Without the key the Documents cannot be decrypted.
+
+Unlock order: kernel-keyring cache (Linux, when the key id is known, 8 h by default), then `MAGIC_EE_KEY_FILE`, `MAGIC_EE_KEY`, OS keyring, `key_cmd` from `config.json` (argv array, no shell), passphrase prompt on /dev/tty. `MAGIC_EE_NO_KEYRING=1` and `MAGIC_EE_NO_CACHE=1` switch the keyring and cache off; `MAGIC_EE_NO_TTY=1` makes ee behave as if there is no terminal; `MAGIC_EE_DISK_TMP=1` allows `$TMPDIR` for the edit temp dir when no runtime dir or /dev/shm exists. Exit codes: 0 ok, 1 error, 2 usage, 3 no key source worked, 4 file or key rejected (wrong key, damaged, wrong name).
+
+CI and scripts:
+
+- Set `MAGIC_EE_KEY_FILE` (or `MAGIC_EE_KEY`) to the text key; no init is needed.
+- In scripts use `magic env exec prod -- ./deploy.sh`, or `eval "$(MAGIC_EE_WRAP=2 magic env prod)"`.
+- After updating magic, open a new shell: the wrapper from `magic init` is version 2 (`MAGIC_INIT_V=2`); an old shell prints a hint instead of loading. `magic doctor` checks this.
+
+Limits (not solved by design): malware running as you, rollback of a file to an older version, swap and hibernation, old plaintext blocks after migration, editors that copy the buffer elsewhere, terminal scrollback after `--reveal`.
+
+Unverified: macOS Keychain, Secret Service on a real desktop (locked or absent), kernel keyring over SSH or in containers, zsh and fish wrappers outside CI, the picker keys on a real tty, mode checks (tests ran as root), the 1Password commands against a real account (tested with a stub; the `op` flags are assumptions).
 
 <a id="eee"></a>
 
@@ -118,6 +154,7 @@ Fedora setup:
    ```
 
    (use your `id -u`:`id -g`), then `sudo systemctl enable --now ydotool` and `sudo systemctl restart ydotool`.
+
 3. To use `ydotool` by hand too: `export YDOTOOL_SOCKET=/tmp/.ydotool_socket` (magic sets it for you).
 4. Without a root service: add `KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"` to `/etc/udev/rules.d/80-uinput.rules`, run `sudo usermod -aG input $USER`, log out and in, then start `ydotoold &` in your session (for example `exec-once = ydotoold` in `hyprland.conf`). The socket goes to `$XDG_RUNTIME_DIR/.ydotool_socket`.
 5. Check with `magic doctor`.
@@ -141,7 +178,7 @@ Run `magic share --help` for every flag.
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,env files + recent list + usage counts,~/.config/envvars/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/
 ```
 
 Nothing is written outside these directories.
@@ -152,5 +189,5 @@ Nothing is written outside these directories.
 
 1. Run the installer. It links `ee`, `eee`, `rr` and `bt` in `~/.local/bin` to `magic`.
 2. Remove the old `ee()` and `eee()` functions from your rc file; `magic init` defines them now.
-3. Your data stays where it is: `~/.config/envvars/`, `~/.config/eee/` and `~/.config/rr/` are read as before.
+3. Your data stays where it is (plain env files show as `plain`; run `ee migrate`): `~/.config/envvars/`, `~/.config/eee/` and `~/.config/rr/` are read as before.
 4. Delete the old binaries once the new aliases work.

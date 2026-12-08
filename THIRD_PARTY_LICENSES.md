@@ -12,23 +12,28 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | Apache-2.0 / MIT | 1 |
 | Apache-2.0 AND ISC | 1 |
 | Apache-2.0 OR BSL-1.0 | 1 |
+| Apache-2.0 OR GPL-2.0-only | 1 |
 | Apache-2.0 OR ISC OR MIT | 1 |
-| Apache-2.0 OR MIT | 10 |
+| Apache-2.0 OR MIT | 42 |
 | Apache-2.0 WITH LLVM-exception | 1 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 5 |
-| Apache-2.0/MIT | 1 |
-| BSD-3-Clause | 2 |
+| Apache-2.0/MIT | 2 |
+| BSD-2-Clause OR Apache-2.0 OR MIT | 2 |
+| BSD-3-Clause | 4 |
 | CDLA-Permissive-2.0 | 1 |
 | ISC | 4 |
-| MIT | 204 |
+| MIT | 217 |
 | MIT AND Unicode-DFS-2016 | 1 |
-| MIT OR Apache-2.0 | 152 |
+| MIT OR Apache-2.0 | 209 |
+| MIT OR Apache-2.0 OR BSD-1-Clause | 1 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |
 | MIT OR MPL-2.0 | 1 |
 | MIT OR Zlib OR Apache-2.0 | 1 |
-| MIT/Apache-2.0 | 12 |
+| MIT/Apache-2.0 | 18 |
 | MPL-2.0 | 12 |
-| Unlicense OR MIT | 2 |
+| Unicode-3.0 | 3 |
+| Unlicense OR MIT | 3 |
+| Unlicense/MIT | 2 |
 | WTFPL | 1 |
 | Zlib | 2 |
 | Zlib OR Apache-2.0 OR MIT | 2 |
@@ -36,6 +41,12 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | Ecosystem | Name | Version | License | Direct | Dev | Source |
 | --------- | ---- | ------- | ------- | ------ | --- | ------ |
 | cargo | adler2 | 2.0.1 | 0BSD OR MIT OR Apache-2.0 | no | no | https://github.com/oyvindln/adler2 |
+| cargo | aead | 0.5.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
+| cargo | aes | 0.8.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/block-ciphers |
+| cargo | aes | 0.9.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/block-ciphers |
+| cargo | aes-gcm | 0.10.3 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/AEADs |
+| cargo | age | 0.12.1 | MIT OR Apache-2.0 | yes | no | https://github.com/str4d/rage |
+| cargo | age-core | 0.12.0 | MIT OR Apache-2.0 | no | no | https://github.com/str4d/rage |
 | cargo | aho-corasick | 1.1.5 | Unlicense OR MIT | no | no | https://github.com/BurntSushi/aho-corasick |
 | cargo | allocator-api2 | 0.2.22 | MIT OR Apache-2.0 | no | no | https://github.com/zakarumych/allocator-api2 |
 | cargo | anstream | 1.0.0 | MIT OR Apache-2.0 | no | no | https://github.com/rust-cli/anstyle.git |
@@ -46,89 +57,150 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | anyhow | 1.0.105 | MIT OR Apache-2.0 | yes | no | https://github.com/dtolnay/anyhow |
 | cargo | approx | 0.5.1 | Apache-2.0 | no | no | https://github.com/brendanzab/approx |
 | cargo | ar_archive_writer | 0.5.5 | Apache-2.0 WITH LLVM-exception | no | no | https://github.com/rust-lang/ar_archive_writer |
+| cargo | arc-swap | 1.9.5 | MIT OR Apache-2.0 | no | no | https://github.com/vorner/arc-swap |
 | cargo | ashpd | 0.14.3 | MIT | yes | no | https://github.com/bilelmoussaoui/ashpd |
 | cargo | async-trait | 0.1.92 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/async-trait |
 | cargo | autocfg | 1.5.1 | Apache-2.0 OR MIT | no | no | https://github.com/cuviper/autocfg |
+| cargo | base16ct | 0.2.0 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/formats/tree/master/base16ct |
 | cargo | base64 | 0.22.1 | MIT OR Apache-2.0 | no | no | https://github.com/marshallpierce/rust-base64 |
 | cargo | base64 | 0.23.1 | MIT OR Apache-2.0 | no | no | https://github.com/marshallpierce/rust-base64 |
+| cargo | basic-toml | 0.1.10 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/basic-toml |
+| cargo | bech32 | 0.11.1 | MIT | no | no | https://github.com/rust-bitcoin/rust-bech32 |
 | cargo | bit-set | 0.5.3 | MIT/Apache-2.0 | no | no | https://github.com/contain-rs/bit-set |
 | cargo | bit-vec | 0.6.3 | MIT/Apache-2.0 | no | no | https://github.com/contain-rs/bit-vec |
 | cargo | bitflags | 1.3.2 | MIT/Apache-2.0 | no | no | https://github.com/bitflags/bitflags |
 | cargo | bitflags | 2.13.2 | MIT OR Apache-2.0 | no | no | https://github.com/bitflags/bitflags |
 | cargo | block-buffer | 0.10.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
+| cargo | block-buffer | 0.12.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
+| cargo | block-padding | 0.4.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | bumpalo | 3.20.4 | MIT OR Apache-2.0 | no | no | https://github.com/fitzgen/bumpalo |
 | cargo | by_address | 1.2.1 | MIT OR Apache-2.0 | no | no | https://github.com/mbrubeck/by_address |
 | cargo | bytes | 1.12.2 | MIT | no | no | https://github.com/tokio-rs/bytes |
 | cargo | cascivo-tui | 0.2.0 | MIT | yes | no | https://github.com/cascivo/cascivo |
 | cargo | castaway | 0.2.4 | MIT | no | no | https://github.com/sagebind/castaway |
+| cargo | cbc | 0.2.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/block-modes |
 | cargo | cc | 1.12.0 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/cc-rs |
 | cargo | cfg-if | 1.0.5 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/cfg-if |
 | cargo | cfg_aliases | 0.2.2 | MIT | no | no | https://github.com/katharostech/cfg_aliases |
+| cargo | chacha20 | 0.9.1 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/stream-ciphers |
+| cargo | chacha20poly1305 | 0.10.1 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/AEADs/tree/master/chacha20poly1305 |
+| cargo | cipher | 0.4.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
+| cargo | cipher | 0.5.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
 | cargo | clap | 4.6.10 | MIT OR Apache-2.0 | yes | no | https://github.com/clap-rs/clap |
 | cargo | clap_builder | 4.6.10 | MIT OR Apache-2.0 | no | no | https://github.com/clap-rs/clap |
 | cargo | clap_derive | 4.6.9 | MIT OR Apache-2.0 | no | no | https://github.com/clap-rs/clap |
 | cargo | clap_lex | 1.1.2 | MIT OR Apache-2.0 | no | no | https://github.com/clap-rs/clap |
+| cargo | cmov | 0.5.4 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/utils |
 | cargo | colorchoice | 1.0.5 | MIT OR Apache-2.0 | no | no | https://github.com/rust-cli/anstyle.git |
 | cargo | compact_str | 0.9.1 | MIT | no | no | https://github.com/ParkMyCar/compact_str |
+| cargo | const-oid | 0.10.3 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/formats |
+| cargo | const-oid | 0.9.6 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/formats/tree/master/const-oid |
 | cargo | convert_case | 0.10.0 | MIT | no | no | https://github.com/rutrum/convert-case |
+| cargo | cookie-factory | 0.3.3 | MIT | no | no | https://github.com/rust-bakery/cookie-factory |
+| cargo | core-foundation | 0.10.1 | MIT OR Apache-2.0 | no | no | https://github.com/servo/core-foundation-rs |
+| cargo | core-foundation-sys | 0.8.7 | MIT OR Apache-2.0 | no | no | https://github.com/servo/core-foundation-rs |
+| cargo | cpubits | 0.1.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
+| cargo | cpufeatures | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | crc32fast | 1.5.6 | MIT OR Apache-2.0 | no | no | https://github.com/srijs/rust-crc32fast |
 | cargo | critical-section | 1.2.0 | MIT OR Apache-2.0 | no | no | https://github.com/rust-embedded/critical-section |
 | cargo | crossterm | 0.29.0 | MIT | no | no | https://github.com/crossterm-rs/crossterm |
 | cargo | crossterm_winapi | 0.9.1 | MIT | no | no | https://github.com/crossterm-rs/crossterm-winapi |
+| cargo | crypto-bigint | 0.5.5 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/crypto-bigint |
 | cargo | crypto-common | 0.1.7 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
+| cargo | crypto-common | 0.2.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
 | cargo | csscolorparser | 0.6.2 | MIT OR Apache-2.0 | no | no | https://github.com/mazznoer/csscolorparser-rs |
+| cargo | ctr | 0.9.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/block-modes |
+| cargo | ctutils | 0.4.9 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/utils |
+| cargo | curve25519-dalek | 4.1.3 | BSD-3-Clause | no | no | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek |
+| cargo | curve25519-dalek-derive | 0.1.1 | MIT/Apache-2.0 | no | no | https://github.com/dalek-cryptography/curve25519-dalek |
 | cargo | darling | 0.24.1 | MIT | no | no | https://github.com/TedDriggs/darling |
 | cargo | darling_core | 0.24.1 | MIT | no | no | https://github.com/TedDriggs/darling |
 | cargo | darling_macro | 0.24.1 | MIT | no | no | https://github.com/TedDriggs/darling |
 | cargo | deltae | 0.3.2 | MIT | no | no | https://gitlab.com/ryanobeirne/deltae.git |
+| cargo | der | 0.7.10 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/formats/tree/master/der |
 | cargo | deranged | 0.5.9 | MIT OR Apache-2.0 | no | no | https://github.com/jhpratt/deranged |
 | cargo | derive_more | 2.1.1 | MIT | no | no | https://github.com/JelteF/derive_more |
 | cargo | derive_more-impl | 2.1.1 | MIT | no | no | https://github.com/JelteF/derive_more |
 | cargo | digest | 0.10.7 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
+| cargo | digest | 0.11.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
+| cargo | displaydoc | 0.2.7 | MIT OR Apache-2.0 | no | no | https://github.com/yaahc/displaydoc |
 | cargo | document-features | 0.2.12 | MIT OR Apache-2.0 | no | no | https://github.com/slint-ui/document-features |
 | cargo | either | 1.19.0 | MIT OR Apache-2.0 | no | no | https://github.com/rayon-rs/either |
+| cargo | elliptic-curve | 0.13.8 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/traits/tree/master/elliptic-curve |
 | cargo | endi | 1.1.1 | MIT | no | no | https://github.com/zeenix/endi |
 | cargo | equivalent | 1.0.3 | Apache-2.0 OR MIT | no | no | https://github.com/indexmap-rs/equivalent |
 | cargo | errno | 0.3.15 | MIT OR Apache-2.0 | no | no | https://github.com/lambda-fairy/rust-errno |
 | cargo | euclid | 0.22.14 | MIT OR Apache-2.0 | no | no | https://github.com/servo/euclid |
 | cargo | fancy-regex | 0.11.0 | MIT | no | no | https://github.com/fancy-regex/fancy-regex |
 | cargo | fastrand | 2.5.0 | Apache-2.0 OR MIT | no | no | https://github.com/smol-rs/fastrand |
+| cargo | ff | 0.13.1 | MIT/Apache-2.0 | no | no | https://github.com/zkcrypto/ff |
+| cargo | fiat-crypto | 0.2.9 | MIT OR Apache-2.0 OR BSD-1-Clause | no | no | https://github.com/mit-plv/fiat-crypto |
 | cargo | filedescriptor | 0.8.3 | MIT | no | no | https://github.com/wezterm/wezterm |
 | cargo | filetime | 0.2.30 | MIT/Apache-2.0 | no | no | https://github.com/alexcrichton/filetime |
+| cargo | find-crate | 0.6.3 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/find-crate |
 | cargo | find-msvc-tools | 0.1.16 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/cc-rs |
 | cargo | finl_unicode | 1.5.1 | (MIT OR Apache-2.0) AND Unicode-DFS-2016 | no | no | https://github.com/dahosek/finl_unicode |
 | cargo | fixedbitset | 0.4.2 | MIT/Apache-2.0 | no | no | https://github.com/petgraph/fixedbitset |
 | cargo | flate2 | 1.1.11 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-lang/flate2-rs |
+| cargo | fluent | 0.17.0 | Apache-2.0 OR MIT | no | no | https://github.com/projectfluent/fluent-rs |
+| cargo | fluent-bundle | 0.16.0 | Apache-2.0 OR MIT | no | no | https://github.com/projectfluent/fluent-rs |
+| cargo | fluent-langneg | 0.13.1 | Apache-2.0 OR MIT | no | no | https://github.com/projectfluent/fluent-langneg-rs |
+| cargo | fluent-syntax | 0.12.0 | Apache-2.0 OR MIT | no | no | https://github.com/projectfluent/fluent-rs |
 | cargo | fnv | 1.0.7 | Apache-2.0 / MIT | no | no | https://github.com/servo/rust-fnv |
 | cargo | foldhash | 0.2.0 | Zlib | no | no | https://github.com/orlp/foldhash |
+| cargo | futures | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
+| cargo | futures-channel | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
 | cargo | futures-core | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
+| cargo | futures-executor | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
 | cargo | futures-io | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
 | cargo | futures-macro | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
+| cargo | futures-sink | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
 | cargo | futures-task | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
 | cargo | futures-util | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
 | cargo | generic-array | 0.14.7 | MIT | no | no | https://github.com/fizyk20/generic-array.git |
 | cargo | getrandom | 0.2.17 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/getrandom |
 | cargo | getrandom | 0.3.4 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/getrandom |
-| cargo | getrandom | 0.4.3 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/getrandom |
+| cargo | getrandom | 0.4.3 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-random/getrandom |
+| cargo | ghash | 0.5.1 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/universal-hashes |
+| cargo | group | 0.13.0 | MIT/Apache-2.0 | no | no | https://github.com/zkcrypto/group |
 | cargo | hashbrown | 0.17.2 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/hashbrown |
 | cargo | heck | 0.5.0 | MIT OR Apache-2.0 | no | no | https://github.com/withoutboats/heck |
 | cargo | hex | 0.4.3 | MIT OR Apache-2.0 | no | no | https://github.com/KokaKiwi/rust-hex |
+| cargo | hkdf | 0.12.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/KDFs/ |
+| cargo | hkdf | 0.13.0 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/KDFs/ |
+| cargo | hmac | 0.12.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/MACs |
+| cargo | hmac | 0.13.0 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/MACs |
+| cargo | hpke | 0.12.0 | MIT/Apache-2.0 | no | no | https://github.com/rozbb/rust-hpke |
 | cargo | http | 1.5.0 | MIT OR Apache-2.0 | no | no | https://github.com/hyperium/http |
 | cargo | httparse | 1.10.1 | MIT OR Apache-2.0 | no | no | https://github.com/seanmonstar/httparse |
+| cargo | hybrid-array | 0.2.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hybrid-array |
+| cargo | hybrid-array | 0.4.15 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hybrid-array |
+| cargo | i18n-config | 0.4.8 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-config |
+| cargo | i18n-embed | 0.16.0 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-embed |
+| cargo | i18n-embed-fl | 0.10.1 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-embed-fl |
+| cargo | i18n-embed-impl | 0.8.4 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-embed |
 | cargo | ident_case | 1.0.1 | MIT/Apache-2.0 | no | no | https://github.com/TedDriggs/ident_case |
 | cargo | indoc | 2.0.8 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/indoc |
+| cargo | inout | 0.1.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
+| cargo | inout | 0.2.6 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | instability | 0.3.14 | MIT | no | no | https://github.com/ratatui/instability |
+| cargo | intl-memoizer | 0.5.3 | Apache-2.0 OR MIT | no | no | https://github.com/projectfluent/fluent-rs |
+| cargo | intl_pluralrules | 7.0.2 | Apache-2.0/MIT | no | no | https://github.com/zbraniecki/pluralrules |
+| cargo | io_tee | 0.1.1 | MIT OR Apache-2.0 | no | no | https://github.com/TheOnlyMrCat/io_tee |
 | cargo | is_terminal_polyfill | 1.70.2 | MIT OR Apache-2.0 | no | no | https://github.com/polyfill-rs/is_terminal_polyfill |
 | cargo | itertools | 0.14.0 | MIT OR Apache-2.0 | no | no | https://github.com/rust-itertools/itertools |
 | cargo | itoa | 1.0.19 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/itoa |
 | cargo | js-sys | 0.3.107 | MIT OR Apache-2.0 | no | no | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/js-sys |
 | cargo | kasuari | 0.4.13 | MIT OR Apache-2.0 | no | no | https://github.com/ratatui/kasuari |
+| cargo | keccak | 0.1.6 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/sponges/tree/master/keccak |
+| cargo | kem | 0.3.0-pre.0 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/traits/tree/master/kem |
 | cargo | lab | 0.11.0 | MIT | no | no | https://github.com/TooManyBees/lab |
 | cargo | lazy_static | 1.5.1 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang-nursery/lazy-static.rs |
 | cargo | libc | 0.2.191 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/libc |
 | cargo | libm | 0.2.16 | MIT | no | no | https://github.com/rust-lang/compiler-builtins |
 | cargo | line-clipping | 0.3.8 | MIT OR Apache-2.0 | no | no | https://github.com/ratatui/line-clipping |
+| cargo | linux-keyutils | 0.2.5 | Apache-2.0 OR MIT | yes | no | https://github.com/landhb/linux-keyutils |
 | cargo | linux-raw-sys | 0.12.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/sunfishcode/linux-raw-sys |
 | cargo | litrs | 1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/LukasKalbertodt/litrs |
 | cargo | lock_api | 0.4.14 | MIT OR Apache-2.0 | no | no | https://github.com/Amanieu/parking_lot |
@@ -138,15 +210,25 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | memchr | 2.8.3 | Unlicense OR MIT | no | no | https://github.com/BurntSushi/memchr |
 | cargo | memmem | 0.1.1 | MIT/Apache-2.0 | no | no | http://github.com/jneem/memmem |
 | cargo | memoffset | 0.9.1 | MIT | no | no | https://github.com/Gilnaa/memoffset |
+| cargo | mime | 0.3.18 | MIT OR Apache-2.0 | no | no | https://github.com/hyperium/mime |
+| cargo | mime_guess | 2.0.5 | MIT | no | no | https://github.com/abonander/mime_guess |
 | cargo | minimal-lexical | 0.2.1 | MIT/Apache-2.0 | no | no | https://github.com/Alexhuszagh/minimal-lexical |
 | cargo | miniz_oxide | 0.9.1 | MIT OR Zlib OR Apache-2.0 | no | no | https://github.com/Frommi/miniz_oxide/tree/master/miniz_oxide |
 | cargo | mio | 1.2.5 | MIT | no | no | https://github.com/tokio-rs/mio |
+| cargo | ml-kem | 0.2.3 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/KEMs |
 | cargo | nix | 0.29.0 | MIT | no | no | https://github.com/nix-rust/nix |
 | cargo | nix | 0.31.4 | MIT | yes | no | https://github.com/nix-rust/nix |
 | cargo | nom | 7.1.3 | MIT | no | no | https://github.com/Geal/nom |
+| cargo | nom | 8.0.0 | MIT | no | no | https://github.com/rust-bakery/nom |
 | cargo | ntapi | 0.4.3 | Apache-2.0 OR MIT | no | no | https://github.com/MSxDOS/ntapi |
+| cargo | num | 0.4.3 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num |
+| cargo | num-bigint | 0.4.8 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num-bigint |
+| cargo | num-complex | 0.4.6 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num-complex |
 | cargo | num-conv | 0.2.2 | MIT OR Apache-2.0 | no | no | https://github.com/jhpratt/num-conv |
 | cargo | num-derive | 0.4.2 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num-derive |
+| cargo | num-integer | 0.1.47 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num-integer |
+| cargo | num-iter | 0.1.46 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num-iter |
+| cargo | num-rational | 0.4.2 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num-rational |
 | cargo | num-traits | 0.2.19 | MIT OR Apache-2.0 | no | no | https://github.com/rust-num/num-traits |
 | cargo | num_threads | 0.1.8 | MIT OR Apache-2.0 | no | no | https://github.com/jhpratt/num_threads |
 | cargo | objc2-core-foundation | 0.3.2 | Zlib OR Apache-2.0 OR MIT | no | no | https://github.com/madsmtm/objc2 |
@@ -154,13 +236,16 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | object | 0.39.1 | Apache-2.0 OR MIT | no | no | https://github.com/gimli-rs/object |
 | cargo | once_cell | 1.21.4 | MIT OR Apache-2.0 | no | no | https://github.com/matklad/once_cell |
 | cargo | once_cell_polyfill | 1.70.2 | MIT OR Apache-2.0 | no | no | https://github.com/polyfill-rs/once_cell_polyfill |
+| cargo | opaque-debug | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | ordered-float | 4.6.0 | MIT | no | no | https://github.com/reem/rust-ordered-float |
 | cargo | ordered-stream | 0.2.0 | MIT OR Apache-2.0 | no | no | https://github.com/danieldg/ordered-stream |
+| cargo | p256 | 0.13.2 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/elliptic-curves/tree/master/p256 |
 | cargo | palette | 0.7.7 | MIT OR Apache-2.0 | no | no | https://github.com/Ogeon/palette |
 | cargo | palette_derive | 0.7.7 | MIT OR Apache-2.0 | no | no | https://github.com/Ogeon/palette |
 | cargo | palette_math | 0.7.7 | MIT OR Apache-2.0 | no | no | https://github.com/Ogeon/palette |
 | cargo | parking_lot | 0.12.5 | MIT OR Apache-2.0 | no | no | https://github.com/Amanieu/parking_lot |
 | cargo | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | no | no | https://github.com/Amanieu/parking_lot |
+| cargo | pbkdf2 | 0.12.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2 |
 | cargo | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | no | no | https://github.com/servo/rust-url/ |
 | cargo | pest | 2.9.7 | MIT OR Apache-2.0 | no | no | https://github.com/pest-parser/pest |
 | cargo | pest_derive | 2.9.7 | MIT OR Apache-2.0 | no | no | https://github.com/pest-parser/pest |
@@ -172,15 +257,24 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | phf_generator | 0.11.3 | MIT | no | no | https://github.com/rust-phf/rust-phf |
 | cargo | phf_macros | 0.11.3 | MIT | no | no | https://github.com/rust-phf/rust-phf |
 | cargo | phf_shared | 0.11.3 | MIT | no | no | https://github.com/rust-phf/rust-phf |
+| cargo | pin-project | 1.2.0 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/pin-project |
+| cargo | pin-project-internal | 1.2.0 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/pin-project |
 | cargo | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/pin-project-lite |
+| cargo | poly1305 | 0.8.0 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/universal-hashes |
+| cargo | polyval | 0.6.2 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/universal-hashes |
 | cargo | portable-atomic | 1.15.0 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/portable-atomic |
 | cargo | powerfmt | 0.2.1 | MIT OR Apache-2.0 | no | no | https://github.com/jhpratt/powerfmt |
+| cargo | ppv-lite86 | 0.2.21 | MIT OR Apache-2.0 | no | no | https://github.com/cryptocorrosion/cryptocorrosion |
+| cargo | primeorder | 0.13.6 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/elliptic-curves/tree/master/primeorder |
+| cargo | proc-macro-error-attr3 | 3.1.1 | MIT OR Apache-2.0 | no | no | https://github.com/gamma0987/proc-macro-error3 |
+| cargo | proc-macro-error3 | 3.1.1 | MIT OR Apache-2.0 | no | no | https://github.com/gamma0987/proc-macro-error3 |
 | cargo | proc-macro2 | 1.0.107 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/proc-macro2 |
 | cargo | psm | 0.1.32 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/stacker/ |
 | cargo | quote | 1.0.47 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/quote |
 | cargo | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | no | no | https://github.com/r-efi/r-efi |
 | cargo | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | no | no | https://github.com/r-efi/r-efi |
 | cargo | rand | 0.8.8 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rand |
+| cargo | rand_chacha | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rand |
 | cargo | rand_core | 0.6.4 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rand |
 | cargo | ratatui | 0.30.2 | MIT | yes | no | https://github.com/ratatui/ratatui |
 | cargo | ratatui-core | 0.1.2 | MIT | no | no | https://github.com/ratatui/ratatui |
@@ -194,6 +288,10 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | regex-automata | 0.4.19 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/regex |
 | cargo | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/regex |
 | cargo | ring | 0.17.14 | Apache-2.0 AND ISC | no | no | https://github.com/briansmith/ring |
+| cargo | rust-embed | 8.14.0 | MIT | no | no | https://pyrossh.dev/repos/rust-embed |
+| cargo | rust-embed-impl | 8.14.0 | MIT | no | no | https://pyrossh.dev/repos/rust-embed |
+| cargo | rust-embed-utils | 8.14.0 | MIT | no | no | https://pyrossh.dev/repos/rust-embed |
+| cargo | rustc-hash | 2.1.4 | Apache-2.0 OR MIT | no | no | https://github.com/rust-lang/rustc-hash |
 | cargo | rustc_version | 0.4.1 | MIT OR Apache-2.0 | no | no | https://github.com/djc/rustc-version-rs |
 | cargo | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/bytecodealliance/rustix |
 | cargo | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | no | no | https://github.com/rustls/rustls |
@@ -201,7 +299,16 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | rustls-webpki | 0.103.17 | ISC | no | no | https://github.com/rustls/webpki |
 | cargo | rustversion | 1.0.23 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/rustversion |
 | cargo | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | no | no | https://github.com/dtolnay/ryu |
+| cargo | salsa20 | 0.10.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/stream-ciphers |
+| cargo | same-file | 1.0.6 | Unlicense/MIT | no | no | https://github.com/BurntSushi/same-file |
 | cargo | scopeguard | 1.2.0 | MIT OR Apache-2.0 | no | no | https://github.com/bluss/scopeguard |
+| cargo | scrypt | 0.11.0 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/password-hashes/tree/master/scrypt |
+| cargo | sec1 | 0.7.3 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/formats/tree/master/sec1 |
+| cargo | secrecy | 0.10.3 | Apache-2.0 OR MIT | no | no | https://github.com/iqlusioninc/crates/tree/main/secrecy |
+| cargo | secret-service | 6.0.0 | MIT OR Apache-2.0 | yes | no | https://github.com/open-source-cooperative/secret-service-rs.git |
+| cargo | security-framework | 3.7.0 | MIT OR Apache-2.0 | yes | no | https://github.com/kornelski/rust-security-framework |
+| cargo | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | no | no | https://github.com/kornelski/rust-security-framework |
+| cargo | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | no | no | https://github.com/Voultapher/self_cell |
 | cargo | semver | 1.0.28 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/semver |
 | cargo | serde | 1.0.229 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
 | cargo | serde_core | 1.0.229 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
@@ -209,6 +316,8 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | serde_json | 1.0.154 | MIT OR Apache-2.0 | yes | no | https://github.com/serde-rs/json |
 | cargo | serde_repr | 0.1.21 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/serde-repr |
 | cargo | sha2 | 0.10.9 | MIT OR Apache-2.0 | yes | no | https://github.com/RustCrypto/hashes |
+| cargo | sha2 | 0.11.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
+| cargo | sha3 | 0.10.9 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
 | cargo | shlex | 2.0.1 | MIT OR Apache-2.0 | no | no | https://github.com/comex/rust-shlex |
 | cargo | signal-hook | 0.3.18 | Apache-2.0/MIT | no | no | https://github.com/vorner/signal-hook |
 | cargo | signal-hook-mio | 0.2.5 | MIT OR Apache-2.0 | no | no | https://github.com/vorner/signal-hook |
@@ -240,14 +349,23 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | thiserror-impl | 2.0.21 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/thiserror |
 | cargo | time | 0.3.55 | MIT OR Apache-2.0 | no | no | https://github.com/time-rs/time |
 | cargo | time-core | 0.1.9 | MIT OR Apache-2.0 | no | no | https://github.com/time-rs/time |
+| cargo | tinystr | 0.8.5 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
 | cargo | tokio | 1.54.1 | MIT | yes | no | https://github.com/tokio-rs/tokio |
+| cargo | toml | 0.5.11 | MIT/Apache-2.0 | no | no | https://github.com/toml-rs/toml |
+| cargo | tracing | 0.1.44 | MIT | no | no | https://github.com/tokio-rs/tracing |
+| cargo | tracing-core | 0.1.36 | MIT | no | no | https://github.com/tokio-rs/tracing |
+| cargo | type-map | 0.5.1 | MIT/Apache-2.0 | no | no | https://github.com/kardeiz/type-map |
 | cargo | typenum | 1.20.1 | MIT OR Apache-2.0 | no | no | https://github.com/paholg/typenum |
 | cargo | ucd-trie | 0.1.8 | MIT OR Apache-2.0 | no | no | https://github.com/BurntSushi/ucd-generate |
 | cargo | uds_windows | 1.2.1 | MIT | no | no | https://github.com/haraldh/rust_uds_windows |
+| cargo | unic-langid | 0.9.6 | MIT OR Apache-2.0 | no | no | https://github.com/zbraniecki/unic-locale |
+| cargo | unic-langid-impl | 0.9.6 | MIT OR Apache-2.0 | no | no | https://github.com/zbraniecki/unic-locale |
+| cargo | unicase | 2.10.0 | MIT OR Apache-2.0 | no | no | https://github.com/seanmonstar/unicase |
 | cargo | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | no | no | https://github.com/dtolnay/unicode-ident |
 | cargo | unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | no | no | https://github.com/unicode-rs/unicode-segmentation |
 | cargo | unicode-truncate | 2.0.1 | MIT OR Apache-2.0 | no | no | https://github.com/Aetf/unicode-truncate |
 | cargo | unicode-width | 0.2.3 | MIT OR Apache-2.0 | no | no | https://github.com/unicode-rs/unicode-width |
+| cargo | universal-hash | 0.5.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
 | cargo | untrusted | 0.9.0 | ISC | no | no | https://github.com/briansmith/untrusted |
 | cargo | ureq | 3.5.2 | MIT OR Apache-2.0 | yes | no | https://github.com/algesten/ureq |
 | cargo | ureq-proto | 0.7.1 | MIT OR Apache-2.0 | no | no | https://github.com/algesten/ureq-proto |
@@ -256,6 +374,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | uuid | 1.29.3 | Apache-2.0 OR MIT | no | no | https://github.com/uuid-rs/uuid |
 | cargo | version_check | 0.9.5 | MIT/Apache-2.0 | no | no | https://github.com/SergioBenitez/version_check |
 | cargo | vtparse | 0.6.2 | MIT | no | no | https://github.com/wez/wezterm |
+| cargo | walkdir | 2.5.1 | Unlicense/MIT | no | no | https://github.com/BurntSushi/walkdir |
 | cargo | wasi | 0.11.1+wasi-snapshot-preview1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/bytecodealliance/wasi |
 | cargo | wasip2 | 1.0.4+wasi-0.2.12 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/bytecodealliance/wasi-rs |
 | cargo | wasm-bindgen | 0.2.130 | MIT OR Apache-2.0 | no | no | https://github.com/wasm-bindgen/wasm-bindgen |
@@ -271,6 +390,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | wezterm-input-types | 0.1.0 | MIT | no | no | https://github.com/wez/wezterm |
 | cargo | winapi | 0.3.9 | MIT/Apache-2.0 | no | no | https://github.com/retep998/winapi-rs |
 | cargo | winapi-i686-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | no | no | https://github.com/retep998/winapi-rs |
+| cargo | winapi-util | 0.1.11 | Unlicense OR MIT | no | no | https://github.com/BurntSushi/winapi-util |
 | cargo | winapi-x86_64-pc-windows-gnu | 0.4.0 | MIT/Apache-2.0 | no | no | https://github.com/retep998/winapi-rs |
 | cargo | windows | 0.62.2 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
 | cargo | windows-collections | 0.3.2 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
@@ -296,12 +416,18 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | windows_x86_64_msvc | 0.52.6 | MIT OR Apache-2.0 | no | no | https://github.com/microsoft/windows-rs |
 | cargo | winnow | 1.0.5 | MIT | no | no | https://github.com/winnow-rs/winnow |
 | cargo | wit-bindgen | 0.57.1 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/bytecodealliance/wit-bindgen |
+| cargo | x25519-dalek | 2.0.1 | BSD-3-Clause | no | no | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek |
 | cargo | xattr | 1.7.0 | MIT OR Apache-2.0 | no | no | https://github.com/Stebalien/xattr |
 | cargo | zbus | 6.5.0 | MIT | no | no | https://github.com/z-galaxy/zbus/ |
 | cargo | zbus_macros | 6.5.0 | MIT | no | no | https://github.com/z-galaxy/zbus/ |
 | cargo | zbus_utils | 6.1.0 | MIT | no | no | https://github.com/z-galaxy/zbus/ |
 | cargo | zcheapstr | 1.4.0 | MIT | no | no | https://github.com/z-galaxy/zcheapstr/ |
-| cargo | zeroize | 1.9.2 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/utils |
+| cargo | zerocopy | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | no | no | https://github.com/google/zerocopy |
+| cargo | zerocopy-derive | 0.8.66 | BSD-2-Clause OR Apache-2.0 OR MIT | no | no | https://github.com/google/zerocopy |
+| cargo | zerofrom | 0.1.8 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
+| cargo | zeroize | 1.9.2 | Apache-2.0 OR MIT | yes | no | https://github.com/RustCrypto/utils |
+| cargo | zeroize_derive | 1.5.0 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/utils |
+| cargo | zerovec | 0.11.9 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
 | cargo | zlib-rs | 0.6.9 | Zlib | no | no | https://github.com/trifectatechfoundation/zlib-rs |
 | cargo | zmij | 1.0.23 | MIT | no | no | https://github.com/dtolnay/zmij |
 | cargo | zruntime | 0.2.4 | MIT | no | no | https://github.com/z-galaxy/zruntime |

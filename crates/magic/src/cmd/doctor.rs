@@ -516,6 +516,22 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    if let Some(paths) = super::env::store::Paths::from_env() {
+        use super::env::diag::{Facts, Level, lines};
+        o.head("ee secrets");
+        for l in lines(&Facts::collect(&paths)) {
+            match l.level {
+                Level::Ok => o.ok(&l.text),
+                Level::Warn => {
+                    o.optional_missing += 1;
+                    o.warn(&l.text, &l.fix);
+                }
+                // Printed as an error; the exit code stays unchanged.
+                Level::Fail => o.fail(&l.text, &l.fix),
+            }
+        }
+    }
+
     out!();
     if o.required_fail > 0 {
         out!(
