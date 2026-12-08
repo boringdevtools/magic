@@ -22,6 +22,8 @@ blocks scripts that `eval` command output, so no wrapper snippet was executed).
 
 ## 2. Decisions
 
+Changed 2026-12-08 (requirement: every file encrypted): 2.1 (Q12, Q13), 2.2, 2.3, 2.5, 2.8, 2.9, 2.11, 2.13. All files in the store end up encrypted and open in `ee`; plain files are never silently rewritten; no `plain: allow|deny` policy.
+
 ### 2.1 Answers to the 18 questions
 
 | Q          | Decision                                                                                                                                                                      | Reason                                                               |
@@ -37,33 +39,37 @@ blocks scripts that `eval` command output, so no wrapper snippet was executed).
 | 9          | Accept one Keychain prompt per updated binary **[U]**; denial falls through to the passphrase                                                                                 | Not testable here; the chain has a fallback                          |
 | 10         | No agent. Linux: kernel user keyring, 8 h sliding timeout. macOS: Keychain is the cache. `ee lock` drops the cache                                                            | No daemon to secure or keep alive                                    |
 | 11         | Passphrase slot `key.age` is mandatory at `ee key init`; `ee key export`; rotation keeps two keys until done                                                                  | A keyring is not a backup                                            |
-| 12         | Explicit `ee migrate`. Before it plain files work as today with a warning; after it they are refused                                                                          | No silent rewrite of user data; closes the downgrade attack          |
-| 13         | `<name>.age`; names stay visible; state files unchanged; discovery lists `*.age` (plus plain files while allowed), never dot files                                            | Hiding names breaks picker and MRU for little gain                   |
+| 12         | Explicit `ee migrate`. Plain files are always listed (tag `plain`), never silently rewritten; sourcing one asks "encrypt now?" (2.8)                                          | No silent rewrite of user data; every file ends up encrypted         |
+| 13         | `<name>.age`; names stay visible; state files unchanged; discovery lists every non-dot file (`x.age` shown as `x`, plain files tagged `plain`)                                | Hiding names breaks picker and MRU for little gain                   |
 | 15         | Preview decrypts on Right, values masked, `v` reveals                                                                                                                         | Screen shares                                                        |
 | 17         | Key provider through a generic `key_cmd` (always built); vault sync of ciphertext behind feature `onepassword` (off); service accounts work through the inherited environment | `op` must never be in the source path                                |
 | 14, 16, 18 | Sections 2.9, 2.7, 2.12                                                                                                                                                       |                                                                      |
 
 ### 2.2 Crypto, format, integrity
 
+Changed 2026-12-08 (requirement: every file encrypted): content limits.
+
 - Master key (MK): 32 random bytes (`getrandom`). Text form: `EEK1` + base32 (RFC 4648, upper case, no padding) of `key ‖ sha256(key)[0..3]` = 60 characters; own encoder, pure. This exact string is the age passphrase.
 - Key id: first 8 hex digits of `sha256("magic-ee-keyid-v1\0" ‖ text form)`, kept in `<store>/.ee_keyid` and the config. A hint for messages only (C5), never trusted.
 - File: binary age v1, one scrypt stanza, `set_work_factor(10)`, overhead 182 bytes **[V]**. Decrypt with `set_max_work_factor(12)`, so a forged high factor cannot stall the shell.
 - Plaintext = `#ee1 <name>\n` + content. After decryption the name must equal the file stem, else "renamed or swapped" (C4). The line is removed before eval, edit and preview; `ee mv` re-encrypts. Rollback is not detected (section 4).
-- Limits before encryption: UTF-8, no NUL, at most 1 MiB. Decryption verifies the whole payload in a `Zeroizing` buffer before one byte goes to stdout.
+- Limit before encryption: arbitrary bytes (NUL and non-UTF-8 allowed), at most 64 MiB; above → `TooLarge`, a clear error, never a silent skip. Sourcing needs UTF-8 without NUL, else exit 1 "not shell text; use `ee decrypt <name>`". Decryption verifies the whole payload in a `Zeroizing` buffer before one byte goes to stdout.
 - Recovery without magic: `age -d key.age` (passphrase) prints the MK; `age -d prod.age`, then paste the MK.
 
 ### 2.3 Layout
 
-| Path                                       | Content                                                                                                                                                               | Mode |
-| ------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
-| `~/.config/envvars/`                       | Store, unchanged location                                                                                                                                             | 0700 |
-| `…/<name>.age`                             | Encrypted file. Name `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`, not a subcommand word. With `prod` and `prod.age` both present `.age` wins and a warning names the plain file | 0600 |
-| `…/.ee_history`, `.ee_counts`, `.ee_keyid` | State as today, keyed by display name (stem), so old entries stay valid; key id hint                                                                                  | 0600 |
-| `…/.<name>.age.<rand>.tmp`                 | Ciphertext during an atomic write; swept when older than 1 h                                                                                                          | 0600 |
-| `…/.<name>.lock`                           | `flock` target for edit, `mv`, `rm`, sync                                                                                                                             | 0600 |
-| `…/.ee_sync.json`, `…/.trash/`             | Feature `onepassword` only                                                                                                                                            | 0600 |
-| `~/.local/share/magic/ee/config.json`      | `plain` (`allow`/`deny`), `keyid`, `cache_ttl_min`, `key_cmd`, `op` (parsed with `serde_json`)                                                                        | 0600 |
-| `~/.local/share/magic/ee/key.age`          | Passphrase slot: age scrypt (work factor 18) of the key list, one text key per line                                                                                   | 0600 |
+Changed 2026-12-08 (requirement: every file encrypted): name rule, no `plain` config key.
+
+| Path                                                            | Content                                                                                                                                                                                                                                                                                                                                                                                                  | Mode |
+| --------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- |
+| `~/.config/envvars/`                                            | Store, unchanged location                                                                                                                                                                                                                                                                                                                                                                                | 0700 |
+| `…/<name>.age`                                                  | Encrypted file. Stored name = any file name: non-empty, ≤255 bytes, no `/`, NUL or newline, not starting with `.`; spaces and reserved words allowed. Display name `x`. Subcommand words (`cli::WORDS`) are refused as `ee new`/`ee mv` targets and reached as `ee use <name>`; `ee <word>` stays the subcommand. With `prod` and `prod.age` both present `.age` wins and a warning names the plain file | 0600 |
+| `…/.ee_history`, `.ee_counts`, `.ee_keyid`, `.ee_migrate_asked` | State as today, keyed by display name (stem), so old entries stay valid; key id hint; marker that the one-time "encrypt all" question was declined                                                                                                                                                                                                                                                       | 0600 |
+| `…/.<name>.age.<rand>.tmp`                                      | Ciphertext during an atomic write; swept when older than 1 h                                                                                                                                                                                                                                                                                                                                             | 0600 |
+| `…/.<name>.lock`                                                | `flock` target for edit, `mv`, `rm`, sync                                                                                                                                                                                                                                                                                                                                                                | 0600 |
+| `…/.ee_sync.json`, `…/.trash/`                                  | Feature `onepassword` only                                                                                                                                                                                                                                                                                                                                                                               | 0600 |
+| `~/.local/share/magic/ee/config.json`                           | `keyid`, `cache_ttl_min`, `key_cmd`, `op` (parsed with `serde_json`)                                                                                                                                                                                                                                                                                                                                     | 0600 |
+| `~/.local/share/magic/ee/key.age`                               | Passphrase slot: age scrypt (work factor 18) of the key list, one text key per line                                                                                                                                                                                                                                                                                                                      | 0600 |
 
 ### 2.4 Key hierarchy and unlock
 
@@ -110,7 +116,7 @@ end
 - Status: magic failed → its code, nothing evaluated; else the status of the evaluated code (fish: the status of magic). Safe under `set -e` and `set -u`. Exit codes: 0 done or cancelled, 1 error, 2 usage, 3 locked, 4 integrity.
 - xtrace is off around capture and eval, then restored: values never reach a trace log. No process substitution, here-string or temp file: nothing touches the disk, bash 3.2 needs no special path.
 - fish gets a stream, not a checked string: magic emits the verified content with one `write_all`, then exits 0 (section 4).
-- Stale wrappers (shells opened before the update) do not set `MAGIC_EE_WRAP`. For an encrypted target magic prints, before any unlock, one line valid in bash, zsh and fish: `echo 'ee: old shell wrapper; open a new shell or run: eval "$(magic init <shell>)"' >&2; false`. With stdout on a tty: hint on stderr, exit 2. Plain legacy files keep the `source '<path>'` line.
+- Stale wrappers (shells opened before the update) do not set `MAGIC_EE_WRAP`. For an encrypted target magic prints, before any unlock, one line valid in bash, zsh and fish: `echo 'ee: old shell wrapper; open a new shell or run: eval "$(magic init <shell>)"' >&2; false`. With stdout on a tty: hint on stderr, exit 2. Plain files: see 2.8 (prompt, else the `source '<path>'` line).
 - `exec` and `decrypt` bypass the eval (C6). Every other subcommand writes only to stderr or `/dev/tty`.
 
 ### 2.6 Atomic write, locking, hardening
@@ -135,7 +141,12 @@ end
 
 ### 2.8 Migration
 
-`ee migrate [--dry-run] [--keep-plain]`, needs a key. Phase 1, per plain file with a valid name: encrypt to `<name>.age`, verify, original untouched; invalid names and non-UTF-8 files are reported and skipped. Phase 2, only after a clean phase 1: set `plain = "deny"`, overwrite each original with zeros, `fsync`, unlink (`--keep-plain` skips the delete). A store without plain files starts with `deny`.
+Changed 2026-12-08 (requirement: every file encrypted): covers every file; no skips for name or encoding; no `plain` policy.
+
+`ee migrate [--dry-run] [--keep-plain]`, needs a key. Covers every regular non-dot file in the store without a `.age` suffix (no name or UTF-8 skips). Phase 1, per plain file: encrypt `x` to `x.age`, verify, original untouched. If `x.age` exists: reuse it when it opens to identical content, else migrate to `x-plain-<unix time>.age` (never overwrite, never skip). Skip reasons are only `Io(String)` and `TooLarge`; any skip blocks phase 2 and exits 1. Phase 2, only after a clean phase 1: overwrite each original with zeros, `fsync`, unlink (`--keep-plain` skips the delete).
+
+- Interactive = `/dev/tty` openable (prompt via `Prompt::choose`). Sourcing a plain file (`ee <name>`, picker Enter): interactive → "encrypt <name> now? [Y/n]"; Y = migrate that one file (same two phases) then source the decrypted content through v2; n = print `source '<path>'` with a warning. Non-interactive → warning + `ee migrate` hint, prints the `source` line.
+- On any interactive `ee` run (picker or use) with plain files present and no `.ee_migrate_asked`: ask once "N plain files; encrypt all now? [Y/n]"; Y runs migrate, n writes `.ee_migrate_asked`.
 
 - No plaintext backup: the original is the backup until its ciphertext is verified.
 - The overwrite is best effort: SSD wear levelling, CoW filesystems, snapshots, Time Machine, cloud and dotfile sync keep old blocks. The command ends with "these values were stored in clear; rotate them".
@@ -145,20 +156,20 @@ end
 
 Hand-written pure parser `parse(args) -> Command` (ee gets raw args). An unknown first word that is no file name → usage on stderr, exit 2.
 
-| Command                                                                           | Action                                                                                                        |
-| --------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `ee`; `ee <name>`; `ee use <name>`                                                | Picker; source without the picker (exact name; `use` for names equal to a subcommand)                         |
-| `ee new <name> [--from <file>\|-]`                                                | Create through the editor, or import a file or stdin                                                          |
-| `ee edit [name]`, `ee rm <name>`, `ee mv <a> <b>`, `ee ls`                        | Manage; `ls` prints names and a `plain` flag on stderr                                                        |
-| `ee show <name> [--reveal]`                                                       | Masked view on `/dev/tty`                                                                                     |
-| `magic env decrypt <name>`                                                        | Plaintext on stdout; refused when stdout is a tty                                                             |
-| `magic env exec <name>… -- <cmd>`                                                 | `bash` (else `sh`) evaluates the files, then `exec`s the command. Lowest priority; may move to a later change |
-| `ee key init\|status\|export\|import\|passwd\|rotate\|keyring on\|off`, `ee lock` | 2.4                                                                                                           |
-| `ee migrate`; `ee help`                                                           | 2.8; usage on stderr                                                                                          |
-| `ee sync [--dry-run]`, `ee key store --op`                                        | Feature `onepassword`                                                                                         |
+| Command                                                                           | Action                                                                                                                                    |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `ee`; `ee <name>`; `ee use <name>`                                                | Picker; source without the picker (exact name; `use` for names equal to a subcommand)                                                     |
+| `ee new <name> [--from <file>\|-]`                                                | Create through the editor, or import a file or stdin                                                                                      |
+| `ee edit [name]`, `ee rm <name>`, `ee mv <a> <b>`, `ee ls`                        | Manage; `ls` prints names with a `plain` tag on stderr, `error: plain file <x> (run ee migrate)` per plain file, exit 1 while any remains |
+| `ee show <name> [--reveal]`                                                       | Masked view on `/dev/tty`                                                                                                                 |
+| `magic env decrypt <name>`                                                        | Plaintext on stdout; refused when stdout is a tty                                                                                         |
+| `magic env exec <name>… -- <cmd>`                                                 | `bash` (else `sh`) evaluates the files, then `exec`s the command. Lowest priority; may move to a later change                             |
+| `ee key init\|status\|export\|import\|passwd\|rotate\|keyring on\|off`, `ee lock` | 2.4                                                                                                                                       |
+| `ee migrate`; `ee help`                                                           | 2.8; usage on stderr                                                                                                                      |
+| `ee sync [--dry-run]`, `ee key store --op`                                        | Feature `onepassword`                                                                                                                     |
 
-- TUI: `plain` tag on legacy rows; `^n` new, `^e` edit, `^d` delete with confirm; unlock on the first Enter, Right or `^e` (TUI suspended for the prompt); preview masks the value of `[export ]NAME=…` lines (`v` toggles), other lines are shown.
-- `magic doctor`: slots present, key id match, keyring reachable, cache available, plain files left, files on an old key, stale temp dirs, store and file modes, wrapper version of the calling shell.
+- TUI: `plain` tag on plain rows (Enter asks "encrypt now?", 2.8); `^n` new, `^e` edit, `^d` delete with confirm; unlock on the first Enter, Right or `^e` (TUI suspended for the prompt); preview masks the value of `[export ]NAME=…` lines (`v` toggles), other lines are shown.
+- `magic doctor`: slots present, key id match, keyring reachable, cache available, plain files left (`Fail`, fix `ee migrate`), files on an old key, stale temp dirs, store and file modes, wrapper version of the calling shell.
 
 ### 2.10 1Password
 
@@ -177,19 +188,19 @@ Hand-written pure parser `parse(args) -> Command` (ee gets raw args). An unknown
 
 ### 2.11 Failure modes
 
-| Situation                                                                        | Behaviour                                                                                                     |
-| -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Keyring absent, locked, timeout, denied; `op` missing or signed out in `key_cmd` | One stderr line, next source in the chain                                                                     |
-| No source succeeds                                                               | Exit 3, list of sources tried, nothing on stdout                                                              |
-| Wrong key or forged header                                                       | Exit 4: "cannot decrypt `<name>`: store key id X, your key id Y", or "modified or damaged" when the ids match |
-| Damaged or truncated payload, name mismatch, work factor too high                | Exit 4, nothing evaluated; hint: restore from backup or `ee sync`                                             |
-| Crash or power loss during a write                                               | Old or new file; the leftover `.tmp` is swept                                                                 |
-| Crash during edit                                                                | Plaintext stays in the runtime dir until the next ee start, logout or reboot                                  |
-| Editor missing, exit ≠ 0, GUI without wait flag                                  | Nothing saved, message with the fix                                                                           |
-| Concurrent edit; file changed on disk                                            | Refused by the lock; conflict question (2.6)                                                                  |
-| Passphrase lost, keyring works / all slots lost, no export                       | `ee key passwd` after a keyring unlock / data is lost (stated at `ee key init`)                               |
-| `ee sync` without `op`, signed out, timeout                                      | Exit 1, no local change                                                                                       |
-| Plain file while `plain = "deny"`                                                | Not listed, warning with the file name                                                                        |
+| Situation                                                                        | Behaviour                                                                                                         |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| Keyring absent, locked, timeout, denied; `op` missing or signed out in `key_cmd` | One stderr line, next source in the chain                                                                         |
+| No source succeeds                                                               | Exit 3, list of sources tried, nothing on stdout                                                                  |
+| Wrong key or forged header                                                       | Exit 4: "cannot decrypt `<name>`: store key id X, your key id Y", or "modified or damaged" when the ids match     |
+| Damaged or truncated payload, name mismatch, work factor too high                | Exit 4, nothing evaluated; hint: restore from backup or `ee sync`                                                 |
+| Crash or power loss during a write                                               | Old or new file; the leftover `.tmp` is swept                                                                     |
+| Crash during edit                                                                | Plaintext stays in the runtime dir until the next ee start, logout or reboot                                      |
+| Editor missing, exit ≠ 0, GUI without wait flag                                  | Nothing saved, message with the fix                                                                               |
+| Concurrent edit; file changed on disk                                            | Refused by the lock; conflict question (2.6)                                                                      |
+| Passphrase lost, keyring works / all slots lost, no export                       | `ee key passwd` after a keyring unlock / data is lost (stated at `ee key init`)                                   |
+| `ee sync` without `op`, signed out, timeout                                      | Exit 1, no local change                                                                                           |
+| Plain file in the store                                                          | Listed with tag `plain`; sourcing asks "encrypt now?" or warns with the `source` line (2.8); `ee ls`, doctor fail |
 
 ### 2.12 Tests
 
@@ -200,6 +211,8 @@ Hand-written pure parser `parse(args) -> Command` (ee gets raw args). An unknown
 - Leak check: after each integration test, scan the fake home and the temp base for the marker `EE_TEST_PLAINTEXT_MARKER`; it must occur in no file.
 
 ### 2.13 Crates, features, modules
+
+Changed 2026-12-08 (requirement: every file encrypted): `store.rs` and `cli.rs` rules.
 
 | Crate                  | Version, features                                                        | Target | Note                                     |
 | ---------------------- | ------------------------------------------------------------------------ | ------ | ---------------------------------------- |
@@ -212,7 +225,7 @@ Hand-written pure parser `parse(args) -> Command` (ee gets raw args). An unknown
 | `security-framework`   | `3.7`, `default-features = false`, optional                              | macOS  | Feature `keyring`                        |
 
 - Features: `default = ["portal", "keyring"]`; `keyring = ["dep:secret-service", "dep:security-framework", "dep:tokio"]`; `onepassword = []`. `sha2 0.10` (present) serves key id and hashes.
-- Modules: `cmd/env.rs` (run, dispatch, picker) and `cmd/env/`: `cli.rs` (parse), `key.rs` (MK text form, key id), `crypt.rs` (seal, open, inner line), `store.rs` (paths, names, discovery, atomic write, locks, config), `unlock.rs` (`KeySource`, chain, env, `key_cmd`, passphrase), `keyring.rs` (Secret Service, Keychain, kernel cache), `edit.rs` (temp guard, editor, signals, validation), `emit.rs` (wrapper protocol), `migrate.rs`, `exec.rs`, `mask.rs`, `op.rs` (feature).
+- Modules: `cmd/env.rs` (run, dispatch, picker) and `cmd/env/`: `cli.rs` (parse, `WORDS`: reserved as `new`/`mv` targets, `ee use <word>` reaches them), `key.rs` (MK text form, key id), `crypt.rs` (seal, open over bytes, inner line), `store.rs` (paths, name rule of 2.3, discovery incl. plain entries, atomic write, locks, config without a `plain` policy), `unlock.rs` (`KeySource`, chain, env, `key_cmd`, passphrase), `keyring.rs` (Secret Service, Keychain, kernel cache), `edit.rs` (temp guard, editor, signals, validation), `emit.rs` (wrapper protocol), `migrate.rs`, `exec.rs`, `mask.rs`, `op.rs` (feature).
 - Also touched: `cmd/init.rs` (wrappers), `cmd/doctor.rs`, `site/pages/docs.md`; `tui/util.rs::edit_file` stays for other callers.
 
 ## 3. Rejected alternatives

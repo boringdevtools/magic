@@ -2,7 +2,9 @@
 
 Input: `ee-secrets-2-eval.md` (decisions, authoritative; "2.x" below points into it). Execute task by task.
 
-**Goal:** `ee` keeps env files encrypted at rest (`<name>.age`) and gets a CLI to create, edit, migrate, back up and rotate them; sourcing stays one command.
+Changed 2026-12-08 (requirement: every file encrypted): every file in the store ends up encrypted and opens in `ee`; plain files are never silently rewritten. Touches T2, T3, T4, T7, T10, T12, T14. The `plain: allow|deny` policy is gone.
+
+**Goal:** `ee` keeps env files encrypted at rest (`<name>.age`); every file in the store ends up encrypted (plain ones are listed, tagged and migrated on request); a CLI creates, edits, migrates, backs up and rotates them; sourcing stays one command.
 
 **Architecture:** one 32-byte master key (MK, text form `EEK1…`) is the age scrypt passphrase of every file. An unlock chain finds it: environment → kernel-keyring cache → OS keyring → `key_cmd` → passphrase slot `key.age`. `magic env` prints the verified plaintext only to a v2 shell wrapper (`MAGIC_EE_WRAP=2`), which evals it. Every write is atomic and locked. Pure logic sits in small modules under `crates/magic/src/cmd/env/` behind traits with fakes.
 
@@ -77,23 +79,25 @@ Commit: `feat: ee master key text form and module skeleton`. Acceptance: vectors
 
 ### T2. Crypto and file format
 
+Changed 2026-12-08 (requirement: every file encrypted): content is arbitrary bytes; `NotUtf8`/`Nul` removed.
+
 Files: `src/cmd/env/crypt.rs` (tests inside).
 
 1. Tests (fail: functions missing). `K` = test key, `K2` = bytes `[9; 32]`.
-   - `round_trip`: `open("prod", &seal("prod", "export A=1\n", &K)?, &[K])` = `("export A=1\n", 0)`; the sealed bytes start with `age-encryption.org/v1\n-> scrypt ` and the stanza line ends with ` 10`.
+   - `round_trip`: `open("prod", &seal("prod", b"export A=1\n", &K)?, &[K])` = `(b"export A=1\n", 0)`; the sealed bytes start with `age-encryption.org/v1\n-> scrypt ` and the stanza line ends with ` 10`.
    - `second_key_opens`: sealed with `K`, opened with `[K2, K]` → index 1. `wrong_key`: `[K2]` → `CryptError::Decrypt`.
    - `flipped_header` (byte 40) → `Decrypt`; `flipped_payload` (last byte) → `Damaged`; `truncated` (len − 10) → `Damaged`; `empty_input` → `Damaged`.
    - `swapped_name`: sealed as `prod`, opened as `staging` → `Name { found: "prod" }`. `no_inner_line`: an age file of `export A=1` made with the raw age API → `NoInnerLine`.
    - `high_work_factor`: a file made with work factor 18 → `WorkFactor`, in under 100 ms.
-   - `limits`: content with NUL → `Nul`; 1 MiB + 1 → `TooLarge`; `seal_bytes` with invalid UTF-8 → `NotUtf8`. `empty_content_ok`.
+   - `binary_round_trip`: content with NUL and invalid UTF-8 survives `seal`/`open` byte for byte. `limits`: 64 MiB + 1 → `TooLarge` (a clear error, never a silent skip). `empty_content_ok`.
    - `slot_round_trip`: `open_slot(&seal_slot(&[K, K2], &pass)?, &pass)` returns both keys in order; wrong passphrase → `Decrypt`.
 2. Implement (API names per spike S4):
 
    ```rust
-   pub enum CryptError { TooLarge, NotUtf8, Nul, Decrypt, Damaged, WorkFactor, NoInnerLine, Name { found: String } }
-   pub const MAX_LEN: usize = 1 << 20;
-   pub fn seal(name: &str, content: &str, key: &MasterKey) -> Result<Vec<u8>, CryptError>;
-   pub fn open(name: &str, file: &[u8], keys: &[MasterKey]) -> Result<(Zeroizing<String>, usize), CryptError>;
+   pub enum CryptError { TooLarge, Decrypt, Damaged, WorkFactor, NoInnerLine, Name { found: String } }
+   pub const MAX_LEN: usize = 64 << 20;
+   pub fn seal(name: &str, content: &[u8], key: &MasterKey) -> Result<Vec<u8>, CryptError>;
+   pub fn open(name: &str, file: &[u8], keys: &[MasterKey]) -> Result<(Zeroizing<Vec<u8>>, usize), CryptError>;
    pub fn seal_slot(keys: &[MasterKey], pass: &SecretString) -> Result<Vec<u8>, CryptError>; // work factor 18
    pub fn open_slot(file: &[u8], pass: &SecretString) -> Result<Vec<MasterKey>, CryptError>; // max factor 20
    ```
@@ -106,12 +110,14 @@ Commit: `feat: ee file encryption with age scrypt`. Acceptance: all cases pass; 
 
 ### T3. Store: names, discovery, config, atomic write, locks
 
+Changed 2026-12-08 (requirement: every file encrypted): any file name is stored; no `Plain` policy.
+
 Files: `src/cmd/env/store.rs` (tests inside, temp dirs from `tempfile`).
 
 1. Tests (fail: items missing):
-   - `valid_name`: accepts `prod`, `a.b-c_d`, 64 characters; rejects empty, `.hidden`, `-x`, 65 characters, `a/b`, `a b`, and each subcommand word of `cli::WORDS`.
-   - `classify`: input `["prod.age", "prod", "dev.env", ".ee_history", ".prod.age.1f.tmp", ".prod.lock", "bad name"]`, policy `Allow` → entries `dev.env` (plain), `prod` (age); warnings name the shadowed plain `prod` and the invalid `bad name`. Policy `Deny` → only `prod`; warning names `dev.env`.
-   - `config_round_trip`; `config_missing` → default (`cache_ttl_min` 480, `plain` = `Allow` when the store has a plain file, else `Deny`); `config_unknown_field_kept_out`; a `key_cmd` that is not an array of strings → error.
+   - `valid_name`: a stored name is any file name that is non-empty, ≤255 bytes, has no `/`, NUL or newline, and does not start with `.`. Accepts `prod`, `a.b-c_d`, `a b`, 255 bytes, `ls` (reserved words allowed); rejects empty, `.hidden`, 256 bytes, `a/b`, `a\nb`, NUL. `new_target_name`: each word of `cli::WORDS` is refused as an `ee new`/`ee mv` target.
+   - `classify`: input `["prod.age", "prod", "dev.env", ".ee_history", ".prod.age.1f.tmp", ".prod.lock", "bad name"]` → entries `bad name` (plain), `dev.env` (plain), `prod` (age); only dot files, tmp, lock and state files are skipped; the warning names the shadowed plain `prod`. Display name: `x.age` → `x`; plain → full file name.
+   - `config_round_trip`; `config_missing` → default (`cache_ttl_min` 480); `config_unknown_field_kept_out`; a `key_cmd` that is not an array of strings → error.
    - `atomic_write_modes`: file mode 0600, dir fsynced, no `.tmp` left, content equal. `atomic_write_fail_points`: for each of `AfterWrite`, `AfterSync`, `AfterRename` the target holds the old **or** the new content, never a mix or an empty file.
    - `sweep_removes_old_tmp`: a `.x.age.ab.tmp` with mtime −2 h is removed, one with mtime now stays.
    - `lock_is_exclusive`: second `lock(dir, "prod")` → `LockError::Busy`; after drop it succeeds. `ensure_store_mode`: a 0755 dir becomes 0700.
@@ -121,8 +127,7 @@ Files: `src/cmd/env/store.rs` (tests inside, temp dirs from `tempfile`).
    pub struct Paths { pub store: PathBuf, pub data: PathBuf } // ~/.config/envvars, ${XDG_DATA_HOME:-~/.local/share}/magic/ee
    pub enum Kind { Age, Plain }
    pub struct Entry { pub name: String, pub kind: Kind }
-   pub enum Plain { Allow, Deny }
-   pub struct Config { pub plain: Plain, pub keyid: Option<String>, pub cache_ttl_min: u32, pub key_cmd: Option<Vec<String>>, pub op: Option<serde_json::Value> }
+   pub struct Config { pub keyid: Option<String>, pub cache_ttl_min: u32, pub key_cmd: Option<Vec<String>>, pub op: Option<serde_json::Value> }
    pub enum FailPoint { None, AfterWrite, AfterSync, AfterRename }
    pub fn atomic_write(dir: &Path, file: &str, bytes: &[u8], fail: FailPoint) -> io::Result<()>;
    pub struct Lock(/* nix::fcntl::Flock<File> */);
@@ -135,17 +140,19 @@ Files: `src/cmd/env/store.rs` (tests inside, temp dirs from `tempfile`).
    if r.is_err() { let _ = fs::remove_file(&tmp); }
    ```
 
-   `sync_all` is the full flush on macOS (S8). A fail point returns an error at its place **without** the cleanup, to imitate a crash. Lock: `Flock::lock(file, FlockArg::LockExclusiveNonblock)` on `.<name>.lock` (0600). `write_state(dir, file, text)` = `atomic_write` for `.ee_history`, `.ee_counts`, `.ee_keyid`, `config.json`. Display name: `x.age` → `x`; plain file → full file name.
+   `sync_all` is the full flush on macOS (S8). A fail point returns an error at its place **without** the cleanup, to imitate a crash. Lock: `Flock::lock(file, FlockArg::LockExclusiveNonblock)` on `.<name>.lock` (0600). `write_state(dir, file, text)` = `atomic_write` for `.ee_history`, `.ee_counts`, `.ee_keyid`, `.ee_migrate_asked`, `config.json`.
 
 Commit: `feat: ee store with atomic writes and locks`. Acceptance: cases pass; no function reads a file body except the config.
 
 ### T4. CLI parser and wrapper protocol
 
+Changed 2026-12-08 (requirement: every file encrypted): any stored name is a valid `Use`; reserved words via `ee use`.
+
 Files: `src/cmd/env/cli.rs`, `src/cmd/env/emit.rs` (tests inside).
 
 1. Tests `cli` (fail: `parse` missing), table-driven `parse(&[..]) == Ok(Command::…)`:
    - `[]` → `Pick`; `["prod"]` → `Use("prod")`; `["use", "new"]` → `Use("new")`; `["new", "x"]` → `New { name, from: None }`; `["new", "x", "--from", "-"]` → `from: Some(Stdin)`; `["edit"]` → `Edit(None)`; `["rm", "x"]`, `["mv", "a", "b"]`, `["ls"]`, `["show", "x", "--reveal"]`, `["decrypt", "x"]`, `["exec", "a", "b", "--", "env"]` → `Exec { names: [a, b], cmd: [env] }`; `["key", "init", "--no-keyring", "--passphrase-stdin"]`, `["key", "keyring", "off"]`, `["key", "export", "--out", "f"]`, `["key", "rotate"]`, `["lock"]`, `["migrate", "--dry-run", "--keep-plain"]`, `["help"]`, `["--help"]` → `Help`; `["sync", "--dry-run"]`, `["key", "store", "--op"]`.
-   - Errors → `Err(Usage(_))`: `["new"]`, `["mv", "a"]`, `["exec", "a"]` (no `--`), `["key", "bogus"]`, `["bad name"]`, `["-x"]`, `["new", "ls"]` (reserved word).
+   - Errors → `Err(Usage(_))`: `["new"]`, `["mv", "a"]`, `["exec", "a"]` (no `--`), `["key", "bogus"]`, `["new", "ls"]` and `["mv", "a", "ls"]` (reserved word as target), `["new", ".x"]` (invalid name). Not errors: `["bad name"]` → `Use("bad name")`, `["use", "ls"]` → `Use("ls")`; `["ls"]` stays the subcommand.
 2. Tests `emit`:
    - `wrap_state`: `(Some("2"), false)` → `V2`; `(None, false)` and `(Some("1"), false)` → `Stale`; `(_, true)` → `Tty`.
    - `stale_line_is_one_line_and_fails`: no newline inside, ends with `; false`, contains no `$(` outside single quotes.
@@ -202,6 +209,8 @@ Commit: `feat: ee keyring slot and kernel cache`. Acceptance: cases pass; `cargo
 
 ### T7. Sourcing path, dispatch, wrapper v2, stale wrapper
 
+Changed 2026-12-08 (requirement: every file encrypted): plain files are tagged, offered encryption, never refused.
+
 Files: modify `src/cmd/env.rs`, `src/cmd/init.rs`; create `tests/it/main.rs`, `tests/it/common.rs`, `tests/it/source.rs`.
 
 1. Harness `common.rs`: `struct World { tmp: TempDir }` with `home()`, `store()`, `runtime()` (0700), `key_file()` (0600, test key), and `fn ee(&self, args: &[&str]) -> Command` = `env!("CARGO_BIN_EXE_magic")` + `env` + args, `env_clear()`, then `PATH`, `HOME`, `XDG_DATA_HOME`, `XDG_RUNTIME_DIR`, `MAGIC_EE_KEY_FILE`, `MAGIC_EE_NO_KEYRING=1`, `MAGIC_EE_NO_CACHE=1`, `MAGIC_EE_WRAP=2`, stdin null. `fn seed(&self, name, content)` runs `ee new <name> --from -` with the content on stdin (T7 implements `new --from`; the editor part comes in T9; no hidden test-only command). `fn assert_no_marker(&self)` walks `tmp` and fails on `EE_TEST_PLAINTEXT_MARKER` in any file.
@@ -210,11 +219,12 @@ Files: modify `src/cmd/env.rs`, `src/cmd/init.rs`; create `tests/it/main.rs`, `t
    - `stale_wrapper_fails_closed`: without `MAGIC_EE_WRAP` → stdout = `STALE_LINE\n`, exit 0, **and** with an unreadable key file still the same (no unlock attempted).
    - `locked_is_exit_3`: no key source → exit 3, empty stdout, stderr lists the sources tried. `wrong_key_is_exit_4`: key file with `K2` → exit 4, empty stdout, stderr has both key ids.
    - `tampered_is_exit_4` (flip the last byte); `swapped_is_exit_4` (copy `a.age` over `b.age`); `unknown_name` → exit 1; `bad_usage` → exit 2.
-   - `plain_legacy_prints_source_line`: plain file, no config → `source '<path>'` + warning; with `plain: deny` → exit 1, warning names the file. `ls_goes_to_stderr`: stdout empty. `decrypt_to_pipe` prints the content without `MAGIC_EE_WRAP`.
+   - `plain_noninteractive_warns`: plain file (also one named `bad name`), no tty → stdout `source '<path>'`, stderr warning + `ee migrate` hint, file untouched. `ls_goes_to_stderr`: stdout empty, plain entry tagged `plain`, stderr `error: plain file <x> (run ee migrate)`, exit 1 while any plain file remains (0 after). `binary_not_sourced`: age file with NUL/non-UTF-8 content → exit 1 `not shell text; use ee decrypt <name>`, empty stdout. `decrypt_to_pipe` prints the content without `MAGIC_EE_WRAP`.
+   - Unit `plain_action(interactive, asked, answer)`: `(false, _, _)` → `Hint` (warning + `ee migrate` hint, `source` line); `(true, false, None)` → `AskAll` ("N plain files; encrypt all now? [Y/n]"); `(true, true, None)` → `AskOne` ("encrypt <name> now? [Y/n]"); `(true, _, Some(yes))` → `Migrate`; `(true, _, Some(no))` → `SourcePlain` (`source` line + warning; after `AskAll` the caller writes `.ee_migrate_asked`).
    - `history_uses_display_name`: after `ee prod`, `.ee_history` has `prod`, mode 0600.
 3. Tests `init.rs` (fail: v1 wrapper): `ee_wrapper_v2` for bash, zsh, fish (skip a missing shell; fail instead when `MAGIC_REQUIRE_SHELLS=1`) with a stub `magic` on `PATH` driven by `STUB_MODE`: `ok` (multi-line with quotes and a comment → both variables set, status 0), `fail` (prints text, exit 3 → status 3, nothing set), `empty` (status 0), `stale` (prints `STALE_LINE` → status 1, message on stderr), `trace` (run under `set -x`, fish `set fish_trace 1`: the value `s3cr3t-trace` is absent from stderr), `bypass` (`ee decrypt x` output is **not** evaluated). Also `script(sh)` contains `MAGIC_EE_WRAP=2` and `MAGIC_INIT_V=2`; keep `wrapper_evals_cd`.
 4. Implement `init.rs`: the bash/zsh `ee` function of 2.5 and the fish `ee` function of the spike note (captures first, local `fish_trace`; S2), verbatim, `eee` unchanged, plus `export MAGIC_INIT_V=2` (fish: `set -gx MAGIC_INIT_V 2`) for doctor.
-5. Implement `env.rs::run(args)`: `harden()`; `cli::parse` (usage → stderr, exit 2); `store::sweep`; build `Ctx { paths, cfg, entries, wrap }`; one `match` over **all** commands that calls `keycmd::run`, `edit::run_new`, `edit::run_edit`, `manage::run_rm`, `manage::run_mv`, `migrate::run`, `rotate::run`, `exec::run`, `sync::run`; unfinished ones return `EeError { code: Usage, msg: "not implemented" }`. `Err(e)` → `eprintln!("ee: {}", e.msg)`, `process::exit(e.code)`. Sourcing: resolve the entry → plain: `source` line (policy check) → age: `wrap` is `Stale` → print `STALE_LINE`; `Tty` → hint, exit 2; `V2` → read file, `unlock`, `open`, record usage, `emit`. `new --from <file|->`: read, `seal`, refuse an existing name, `atomic_write`; runs `keycmd::ensure_key` (stub: error "run `ee key init`" unless an env key is set). The picker keeps working: Enter goes through the same sourcing function; discovery uses `store::classify`.
+5. Implement `env.rs::run(args)`: `harden()`; `cli::parse` (usage → stderr, exit 2); `store::sweep`; build `Ctx { paths, cfg, entries, wrap }`; one `match` over **all** commands that calls `keycmd::run`, `edit::run_new`, `edit::run_edit`, `manage::run_rm`, `manage::run_mv`, `migrate::run`, `rotate::run`, `exec::run`, `sync::run`; unfinished ones return `EeError { code: Usage, msg: "not implemented" }`. `Err(e)` → `eprintln!("ee: {}", e.msg)`, `process::exit(e.code)`. Interactive = `/dev/tty` openable; questions go through `Prompt::choose`. On any interactive `ee` run (picker or use) with plain files present and no `.ee_migrate_asked`: ask once "N plain files; encrypt all now? [Y/n]"; Y runs `migrate::run`, n writes `.ee_migrate_asked`. Sourcing: resolve the entry → plain: `plain_action`; interactive Y = `migrate::one(ctx, name)` (same 2-phase as `ee migrate`, T10; stub until then) then source the decrypted content through the age path; n or non-interactive = `source '<path>'` + warning (non-interactive adds the `ee migrate` hint) → age: content must be UTF-8 without NUL, else exit 1 `not shell text; use ee decrypt <name>`; `wrap` is `Stale` → print `STALE_LINE`; `Tty` → hint, exit 2; `V2` → read file, `unlock`, `open`, record usage, `emit`. `new --from <file|->`: read, `seal`, refuse an existing name, `atomic_write`; runs `keycmd::ensure_key` (stub: error "run `ee key init`" unless an env key is set). The picker keeps working: Enter goes through the same sourcing function; discovery uses `store::classify`.
 
 Commit: `feat: ee sources encrypted files through wrapper v2`. Acceptance: all cases pass; with no `.age` file the behaviour for plain files equals today's plus one warning.
 
@@ -248,7 +258,7 @@ Files: `src/cmd/env/edit.rs`, `src/cmd/env/manage.rs`, `tests/it/edit.rs`.
    ```rust
    pub struct TempGuard { dir: PathBuf, file: PathBuf } // tempfile::Builder::new().prefix("magic-ee.").tempdir_in(base), 0700; file create_new 0600; pid file
    impl Drop for TempGuard { /* each file: overwrite with zeros, sync, unlink; remove dir */ }
-   pub fn edit_session(ctx, name: &str, original: Option<Zeroizing<String>>, prompt: &dyn Prompt) -> Result<Outcome, EeError>;
+   pub fn edit_session(ctx, name: &str, original: Option<Zeroizing<Vec<u8>>>, prompt: &dyn Prompt) -> Result<Outcome, EeError>;
    ```
 
    Session: lock → read + sha256 of the ciphertext → unlock → guard → block INT, QUIT, TERM, HUP with `SigSet::thread_block` → `sigwait` thread (TERM/HUP: kill the child, drop the guard through a shared `Mutex<Option<TempGuard>>`, `exit(128 + n)`) → spawn the editor with `nix::spawn::posix_spawnp` and an empty signal mask (std `Command` children inherit the blocked mask, S8), `/dev/tty` on stdin/stdout/stderr through `add_dup2`, an `envp` without `MAGIC_EE_KEY*`, `waitpid` → exit ≠ 0 aborts → read back by path → equal = `unchanged` → limits → `syntax_check` (finding: `prompt.choose` edit again / save anyway / abort) → sha256 of the file on disk again (changed: overwrite / save as `<name>-conflict-<unix time>` / abort) → `seal` → `atomic_write`. `rm`: lock, unlink, usage entries stay. `mv`: lock both, open, seal under the new name, write, unlink old.
@@ -257,11 +267,13 @@ Commit: `feat: ee new, edit, rm, mv`. Acceptance: cases pass; plaintext exists o
 
 ### T10. Migration of plain files
 
+Changed 2026-12-08 (requirement: every file encrypted): covers every non-dot file; nothing is skipped for name or encoding.
+
 Files: `src/cmd/env/migrate.rs`, `tests/it/migrate.rs`.
 
-1. Unit: `plan(entries, existing_age) -> Plan { encrypt: Vec<String>, skip: Vec<(String, Reason)> }` with reasons `InvalidName`, `NotUtf8`, `AgeExists`, `TooLarge`.
-2. Integration: `dry_run_changes_nothing` (tree hash equal); `migrate_all`: plain `a` and `b.env` with the marker → `a.age`, `b.env.age` open to the same content, originals gone, config `plain: deny`, `assert_no_marker`, stderr ends with the "rotate them" notice; `keep_plain` keeps originals but sets `deny`; `skip_blocks_phase_2`: a non-UTF-8 file → the valid ones are encrypted, **no** original deleted, `plain` stays `allow`, exit 1; `idempotent`: second run → "nothing to migrate", exit 0; `needs_key`: no key → exit 3, nothing changed.
-3. Implement 2.8: phase 1 per file `seal` → `atomic_write` → read back and `open`; phase 2 only when nothing was skipped: write config, then per original overwrite with zeros (same length), `sync_all`, unlink; fsync the dir.
+1. Unit: `plan(entries, existing_age) -> Plan { encrypt: Vec<String>, skip: Vec<(String, Reason)> }` with reasons `Io(String)` and `TooLarge` only. `target(name, existing_age_same: Option<bool>, now)`: no `x.age` → `x.age`; same content → `x.age` (reuse); different content → `x-plain-<unix time>.age` (never overwrite, never skip).
+2. Integration: `dry_run_changes_nothing` (tree hash equal); `migrate_all`: plain `a` and `b.env` with the marker → `a.age`, `b.env.age` open to the same content, originals gone, `assert_no_marker`, stderr ends with the "rotate them" notice; `keep_plain` keeps the originals; `non_utf8_migrated`: a non-UTF-8 file → `x.age`, bytes equal; `reserved_name_migrated`: a plain file named `ls` → `ls.age`, reached by `ee use ls`; `age_exists_same`/`age_exists_different` (`x` and `x.age`: reuse / `x-plain-<time>.age`, `x.age` unchanged); `skip_blocks_phase_2`: an unreadable file (mode 000; root ignores modes, so skip this test as root or CI-only) → the readable ones are encrypted, **no** original deleted, exit 1; `one_file`: `migrate::one` encrypts just that file; `idempotent`: second run → "nothing to migrate", exit 0; `needs_key`: no key → exit 3, nothing changed.
+3. Implement 2.8: phase 1 per file `seal` → `atomic_write` → read back and `open`; phase 2 only when nothing was skipped: per original overwrite with zeros (same length), `sync_all`, unlink; fsync the dir.
 
 Commit: `feat: ee migrate`. Acceptance: cases pass.
 
@@ -277,10 +289,12 @@ Commit: `feat: ee key rotate`. Acceptance: cases pass; an interruption at any po
 
 ### T12. TUI changes
 
+Changed 2026-12-08 (requirement: every file encrypted): plain rows are tagged and offered encryption.
+
 Files: `src/cmd/env.rs`, `src/cmd/env/mask.rs`.
 
-1. Unit `mask.rs`: `mask_line("export A=secret")` = `export A=••••••••`; `A='x y'`, `  export B="q"` masked; `# c`, `source x`, `if …`, `echo hi` unchanged; `A=` unchanged; fixed mask width (no length leak). Unit `env.rs`: `row_suffix(Kind::Plain)` = `plain`; `key_action(mode, key, filtering)` table: `^n` → `New`, `^e` → `Edit`, `^d` → `ConfirmDelete`, `y` in confirm → `Delete`, any other key → back; `v` in preview toggles `reveal`; Right on an age row → `NeedUnlock` when no key is held, else `Preview`.
-2. Implement: `App` gains `keys: Option<Vec<MasterKey>>`, `reveal: bool`, `Mode::Confirm(String)`; unlock on the first Enter, Right or `^e` with `tty.suspend()` … `tty.resume()` around the chain; preview holds `Zeroizing` lines, dropped on leaving the mode; `^e`/`^n` call `edit::edit_session` (name for `^n` asked on the suspended tty); footers list the new keys. Remove the direct `tui::util::edit_file` call from `env.rs` (the function stays for other callers).
+1. Unit `mask.rs`: `mask_line("export A=secret")` = `export A=••••••••`; `A='x y'`, `  export B="q"` masked; `# c`, `source x`, `if …`, `echo hi` unchanged; `A=` unchanged; fixed mask width (no length leak). Unit `env.rs`: `row_suffix(Kind::Plain)` = `plain`; Enter on a plain row → `plain_action` question "encrypt <name> now? [Y/n]" (T7); `key_action(mode, key, filtering)` table: `^n` → `New`, `^e` → `Edit`, `^d` → `ConfirmDelete`, `y` in confirm → `Delete`, any other key → back; `v` in preview toggles `reveal`; Right on an age row → `NeedUnlock` when no key is held, else `Preview`.
+2. Implement: `App` gains `keys: Option<Vec<MasterKey>>`, `reveal: bool`, `Mode::Confirm(String)`; unlock on the first Enter, Right or `^e` with `tty.suspend()` … `tty.resume()` around the chain; preview holds `Zeroizing` lines, dropped on leaving the mode; Enter on a plain row asks per file as in T7 (Y: `migrate::one`, then source through v2; n: `source` line + warning); the once-only "encrypt all" ask runs before the picker opens. `^e`/`^n` call `edit::edit_session` (name for `^n` asked on the suspended tty); footers list the new keys. Remove the direct `tui::util::edit_file` call from `env.rs` (the function stays for other callers).
 
 Commit: `feat: ee picker with masked preview and edit keys`. Acceptance: unit cases pass; manual check listed in T17's doc task (picker on a real tty).
 
@@ -295,10 +309,12 @@ Commit: `feat: magic env exec`. Acceptance: cases pass. Lowest priority: may shi
 
 ### T14. `magic doctor` checks
 
+Changed 2026-12-08 (requirement: every file encrypted): plain files are a failure.
+
 Files: `src/cmd/env/diag.rs` (pure + collector), `src/cmd/doctor.rs` (one section), tests inside.
 
-1. Unit `diag::lines(&Facts) -> Vec<Line { level: Ok|Warn|Fail, text, fix }>` (same shape as `share_control_lines`): no slot and no files → one `Ok` "not set up (run `ee key init`)"; slot missing but `.age` files present → `Fail`; key id of config ≠ `.ee_keyid` → `Fail`; keyring unreachable → `Warn`; cache unavailable → `Warn`; 2 plain files → `Warn` with `ee migrate`; store mode 0755 or a file 0644 → `Warn` with `chmod`; stale temp dir → `Warn`; `init_v: None` → `Warn` "open a new shell"; `init_v: Some("2")` → `Ok`. No line contains a key or file content.
-2. Implement `Facts::collect(paths)` (reads modes, names, config, `MAGIC_INIT_V`; **no unlock**, so "files on an old key" compares only `.ee_keyid` with the config) and print the section "ee secrets" in `doctor::run` after the shell-integration block. Warnings do not raise `required_fail`.
+1. Unit `diag::lines(&Facts) -> Vec<Line { level: Ok|Warn|Fail, text, fix }>` (same shape as `share_control_lines`): no slot and no files → one `Ok` "not set up (run `ee key init`)"; slot missing but `.age` files present → `Fail`; key id of config ≠ `.ee_keyid` → `Fail`; keyring unreachable → `Warn`; cache unavailable → `Warn`; 2 plain files → `Fail` with fix `ee migrate`; store mode 0755 or a file 0644 → `Warn` with `chmod`; stale temp dir → `Warn`; `init_v: None` → `Warn` "open a new shell"; `init_v: Some("2")` → `Ok`. No line contains a key or file content.
+2. Implement `Facts::collect(paths)` (reads modes, names, config, `MAGIC_INIT_V`; **no unlock**, so "files on an old key" compares only `.ee_keyid` with the config) and print the section "ee secrets" in `doctor::run` after the shell-integration block. Warnings and ee `Fail` lines (plain files included) print as errors but do not raise `required_fail` (doctor exit code unchanged); editing works on bytes (T9), syntax check only for UTF-8 content.
 
 Commit: `feat: doctor checks ee secrets`. Acceptance: cases pass; `magic doctor` never prompts.
 
