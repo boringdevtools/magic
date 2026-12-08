@@ -2,6 +2,26 @@
 //! `source <path>` on stdout for the shell wrapper to eval. The TUI draws on
 //! /dev/tty only.
 
+mod cli;
+mod crypt;
+mod diag;
+mod edit;
+mod emit;
+mod exec;
+mod key;
+mod keycmd;
+mod keyring;
+mod manage;
+mod mask;
+mod migrate;
+#[cfg(feature = "onepassword")]
+mod op;
+mod rotate;
+mod store;
+#[cfg(feature = "onepassword")]
+mod sync;
+mod unlock;
+
 use std::fs;
 use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
