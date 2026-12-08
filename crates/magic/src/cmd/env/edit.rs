@@ -213,11 +213,15 @@ impl Drop for TempGuard {
     }
 }
 
-/// Overwrites a file with zeros (same length), syncs and unlinks it.
+/// Overwrites a file with zeros (same length), syncs and unlinks it. Never
+/// follows a symlink: it is only unlinked.
 pub(super) fn wipe_file(path: &Path) {
-    if let Ok(m) = fs::symlink_metadata(path)
+    if let Ok(mut f) = OpenOptions::new()
+        .write(true)
+        .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits())
+        .open(path)
+        && let Ok(m) = f.metadata()
         && m.is_file()
-        && let Ok(mut f) = OpenOptions::new().write(true).open(path)
     {
         let zeros = [0u8; 8192];
         let mut left = m.len();
@@ -233,17 +237,27 @@ pub(super) fn wipe_file(path: &Path) {
     let _ = fs::remove_file(path);
 }
 
+/// The guard dir is flat: regular files are zeroed, symlinks unlinked
+/// (never followed), anything else (subdirs, specials) is left alone.
 fn wipe_dir(dir: &Path) {
     if let Ok(rd) = fs::read_dir(dir) {
         for e in rd.flatten() {
             let p = e.path();
-            match e.file_type() {
-                Ok(t) if t.is_dir() => wipe_dir(&p),
-                _ => wipe_file(&p),
+            match fs::symlink_metadata(&p) {
+                Ok(m) if m.is_file() => wipe_file(&p),
+                Ok(m) if m.file_type().is_symlink() => {
+                    let _ = fs::remove_file(&p);
+                }
+                _ => {}
             }
         }
     }
     let _ = fs::remove_dir(dir);
+}
+
+/// Only a real directory of ours with no group/other bits may be swept.
+pub(super) fn sweepable(meta_uid: u32, euid: u32, mode: u32, is_dir: bool) -> bool {
+    is_dir && meta_uid == euid && mode & 0o077 == 0
 }
 
 /// Removes `magic-ee.*` dirs in `base` whose owner process is gone.
@@ -259,11 +273,25 @@ pub fn stale_dirs(base: &Path) -> Vec<PathBuf> {
     let Ok(rd) = fs::read_dir(base) else {
         return out;
     };
+    // our effective uid: the owner of a file we just made (no unsafe, no extra nix feature)
+    let Some(euid) = tempfile::tempfile()
+        .and_then(|f| f.metadata())
+        .ok()
+        .map(|m| m.uid())
+    else {
+        return out;
+    };
     for e in rd.flatten() {
         if !e.file_name().to_string_lossy().starts_with("magic-ee.") {
             continue;
         }
         let dir = e.path();
+        let Ok(meta) = fs::symlink_metadata(&dir) else {
+            continue;
+        };
+        if !sweepable(meta.uid(), euid, meta.mode(), meta.file_type().is_dir()) {
+            continue;
+        }
         let stale = match fs::read_to_string(dir.join(PID_FILE))
             .ok()
             .and_then(|s| s.trim().parse::<i32>().ok())
@@ -273,9 +301,8 @@ pub fn stale_dirs(base: &Path) -> Vec<PathBuf> {
                     && kill(Pid::from_raw(pid), None) == Err(nix::errno::Errno::ESRCH)
             }
             // no pid yet: only an old dir is abandoned
-            None => e
-                .metadata()
-                .and_then(|m| m.modified())
+            None => meta
+                .modified()
                 .ok()
                 .and_then(|t| t.elapsed().ok())
                 .is_some_and(|a| a > Duration::from_secs(60)),
@@ -924,7 +951,7 @@ mod tests {
         let dead = t.path().join("magic-ee.dead");
         let mine = t.path().join("magic-ee.mine");
         for d in [&dead, &mine] {
-            fs::create_dir(d).unwrap();
+            mkdir(d, 0o700);
         }
         fs::write(dead.join(PID_FILE), "2147483646").unwrap();
         fs::write(dead.join("f"), "x").unwrap();
@@ -932,6 +959,53 @@ mod tests {
         wipe_stale(t.path());
         assert!(!dead.exists());
         assert!(mine.exists());
+    }
+
+    #[test]
+    fn sweepable_predicate() {
+        assert!(sweepable(1000, 1000, 0o40700, true));
+        assert!(!sweepable(1001, 1000, 0o40700, true));
+        assert!(!sweepable(1000, 1000, 0o40755, true));
+        assert!(!sweepable(1000, 1000, 0o40710, true));
+        assert!(!sweepable(1000, 1000, 0o100600, false));
+    }
+
+    #[test]
+    fn wipe_stale_skips_loose_mode_and_symlinked_dir() {
+        let t = tmp();
+        let loose = t.path().join("magic-ee.loose");
+        mkdir(&loose, 0o755);
+        fs::write(loose.join(PID_FILE), "2147483646").unwrap();
+        fs::write(loose.join("f"), "keep").unwrap();
+        let real = t.path().join("victimdir");
+        mkdir(&real, 0o700);
+        fs::write(real.join(PID_FILE), "2147483646").unwrap();
+        fs::write(real.join("victim"), "keep").unwrap();
+        std::os::unix::fs::symlink(&real, t.path().join("magic-ee.link")).unwrap();
+        wipe_stale(t.path());
+        assert_eq!(fs::read_to_string(loose.join("f")).unwrap(), "keep");
+        assert_eq!(fs::read_to_string(real.join("victim")).unwrap(), "keep");
+        assert!(real.join(PID_FILE).exists());
+    }
+
+    #[test]
+    fn wipe_stale_does_not_follow_symlinks_inside() {
+        let t = tmp();
+        let victim = t.path().join("victim");
+        fs::write(&victim, "precious").unwrap();
+        let outside = t.path().join("outside");
+        mkdir(&outside, 0o700);
+        fs::write(outside.join("o"), "keep").unwrap();
+        let d = t.path().join("magic-ee.dead");
+        mkdir(&d, 0o700);
+        fs::write(d.join(PID_FILE), "2147483646").unwrap();
+        std::os::unix::fs::symlink(&victim, d.join("lnk")).unwrap();
+        std::os::unix::fs::symlink(&outside, d.join("sub")).unwrap();
+        wipe_stale(t.path());
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "precious");
+        assert_eq!(fs::read_to_string(outside.join("o")).unwrap(), "keep");
+        assert!(!d.join("lnk").exists());
+        assert!(!d.exists());
     }
 
     #[test]
