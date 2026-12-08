@@ -8,12 +8,13 @@ publish = false
 workspace = true
 
 [features]
-default = ["portal", "keyring"]
+default = ["portal", "keyring", "onepassword"]
 # Wayland capture via xdg-desktop-portal ScreenCast (+ RemoteDesktop for --control); pure-Rust D-Bus, frames read by gst-launch-1.0.
 portal = ["dep:ashpd", "dep:tokio"]
 # OS keyring slot for the ee master key (Secret Service on Linux, Keychain on macOS).
 keyring = ["dep:secret-service", "dep:security-framework", "dep:tokio"]
-# ee sync and `ee key store --op` through the 1Password CLI.
+# ee sync, ee op and `ee key store --op` through the 1Password CLI (no extra crates;
+# runtime opt-in: nothing calls `op` until `ee op setup` or `ee sync`).
 onepassword = []
 
 [dependencies]

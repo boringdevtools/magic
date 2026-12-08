@@ -23,9 +23,10 @@ fi
 
 if command -v cargo-nextest >/dev/null; then
   MAGIC_REQUIRE_SHELLS=1 cargo nextest run -p magic -E 'test(wrapper) | test(e2e)'
-  cargo nextest run -p magic --features onepassword -E 'test(/^op::/) | test(/cmd::env::op::/)'
+  # onepassword is a default feature; keep the build without it working.
+  cargo nextest run -p magic --no-default-features --features portal,keyring -E 'test(/cmd::env::/)'
 else
   MAGIC_REQUIRE_SHELLS=1 cargo test -p magic wrapper
   MAGIC_REQUIRE_SHELLS=1 cargo test -p magic e2e
-  cargo test -p magic --features onepassword op::
+  cargo test -p magic --no-default-features --features portal,keyring cmd::env::
 fi

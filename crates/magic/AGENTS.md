@@ -16,5 +16,5 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
 ## ee secrets (`src/cmd/env/`)
 
 - Pure logic beside the source; integration tests in `tests/it` (one module per topic, fake `$HOME`/`XDG_*`, `MAGIC_EE_KEY_FILE` as key source).
-- Optional feature: `cargo test -p magic --features onepassword` (`sync.rs`, `op.rs`, stub `op`).
+- Default feature `onepassword` (`sync.rs`, `op.rs`, stub `op`; no extra crates); check the build without it: `cargo test -p magic --no-default-features --features portal,keyring`.
 - No `derive(Debug)` on key types; secrets only in `Zeroizing` / `SecretString`, never in argv, errors or a child's environment.
