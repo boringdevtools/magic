@@ -50,7 +50,7 @@ pub fn plan_init(has_slot: bool, has_keyring: bool, no_keyring: bool) -> Vec<Ste
 }
 
 /// Passphrases from stdin, one line each.
-struct StdinPrompt;
+pub(super) struct StdinPrompt;
 
 impl Prompt for StdinPrompt {
     fn secret(&self, _label: &str) -> io::Result<Option<SecretString>> {
@@ -69,7 +69,7 @@ impl Prompt for StdinPrompt {
 }
 
 /// No terminal: every question stays unanswered.
-struct NoPrompt;
+pub(super) struct NoPrompt;
 
 impl Prompt for NoPrompt {
     fn secret(&self, _label: &str) -> io::Result<Option<SecretString>> {
@@ -80,7 +80,7 @@ impl Prompt for NoPrompt {
     }
 }
 
-fn tty_ok() -> bool {
+pub(super) fn tty_ok() -> bool {
     std::env::var("MAGIC_EE_NO_TTY").map_or(true, |v| v != "1") && File::open("/dev/tty").is_ok()
 }
 
@@ -100,7 +100,7 @@ pub fn store_from_env() -> Option<Box<dyn SecretStore>> {
     keyring::os_store()
 }
 
-fn env_key_set() -> bool {
+pub(super) fn env_key_set() -> bool {
     let set = |n| std::env::var_os(n).is_some_and(|v| !v.is_empty());
     set("MAGIC_EE_KEY") || set("MAGIC_EE_KEY_FILE")
 }
@@ -146,7 +146,7 @@ fn write_slot(ctx: &Ctx, keys: &[MasterKey], pass: &SecretString) -> Result<(), 
 }
 
 /// Records `id` as the store key id (config and `.ee_keyid`).
-fn record_id(ctx: &mut Ctx, id: &str) -> Result<(), EeError> {
+pub(super) fn record_id(ctx: &mut Ctx, id: &str) -> Result<(), EeError> {
     mk_private_dir(&ctx.paths.store).map_err(err_io)?;
     ctx.cfg.keyid = Some(id.to_string());
     store::write_state(&ctx.paths.store, "config.json", &ctx.cfg.to_json()).map_err(err_io)?;
@@ -446,7 +446,9 @@ pub fn run(
             eprintln!("keyring {}", if on { "on" } else { "off" });
             Ok(())
         }
-        KeyCmd::Rotate | KeyCmd::Store { .. } => Err(EeError::new(Exit::Usage, "not implemented")),
+        KeyCmd::Rotate { .. } | KeyCmd::Store { .. } => {
+            Err(EeError::new(Exit::Usage, "not implemented"))
+        }
     }
 }
 

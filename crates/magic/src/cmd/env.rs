@@ -646,7 +646,9 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
         Command::Show { .. } => return Err(not_implemented()),
         Command::Decrypt(name) => decrypt(&ctx, &name, &prompt)?,
         Command::Exec { names, cmd } => exec::run(&ctx, &names, &cmd)?,
-        Command::Key(KeyCmd::Rotate) => rotate::run(&ctx)?,
+        Command::Key(KeyCmd::Rotate { passphrase_stdin }) => {
+            rotate::run(&mut ctx, passphrase_stdin, &prompt)?
+        }
         Command::Key(k) => {
             let cache = unlock::default_cache(ctx.cfg.cache_ttl_min);
             let os = keycmd::store_from_env();

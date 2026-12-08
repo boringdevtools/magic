@@ -23,7 +23,7 @@ pub const USAGE: &str = "usage: ee [<name>]\n\
        ee key import --from <file> [--passphrase-stdin]\n\
        ee key passwd [--passphrase-stdin]\n\
        ee key status\n\
-       ee key rotate\n\
+       ee key rotate [--passphrase-stdin]\n\
        ee key store [--op]\n\
        ee lock\n\
        ee migrate [--dry-run] [--keep-plain]\n\
@@ -58,7 +58,9 @@ pub enum KeyCmd {
         passphrase_stdin: bool,
     },
     Status,
-    Rotate,
+    Rotate {
+        passphrase_stdin: bool,
+    },
     Store {
         op: bool,
     },
@@ -306,7 +308,15 @@ fn parse_key(rest: &[String]) -> Result<Command, Usage> {
             }
         }
         "status" if args.is_empty() => KeyCmd::Status,
-        "rotate" if args.is_empty() => KeyCmd::Rotate,
+        "rotate" => {
+            let (pos, fl) = split(args, &["--passphrase-stdin"])?;
+            if !pos.is_empty() {
+                return usage("key rotate takes no names");
+            }
+            KeyCmd::Rotate {
+                passphrase_stdin: !fl.is_empty(),
+            }
+        }
         "store" => match args {
             [] => KeyCmd::Store { op: false },
             [f] if f == "--op" => KeyCmd::Store { op: true },
@@ -414,7 +424,18 @@ mod tests {
                 }),
             ),
             (vec!["key", "status"], Key(KeyCmd::Status)),
-            (vec!["key", "rotate"], Key(KeyCmd::Rotate)),
+            (
+                vec!["key", "rotate"],
+                Key(KeyCmd::Rotate {
+                    passphrase_stdin: false,
+                }),
+            ),
+            (
+                vec!["key", "rotate", "--passphrase-stdin"],
+                Key(KeyCmd::Rotate {
+                    passphrase_stdin: true,
+                }),
+            ),
             (
                 vec!["key", "store", "--op"],
                 Key(KeyCmd::Store { op: true }),
