@@ -138,12 +138,39 @@ fn kv(o: &Output, key: &str) -> String {
         .unwrap_or_else(|| panic!("no @{key} in {}\nstderr: {}", out(o), err(o)))
 }
 
+/// Files below `dir` holding the marker, except those below one of `skip`.
+fn marker_hits(dir: &Path, skip: &[PathBuf]) -> Vec<PathBuf> {
+    let mut hits = vec![];
+    let Ok(rd) = fs::read_dir(dir) else {
+        return hits;
+    };
+    for e in rd.flatten() {
+        let p = e.path();
+        if skip.contains(&p) {
+            continue;
+        }
+        if p.is_dir() {
+            hits.extend(marker_hits(&p, skip));
+        } else if fs::read(&p)
+            .is_ok_and(|b| b.windows(MARKER.len()).any(|x| x == MARKER.as_bytes()))
+        {
+            hits.push(p);
+        }
+    }
+    hits
+}
+
 fn no_leaks(w: &World, o: &Output) {
+    no_leaks_except(w, o, &[]);
+}
+
+fn no_leaks_except(w: &World, o: &Output, skip: &[PathBuf]) {
     let e = err(o);
     assert!(!e.contains(MARKER), "marker on stderr: {e}");
     assert!(!e.contains("EEK1"), "key on stderr: {e}");
     assert!(!out(o).contains("EEK1"), "key on stdout: {}", out(o));
-    w.assert_no_marker();
+    let hits = marker_hits(w.tmp.path(), skip);
+    assert!(hits.is_empty(), "plaintext marker found in {hits:?}");
 }
 
 /// The shell text of the main session; `D` = world dir, `S` = store dir.
@@ -306,6 +333,21 @@ fn leak_scan() {
     }
 }
 
+/// Positive control: the sampler really sees a marker in a command line.
+#[test]
+fn sampler_detects_marker() {
+    // The marker is `$0` of the shell: it sits in the command line only.
+    let mut c = Command::new("sh");
+    c.args(["-c", "sleep 2", MARKER]).process_group(0);
+    let mut child = c.spawn().unwrap();
+    let s = Sampler::start(child.id() as i32);
+    std::thread::sleep(Duration::from_millis(300));
+    let hits = s.finish();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!hits.is_empty(), "sampler missed the marker");
+}
+
 fn dead(pid: i32) -> bool {
     match fs::read_to_string(format!("/proc/{pid}/stat")) {
         Err(_) => true,
@@ -428,6 +470,15 @@ fn migrate_every_file(sh: &str) {
     w.plain("x", &format!("export V_xp={MARKER}_xp\n"));
     let bin: Vec<u8> = [b"export V_bin=1\n# ".as_slice(), &[0xff, 0xfe, 0x00, b'\n']].concat();
     fs::write(w.store().join("bin"), &bin).unwrap();
+    // By design (`store::classify` skips dot names, `store::list` skips directories) dotfiles
+    // and subdirectories are not store entries: `ee migrate` leaves them alone.
+    let dot = w.store().join(".notes");
+    let sub = w.store().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let inner = sub.join("inner");
+    fs::write(&dot, format!("# {MARKER}\n")).unwrap();
+    fs::write(&inner, format!("export V_in={MARKER}\n")).unwrap();
+    let skip = [dot.clone(), sub.clone()];
 
     // Plain files are listed and tagged; sourcing never rewrites them without asking.
     let o = w.ee(&["ls"]).output().unwrap();
@@ -464,7 +515,7 @@ fn migrate_every_file(sh: &str) {
     let mut stems = vec![];
     for e in fs::read_dir(w.store()).unwrap().flatten() {
         let n = e.file_name().to_string_lossy().into_owned();
-        if n.starts_with('.') || n == "config.json" {
+        if n.starts_with('.') || n == "config.json" || e.path().is_dir() {
             continue;
         }
         let stem = n
@@ -480,7 +531,15 @@ fn migrate_every_file(sh: &str) {
         stems.push(stem.to_string());
     }
     stems.sort();
-    w.assert_no_marker();
+    let hits = marker_hits(w.tmp.path(), &skip);
+    assert!(hits.is_empty(), "plaintext marker found in {hits:?}");
+    assert_eq!(
+        fs::read_to_string(&dot).unwrap(),
+        format!("# {MARKER}\n"),
+        "dotfile untouched"
+    );
+    assert!(fs::read(&inner).is_ok(), "subdirectory untouched");
+    assert!(!sub.join("inner.age").exists());
     assert_eq!(fs::read(w.store().join("x.age")).unwrap(), x_age);
     let xp: Vec<_> = stems.iter().filter(|s| s.starts_with("x-plain-")).collect();
     assert_eq!(xp.len(), 1, "{stems:?}");
@@ -516,7 +575,7 @@ fn migrate_every_file(sh: &str) {
         assert_eq!(kv(&o, s), want, "{sh} {s}: {}", err(&o));
     }
     assert!(err(&o).contains("not shell text"), "{}", err(&o));
-    no_leaks(&w, &o);
+    no_leaks_except(&w, &o, &skip);
 }
 
 #[test]
@@ -551,4 +610,97 @@ fn fish_quoting_blocks_injection() {
     let o = session(&w, "fish", script, true);
     assert!(!out(&o).contains("INJECTED"), "{}\n{}", out(&o), err(&o));
     assert_eq!(kv(&o, "v"), "fine", "{}", err(&o));
+}
+
+/// Runs `ee <args>` on a pty (util-linux `script`), sending `keys` each time `wait_for` appears.
+/// Returns (pty output, exit status). `None` when `script` is missing.
+fn on_pty(w: &World, args: &[&str], wait_for: &str, keys: &str) -> Option<(String, i32)> {
+    use std::io::{Read, Write};
+    if !Command::new("script")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        assert!(
+            std::env::var("MAGIC_REQUIRE_SHELLS").as_deref() != Ok("1"),
+            "script(1) is required (MAGIC_REQUIRE_SHELLS=1) but missing"
+        );
+        return None;
+    }
+    let mut ee = w.ee(args);
+    ee.env_remove("MAGIC_EE_NO_TTY");
+    let mut cmd = format!("'{}'", ee.get_program().to_string_lossy());
+    for a in ee.get_args() {
+        cmd.push_str(&format!(" '{}'", a.to_string_lossy()));
+    }
+    let mut c = Command::new("script");
+    c.args(["-qec", &cmd, "/dev/null"])
+        .env_clear()
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for (k, v) in ee.get_envs() {
+        if let Some(v) = v {
+            c.env(k, v);
+        }
+    }
+    let mut child = c.spawn().unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut stdout = child.stdout.take().unwrap();
+    let mut seen = Vec::new();
+    let mut sent = false;
+    let mut from = 0;
+    let t = Instant::now();
+    let mut buf = [0u8; 4096];
+    loop {
+        let n = stdout.read(&mut buf).unwrap_or(0);
+        if n == 0 {
+            break;
+        }
+        seen.extend_from_slice(&buf[..n]);
+        if String::from_utf8_lossy(&seen[from..]).contains(wait_for) {
+            from = seen.len();
+            std::thread::sleep(Duration::from_millis(300));
+            let _ = stdin.write_all(keys.as_bytes());
+            let _ = stdin.flush();
+            sent = true;
+        }
+        assert!(t.elapsed() < Duration::from_secs(30), "pty run hangs");
+    }
+    let st = child.wait().unwrap();
+    assert!(
+        sent,
+        "never saw {wait_for:?}: {}",
+        String::from_utf8_lossy(&seen)
+    );
+    Some((
+        String::from_utf8_lossy(&seen).into_owned(),
+        st.code().unwrap_or(-1),
+    ))
+}
+
+/// Interactive `ee <plain>`: `1` (yes) encrypts it, `2` (no) leaves it plain with a warning.
+#[test]
+fn plain_prompt_on_pty() {
+    for (key, encrypted) in [("1", true), ("2", false)] {
+        let w = World::new();
+        w.plain("a", &format!("export V_a={MARKER}_a\n"));
+        let Some((o, st)) = on_pty(&w, &["a"], "encrypt", key) else {
+            eprintln!("skip: no script(1)");
+            return;
+        };
+        // With a tty on stdout there is no wrapper: sourcing ends with a hint (exit 2).
+        assert!(st == 0 || st == 2, "key {key}: {st} {o}");
+        assert_eq!(
+            w.store().join("a.age").exists(),
+            encrypted,
+            "key {key}: {o}"
+        );
+        assert_eq!(w.store().join("a").exists(), !encrypted, "key {key}: {o}");
+        if encrypted {
+            w.assert_no_marker();
+        } else {
+            assert!(o.contains("not encrypted"), "key {key}: {o}");
+        }
+    }
 }
