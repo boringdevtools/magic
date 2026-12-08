@@ -817,7 +817,12 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
         Command::Edit(name) => edit::run_edit(&mut ctx, name.as_deref())?,
         Command::Rm(name) => manage::run_rm(&mut ctx, &name)?,
         Command::Mv(a, b) => manage::run_mv(&mut ctx, &a, &b)?,
-        Command::Ls => return Ok(list(&ctx)),
+        Command::Ls => {
+            let code = list(&ctx);
+            #[cfg(feature = "onepassword")]
+            sync::remind(&ctx);
+            return Ok(code);
+        }
         Command::Show { .. } => return Err(not_implemented()),
         Command::Decrypt(name) => decrypt(&ctx, &name, &prompt)?,
         Command::Exec { names, cmd } => exec::run(&ctx, &names, &cmd)?,
@@ -879,7 +884,9 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
     #[cfg(feature = "onepassword")]
     if let Some(before) = auto_before {
         ctx.reload();
-        sync::auto(&ctx, &sync::changed_names(&before, &sync::snapshot(&ctx)));
+        if !sync::auto(&ctx, &sync::changed_names(&before, &sync::snapshot(&ctx))) {
+            sync::remind(&ctx);
+        }
     }
     Ok(Exit::Ok)
 }
