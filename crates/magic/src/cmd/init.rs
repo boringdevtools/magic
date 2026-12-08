@@ -8,24 +8,45 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
     Ok(())
 }
 
+const BASH: &str = r#"ee() {
+  case "${1-}" in exec|decrypt) command magic env "$@"; return;; esac
+  local __ee_x='' __ee_rc=0 __ee_out=''
+  case $- in *x*) __ee_x=1; set +x;; esac
+  if __ee_out="$(MAGIC_EE_WRAP=2 command magic env "$@")"; then
+    [ -z "$__ee_out" ] || { eval "$__ee_out"; __ee_rc=$?; }
+  else __ee_rc=$?; fi
+  __ee_out=''; [ -z "$__ee_x" ] || set -x
+  return $__ee_rc
+}
+eee() { eval "$(command magic repo "$@")"; }
+export MAGIC_INIT_V=2
+alias rr='magic run'
+alias bt='magic term'
+alias pp='magic power'
+alias ap='magic apps'
+"#;
+
+const FISH: &str = r#"function ee
+    contains -- "$argv[1]" exec decrypt; and begin; command magic env $argv; return; end
+    set -l fish_trace
+    set -l __ee_out (env MAGIC_EE_WRAP=2 magic env $argv | string collect -N)
+    set -l __ee_rc $pipestatus[1]
+    test $__ee_rc -eq 0; or return $__ee_rc
+    test -n "$__ee_out"; or return 0
+    printf '%s' $__ee_out | source
+end
+function eee; eval (command magic repo $argv); end
+set -gx MAGIC_INIT_V 2
+alias rr='magic run'
+alias bt='magic term'
+alias pp='magic power'
+alias ap='magic apps'
+"#;
+
 pub fn script(shell: &str) -> anyhow::Result<&'static str> {
     Ok(match shell {
-        "bash" | "zsh" => {
-            "ee() { eval \"$(command magic env \"$@\")\"; }\n\
-             eee() { eval \"$(command magic repo \"$@\")\"; }\n\
-             alias rr='magic run'\n\
-             alias bt='magic term'\n\
-             alias pp='magic power'\n\
-             alias ap='magic apps'\n"
-        }
-        "fish" => {
-            "function ee; eval (command magic env $argv); end\n\
-             function eee; eval (command magic repo $argv); end\n\
-             alias rr='magic run'\n\
-             alias bt='magic term'\n\
-             alias pp='magic power'\n\
-             alias ap='magic apps'\n"
-        }
+        "bash" | "zsh" => BASH,
+        "fish" => FISH,
         other => bail!("unknown shell '{other}' (use bash, zsh, fish)"),
     })
 }
@@ -78,5 +99,123 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn have(sh: &str) -> bool {
+        let ok = std::process::Command::new(sh)
+            .args(["-c", ":"])
+            .status()
+            .is_ok_and(|s| s.success());
+        assert!(
+            ok || std::env::var("MAGIC_REQUIRE_SHELLS").as_deref() != Ok("1"),
+            "{sh} is required (MAGIC_REQUIRE_SHELLS=1) but missing"
+        );
+        ok
+    }
+
+    /// Runs `body` after the `magic init` text in `sh`, with a stub `magic` on PATH.
+    /// Returns (stdout, stderr).
+    fn run_stub(sh: &str, mode: &str, body: &str) -> (String, String) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let stub = dir.path().join("magic");
+        let stale = dir.path().join("stale");
+        std::fs::write(&stale, format!("{}\n", super::super::env::STALE_LINE)).unwrap();
+        // The stale line is read from a file: printing it through printf would
+        // let its quotes break out of the stub's own quoting.
+        let script = format!(
+            "#!/bin/sh\n\
+             case \"$STUB_MODE\" in\n\
+             ok) printf '%s\\n' \"export A='x y'\" '# comment' \"export B=\\\"q'q\\\"\";;\n\
+             fail) echo \"export A=1\"; exit 3;;\n\
+             empty) ;;\n\
+             stale) cat '{}';;\n\
+             trace) echo 'export C=s3cr3t-trace';;\n\
+             bypass) echo 'export A=bypassed';;\n\
+             esac\n",
+            stale.display()
+        );
+        std::fs::write(&stub, script).unwrap();
+        std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let path = format!(
+            "{}:{}",
+            dir.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let code = format!("{}\n{body}", script_for(sh));
+        let out = std::process::Command::new(sh)
+            .args(["-c", &code])
+            .env("PATH", path)
+            .env("HOME", dir.path())
+            .env("XDG_CONFIG_HOME", dir.path().join("cfg"))
+            .env("STUB_MODE", mode)
+            .output()
+            .unwrap();
+        (
+            String::from_utf8_lossy(&out.stdout).into_owned(),
+            String::from_utf8_lossy(&out.stderr).into_owned(),
+        )
+    }
+
+    fn script_for(sh: &str) -> &'static str {
+        script(sh).unwrap()
+    }
+
+    #[test]
+    fn script_marks_v2() {
+        for sh in ["bash", "zsh", "fish"] {
+            let s = script(sh).unwrap();
+            assert!(s.contains("MAGIC_EE_WRAP=2"), "{sh}");
+            assert!(
+                s.contains("MAGIC_INIT_V=2") || s.contains("MAGIC_INIT_V 2"),
+                "{sh}"
+            );
+        }
+    }
+
+    #[test]
+    fn ee_wrapper_v2() {
+        for sh in ["bash", "zsh", "fish"] {
+            if !have(sh) {
+                continue;
+            }
+            let fish = sh == "fish";
+            let call = |c: &str| {
+                if fish {
+                    format!("{c}; set rc $status; echo \"A=[$A] B=[$B] C=[$C] rc=$rc\"")
+                } else {
+                    format!("{c}; rc=$?; echo \"A=[$A] B=[$B] C=[$C] rc=$rc\"")
+                }
+            };
+            // ok: multi-line text with quotes and a comment.
+            let (o, e) = run_stub(sh, "ok", &call("ee prod"));
+            assert!(
+                o.contains("A=[x y] B=[q'q] C=[] rc=0"),
+                "{sh} ok: {o} / {e}"
+            );
+            // fail: output then exit 3 -> nothing evaluated, status 3.
+            let (o, e) = run_stub(sh, "fail", &call("ee prod"));
+            assert!(o.contains("A=[] B=[] C=[] rc=3"), "{sh} fail: {o} / {e}");
+            // empty: status 0.
+            let (o, e) = run_stub(sh, "empty", &call("ee prod"));
+            assert!(o.contains("A=[] B=[] C=[] rc=0"), "{sh} empty: {o} / {e}");
+            // stale: the line runs, message on stderr, status 1.
+            let (o, e) = run_stub(sh, "stale", &call("ee prod"));
+            assert!(o.contains("rc=1"), "{sh} stale: {o} / {e}");
+            assert!(e.contains("old ee wrapper"), "{sh} stale stderr: {e}");
+            // bypass: decrypt output is printed, never evaluated.
+            let (o, e) = run_stub(sh, "bypass", &call("ee decrypt x"));
+            assert!(o.contains("export A=bypassed"), "{sh} bypass: {o} / {e}");
+            assert!(o.contains("A=[] B=[] C=[] rc=0"), "{sh} bypass: {o} / {e}");
+            // trace: the value never shows up in the trace.
+            let traced = if fish {
+                "set fish_trace 1; ee prod; set -e fish_trace"
+            } else {
+                "set -x; ee prod; set +x"
+            };
+            let (o, e) = run_stub(sh, "trace", &format!("{traced}\necho \"C=[$C]\""));
+            assert!(o.contains("C=[s3cr3t-trace]"), "{sh} trace: {o} / {e}");
+            assert!(!e.contains("s3cr3t-trace"), "{sh} leaked into trace: {e}");
+        }
     }
 }

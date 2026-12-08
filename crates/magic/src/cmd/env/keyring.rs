@@ -94,10 +94,14 @@ pub fn sources(keyid: Option<&str>) -> Vec<Box<dyn KeySource>> {
         .collect()
 }
 
-/// Kernel user keyring on Linux, `NoCache` elsewhere.
-pub fn cache() -> Box<dyn KeyCache> {
+/// Kernel user keyring on Linux, `NoCache` elsewhere or when `ttl_min` is 0.
+/// `ttl_min` (the store's `cache_ttl_min`) is the timeout a hit refreshes to.
+pub fn cache(ttl_min: u32) -> Box<dyn KeyCache> {
+    if ttl_min == 0 {
+        return Box::new(super::unlock::NoCache);
+    }
     #[cfg(target_os = "linux")]
-    return Box::new(KernelCache::default());
+    return Box::new(KernelCache { ttl_min });
     #[cfg(not(target_os = "linux"))]
     Box::new(super::unlock::NoCache)
 }
@@ -116,14 +120,6 @@ mod kernel {
     pub struct KernelCache {
         /// Timeout refreshed on a hit (`put` uses its own argument).
         pub ttl_min: u32,
-    }
-
-    impl Default for KernelCache {
-        fn default() -> Self {
-            KernelCache {
-                ttl_min: super::super::store::Config::default().cache_ttl_min,
-            }
-        }
     }
 
     fn ring() -> Option<KeyRing> {
@@ -458,7 +454,7 @@ mod tests {
     #[test]
     #[ignore]
     fn kernel_cache_real() {
-        let c = KernelCache::default();
+        let c = KernelCache { ttl_min: 1 };
         let id = "test0000";
         c.clear(id);
         assert!(c.get(id).is_none());

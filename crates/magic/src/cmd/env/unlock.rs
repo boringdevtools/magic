@@ -476,10 +476,11 @@ fn switch_in(env: &dyn Fn(&str) -> Option<String>, name: &str) -> bool {
     env(name).is_some_and(|v| v == "1")
 }
 
-/// The cache for `unlock`: the kernel keyring (Linux) unless `MAGIC_EE_NO_CACHE=1`.
-pub fn default_cache() -> Box<dyn KeyCache> {
+/// The cache for `unlock`: the kernel keyring (Linux) unless `MAGIC_EE_NO_CACHE=1`;
+/// a hit refreshes the entry to `ttl_min` (the store's `cache_ttl_min`).
+pub fn default_cache(ttl_min: u32) -> Box<dyn KeyCache> {
     if !switch("MAGIC_EE_NO_CACHE") {
-        return super::keyring::cache();
+        return super::keyring::cache(ttl_min);
     }
     Box::new(NoCache)
 }
