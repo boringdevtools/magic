@@ -48,7 +48,7 @@ The other tools need no wrapper.
 First run: `ee key init` (`ee new` without a key stops and tells you to run it). It generates the master key, asks a recovery passphrase twice (at least 10 characters), writes the passphrase slot `key.age` and, when reachable, stores the key in the OS keyring (`--no-keyring` skips that).
 
 ```cv
-structured-list Command,Action | ee,pick a file and load it | ee <name>; ee use <name>,load a file without the picker (use for names equal to a subcommand) | ee new <name> [--from <file or ->],create in $EDITOR or import a file or stdin (- is stdin) | ee edit [<name>],edit in $EDITOR (temp copy in a private runtime dir) | ee rm <name>; ee mv <old> <new>,delete or rename | ee ls,list names on stderr; plain files are tagged and make it exit 1 | magic env decrypt <name>,plaintext on stdout (refused on a tty) | magic env exec <name>... -- <cmd>,run a command with the files loaded | ee key init or status or export or import or passwd or rotate,key management (--passphrase-stdin reads the passphrase from stdin instead of the tty) | ee key keyring on or off,add or remove the OS keyring slot | ee lock,drop the cached key | ee migrate [--dry-run] [--keep-plain],encrypt plain files | ee sync [--dry-run],sync encrypted files with 1Password (feature onepassword, off by default, unverified) | ee key store --op,save the key in 1Password (feature onepassword, unverified) | ee help,usage on stderr
+structured-list Command,Action | ee,pick a file and load it | ee <name>; ee use <name>,load a file without the picker (use for names equal to a subcommand) | ee new <name> [--from <file or ->],create in $EDITOR or import a file or stdin (- is stdin) | ee edit [<name>],edit in $EDITOR (temp copy in a private runtime dir) | ee rm <name>; ee mv <old> <new>,delete or rename | ee ls,list names on stderr; plain files are tagged and make it exit 1 | magic env decrypt <name>,plaintext on stdout (refused on a tty) | magic env exec <name>... -- <cmd>,run a command with the files loaded | ee key init or status or export or import or passwd or rotate,key management (--passphrase-stdin reads the passphrase from stdin instead of the tty) | ee key keyring on or off,add or remove the OS keyring slot | ee lock,drop the cached key | ee migrate [--dry-run] [--keep-plain],encrypt plain files | ee op setup [--vault <v>] [--account <a>] [--no-key],connect a 1Password vault (see 1Password below) | ee op status; ee op off,show sync state; stop auto-sync | ee sync [--dry-run],sync encrypted files with 1Password | ee key store --op,save the key in 1Password | ee help,usage on stderr
 ```
 
 ```cv
@@ -63,6 +63,16 @@ Backup and recovery:
 - `ee key rotate` re-encrypts every file with a new key; it is restartable. It is refused when `key_cmd` is set in `config.json` (remove it, rotate, point it at the new key from `ee key export`), when the key slot is missing (run `ee key init`), and when the key comes only from the environment (replace the key file by hand).
 - `ee migrate`: encrypts plain files and removes the originals (`--keep-plain` keeps them; `--dry-run` only lists). Old plaintext may survive in backups, snapshots or sync: rotate the values.
 
+### 1Password
+
+Optional: keep every ee file in a dedicated 1Password vault. Nothing talks to 1Password until you run `ee op setup`.
+
+- Setup: install the 1Password CLI `op` and sign in (`op signin`), then run `ee op setup`. It creates the vault `magic-ee` if missing (`--vault <name>` picks another, `--account <a>` an account), writes the `op` section of `config.json` (`vault`, `account`, `auto_sync: true`), stores the master key as a Document in the `Private` vault (`op.key_vault` changes it; `ee key store --op`; skip with `--no-key`) and runs a first `ee sync`.
+- What is stored: one Document per file, titled `ee/<name>`. The content is the same age ciphertext as the file on disk; 1Password never sees plaintext, and the Documents are useless without the master key. Plain files are not uploaded (run `ee migrate`).
+- Auto-sync: after `ee new`, `edit`, `rm`, `mv`, `migrate` and `key rotate`, the changed files are pushed (`rm` archives the Document). Loading a file never calls `op`. It never prompts: a failure (also a locked key) prints one warning, keeps the exit code 0 and marks the names pending in `.ee_sync.json`; the next `ee sync` retries them. `ee op off` turns auto-sync off; `ee sync` still works by hand.
+- `ee op status`: config, whether the vault is reachable, and counts of synced, pending and conflict files. When both sides changed, `ee sync` keeps the remote copy as `<name>-conflict-<time>`; merge and remove it.
+- Recovery on a new machine: install magic and `op` and sign in. Get the key first: the `magic ee key <id>` Document in the `Private` vault holds the key list (`op document get <id> --vault Private --out-file <file>`, then `ee key import --from <file>` and delete the file). Then `ee op setup --no-key` pulls every file. Without the key the Documents cannot be decrypted.
+
 Unlock order: kernel-keyring cache (Linux, when the key id is known, 8 h by default), then `MAGIC_EE_KEY_FILE`, `MAGIC_EE_KEY`, OS keyring, `key_cmd` from `config.json` (argv array, no shell), passphrase prompt on /dev/tty. `MAGIC_EE_NO_KEYRING=1` and `MAGIC_EE_NO_CACHE=1` switch the keyring and cache off; `MAGIC_EE_NO_TTY=1` makes ee behave as if there is no terminal; `MAGIC_EE_DISK_TMP=1` allows `$TMPDIR` for the edit temp dir when no runtime dir or /dev/shm exists. Exit codes: 0 ok, 1 error, 2 usage, 3 no key source worked, 4 file or key rejected (wrong key, damaged, wrong name).
 
 CI and scripts:
@@ -73,7 +83,7 @@ CI and scripts:
 
 Limits (not solved by design): malware running as you, rollback of a file to an older version, swap and hibernation, old plaintext blocks after migration, editors that copy the buffer elsewhere, terminal scrollback after `--reveal`.
 
-Unverified: macOS Keychain, Secret Service on a real desktop (locked or absent), kernel keyring over SSH or in containers, zsh and fish wrappers outside CI, the picker keys on a real tty, mode checks (tests ran as root), `ee sync` and `ee key store --op` (1Password feature `onepassword`, off in release builds; the `op` flags are assumptions).
+Unverified: macOS Keychain, Secret Service on a real desktop (locked or absent), kernel keyring over SSH or in containers, zsh and fish wrappers outside CI, the picker keys on a real tty, mode checks (tests ran as root), the 1Password commands against a real account (tested with a stub; the `op` flags are assumptions).
 
 <a id="eee"></a>
 
