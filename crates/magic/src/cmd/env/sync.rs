@@ -132,23 +132,62 @@ pub fn is_conflict_name(name: &str) -> bool {
     }
 }
 
-/// Counts `(name, local sha)` pairs against the sync state.
+/// Counts `(name, local sha)` pairs against the sync state. Pending is the
+/// union of changed local names and the state's `pending` list.
 pub fn count_status(local: &[(String, String)], state: &State) -> Counts {
     let mut c = Counts::default();
+    let mut pending: BTreeSet<&str> = BTreeSet::new();
     for (name, sha) in local {
         if is_conflict_name(name) {
             c.conflicts += 1;
-        } else if state
-            .files
-            .get(name)
-            .is_some_and(|b| !b.id.is_empty() && b.sha == *sha)
+        } else if !state.pending.contains(name)
+            && state
+                .files
+                .get(name)
+                .is_some_and(|b| !b.id.is_empty() && b.sha == *sha)
         {
             c.synced += 1;
         } else {
-            c.pending += 1;
+            pending.insert(name);
         }
     }
+    pending.extend(
+        state
+            .pending
+            .iter()
+            .map(String::as_str)
+            .filter(|n| !is_conflict_name(n)),
+    );
+    c.pending = pending.len();
     c
+}
+
+/// sha256 of every local encrypted file by name. Taken without the per-name
+/// locks: a concurrent writer can only make the diff list a name too many or
+/// too few, and the next full `ee sync` reconciles either way.
+/// Unreadable files are left out.
+pub fn snapshot(ctx: &Ctx) -> BTreeMap<String, String> {
+    ctx.entries
+        .iter()
+        .filter(|e| e.kind == Kind::Age)
+        .filter_map(|e| {
+            let b = fs::read(ctx.paths.store.join(age_file(&e.name))).ok()?;
+            Some((e.name.clone(), sha_hex(&b)))
+        })
+        .collect()
+}
+
+/// Names added, removed or changed between two snapshots.
+pub fn changed_names(
+    before: &BTreeMap<String, String>,
+    after: &BTreeMap<String, String>,
+) -> BTreeSet<String> {
+    before
+        .keys()
+        .chain(after.keys())
+        .filter(|n| before.get(*n) != after.get(*n))
+        .cloned()
+        .collect()
 }
 
 /// Counts of the local encrypted files of `ctx` against `.ee_sync.json`.
@@ -169,6 +208,8 @@ pub fn local_counts(ctx: &Ctx, vault: &str) -> Result<Counts, EeError> {
 pub struct State {
     pub vault: String,
     pub files: BTreeMap<String, Base>,
+    /// Names an auto-sync could not push yet (missing = none).
+    pub pending: BTreeSet<String>,
 }
 
 impl State {
@@ -198,7 +239,21 @@ impl State {
                 files.insert(name.clone(), Base { id, version, sha });
             }
         }
-        Ok(State { vault, files })
+        let mut pending = BTreeSet::new();
+        if let Some(p) = o.get("pending").filter(|p| !p.is_null()) {
+            for n in p
+                .as_array()
+                .ok_or_else(|| bad("pending must be an array"))?
+            {
+                let n = n.as_str().ok_or_else(|| bad("pending must hold strings"))?;
+                pending.insert(n.to_string());
+            }
+        }
+        Ok(State {
+            vault,
+            files,
+            pending,
+        })
     }
 
     pub fn to_json(&self) -> String {
@@ -210,7 +265,10 @@ impl State {
                 (n.clone(), e)
             })
             .collect();
-        let v = serde_json::json!({"vault": self.vault, "files": files});
+        let mut v = serde_json::json!({"vault": self.vault, "files": files});
+        if !self.pending.is_empty() {
+            v["pending"] = serde_json::json!(self.pending);
+        }
         let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
         s.push('\n');
         s
@@ -221,6 +279,7 @@ impl State {
         let empty = State {
             vault: vault.into(),
             files: BTreeMap::new(),
+            pending: BTreeSet::new(),
         };
         match fs::read_to_string(store.join(STATE_FILE)) {
             Ok(t) => {
@@ -533,32 +592,73 @@ struct Outcome {
     done: usize,
 }
 
-fn sync(ctx: &Ctx, env: &mut Env, vault: &str, dry_run: bool) -> Result<Outcome, EeError> {
+/// `only` limits the run to those names (auto-sync); failures of such a run
+/// are added to the state's `pending` list.
+fn sync(
+    ctx: &Ctx,
+    env: &mut Env,
+    vault: &str,
+    dry_run: bool,
+    only: Option<&BTreeSet<String>>,
+) -> Result<Outcome, EeError> {
     let dir = &ctx.paths.store;
-    let items = env.client.list().map_err(op_err)?;
+    let items = match env.client.list() {
+        Ok(i) => i,
+        Err(e) => {
+            // Nothing was synced: every wanted name stays pending.
+            if let Some(o) = only {
+                record_pending(ctx, vault, o);
+            }
+            return Err(op_err(e));
+        }
+    };
     let mut state = State::load(dir, vault)?;
     let (remotes, dups) = remote_index(items, &state);
     let mut out = Outcome::default();
 
-    let mut names: BTreeSet<String> = ctx
-        .entries
-        .iter()
-        .filter(|e| e.kind == Kind::Age)
-        .map(|e| e.name.clone())
-        .collect();
-    names.extend(remotes.keys().cloned());
-    names.extend(state.files.keys().cloned());
-    names.extend(dups.keys().cloned());
-    for e in ctx.entries.iter().filter(|e| e.kind == Kind::Plain) {
-        names.remove(&e.name);
-        let msg = "plain, run `ee migrate`; not synced".to_string();
-        out.failed
-            .push((e.name.clone(), NameError(Exit::Error, msg)));
-    }
+    let mut names: BTreeSet<String> = match only {
+        Some(o) => o.clone(),
+        None => {
+            let mut names: BTreeSet<String> = ctx
+                .entries
+                .iter()
+                .filter(|e| e.kind == Kind::Age)
+                .map(|e| e.name.clone())
+                .collect();
+            names.extend(remotes.keys().cloned());
+            names.extend(state.files.keys().cloned());
+            names.extend(dups.keys().cloned());
+            names.extend(state.pending.iter().cloned());
+            for e in ctx.entries.iter().filter(|e| e.kind == Kind::Plain) {
+                names.remove(&e.name);
+                let msg = "plain, run `ee migrate`; not synced".to_string();
+                out.failed
+                    .push((e.name.clone(), NameError(Exit::Error, msg)));
+            }
+            names
+        }
+    };
+    names.retain(|n| store::valid_name(n));
+    // Failed names of a targeted run stay pending until a sync gets them through.
+    let save = env.save;
+    let fail = |out: &mut Outcome, state: &mut State, name: String, e: NameError| {
+        if only.is_some() && state.pending.insert(name.clone()) {
+            // Best effort: the failure itself is reported anyway.
+            let _ = save(state, dir);
+        }
+        out.failed.push((name, e));
+    };
 
-    for name in names {
+    let names: Vec<String> = names.into_iter().collect();
+    for (i, name) in names.iter().enumerate() {
+        let name = name.clone();
         if let Some(m) = dups.get(&name) {
-            out.failed.push((name, NameError(Exit::Error, m.clone())));
+            fail(
+                &mut out,
+                &mut state,
+                name,
+                NameError(Exit::Error, m.clone()),
+            );
             continue;
         }
         let _lock = if dry_run {
@@ -567,8 +667,8 @@ fn sync(ctx: &Ctx, env: &mut Env, vault: &str, dry_run: bool) -> Result<Outcome,
             match store::lock(dir, &name) {
                 Ok(l) => Some(l),
                 Err(e) => {
-                    out.failed
-                        .push((name, NameError(Exit::Error, e.to_string())));
+                    let e = NameError(Exit::Error, e.to_string());
+                    fail(&mut out, &mut state, name, e);
                     continue;
                 }
             }
@@ -577,7 +677,7 @@ fn sync(ctx: &Ctx, env: &mut Env, vault: &str, dry_run: bool) -> Result<Outcome,
             Ok(b) => Some(b),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => {
-                out.failed.push((name, e.into()));
+                fail(&mut out, &mut state, name, e.into());
                 continue;
             }
         };
@@ -593,12 +693,16 @@ fn sync(ctx: &Ctx, env: &mut Env, vault: &str, dry_run: bool) -> Result<Outcome,
         if action != Action::None {
             eprintln!("{} {name}", action.word());
         }
-        if dry_run || action == Action::None {
+        if dry_run {
+            continue;
+        }
+        if action == Action::None && !state.pending.contains(&name) {
             continue;
         }
         match act(env, dir, &job, action) {
             Ok(next) => {
-                if next != base {
+                let was_pending = state.pending.remove(&name);
+                if next != base || was_pending {
                     match next {
                         Some(b) => state.files.insert(name.clone(), b),
                         None => state.files.remove(&name),
@@ -607,26 +711,43 @@ fn sync(ctx: &Ctx, env: &mut Env, vault: &str, dry_run: bool) -> Result<Outcome,
                     // record it. Until then the next sync re-compares.
                     if let Err(e) = (env.save)(&state, dir) {
                         let msg = format!("done, but {STATE_FILE} not saved: {}", e.msg);
-                        out.failed.push((name, NameError(Exit::Error, msg)));
+                        fail(&mut out, &mut state, name, NameError(Exit::Error, msg));
                         continue;
                     }
                 }
                 out.done += 1;
             }
             // Without a key no other name can sync either.
-            Err(NameError(Exit::Locked, m)) => return Err(EeError::new(Exit::Locked, m)),
-            Err(e) => out.failed.push((name, e)),
+            Err(NameError(Exit::Locked, m)) => {
+                // Without a key no other name can sync either; the names not
+                // yet synced (this one and the rest) stay pending.
+                if only.is_some() {
+                    state.pending.extend(names[i..].iter().cloned());
+                    let _ = save(&state, dir);
+                }
+                return Err(EeError::new(Exit::Locked, m));
+            }
+            Err(e) => fail(&mut out, &mut state, name, e),
         }
     }
     Ok(out)
 }
 
-pub fn run(ctx: &Ctx, dry_run: bool) -> Result<(), EeError> {
+/// Runs `f` with an `Env` on the real `op`.
+fn with_env<T>(
+    ctx: &Ctx,
+    interactive: bool,
+    f: impl FnOnce(&mut Env, &OpSettings) -> Result<T, EeError>,
+) -> Result<T, EeError> {
     let set =
         OpSettings::from_config(ctx.cfg.op.as_ref()).map_err(|m| EeError::new(Exit::Error, m))?;
     let runner = RealOp::new(set.bin.clone());
     let tty = TtyPrompt;
-    let prompt: &dyn Prompt = if keycmd::tty_ok() { &tty } else { &NoPrompt };
+    let prompt: &dyn Prompt = if interactive && keycmd::tty_ok() {
+        &tty
+    } else {
+        &NoPrompt
+    };
     let unlock = || super::unlock_keys(ctx, prompt);
     let mut env = Env {
         client: OpClient {
@@ -639,7 +760,43 @@ pub fn run(ctx: &Ctx, dry_run: bool) -> Result<(), EeError> {
         now: now_secs(),
         save: &State::save,
     };
-    let out = sync(ctx, &mut env, &set.vault, dry_run)?;
+    f(&mut env, &set)
+}
+
+/// Auto-sync after a store change: pushes only `names`. Best effort: one
+/// warning on any failure, and the names stay in the state's `pending` list.
+pub fn auto(ctx: &Ctx, names: &BTreeSet<String>) {
+    if names.is_empty() {
+        return;
+    }
+    // Never prompts: a command that must not hang or ask twice. A locked key
+    // is a failure like any other (warning, names pending).
+    let r = with_env(ctx, false, |env, set| {
+        sync(ctx, env, &set.vault, false, Some(names))
+    });
+    let msg = match r {
+        Ok(out) => match out.failed.into_iter().next() {
+            Some((n, NameError(_, m))) => format!("{n}: {m}"),
+            None => return,
+        },
+        Err(e) => e.msg,
+    };
+    let line = msg.lines().next().unwrap_or_default();
+    eprintln!("warning: 1Password sync failed: {line}; run `ee sync`");
+}
+
+fn record_pending(ctx: &Ctx, vault: &str, names: &BTreeSet<String>) {
+    let dir = &ctx.paths.store;
+    if let Ok(mut st) = State::load(dir, vault) {
+        st.pending.extend(names.iter().cloned());
+        let _ = st.save(dir);
+    }
+}
+
+pub fn run(ctx: &Ctx, dry_run: bool) -> Result<(), EeError> {
+    let (out, set) = with_env(ctx, true, |env, set| {
+        sync(ctx, env, &set.vault, dry_run, None).map(|o| (o, set.clone()))
+    })?;
     for (name, NameError(_, msg)) in &out.failed {
         eprintln!("ee sync: {name}: {msg}");
     }
@@ -718,6 +875,7 @@ mod tests {
         let mut st = State {
             vault: "V".into(),
             files: BTreeMap::new(),
+            pending: BTreeSet::new(),
         };
         st.files.insert("a".into(), b("aa", 1));
         st.files.insert("b".into(), b("old", 1));
@@ -740,6 +898,13 @@ mod tests {
             }
         );
         assert_eq!(count_status(&[], &st), Counts::default());
+        // the pending list adds names (even removed ones) without double counting
+        let mut sp = st.clone();
+        sp.pending.insert("a".into());
+        sp.pending.insert("gone".into());
+        sp.pending.insert("c".into());
+        let c = count_status(&local, &sp);
+        assert_eq!((c.synced, c.pending), (0, 5)); // a, b, c, x-conflict-y, gone
         // an entry without an id never counts as synced
         st.files.insert(
             "d".into(),
@@ -753,10 +918,25 @@ mod tests {
     }
 
     #[test]
+    fn changed_names_diff() {
+        let m = |v: &[(&str, &str)]| -> BTreeMap<String, String> {
+            v.iter()
+                .map(|(a, b)| (a.to_string(), b.to_string()))
+                .collect()
+        };
+        let before = m(&[("a", "1"), ("b", "2"), ("c", "3")]);
+        let after = m(&[("a", "1"), ("b", "9"), ("d", "4")]);
+        let want: BTreeSet<String> = ["b", "c", "d"].iter().map(|s| s.to_string()).collect();
+        assert_eq!(changed_names(&before, &after), want);
+        assert!(changed_names(&before, &before).is_empty());
+    }
+
+    #[test]
     fn state_round_trip() {
         let mut s = State {
             vault: "magic-ee".into(),
             files: BTreeMap::new(),
+            pending: BTreeSet::new(),
         };
         s.files.insert("prod".into(), b("ab12", 7));
         s.files.insert("a b\"c".into(), b("", 0));
@@ -766,6 +946,14 @@ mod tests {
         assert!(State::parse(r#"{"vault":"v","files":{"x":{"id":1}}}"#).is_err());
         assert!(State::parse("nope").is_err());
         assert_eq!(State::parse(r#"{"vault":"v"}"#).unwrap().files.len(), 0);
+        // pending: backward compatible, round-trips, omitted when empty
+        assert!(State::parse(r#"{"vault":"v"}"#).unwrap().pending.is_empty());
+        assert!(!s.to_json().contains("pending"));
+        s.pending.insert("x".into());
+        s.pending.insert("a b".into());
+        assert_eq!(State::parse(&s.to_json()).unwrap(), s);
+        assert!(State::parse(r#"{"vault":"v","pending":"x"}"#).is_err());
+        assert!(State::parse(r#"{"vault":"v","pending":[1]}"#).is_err());
     }
 
     // ---- state save failure (fault injection through `Env::save`)
@@ -874,7 +1062,7 @@ mod tests {
                 now: 1000,
                 save,
             };
-            sync(&self.ctx, &mut env, "V", false).unwrap_or_else(|e| panic!("{}", e.msg))
+            sync(&self.ctx, &mut env, "V", false, None).unwrap_or_else(|e| panic!("{}", e.msg))
         }
 
         fn open(&self, name: &str) -> Vec<u8> {

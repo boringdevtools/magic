@@ -781,6 +781,8 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
     };
     let prompt = TtyPrompt;
     let interactive = interactive();
+    #[cfg(feature = "onepassword")]
+    let auto_before = auto_snapshot(&cmd, &ctx);
     match cmd {
         Command::Help => eprintln!("{}", cli::USAGE),
         Command::Pick => {
@@ -874,7 +876,29 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
             ));
         }
     }
+    #[cfg(feature = "onepassword")]
+    if let Some(before) = auto_before {
+        ctx.reload();
+        sync::auto(&ctx, &sync::changed_names(&before, &sync::snapshot(&ctx)));
+    }
     Ok(Exit::Ok)
+}
+
+/// Local ciphertext hashes before a store-changing command when `op.auto_sync`
+/// is on; never for the sourcing path or read-only commands.
+#[cfg(feature = "onepassword")]
+fn auto_snapshot(cmd: &Command, ctx: &Ctx) -> Option<std::collections::BTreeMap<String, String>> {
+    let writes = matches!(
+        cmd,
+        Command::New { .. }
+            | Command::Edit(_)
+            | Command::Rm(_)
+            | Command::Mv(..)
+            | Command::Migrate { .. }
+            | Command::Key(KeyCmd::Rotate { .. })
+    );
+    let on = op::OpSettings::from_config(ctx.cfg.op.as_ref()).is_ok_and(|s| s.auto_sync);
+    (writes && on).then(|| sync::snapshot(ctx))
 }
 
 pub fn run(args: Vec<String>) -> Result<()> {

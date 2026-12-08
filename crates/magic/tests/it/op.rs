@@ -669,3 +669,291 @@ fn op_status_counts_and_off() {
     assert_eq!(c["op"]["auto_sync"], false);
     assert_eq!(c["op"]["vault"], "magic-ee");
 }
+
+// ---- auto-sync ----
+
+fn auto_world() -> World {
+    let w = World::new();
+    ok(&op_cmd(&w, &["setup", "--no-key", "--vault", VAULT]));
+    w
+}
+
+/// `ee new <name> --from -` with the stub on PATH.
+fn new_auto(w: &World, name: &str, text: &str, fail: Option<&str>) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut c = ee_op(w, &["new", name, "--from", "-"]);
+    if let Some(f) = fail {
+        c.env("OP_STUB_FAIL", f);
+    }
+    let mut ch = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    ch.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    let o = ch.wait_with_output().unwrap();
+    assert_eq!(out(&o), "");
+    o
+}
+
+fn titles(w: &World) -> Vec<String> {
+    let mut v: Vec<String> = fs::read_dir(stub_dir(w).join(VAULT))
+        .unwrap()
+        .flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "title"))
+        .map(|e| fs::read_to_string(e.path()).unwrap())
+        .collect();
+    v.sort();
+    v
+}
+
+fn pending(w: &World) -> Vec<String> {
+    state(w)
+        .and_then(|s| s.get("pending").cloned())
+        .map(|p| serde_json::from_value(p).unwrap())
+        .unwrap_or_default()
+}
+
+#[test]
+fn auto_sync_new_edit_rm_mv() {
+    let w = auto_world();
+    let o = new_auto(&w, "prod", &body("one"), None);
+    ok(&o);
+    assert_eq!(titles(&w), ["ee/prod"]);
+    assert_eq!(err(&o).matches("warning").count(), 0, "{}", err(&o));
+
+    let o = ee_op(&w, &["mv", "prod", "dev"]).output().unwrap();
+    ok(&o);
+    assert_eq!(titles(&w), ["ee/dev"]);
+    assert!(
+        stub_dir(&w).join(VAULT).join(".archive").is_dir(),
+        "old item archived"
+    );
+
+    let o = ee_op(&w, &["rm", "dev"]).output().unwrap();
+    ok(&o);
+    assert!(titles(&w).is_empty());
+    assert!(pending(&w).is_empty());
+}
+
+#[test]
+fn auto_sync_edit_pushes_the_change() {
+    let w = auto_world();
+    ok(&new_auto(&w, "prod", &body("one"), None));
+    let before = documents(&w, VAULT);
+    assert_eq!(before.len(), 1);
+    let bytes = fs::read(&before[0]).unwrap();
+    // a fake editor that rewrites the file
+    let ed = w.tmp.path().join("ed.sh");
+    fs::write(
+        &ed,
+        format!("#!/bin/sh\nprintf 'A=two\\nM={MARKER}\\n' > \"$1\"\n"),
+    )
+    .unwrap();
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&ed, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let o = ee_op(&w, &["edit", "prod"])
+        .env("EDITOR", &ed)
+        .env("VISUAL", &ed)
+        .output()
+        .unwrap();
+    ok(&o);
+    assert_eq!(err(&o).matches("warning").count(), 0, "{}", err(&o));
+    assert_eq!(content(&w, "prod"), body("two"));
+    assert_eq!(titles(&w), ["ee/prod"]);
+    assert_ne!(fs::read(&documents(&w, VAULT)[0]).unwrap(), bytes);
+}
+
+#[test]
+fn auto_sync_failure_warns_records_pending_and_sync_clears() {
+    let w = auto_world();
+    let o = new_auto(&w, "prod", &body("one"), Some("signedout"));
+    ok(&o);
+    let e = err(&o);
+    assert_eq!(
+        e.matches("warning: 1Password sync failed").count(),
+        1,
+        "{e}"
+    );
+    assert!(e.contains("run `ee sync`"), "{e}");
+    assert_eq!(pending(&w), ["prod"]);
+    assert!(titles(&w).is_empty());
+    let o = op_cmd(&w, &["status"]);
+    assert!(err(&o).contains("0 synced, 1 pending"), "{}", err(&o));
+
+    ok(&sync(&w));
+    assert_eq!(titles(&w), ["ee/prod"]);
+    assert!(pending(&w).is_empty());
+}
+
+#[test]
+fn auto_sync_off_never_calls_op() {
+    let w = World::new();
+    // no op config at all
+    ok(&run(ee_op(&w, &["ls"])));
+    new_then_clean(&w);
+    // configured but off
+    ok(&op_cmd(&w, &["setup", "--no-key"]));
+    ok(&op_cmd(&w, &["off"]));
+    let _ = fs::remove_file(stub_dir(&w).join("argv.log"));
+    let o = new_auto(&w, "x", &body("x"), None);
+    ok(&o);
+    assert_eq!(argv_log(&w), "");
+    ok(&run(ee_op(&w, &["rm", "x"])));
+    assert_eq!(argv_log(&w), "");
+}
+
+fn new_then_clean(w: &World) {
+    let o = new_auto(w, "n", &body("n"), None);
+    ok(&o);
+    assert_eq!(argv_log(w), "");
+    ok(&run(ee_op(w, &["rm", "n"])));
+    assert_eq!(argv_log(w), "");
+}
+
+#[test]
+fn sourcing_never_calls_op() {
+    let w = auto_world();
+    ok(&new_auto(&w, "prod", &body("one"), None));
+    let _ = fs::remove_file(stub_dir(&w).join("argv.log"));
+    for args in [
+        vec!["prod"],
+        vec!["use", "prod"],
+        vec!["ls"],
+        vec!["decrypt", "prod"],
+        vec!["exec", "prod", "--", "true"],
+    ] {
+        let o = ee_op(&w, &args).output().unwrap();
+        assert_eq!(code(&o), 0, "{args:?}: {}", err(&o));
+        assert_eq!(argv_log(&w), "", "{args:?}");
+    }
+}
+
+#[test]
+fn auto_sync_failed_command_never_calls_op() {
+    let w = auto_world();
+    let _ = fs::remove_file(stub_dir(&w).join("argv.log"));
+    let o = ee_op(&w, &["rm", "missing"]).output().unwrap();
+    assert_ne!(code(&o), 0);
+    assert_eq!(argv_log(&w), "");
+}
+
+#[test]
+fn auto_sync_migrate_uploads_the_new_files() {
+    let w = auto_world();
+    w.plain("legacy", &body("plain"));
+    let o = ee_op(&w, &["migrate"]).output().unwrap();
+    ok(&o);
+    assert_eq!(titles(&w), ["ee/legacy"], "{}", err(&o));
+    assert_eq!(err(&o).matches("warning: 1Password").count(), 0);
+    assert_stub_clean(&stub_dir(&w).join(VAULT));
+}
+
+#[test]
+fn auto_sync_two_failing_names_warn_once() {
+    let w = auto_world();
+    w.plain("one", &body("1"));
+    w.plain("two", &body("2"));
+    let mut cmd = ee_op(&w, &["migrate"]);
+    cmd.env("OP_STUB_FAIL", "signedout");
+    let o = cmd.output().unwrap();
+    ok(&o);
+    let e = err(&o);
+    assert_eq!(
+        e.matches("warning: 1Password sync failed").count(),
+        1,
+        "{e}"
+    );
+    assert_eq!(pending(&w), ["one", "two"]);
+    ok(&sync(&w));
+    assert_eq!(titles(&w), ["ee/one", "ee/two"]);
+    assert!(pending(&w).is_empty());
+}
+
+/// `ee <args>` with the stub, `key` as the only key source and `stdin` fed.
+fn with_key(w: &World, args: &[&str], stdin: &str, key: Option<&Path>) -> Output {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut cmd = ee_op(w, args);
+    cmd.env_remove("MAGIC_EE_KEY_FILE");
+    if let Some(k) = key {
+        cmd.env("MAGIC_EE_KEY_FILE", k);
+    }
+    let mut ch = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let _ = ch.stdin.take().unwrap().write_all(stdin.as_bytes());
+    let o = ch.wait_with_output().unwrap();
+    assert!(!err(&o).contains("EEK1"), "{}", err(&o));
+    o
+}
+
+#[test]
+fn auto_sync_after_rotate_with_locked_key_warns_and_keeps_pending() {
+    const PASS: &str = "correct horse test only";
+    let w = World::new();
+    let pw = format!("{PASS}\n");
+    let export = |name: &str| {
+        let f = w.tmp.path().join(name);
+        let o = with_key(
+            &w,
+            &[
+                "key",
+                "export",
+                "--out",
+                f.to_str().unwrap(),
+                "--passphrase-stdin",
+            ],
+            &pw,
+            None,
+        );
+        ok(&o);
+        f
+    };
+    ok(&with_key(
+        &w,
+        &["key", "init", "--passphrase-stdin", "--no-keyring"],
+        &pw,
+        None,
+    ));
+    let old = export("old");
+    ok(&with_key(
+        &w,
+        &["op", "setup", "--no-key", "--vault", VAULT],
+        "",
+        Some(&old),
+    ));
+    for n in ["a", "b"] {
+        ok(&with_key(
+            &w,
+            &["new", n, "--from", "-"],
+            &body(n),
+            Some(&old),
+        ));
+    }
+    assert_eq!(titles(&w), ["ee/a", "ee/b"]);
+    assert!(pending(&w).is_empty());
+
+    // The rotated key is only in the passphrase slot: auto-sync cannot ask.
+    let o = with_key(&w, &["key", "rotate", "--passphrase-stdin"], &pw, None);
+    ok(&o);
+    let e = err(&o);
+    assert_eq!(
+        e.matches("warning: 1Password sync failed").count(),
+        1,
+        "{e}"
+    );
+    assert_eq!(pending(&w), ["a", "b"]);
+
+    // A full sync with the new key pushes both and clears the list.
+    let new = export("new");
+    ok(&with_key(&w, &["sync"], "", Some(&new)));
+    assert!(pending(&w).is_empty());
+}
