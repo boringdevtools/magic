@@ -10,7 +10,9 @@ use std::collections::HashMap;
 
 use age::secrecy::{ExposeSecret, SecretString};
 
-use super::key::{self, MasterKey};
+use super::key;
+#[cfg(any(target_os = "linux", test))]
+use super::key::MasterKey;
 use super::unlock::{KeyCache, KeySource, Outcome};
 
 /// Item label and Keychain service.
