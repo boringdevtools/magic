@@ -1,6 +1,6 @@
 //! Unlock chain for the master key.
 //!
-//! Order: environment → (T6: kernel-keyring cache, OS keyring) → `key_cmd` →
+//! Order: environment → kernel-keyring cache → OS keyring → `key_cmd` →
 //! passphrase slot `key.age`. No source ever prints a key; reasons and errors
 //! never carry key material or command output.
 #![allow(dead_code)] // wired up by T6, T7+
@@ -468,23 +468,42 @@ pub fn harden() {
 
 /// True when the switch `name` is set to `1`.
 fn switch(name: &str) -> bool {
-    std::env::var(name).is_ok_and(|v| v == "1")
+    switch_in(&|k| std::env::var(k).ok(), name)
 }
 
-/// The cache for `unlock`: `NoCache` until T6.
+/// `switch` over an environment closure (tests).
+fn switch_in(env: &dyn Fn(&str) -> Option<String>, name: &str) -> bool {
+    env(name).is_some_and(|v| v == "1")
+}
+
+/// The cache for `unlock`: the kernel keyring (Linux) unless `MAGIC_EE_NO_CACHE=1`.
 pub fn default_cache() -> Box<dyn KeyCache> {
-    // T6: if !switch("MAGIC_EE_NO_CACHE") { return super::keyring::cache(); }
+    if !switch("MAGIC_EE_NO_CACHE") {
+        return super::keyring::cache();
+    }
     Box::new(NoCache)
 }
 
-/// env, (T6: keyring), `key_cmd`, passphrase.
+/// env, keyring (unless `MAGIC_EE_NO_KEYRING=1`), `key_cmd`, passphrase.
 pub fn default_chain<'a>(
     paths: &Paths,
     cfg: &Config,
     prompt: &'a dyn Prompt,
 ) -> Vec<Box<dyn KeySource + 'a>> {
+    chain_with(paths, cfg, prompt, &|k| std::env::var(k).ok())
+}
+
+/// `default_chain` with the switches read from `env`.
+fn chain_with<'a>(
+    paths: &Paths,
+    cfg: &Config,
+    prompt: &'a dyn Prompt,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Vec<Box<dyn KeySource + 'a>> {
     let mut chain: Vec<Box<dyn KeySource + 'a>> = vec![Box::new(EnvSource::process())];
-    // T6: if !switch("MAGIC_EE_NO_KEYRING") { chain.extend(super::keyring::sources()); }
+    if !switch_in(env, "MAGIC_EE_NO_KEYRING") {
+        chain.extend(super::keyring::sources(cfg.keyid.as_deref()));
+    }
     if let Some(argv) = cfg.key_cmd.clone().filter(|a| !a.is_empty()) {
         chain.push(Box::new(KeyCmdSource::new(argv)));
     }
@@ -769,15 +788,49 @@ mod tests {
             ..Config::default()
         };
         let p = FakePrompt::none();
-        let names: Vec<_> = default_chain(&paths, &cfg, &p)
+        let no_kr = |k: &str| (k == "MAGIC_EE_NO_KEYRING").then(|| "1".to_string());
+        let names: Vec<_> = chain_with(&paths, &cfg, &p, &no_kr)
             .iter()
             .map(|s| s.name())
             .collect();
         assert_eq!(names, ["env", "key_cmd", "passphrase"]);
-        let names: Vec<_> = default_chain(&paths, &Config::default(), &p)
+        let names: Vec<_> = chain_with(&paths, &Config::default(), &p, &no_kr)
             .iter()
             .map(|s| s.name())
             .collect();
         assert_eq!(names, ["env", "passphrase"]);
+    }
+
+    #[test]
+    fn default_chain_keyring_switch() {
+        let paths = Paths {
+            store: PathBuf::from("/nonexistent/store"),
+            data: PathBuf::from("/nonexistent/data"),
+        };
+        let p = FakePrompt::none();
+        // Building the chain touches no keyring; only `get` would.
+        let names: Vec<_> = chain_with(&paths, &Config::default(), &p, &|_| None)
+            .iter()
+            .map(|s| s.name())
+            .collect();
+        let with_os = super::super::keyring::os_store().is_some();
+        let want: &[&str] = if with_os {
+            &["env", "keyring", "passphrase"]
+        } else {
+            &["env", "passphrase"]
+        };
+        assert_eq!(names, want);
+    }
+
+    #[test]
+    fn switches_need_exactly_one() {
+        let env = |k: &str| match k {
+            "MAGIC_EE_NO_CACHE" => Some("1".to_string()),
+            "MAGIC_EE_NO_KEYRING" => Some("yes".to_string()),
+            _ => None,
+        };
+        assert!(switch_in(&env, "MAGIC_EE_NO_CACHE"));
+        assert!(!switch_in(&env, "MAGIC_EE_NO_KEYRING"));
+        assert!(!switch_in(&env, "MAGIC_EE_OTHER"));
     }
 }
