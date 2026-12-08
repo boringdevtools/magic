@@ -2,7 +2,8 @@
 # Test stub for the 1Password CLI `op` (feature onepassword). Documents live in
 # $OP_STUB_DIR/<vault>/<id> with <id>.title and <id>.version beside them;
 # archived ones move to $OP_STUB_DIR/<vault>/.archive/. Every call appends its
-# argv to $OP_STUB_DIR/argv.log. OP_STUB_FAIL=signedout|timeout simulates failures.
+# argv to $OP_STUB_DIR/argv.log. OP_STUB_FAIL=signedout|timeout simulates failures;
+# OP_STUB_BUMP_ON_ITEM=1 bumps the version on every `item get` (a concurrent edit).
 set -eu
 dir=${OP_STUB_DIR:?OP_STUB_DIR not set}
 mkdir -p "$dir"
@@ -112,6 +113,10 @@ case $cmd in
 	;;
 "item get")
 	need_doc "${1:-}"
+	if [ -n "${OP_STUB_BUMP_ON_ITEM:-}" ]; then
+		# someone else edits the item right now (version only, body unchanged)
+		echo $(($(cat "$dir/$vault/$1.version") + 1)) >"$dir/$vault/$1.version"
+	fi
 	item_json "$vault" "$1"
 	echo
 	;;

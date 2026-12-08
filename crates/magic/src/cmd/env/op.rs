@@ -2,12 +2,11 @@
 //!
 //! Data (keys, ciphertext) only travels on stdin and stdout, never in argv.
 //! `ee key store --op` lives here; `ee sync` builds on [`OpClient`].
-// The list/edit/get/archive helpers are for `ee sync`, which lands next.
-#![allow(dead_code)]
 
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -136,10 +135,6 @@ pub fn argv_item(id: &str, vault: &str, account: Option<&str>) -> Vec<String> {
     )
 }
 
-pub fn argv_whoami(account: Option<&str>) -> Vec<String> {
-    with_account(words(&["whoami", "--format", "json"]), account)
-}
-
 /// The `key_cmd` that reads the stored key back.
 pub fn key_cmd(bin: &str, id: &str, vault: &str, account: Option<&str>) -> Vec<String> {
     let mut v = vec![bin.to_string()];
@@ -252,11 +247,95 @@ impl OpSettings {
 pub struct RealOp {
     pub bin: String,
     pub timeout: Duration,
+    /// Own process group (killed as a whole on timeout). Only without a
+    /// terminal: a background group cannot prompt on the tty (SIGTTIN).
+    pub new_group: bool,
 }
 
+impl RealOp {
+    /// `op` at `bin` with the default timeout; group mode from the terminal.
+    pub fn new(bin: String) -> RealOp {
+        RealOp {
+            bin,
+            timeout: OP_TIMEOUT,
+            new_group: own_group(super::keycmd::tty_ok()),
+        }
+    }
+}
+
+/// Whether `op` gets its own process group.
+pub fn own_group(tty: bool) -> bool {
+    !tty
+}
+
+/// Parent pid from a `/proc/<pid>/stat` line (the comm field may hold `)`).
+fn stat_ppid(stat: &str) -> Option<i32> {
+    let rest = &stat[stat.rfind(')')? + 1..];
+    rest.split_whitespace().nth(1)?.parse().ok()
+}
+
+/// Every descendant of `root` in a `(pid, ppid)` table.
+fn descendants(root: i32, procs: &[(i32, i32)]) -> Vec<i32> {
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::from([root]);
+    let mut todo = vec![root];
+    while let Some(p) = todo.pop() {
+        for &(pid, ppid) in procs {
+            if ppid == p && seen.insert(pid) {
+                out.push(pid);
+                todo.push(pid);
+            }
+        }
+    }
+    out
+}
+
+/// `(pid, ppid)` of every process (Linux `/proc`; empty elsewhere).
+/// `/proc/<pid>/task/*/children` needs CONFIG_PROC_CHILDREN, so read `stat`.
+fn proc_table() -> Vec<(i32, i32)> {
+    let Ok(rd) = std::fs::read_dir("/proc") else {
+        return vec![];
+    };
+    rd.flatten()
+        .filter_map(|e| {
+            let pid: i32 = e.file_name().to_str()?.parse().ok()?;
+            let stat = std::fs::read_to_string(e.path().join("stat")).ok()?;
+            Some((pid, stat_ppid(&stat)?))
+        })
+        .collect()
+}
+
+/// Appends to a secret buffer without leaving copies behind: a growing `Vec`
+/// would realloc and free the old block unzeroed, so a full buffer moves into
+/// a fresh `Zeroizing` one and the old one is wiped on drop.
+fn append_secret(buf: &mut Zeroizing<Vec<u8>>, data: &[u8], max: usize) {
+    if buf.capacity() - buf.len() < data.len() {
+        let want = (buf.len() + data.len())
+            .max(buf.capacity() * 2)
+            .max(64 << 10)
+            .min(max.max(buf.len() + data.len()));
+        let mut grown = Zeroizing::new(Vec::with_capacity(want));
+        grown.extend_from_slice(buf);
+        *buf = grown;
+    }
+    buf.extend_from_slice(data);
+}
+
+/// Reads up to `max + 1` bytes (so the caller sees "too large"), then drains.
 fn read_capped(mut r: impl Read, max: usize) -> io::Result<Zeroizing<Vec<u8>>> {
+    let limit = max + 1;
     let mut buf = Zeroizing::new(Vec::new());
-    r.by_ref().take(max as u64 + 1).read_to_end(&mut buf)?;
+    let mut chunk = Zeroizing::new([0u8; 16 << 10]);
+    while buf.len() < limit {
+        let room = (limit - buf.len()).min(chunk.len());
+        let n = match r.read(&mut chunk[..room]) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        append_secret(&mut buf, &chunk[..n], limit);
+    }
     // Drain the rest so the child never blocks on a full pipe.
     io::copy(&mut r, &mut io::sink())?;
     Ok(buf)
@@ -274,6 +353,9 @@ impl OpRunner for RealOp {
             })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
+        if self.new_group {
+            cmd.process_group(0);
+        }
         for (k, _) in std::env::vars_os() {
             if k.to_string_lossy().starts_with("MAGIC_EE_KEY") {
                 cmd.env_remove(&k);
@@ -294,7 +376,7 @@ impl OpRunner for RealOp {
             });
         }
         let (Some(out), Some(err)) = (child.stdout.take(), child.stderr.take()) else {
-            kill(&mut child);
+            kill(&mut child, self.new_group);
             return Err(OpError::Io("no pipes".into()));
         };
         let (otx, orx) = mpsc::channel();
@@ -312,11 +394,11 @@ impl OpRunner for RealOp {
                     std::thread::sleep(Duration::from_millis(10));
                 }
                 Ok(None) => {
-                    kill(&mut child);
+                    kill(&mut child, self.new_group);
                     return Err(OpError::Timeout);
                 }
                 Err(e) => {
-                    kill(&mut child);
+                    kill(&mut child, self.new_group);
                     return Err(OpError::Io(format!("wait: {e}")));
                 }
             }
@@ -345,7 +427,22 @@ impl OpRunner for RealOp {
     }
 }
 
-fn kill(child: &mut Child) {
+/// Kills the child and its helpers, then reaps it: the whole group when it
+/// leads one, else every descendant found in `/proc` (stopped first, so none
+/// can fork away while the tree is read).
+fn kill(child: &mut Child, new_group: bool) {
+    use nix::sys::signal::{Signal, kill as signal, killpg};
+    use nix::unistd::Pid;
+    if let Ok(pid) = i32::try_from(child.id()) {
+        if new_group {
+            let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
+        } else {
+            let _ = signal(Pid::from_raw(pid), Signal::SIGSTOP);
+            for d in descendants(pid, &proc_table()) {
+                let _ = signal(Pid::from_raw(d), Signal::SIGKILL);
+            }
+        }
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
@@ -465,10 +562,7 @@ pub fn run_key_store(
 ) -> Result<(), EeError> {
     let set =
         OpSettings::from_config(ctx.cfg.op.as_ref()).map_err(|m| EeError::new(Exit::Error, m))?;
-    let runner = RealOp {
-        bin: set.bin.clone(),
-        timeout: OP_TIMEOUT,
-    };
+    let runner = RealOp::new(set.bin.clone());
     let prompt: &dyn Prompt = if keycmd::tty_ok() { prompt } else { &NoPrompt };
     key_store(ctx, prompt, cache, &runner, &set)
 }
@@ -564,10 +658,6 @@ mod tests {
         assert_eq!(
             argv_item("abc", "V", None),
             s(&["item", "get", "abc", "--vault", "V", "--format", "json"])
-        );
-        assert_eq!(
-            argv_whoami(Some("a")),
-            s(&["whoami", "--format", "json", "--account", "a"])
         );
         assert_eq!(
             key_cmd("op", "abc", "Private", None),
@@ -718,6 +808,7 @@ mod tests {
         let r = RealOp {
             bin: "/nonexistent/op-binary".into(),
             timeout: OP_TIMEOUT,
+            new_group: false,
         };
         assert!(matches!(
             r.run(&s(&["whoami"]), None),
@@ -730,10 +821,99 @@ mod tests {
         let r = RealOp {
             bin: "sleep".into(),
             timeout: Duration::from_millis(200),
+            new_group: false,
         };
         let t = std::time::Instant::now();
         assert_eq!(r.run(&s(&["5"]), None), Err(OpError::Timeout));
         assert!(t.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn read_capped_reads_all_and_caps() {
+        let data: Vec<u8> = (0..200_000u32).map(|i| i as u8).collect();
+        let got = read_capped(&data[..], 1 << 20).unwrap();
+        assert_eq!(&got[..], &data[..]);
+        assert!(got.capacity() <= (1 << 20) + 1);
+        let got = read_capped(&data[..], 100).unwrap();
+        assert_eq!(&got[..], &data[..101]);
+        assert!(read_capped(&b""[..], 10).unwrap().is_empty());
+    }
+
+    /// State of a process from /proc: None = gone.
+    fn proc_state(pid: &str) -> Option<char> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        stat.rsplit(')').next()?.trim().chars().next()
+    }
+
+    /// A timed-out op takes its helpers with it, in either group mode.
+    #[cfg(target_os = "linux")]
+    fn timeout_kills_descendants(new_group: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let pidf = dir.path().join("pid");
+        let r = RealOp {
+            bin: "sh".into(),
+            timeout: Duration::from_millis(300),
+            new_group,
+        };
+        // a grandchild of a grandchild: sh -> sh -> sleep
+        let script = r#"sh -c 'sleep 30 & echo $! >"$1"; wait' sh "$1" & wait"#;
+        let args = s(&["-c", script, "sh", pidf.to_str().unwrap()]);
+        assert_eq!(r.run(&args, None), Err(OpError::Timeout));
+        let pid = std::fs::read_to_string(&pidf).unwrap();
+        let pid = pid.trim();
+        let t = std::time::Instant::now();
+        while matches!(proc_state(pid), Some(c) if c != 'Z') && t.elapsed() < Duration::from_secs(2)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let st = proc_state(pid);
+        assert!(st.is_none() || st == Some('Z'), "descendant still {st:?}");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn real_op_timeout_kills_the_process_group() {
+        timeout_kills_descendants(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn real_op_timeout_kills_descendants_in_our_group() {
+        timeout_kills_descendants(false);
+    }
+
+    #[test]
+    fn own_group_only_without_a_terminal() {
+        // with a tty op may prompt on it, which needs ee's (foreground) group
+        assert!(!own_group(true));
+        assert!(own_group(false));
+    }
+
+    #[test]
+    fn descendants_of_a_tree() {
+        // (pid, ppid)
+        let procs = [
+            (10, 1),
+            (11, 10),
+            (12, 11),
+            (13, 10),
+            (20, 1),
+            (21, 20),
+            (14, 13),
+        ];
+        let mut d = descendants(10, &procs);
+        d.sort_unstable();
+        assert_eq!(d, vec![11, 12, 13, 14]);
+        assert!(descendants(99, &procs).is_empty());
+        // a cycle cannot loop forever
+        assert_eq!(descendants(1, &[(2, 3), (3, 2), (4, 1)]), vec![4]);
+    }
+
+    #[test]
+    fn ppid_from_stat() {
+        assert_eq!(stat_ppid("42 (sh) S 7 42 42 0"), Some(7));
+        assert_eq!(stat_ppid("43 (a b) c)) R 9 1"), Some(9));
+        assert_eq!(stat_ppid("garbage"), None);
     }
 
     #[test]
@@ -743,6 +923,7 @@ mod tests {
         let r = RealOp {
             bin: "env".into(),
             timeout: OP_TIMEOUT,
+            new_group: false,
         };
         let pre = |args: Vec<String>| {
             let mut v = vec![format!("OP_STUB_DIR={}", dir.path().display()), stub()];
