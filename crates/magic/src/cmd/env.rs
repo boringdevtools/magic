@@ -599,6 +599,7 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
     let paths = Paths::from_env().ok_or_else(|| EeError::new(Exit::Error, "HOME is not set"))?;
     store::ensure_store_mode(&paths.store).map_err(err_io)?;
     let _ = store::sweep_tmp(&paths.store, Duration::from_secs(3600));
+    edit::wipe_stale_default();
     let cfg = Config::load(&paths.store).map_err(|m| EeError::new(Exit::Error, m))?;
     let (entries, warnings) = store::list(&paths.store).map_err(err_io)?;
     for w in warnings {
@@ -634,14 +635,14 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
             }
             source_name(&mut ctx, &name, &prompt, interactive)?;
         }
-        Command::New { name, from: None } => edit::run_new(&ctx, &name)?,
+        Command::New { name, from: None } => edit::run_new(&mut ctx, &name)?,
         Command::New {
             name,
             from: Some(src),
         } => new_from(&mut ctx, &name, &src, &prompt)?,
-        Command::Edit(name) => edit::run_edit(&ctx, name.as_deref())?,
-        Command::Rm(name) => manage::run_rm(&ctx, &name)?,
-        Command::Mv(a, b) => manage::run_mv(&ctx, &a, &b)?,
+        Command::Edit(name) => edit::run_edit(&mut ctx, name.as_deref())?,
+        Command::Rm(name) => manage::run_rm(&mut ctx, &name)?,
+        Command::Mv(a, b) => manage::run_mv(&mut ctx, &a, &b)?,
         Command::Ls => return Ok(list(&ctx)),
         Command::Show { .. } => return Err(not_implemented()),
         Command::Decrypt(name) => decrypt(&ctx, &name, &prompt)?,
