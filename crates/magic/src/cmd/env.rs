@@ -39,7 +39,7 @@ use zeroize::Zeroizing;
 
 use crate::tui::util::{
     filter_by_substring, increment_count, load_counts, load_history, mru_order, record_usage,
-    sh_quote, usage_entries,
+    shell_quote, usage_entries,
 };
 use crate::tui::{
     ListNav, Screen, Tty, body_height, is_ctrl, read_key, report_screen, row_line, scroll_key,
@@ -510,7 +510,7 @@ fn pick(ctx: &mut Ctx, prompt: &dyn Prompt) -> io::Result<Option<String>> {
 }
 
 fn source_line(path: &Path) -> String {
-    format!("source {}", sh_quote(&path.to_string_lossy()))
+    format!("source {}", shell_quote(&path.to_string_lossy()))
 }
 
 fn err_io(e: io::Error) -> EeError {

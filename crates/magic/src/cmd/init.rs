@@ -30,13 +30,13 @@ const FISH: &str = r#"function ee
     contains -- "$argv[1]" exec decrypt; and begin; command magic env $argv; return; end
     set -l fish_trace
     set -l __ee_out
-    env MAGIC_EE_WRAP=2 magic env $argv | read -z __ee_out
+    env MAGIC_EE_WRAP=2 MAGIC_SHELL=fish magic env $argv | read -z __ee_out
     set -l __ee_rc $pipestatus[1]
     test $__ee_rc -eq 0; or return $__ee_rc
     test -n "$__ee_out"; or return 0
     printf '%s' $__ee_out | source
 end
-function eee; eval (command magic repo $argv); end
+function eee; eval (env MAGIC_SHELL=fish magic repo $argv); end
 set -gx MAGIC_INIT_V 2
 alias rr='magic run'
 alias bt='magic term'

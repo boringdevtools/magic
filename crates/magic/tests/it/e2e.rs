@@ -533,3 +533,22 @@ fn e2e_migrate_every_file_zsh() {
 fn e2e_migrate_every_file_fish() {
     migrate_every_file("fish");
 }
+
+/// A plain file named like a fish quote-escape must not run code under the fish wrapper.
+#[test]
+fn fish_quoting_blocks_injection() {
+    if !have("fish") {
+        eprintln!("skip: fish not installed");
+        return;
+    }
+    let w = World::new();
+    let name = "a\\'; echo INJECTED #";
+    w.plain(name, "export V_inj=fine\n");
+    let script = "magic init fish | source\n\
+        set N 'a\\\\\\'; echo INJECTED #'\n\
+        ee $N\n\
+        echo \"@v=$V_inj\"\n";
+    let o = session(&w, "fish", script, true);
+    assert!(!out(&o).contains("INJECTED"), "{}\n{}", out(&o), err(&o));
+    assert_eq!(kv(&o, "v"), "fine", "{}", err(&o));
+}

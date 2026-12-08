@@ -151,9 +151,23 @@ pub fn usage_entries(
     v
 }
 
-/// Single-quote `s` for POSIX shells and fish (`'\''` works in both).
+/// Single-quote `s` for POSIX shells.
 pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// Single-quote `s` for fish: inside fish single quotes `\` and `'` are escaped with `\`.
+pub fn fish_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+/// Quote for the shell named by `MAGIC_SHELL` (set to `fish` by the fish wrapper), else POSIX.
+pub fn shell_quote(s: &str) -> String {
+    if std::env::var("MAGIC_SHELL").as_deref() == Ok("fish") {
+        fish_quote(s)
+    } else {
+        sh_quote(s)
+    }
 }
 
 /// When stdout is a terminal the binary was run directly (not via the `ee`/`eee`
@@ -170,6 +184,13 @@ pub fn warn_if_not_wrapped() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fish_quote_escapes() {
+        assert_eq!(super::fish_quote("a b"), "'a b'");
+        assert_eq!(super::fish_quote("it's"), "'it\\'s'");
+        assert_eq!(super::fish_quote("a\\'; x #"), "'a\\\\\\'; x #'");
+    }
+
     #[test]
     fn sh_quote_escapes() {
         assert_eq!(super::sh_quote("a b"), "'a b'");
