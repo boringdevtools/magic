@@ -16,7 +16,8 @@ pub fn script(shell: &str) -> anyhow::Result<&'static str> {
              alias rr='magic run'\n\
              alias bt='magic term'\n\
              alias pp='magic power'\n\
-             alias ap='magic apps'\n"
+             alias ap='magic apps'\n\
+             alias bk='magic backup'\n"
         }
         "fish" => {
             "function ee; eval (command magic env $argv); end\n\
@@ -24,7 +25,8 @@ pub fn script(shell: &str) -> anyhow::Result<&'static str> {
              alias rr='magic run'\n\
              alias bt='magic term'\n\
              alias pp='magic power'\n\
-             alias ap='magic apps'\n"
+             alias ap='magic apps'\n\
+             alias bk='magic backup'\n"
         }
         other => bail!("unknown shell '{other}' (use bash, zsh, fish)"),
     })
@@ -40,7 +42,7 @@ mod tests {
         assert!(script("fish").unwrap().contains("function ee"));
         for sh in ["bash", "zsh", "fish"] {
             let s = script(sh).unwrap();
-            for a in ["rr", "bt", "pp", "ap"] {
+            for a in ["rr", "bt", "pp", "ap", "bk"] {
                 assert!(s.contains(&format!("alias {a}=")), "{sh} missing {a}");
             }
         }

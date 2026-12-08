@@ -140,6 +140,23 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "bk (backup)",
+        deps: &[
+            Dep {
+                bins: &["7za", "7zz", "7z"],
+                what: "7za (archives)",
+                pkgs: ["p7zip p7zip-plugins", "p7zip-full", "p7zip", "p7zip"],
+                linux_only: false,
+            },
+            Dep {
+                bins: &["rclone"],
+                what: "rclone (only for `remote` uploads)",
+                pkgs: ["rclone", "rclone", "rclone", "rclone"],
+                linux_only: false,
+            },
+        ],
+    },
+    Tool {
         name: "pp (power profiles)",
         deps: &[Dep {
             bins: &["powerprofilesctl", "tuned-adm"],

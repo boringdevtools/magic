@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod backup;
 pub mod doctor;
 pub mod env;
 pub mod init;
