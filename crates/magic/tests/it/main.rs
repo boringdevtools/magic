@@ -2,6 +2,7 @@
 
 mod common;
 mod edit;
+mod exec;
 mod key;
 mod migrate;
 #[cfg(feature = "onepassword")]

@@ -389,7 +389,7 @@ fn unix_time() -> u64 {
         .map_or(0, |d| d.as_secs())
 }
 
-fn child_env() -> Vec<CString> {
+pub(super) fn child_env() -> Vec<CString> {
     std::env::vars_os()
         .filter(|(k, _)| !k.as_bytes().starts_with(b"MAGIC_EE_KEY"))
         .filter_map(|(k, v)| {
