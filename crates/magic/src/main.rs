@@ -18,7 +18,7 @@ struct Cli {
 }
 
 const OVERVIEW: &str = "First time? Run `magic doctor` to check your setup and see what to install.
-Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap).
+Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, sy).
 Per-tool help: `magic <tool> --help`. Update: `magic update`.";
 
 #[derive(Subcommand)]
@@ -44,6 +44,9 @@ enum Cmd {
     /// ap   live per-app CPU and memory view
     #[command(disable_help_flag = true, visible_alias = "ap")]
     Apps(Raw),
+    /// sy   one-way continuous sync (rclone/rsync)
+    #[command(disable_help_flag = true, visible_alias = "sy")]
+    Sync(Raw),
     /// update magic to the latest release
     #[command(disable_help_flag = true)]
     Update(Raw),
@@ -71,6 +74,7 @@ fn alias(name: &str) -> Option<Handler> {
         "bt" => Some(cmd::term::run),
         "pp" => Some(cmd::power::run),
         "ap" => Some(cmd::apps::run),
+        "sy" => Some(cmd::sync::run),
         _ => None,
     }
 }
@@ -113,6 +117,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Share(r) => cmd::share::run(r.args),
         Cmd::Power(r) => cmd::power::run(r.args),
         Cmd::Apps(r) => cmd::apps::run(r.args),
+        Cmd::Sync(r) => cmd::sync::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),
         Cmd::Init { shell } => cmd::init::run(vec![shell]),
