@@ -30,11 +30,10 @@ use std::collections::HashSet;
 use std::fs;
 use std::io::{self, BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
-use std::rc::Rc;
 use std::time::Duration;
 
 use anyhow::Result;
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::Line;
 use zeroize::Zeroizing;
 
@@ -137,21 +136,79 @@ fn filter_files<'a>(files: &'a [String], query: &str) -> Vec<&'a String> {
     filter_by_substring(files, query, |f| f.as_str())
 }
 
-fn load_file_lines(path: &Path) -> Vec<String> {
-    match fs::File::open(path) {
-        Ok(f) => BufReader::new(f)
-            .lines()
-            .map(|l| l.unwrap_or_else(|e| format!("(error reading line: {e})")))
-            .collect(),
-        Err(e) => vec![format!("(error reading file: {e})")],
+/// Text after the name in a picker row.
+fn row_suffix(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Plain => "plain",
+        Kind::Age => "",
     }
 }
 
 enum Mode {
     List,
-    /// Lines of the previewed file; `Rc` keeps per-frame clones O(1).
-    Preview(Rc<Vec<String>>),
+    /// Lines of the previewed file (plaintext: zeroized when the mode ends).
+    Preview(Vec<Zeroizing<String>>),
+    /// Delete confirmation for the named file.
+    Confirm(String),
     Report,
+}
+
+/// What a key means in a mode.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum Act {
+    None,
+    Quit,
+    Source,
+    New,
+    Edit,
+    ConfirmDelete,
+    Delete,
+    Back,
+    ToggleReveal,
+    NeedUnlock,
+    Preview,
+    Report,
+}
+
+/// `row`: kind of the selected row; `have_key`: a master key is held.
+fn key_action(mode: &Mode, k: &KeyEvent, row: Option<Kind>, have_key: bool) -> Act {
+    match mode {
+        Mode::Confirm(_) => {
+            if k.code == KeyCode::Char('y') {
+                Act::Delete
+            } else {
+                Act::Back
+            }
+        }
+        Mode::Report => match k.code {
+            KeyCode::Esc | KeyCode::Left => Act::Back,
+            _ => Act::None,
+        },
+        Mode::Preview(_) => match k.code {
+            KeyCode::Esc | KeyCode::Left => Act::Back,
+            KeyCode::Enter => Act::Source,
+            KeyCode::Char('v') if !k.modifiers.contains(KeyModifiers::CONTROL) => Act::ToggleReveal,
+            _ if is_ctrl(k, 'e') => Act::Edit,
+            _ if is_ctrl(k, 'd') => Act::ConfirmDelete,
+            _ if is_ctrl(k, 'r') => Act::Report,
+            _ => Act::None,
+        },
+        Mode::List => match k.code {
+            KeyCode::Esc => Act::Quit,
+            KeyCode::Enter => Act::Source,
+            KeyCode::Right => match row {
+                None => Act::None,
+                Some(Kind::Plain) => Act::Preview,
+                Some(Kind::Age) if have_key => Act::Preview,
+                Some(Kind::Age) => Act::NeedUnlock,
+            },
+            _ if is_ctrl(k, 'n') => Act::New,
+            _ if is_ctrl(k, 'e') && row.is_some() => Act::Edit,
+            _ if is_ctrl(k, 'd') && row.is_some() => Act::ConfirmDelete,
+            _ if is_ctrl(k, 'r') => Act::Report,
+            _ => Act::None,
+        },
+    }
 }
 
 struct App {
@@ -162,6 +219,9 @@ struct App {
     mode: Mode,
     preview_scroll: usize,
     report_scroll: usize,
+    /// Unlocked on first need; dropped (zeroized) with the picker.
+    keys: Option<Vec<MasterKey>>,
+    reveal: bool,
 }
 
 impl App {
@@ -173,6 +233,8 @@ impl App {
             mode: Mode::List,
             preview_scroll: 0,
             report_scroll: 0,
+            keys: None,
+            reveal: false,
         }
     }
 
@@ -186,24 +248,107 @@ impl App {
             .map(|s| s.to_string())
     }
 
-    fn selected_is_plain(&self) -> bool {
-        self.selected().is_some_and(|n| self.plain.contains(&n))
+    fn row_kind(&self) -> Option<Kind> {
+        self.selected().map(|n| {
+            if self.plain.contains(&n) {
+                Kind::Plain
+            } else {
+                Kind::Age
+            }
+        })
+    }
+
+    /// Reloads names and kinds from the context after a change.
+    fn refresh(&mut self, ctx: &Ctx) {
+        let names: Vec<String> = ctx.entries.iter().map(|e| e.name.clone()).collect();
+        self.files = mru_order(&names, &load_history(&ctx.paths.store.join(HISTORY_FILE)));
+        self.plain = ctx
+            .entries
+            .iter()
+            .filter(|e| e.kind == Kind::Plain)
+            .map(|e| e.name.clone())
+            .collect();
     }
 }
 
-/// The picker. Plain rows can be previewed and edited; encrypted rows are only
-/// chosen (their preview and editing arrive with the key-aware modes).
-fn pick(dir: &Path, files: Vec<String>, plain: HashSet<String>) -> io::Result<Option<String>> {
-    let cnt_path = dir.join(COUNTS_FILE);
+/// Runs `f` with the terminal back in normal mode; an error is shown until Enter.
+fn suspended(tty: &mut Tty, f: impl FnOnce() -> Result<(), EeError>) -> io::Result<()> {
+    tty.suspend()?;
+    if let Err(e) = f() {
+        eprintln!("ee: {}\n[press enter]", e.msg);
+        let _ = read_tty_line();
+    }
+    tty.resume()
+}
+
+/// One line typed on the controlling terminal.
+fn read_tty_line() -> io::Result<String> {
+    let mut s = String::new();
+    BufReader::new(fs::File::open("/dev/tty")?).read_line(&mut s)?;
+    Ok(s.trim().to_string())
+}
+
+fn new_in_picker(ctx: &mut Ctx) -> Result<(), EeError> {
+    eprint!("new file name: ");
+    let name = read_tty_line().map_err(err_io)?;
+    if name.is_empty() {
+        return Ok(());
+    }
+    if !store::new_target_name(&name) {
+        return Err(EeError::new(
+            Exit::Usage,
+            format!("{name:?} is not a usable name"),
+        ));
+    }
+    edit::run_new(ctx, &name)?;
+    ctx.reload();
+    Ok(())
+}
+
+/// Preview lines of `name`; age files are decrypted with `keys`.
+fn preview_lines(ctx: &Ctx, name: &str, kind: Kind, keys: &[MasterKey]) -> Vec<Zeroizing<String>> {
+    match kind {
+        Kind::Plain => match fs::read(ctx.paths.store.join(name)).map(Zeroizing::new) {
+            Ok(b) => match std::str::from_utf8(&b) {
+                Ok(t) => t.lines().map(|l| Zeroizing::new(l.to_string())).collect(),
+                Err(_) => vec![Zeroizing::new("(not text)".into())],
+            },
+            Err(e) => vec![Zeroizing::new(format!("(error reading file: {e})"))],
+        },
+        Kind::Age => {
+            let bytes = match fs::read(ctx.paths.store.join(format!("{name}.age"))) {
+                Ok(b) => b,
+                Err(e) => return vec![Zeroizing::new(format!("(error reading file: {e})"))],
+            };
+            match crypt::open(name, &bytes, keys) {
+                Ok((c, _)) => match std::str::from_utf8(&c) {
+                    Ok(t) => t.lines().map(|l| Zeroizing::new(l.to_string())).collect(),
+                    Err(_) => vec![Zeroizing::new("(not text; use ee decrypt)".into())],
+                },
+                Err(e) => {
+                    let id = keys.first().map(|k| k.id()).unwrap_or_default();
+                    vec![Zeroizing::new(format!(
+                        "({})",
+                        unlock::explain(&e, &ctx.store_key_id(), &id)
+                    ))]
+                }
+            }
+        }
+    }
+}
+
+/// The picker. Enter returns the chosen name; `^n ^e ^d` change the store.
+fn pick(ctx: &mut Ctx, prompt: &dyn Prompt) -> io::Result<Option<String>> {
+    let cnt_path = ctx.paths.store.join(COUNTS_FILE);
     let mut tty = Tty::open()?;
-    let mut app = App::new(files);
-    app.plain = plain;
+    let mut app = App::new(vec![]);
+    app.refresh(ctx);
 
     loop {
         let (w, h) = tty.size()?;
         let pal = tty.pal;
         let screen = match &app.mode {
-            Mode::List => {
+            Mode::List | Mode::Confirm(_) => {
                 let len = app.filtered().len();
                 app.nav.clamp_selection(len);
                 app.nav.adjust_scroll(body_height(h));
@@ -214,33 +359,57 @@ fn pick(dir: &Path, files: Vec<String>, plain: HashSet<String>) -> io::Result<Op
                     .skip(app.nav.scroll_offset)
                     .take(body_height(h))
                     .map(|(i, n)| {
-                        let suffix = if app.plain.contains(*n) { "plain" } else { "" };
-                        row_line(&pal, n, suffix, i == app.nav.selection)
+                        let kind = if app.plain.contains(*n) {
+                            Kind::Plain
+                        } else {
+                            Kind::Age
+                        };
+                        row_line(&pal, n, row_suffix(kind), i == app.nav.selection)
                     })
                     .collect();
+                let footer = match &app.mode {
+                    Mode::Confirm(n) => format!("  delete {n}? y = yes, any other key = no"),
+                    _ => "  ↑↓ navigate  → preview  enter source  ^n new  ^e edit  ^d delete  ^r report  esc quit".into(),
+                };
                 Screen {
                     header: app.nav.header(&pal),
                     rows,
-                    footer: "  ↑↓ navigate  → preview (plain)  enter source  ^e edit (plain)  ^r report  esc quit"
-                        .into(),
+                    footer,
                     cursor: Some(app.nav.cursor_col()),
                 }
             }
             Mode::Preview(lines) => {
                 let max = (w as usize).saturating_sub(4);
-                let rows = lines
-                    .iter()
-                    .skip(app.preview_scroll)
+                let masked = if app.reveal {
+                    vec![]
+                } else {
+                    let refs: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
+                    mask::mask_lines(&refs)
+                };
+                let rows = (app.preview_scroll..lines.len())
                     .take(body_height(h))
-                    .map(|l| Line::raw(format!("  {}", l.chars().take(max).collect::<String>())))
+                    .map(|i| {
+                        if app.reveal {
+                            // plaintext: built in a zeroizing buffer (ratatui keeps its own copy)
+                            let mut z = Zeroizing::new(String::from("  "));
+                            z.extend(lines[i].chars().take(max));
+                            Line::raw(z.to_string())
+                        } else {
+                            Line::raw(format!(
+                                "  {}",
+                                masked[i].chars().take(max).collect::<String>()
+                            ))
+                        }
+                    })
                     .collect();
+                let state = if app.reveal { "shown" } else { "masked" };
                 Screen {
                     header: Line::styled(
-                        format!("  {}", app.selected().unwrap_or_default()),
+                        format!("  {} ({state})", app.selected().unwrap_or_default()),
                         pal.bold,
                     ),
                     rows,
-                    footer: "  ← esc back  ↑↓ scroll  enter source  ^e edit  ^r report".into(),
+                    footer: "  ← esc back  ↑↓ scroll  v reveal  enter source  ^e edit  ^d delete  ^r report".into(),
                     cursor: None,
                 }
             }
@@ -256,65 +425,78 @@ fn pick(dir: &Path, files: Vec<String>, plain: HashSet<String>) -> io::Result<Op
         if is_ctrl(&k, 'c') {
             return Ok(None);
         }
-        match &app.mode {
-            Mode::Report => match k.code {
-                KeyCode::Esc | KeyCode::Left => app.mode = Mode::List,
-                _ => {
-                    let total = app.files.len();
-                    scroll_key(&k, &mut app.report_scroll, total, h);
-                }
-            },
-            Mode::Preview(lines) => {
-                let total = lines.len();
-                match k.code {
-                    KeyCode::Esc | KeyCode::Left => app.mode = Mode::List,
-                    KeyCode::Enter => {
-                        if let Some(name) = app.selected() {
-                            return Ok(Some(name));
-                        }
-                    }
-                    KeyCode::Up | KeyCode::Down => {
-                        scroll_key(&k, &mut app.preview_scroll, total, h)
-                    }
-                    _ if is_ctrl(&k, 'e') => {
-                        if let Some(name) = app.selected() {
-                            let path = dir.join(&name);
-                            edit(&mut tty, &path)?;
-                            app.mode = Mode::Preview(Rc::new(load_file_lines(&path)));
-                        }
-                    }
-                    _ if is_ctrl(&k, 'r') => {
-                        app.mode = Mode::Report;
-                        app.report_scroll = 0;
-                    }
-                    _ => {}
+        let act = key_action(&app.mode, &k, app.row_kind(), app.keys.is_some());
+        match act {
+            Act::Quit => return Ok(None),
+            Act::Source => {
+                if let Some(name) = app.selected() {
+                    return Ok(Some(name));
                 }
             }
-            Mode::List => match k.code {
-                KeyCode::Esc => return Ok(None),
-                KeyCode::Enter => {
-                    if let Some(name) = app.selected() {
-                        return Ok(Some(name));
+            Act::Back => {
+                app.mode = Mode::List;
+                app.reveal = false;
+            }
+            Act::ToggleReveal => app.reveal = !app.reveal,
+            Act::Report => {
+                app.mode = Mode::Report;
+                app.report_scroll = 0;
+            }
+            Act::NeedUnlock | Act::Preview => {
+                let (Some(name), Some(kind)) = (app.selected(), app.row_kind()) else {
+                    continue;
+                };
+                if act == Act::NeedUnlock {
+                    let mut got = None;
+                    suspended(&mut tty, || {
+                        got = Some(unlock_keys(ctx, prompt)?);
+                        Ok(())
+                    })?;
+                    app.keys = got;
+                    if app.keys.is_none() {
+                        continue;
                     }
                 }
-                KeyCode::Right => {
-                    if app.selected_is_plain()
-                        && let Some(name) = app.selected()
-                    {
-                        app.mode = Mode::Preview(Rc::new(load_file_lines(&dir.join(name))));
-                        app.preview_scroll = 0;
+                let keys = app.keys.as_deref().unwrap_or(&[]);
+                app.mode = Mode::Preview(preview_lines(ctx, &name, kind, keys));
+                app.preview_scroll = 0;
+                app.reveal = false;
+            }
+            Act::New => {
+                suspended(&mut tty, || new_in_picker(ctx))?;
+                app.refresh(ctx);
+            }
+            Act::Edit => {
+                if let Some(name) = app.selected() {
+                    let held = app.keys.as_deref();
+                    suspended(&mut tty, || edit::run_edit_with(ctx, &name, held))?;
+                    app.refresh(ctx);
+                    app.mode = Mode::List;
+                    app.reveal = false;
+                }
+            }
+            Act::ConfirmDelete => {
+                if let Some(name) = app.selected() {
+                    app.mode = Mode::Confirm(name);
+                    app.reveal = false;
+                }
+            }
+            Act::Delete => {
+                if let Mode::Confirm(name) = std::mem::replace(&mut app.mode, Mode::List) {
+                    suspended(&mut tty, || manage::run_rm(ctx, &name))?;
+                    app.refresh(ctx);
+                }
+            }
+            Act::None => match &app.mode {
+                Mode::Preview(lines) => {
+                    let total = lines.len();
+                    if matches!(k.code, KeyCode::Up | KeyCode::Down) {
+                        scroll_key(&k, &mut app.preview_scroll, total, h);
                     }
                 }
-                _ if is_ctrl(&k, 'e') => {
-                    if app.selected_is_plain()
-                        && let Some(name) = app.selected()
-                    {
-                        edit(&mut tty, &dir.join(name))?;
-                    }
-                }
-                _ if is_ctrl(&k, 'r') => {
-                    app.mode = Mode::Report;
-                    app.report_scroll = 0;
+                Mode::Report => {
+                    let total = app.files.len();
+                    scroll_key(&k, &mut app.report_scroll, total, h);
                 }
                 _ => {
                     let len = app.filtered().len();
@@ -325,13 +507,6 @@ fn pick(dir: &Path, files: Vec<String>, plain: HashSet<String>) -> io::Result<Op
             },
         }
     }
-}
-
-fn edit(tty: &mut Tty, path: &Path) -> io::Result<()> {
-    tty.suspend()?;
-    let r = crate::tui::util::edit_file(path);
-    tty.resume()?;
-    r
 }
 
 fn source_line(path: &Path) -> String {
@@ -571,24 +746,13 @@ fn decrypt(ctx: &Ctx, name: &str, prompt: &dyn Prompt) -> Result<(), EeError> {
     }
 }
 
-fn pick_and_source(ctx: &mut Ctx, prompt: &dyn Prompt) -> Result<(), EeError> {
+/// The picker over the store; `None`: cancelled.
+fn pick_name(ctx: &mut Ctx, prompt: &dyn Prompt) -> Result<Option<String>, EeError> {
     if ctx.entries.is_empty() {
         eprintln!("No env files in ~/.config/envvars");
         std::process::exit(1);
     }
-    let dir = ctx.paths.store.clone();
-    let names: Vec<String> = ctx.entries.iter().map(|e| e.name.clone()).collect();
-    let files = mru_order(&names, &load_history(&dir.join(HISTORY_FILE)));
-    let plain = ctx
-        .entries
-        .iter()
-        .filter(|e| e.kind == Kind::Plain)
-        .map(|e| e.name.clone())
-        .collect();
-    if let Some(name) = pick(&dir, files, plain).map_err(err_io)? {
-        source_name(ctx, &name, prompt, true)?;
-    }
-    Ok(())
+    pick(ctx, prompt).map_err(err_io)
 }
 
 fn not_implemented() -> EeError {
@@ -627,7 +791,9 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
                 ));
             }
             maybe_ask_all(&mut ctx, &prompt);
-            pick_and_source(&mut ctx, &prompt)?;
+            if let Some(name) = pick_name(&mut ctx, &prompt)? {
+                source_name(&mut ctx, &name, &prompt, true)?;
+            }
         }
         Command::Use(name) => {
             if interactive {
@@ -640,6 +806,12 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
             name,
             from: Some(src),
         } => new_from(&mut ctx, &name, &src, &prompt)?,
+        Command::Edit(None) if interactive => {
+            maybe_ask_all(&mut ctx, &prompt);
+            if let Some(name) = pick_name(&mut ctx, &prompt)? {
+                edit::run_edit(&mut ctx, Some(&name))?;
+            }
+        }
         Command::Edit(name) => edit::run_edit(&mut ctx, name.as_deref())?,
         Command::Rm(name) => manage::run_rm(&mut ctx, &name)?,
         Command::Mv(a, b) => manage::run_mv(&mut ctx, &a, &b)?,
@@ -746,5 +918,54 @@ mod tests {
         assert_eq!(plain_action(true, true, Some(true)), Migrate);
         assert_eq!(plain_action(true, false, Some(false)), SourcePlain);
         assert_eq!(plain_action(true, true, Some(false)), SourcePlain);
+    }
+
+    #[test]
+    fn row_suffix_tags_plain() {
+        assert_eq!(row_suffix(Kind::Plain), "plain");
+        assert_eq!(row_suffix(Kind::Age), "");
+    }
+
+    fn key(c: KeyCode, m: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(c, m)
+    }
+
+    #[test]
+    fn key_action_table() {
+        let ctrl = |c| key(KeyCode::Char(c), KeyModifiers::CONTROL);
+        let plain = |c| key(KeyCode::Char(c), KeyModifiers::NONE);
+        let list = Mode::List;
+        let age = Some(Kind::Age);
+        assert_eq!(key_action(&list, &ctrl('n'), None, false), Act::New);
+        assert_eq!(key_action(&list, &ctrl('e'), age, false), Act::Edit);
+        assert_eq!(
+            key_action(&list, &ctrl('d'), age, false),
+            Act::ConfirmDelete
+        );
+        assert_eq!(key_action(&list, &ctrl('d'), None, false), Act::None);
+        let from_preview = key_action(&Mode::Preview(vec![]), &ctrl('d'), age, true);
+        assert_eq!(from_preview, Act::ConfirmDelete);
+        let confirm = Mode::Confirm("a".into());
+        assert_eq!(key_action(&confirm, &plain('y'), age, false), Act::Delete);
+        assert_eq!(key_action(&confirm, &plain('n'), age, false), Act::Back);
+        assert_eq!(
+            key_action(
+                &confirm,
+                &key(KeyCode::Enter, KeyModifiers::NONE),
+                age,
+                false
+            ),
+            Act::Back
+        );
+        let prev = Mode::Preview(vec![]);
+        assert_eq!(key_action(&prev, &plain('v'), age, true), Act::ToggleReveal);
+        let right = key(KeyCode::Right, KeyModifiers::NONE);
+        assert_eq!(key_action(&list, &right, age, false), Act::NeedUnlock);
+        assert_eq!(key_action(&list, &right, age, true), Act::Preview);
+        assert_eq!(
+            key_action(&list, &right, Some(Kind::Plain), false),
+            Act::Preview
+        );
+        assert_eq!(key_action(&list, &right, None, true), Act::None);
     }
 }

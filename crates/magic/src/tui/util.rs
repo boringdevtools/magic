@@ -151,23 +151,6 @@ pub fn usage_entries(
     v
 }
 
-/// Open `path` in `$EDITOR` / `$VISUAL` / `vi`, wired to the controlling tty.
-pub fn edit_file(path: &Path) -> io::Result<()> {
-    let editor = std::env::var("EDITOR")
-        .or_else(|_| std::env::var("VISUAL"))
-        .unwrap_or_else(|_| "vi".to_string());
-    let tty_in = fs::File::open("/dev/tty")?;
-    let tty_out = fs::OpenOptions::new().write(true).open("/dev/tty")?;
-    let tty_err = fs::OpenOptions::new().write(true).open("/dev/tty")?;
-    let _ = std::process::Command::new(&editor)
-        .arg(path)
-        .stdin(tty_in)
-        .stdout(tty_out)
-        .stderr(tty_err)
-        .status();
-    Ok(())
-}
-
 /// Single-quote `s` for POSIX shells and fish (`'\''` works in both).
 pub fn sh_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\\''"))

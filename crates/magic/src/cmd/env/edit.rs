@@ -736,6 +736,11 @@ pub fn run_edit(ctx: &mut Ctx, name: Option<&str>) -> Result<(), EeError> {
     let Some(name) = name else {
         return Err(EeError::new(Exit::Usage, "usage: ee edit <name>"));
     };
+    run_edit_with(ctx, name, None)
+}
+
+/// `run_edit` for a known name; `held` keys (the picker's) skip the unlock.
+pub fn run_edit_with(ctx: &mut Ctx, name: &str, held: Option<&[MasterKey]>) -> Result<(), EeError> {
     let Some(kind) = ctx.entry(name).map(|e| e.kind) else {
         return Err(EeError::new(
             Exit::Error,
@@ -749,11 +754,18 @@ pub fn run_edit(ctx: &mut Ctx, name: Option<&str>) -> Result<(), EeError> {
     }
     let _lock = store::lock(&ctx.paths.store, name).map_err(|e| busy(name, e))?;
     let start = fingerprint(ctx, name).map_err(err_io)?;
-    let keys = super::unlock_keys(ctx, &prompt)?;
+    let unlocked;
+    let keys: &[MasterKey] = match held {
+        Some(k) if !k.is_empty() => k,
+        _ => {
+            unlocked = super::unlock_keys(ctx, &prompt)?;
+            &unlocked
+        }
+    };
     let original = match kind {
         Kind::Age => {
             let bytes = fs::read(ctx.paths.store.join(format!("{name}.age"))).map_err(err_io)?;
-            match crypt::open(name, &bytes, &keys) {
+            match crypt::open(name, &bytes, keys) {
                 Ok((c, _)) => c,
                 Err(e) => {
                     let msg = unlock::explain(&e, &ctx.store_key_id(), &keys[0].id());
@@ -774,7 +786,7 @@ pub fn run_edit(ctx: &mut Ctx, name: Option<&str>) -> Result<(), EeError> {
         name,
         Some(original),
         &start,
-        &keys,
+        keys,
         kind == Kind::Plain,
         &prompt,
     )? {
@@ -783,7 +795,7 @@ pub fn run_edit(ctx: &mut Ctx, name: Option<&str>) -> Result<(), EeError> {
             if kind == Kind::Plain && target == name {
                 let file = format!("{name}.age");
                 let back = fs::read(ctx.paths.store.join(&file)).map_err(err_io)?;
-                crypt::open(name, &back, &keys)?;
+                crypt::open(name, &back, keys)?;
                 wipe_file(&ctx.paths.store.join(name));
                 let _ = fs::File::open(&ctx.paths.store).and_then(|d| d.sync_all());
                 eprintln!("encrypted {name} as {file}; plain file wiped");
