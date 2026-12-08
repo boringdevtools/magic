@@ -14,7 +14,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | Apache-2.0 OR BSL-1.0 | 1 |
 | Apache-2.0 OR GPL-2.0-only | 1 |
 | Apache-2.0 OR ISC OR MIT | 1 |
-| Apache-2.0 OR MIT | 42 |
+| Apache-2.0 OR MIT | 43 |
 | Apache-2.0 WITH LLVM-exception | 1 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 5 |
 | Apache-2.0/MIT | 2 |
@@ -24,7 +24,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | ISC | 4 |
 | MIT | 217 |
 | MIT AND Unicode-DFS-2016 | 1 |
-| MIT OR Apache-2.0 | 209 |
+| MIT OR Apache-2.0 | 214 |
 | MIT OR Apache-2.0 OR BSD-1-Clause | 1 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |
 | MIT OR MPL-2.0 | 1 |
@@ -181,6 +181,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | i18n-embed-fl | 0.10.1 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-embed-fl |
 | cargo | i18n-embed-impl | 0.8.4 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-embed |
 | cargo | ident_case | 1.0.1 | MIT/Apache-2.0 | no | no | https://github.com/TedDriggs/ident_case |
+| cargo | indexmap | 2.14.2 | Apache-2.0 OR MIT | no | no | https://github.com/indexmap-rs/indexmap |
 | cargo | indoc | 2.0.8 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/indoc |
 | cargo | inout | 0.1.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | inout | 0.2.6 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
@@ -310,11 +311,12 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | security-framework-sys | 2.17.0 | MIT OR Apache-2.0 | no | no | https://github.com/kornelski/rust-security-framework |
 | cargo | self_cell | 1.3.0 | Apache-2.0 OR GPL-2.0-only | no | no | https://github.com/Voultapher/self_cell |
 | cargo | semver | 1.0.28 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/semver |
-| cargo | serde | 1.0.229 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
+| cargo | serde | 1.0.229 | MIT OR Apache-2.0 | yes | no | https://github.com/serde-rs/serde |
 | cargo | serde_core | 1.0.229 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
 | cargo | serde_derive | 1.0.229 | MIT OR Apache-2.0 | no | no | https://github.com/serde-rs/serde |
 | cargo | serde_json | 1.0.154 | MIT OR Apache-2.0 | yes | no | https://github.com/serde-rs/json |
 | cargo | serde_repr | 0.1.21 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/serde-repr |
+| cargo | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | sha2 | 0.10.9 | MIT OR Apache-2.0 | yes | no | https://github.com/RustCrypto/hashes |
 | cargo | sha2 | 0.11.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
 | cargo | sha3 | 0.10.9 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
@@ -352,6 +354,10 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | tinystr | 0.8.5 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
 | cargo | tokio | 1.54.1 | MIT | yes | no | https://github.com/tokio-rs/tokio |
 | cargo | toml | 0.5.11 | MIT/Apache-2.0 | no | no | https://github.com/toml-rs/toml |
+| cargo | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | yes | no | https://github.com/toml-rs/toml |
+| cargo | toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
+| cargo | toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
+| cargo | toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | tracing | 0.1.44 | MIT | no | no | https://github.com/tokio-rs/tracing |
 | cargo | tracing-core | 0.1.36 | MIT | no | no | https://github.com/tokio-rs/tracing |
 | cargo | type-map | 0.5.1 | MIT/Apache-2.0 | no | no | https://github.com/kardeiz/type-map |
