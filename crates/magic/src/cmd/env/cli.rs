@@ -19,7 +19,10 @@ pub const USAGE: &str = "usage: ee [<name>]\n\
        ee exec <name>... -- <cmd>...\n\
        ee key init [--no-keyring] [--passphrase-stdin]\n\
        ee key keyring on|off\n\
-       ee key export [--out <file>]\n\
+       ee key export [--out <file>] [--passphrase-stdin]\n\
+       ee key import --from <file> [--passphrase-stdin]\n\
+       ee key passwd [--passphrase-stdin]\n\
+       ee key status\n\
        ee key rotate\n\
        ee key store [--op]\n\
        ee lock\n\
@@ -45,7 +48,16 @@ pub enum KeyCmd {
     Keyring(bool),
     Export {
         out: Option<String>,
+        passphrase_stdin: bool,
     },
+    Import {
+        from: String,
+        passphrase_stdin: bool,
+    },
+    Passwd {
+        passphrase_stdin: bool,
+    },
+    Status,
     Rotate,
     Store {
         op: bool,
@@ -230,9 +242,25 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
     }
 }
 
+/// `[<opt> <value>] [--passphrase-stdin]` in any order.
+fn opt_flags(args: &[String], opt: &str, msg: &str) -> Result<(Option<String>, bool), Usage> {
+    let (mut val, mut stdin) = (None, false);
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if a == "--passphrase-stdin" {
+            stdin = true;
+        } else if a == opt && val.is_none() {
+            val = Some(it.next().ok_or_else(|| Usage(msg.into()))?.clone());
+        } else {
+            return usage(msg);
+        }
+    }
+    Ok((val, stdin))
+}
+
 fn parse_key(rest: &[String]) -> Result<Command, Usage> {
     let Some(sub) = rest.first() else {
-        return usage("key: expected init|keyring|export|rotate|store");
+        return usage("key: expected init|status|keyring|export|import|passwd|rotate|store");
     };
     let args = &rest[1..];
     let k = match sub.as_str() {
@@ -251,13 +279,33 @@ fn parse_key(rest: &[String]) -> Result<Command, Usage> {
             [v] if v == "off" => KeyCmd::Keyring(false),
             _ => return usage("key keyring: expected on|off"),
         },
-        "export" => match args {
-            [] => KeyCmd::Export { out: None },
-            [f, o] if f == "--out" => KeyCmd::Export {
-                out: Some(o.clone()),
-            },
-            _ => return usage("key export: expected [--out <file>]"),
-        },
+        "export" => {
+            let (opt, stdin) = opt_flags(args, "--out", "key export: expected [--out <file>]")?;
+            KeyCmd::Export {
+                out: opt,
+                passphrase_stdin: stdin,
+            }
+        }
+        "import" => {
+            let (opt, stdin) = opt_flags(args, "--from", "key import: expected --from <file>")?;
+            let Some(from) = opt else {
+                return usage("key import: expected --from <file>");
+            };
+            KeyCmd::Import {
+                from,
+                passphrase_stdin: stdin,
+            }
+        }
+        "passwd" => {
+            let (pos, fl) = split(args, &["--passphrase-stdin"])?;
+            if !pos.is_empty() {
+                return usage("key passwd takes no names");
+            }
+            KeyCmd::Passwd {
+                passphrase_stdin: !fl.is_empty(),
+            }
+        }
+        "status" if args.is_empty() => KeyCmd::Status,
         "rotate" if args.is_empty() => KeyCmd::Rotate,
         "store" => match args {
             [] => KeyCmd::Store { op: false },
@@ -347,8 +395,25 @@ mod tests {
             (vec!["key", "keyring", "off"], Key(KeyCmd::Keyring(false))),
             (
                 vec!["key", "export", "--out", "f"],
-                Key(KeyCmd::Export { out: Some(s("f")) }),
+                Key(KeyCmd::Export {
+                    out: Some(s("f")),
+                    passphrase_stdin: false,
+                }),
             ),
+            (
+                vec!["key", "import", "--passphrase-stdin", "--from", "f"],
+                Key(KeyCmd::Import {
+                    from: s("f"),
+                    passphrase_stdin: true,
+                }),
+            ),
+            (
+                vec!["key", "passwd"],
+                Key(KeyCmd::Passwd {
+                    passphrase_stdin: false,
+                }),
+            ),
+            (vec!["key", "status"], Key(KeyCmd::Status)),
             (vec!["key", "rotate"], Key(KeyCmd::Rotate)),
             (
                 vec!["key", "store", "--op"],

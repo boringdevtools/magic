@@ -505,7 +505,8 @@ fn record_key_id(ctx: &mut Ctx, key: &MasterKey) {
 }
 
 fn new_from(ctx: &mut Ctx, name: &str, src: &FromSrc, prompt: &dyn Prompt) -> Result<(), EeError> {
-    keycmd::ensure_key(ctx)?;
+    let os = keycmd::store_from_env();
+    keycmd::ensure_key(ctx, prompt, os.as_deref())?;
     if ctx.entry(name).is_some() {
         return Err(EeError::new(Exit::Error, format!("{name} already exists")));
     }
@@ -646,12 +647,11 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
         Command::Decrypt(name) => decrypt(&ctx, &name, &prompt)?,
         Command::Exec { names, cmd } => exec::run(&ctx, &names, &cmd)?,
         Command::Key(KeyCmd::Rotate) => rotate::run(&ctx)?,
-        Command::Key(k) => keycmd::run(
-            &ctx,
-            k,
-            &prompt,
-            &*unlock::default_cache(ctx.cfg.cache_ttl_min),
-        )?,
+        Command::Key(k) => {
+            let cache = unlock::default_cache(ctx.cfg.cache_ttl_min);
+            let os = keycmd::store_from_env();
+            keycmd::run(&mut ctx, k, &prompt, os.as_deref(), &*cache)?
+        }
         Command::Lock => keycmd::lock(&ctx, &*unlock::default_cache(ctx.cfg.cache_ttl_min))?,
         Command::Migrate {
             dry_run,
