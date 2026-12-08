@@ -111,15 +111,22 @@ fn exec_child_fds_closed_and_env_clean() {
     assert_eq!(code(&o), 0, "{}", err(&o));
     let so = out(&o);
     assert!(so.contains("keys=0"), "{so}");
-    // 0-2 plus at most the directory fd `ls` itself holds (it is closed again
-    // by the time ls lists nothing else); 3 and 4 must not be the pipes
-    let n = so.lines().filter(|l| l.parse::<u32>().is_ok()).count();
-    assert!(n <= 4, "{so}");
-    let readlinks = ["3", "4"]
-        .iter()
-        .filter(|f| so.lines().any(|l| l == **f))
-        .count();
-    assert!(readlinks <= 1, "{so}");
+    // The test runner may hand down fds of its own (CI shows e.g. 142), so
+    // compare with the same listing run directly: exec must add no fd (its
+    // content pipes 3, 4, … are closed before the command runs).
+    let fds = |s: &str| -> std::collections::BTreeSet<u32> {
+        s.lines().filter_map(|l| l.parse().ok()).collect()
+    };
+    let base = std::process::Command::new("sh")
+        .args(["-c", "ls /proc/self/fd"])
+        .output()
+        .unwrap();
+    let base = fds(&String::from_utf8_lossy(&base.stdout));
+    let got = fds(&so);
+    assert!(
+        got.is_subset(&base),
+        "exec {got:?} vs direct {base:?}\n{so}"
+    );
 }
 
 #[test]
