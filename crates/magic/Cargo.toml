@@ -32,6 +32,8 @@ zeroize = "1"
 getrandom = "0.4"
 tempfile = "3"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+toml = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal", "fs", "resource", "process"] }

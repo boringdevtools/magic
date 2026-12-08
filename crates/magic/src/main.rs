@@ -18,7 +18,7 @@ struct Cli {
 }
 
 const OVERVIEW: &str = "First time? Run `magic doctor` to check your setup and see what to install.
-Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap).
+Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy).
 Per-tool help: `magic <tool> --help`. Update: `magic update`.";
 
 #[derive(Subcommand)]
@@ -44,6 +44,12 @@ enum Cmd {
     /// ap   live per-app CPU and memory view
     #[command(disable_help_flag = true, visible_alias = "ap")]
     Apps(Raw),
+    /// bk   encrypted backup of dotfiles, keys, history (restore, list)
+    #[command(disable_help_flag = true, visible_alias = "bk")]
+    Backup(Raw),
+    /// sy   one-way continuous sync (rclone/rsync)
+    #[command(disable_help_flag = true, visible_alias = "sy")]
+    Sync(Raw),
     /// update magic to the latest release
     #[command(disable_help_flag = true)]
     Update(Raw),
@@ -71,6 +77,8 @@ fn alias(name: &str) -> Option<Handler> {
         "bt" => Some(cmd::term::run),
         "pp" => Some(cmd::power::run),
         "ap" => Some(cmd::apps::run),
+        "bk" => Some(cmd::backup::run),
+        "sy" => Some(cmd::sync::run),
         _ => None,
     }
 }
@@ -113,6 +121,8 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Share(r) => cmd::share::run(r.args),
         Cmd::Power(r) => cmd::power::run(r.args),
         Cmd::Apps(r) => cmd::apps::run(r.args),
+        Cmd::Backup(r) => cmd::backup::run(r.args),
+        Cmd::Sync(r) => cmd::sync::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),
         Cmd::Init { shell } => cmd::init::run(vec![shell]),
