@@ -2,4 +2,5 @@
 
 mod common;
 mod key;
+mod migrate;
 mod source;
