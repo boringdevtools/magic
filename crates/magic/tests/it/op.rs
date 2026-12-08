@@ -957,3 +957,59 @@ fn auto_sync_after_rotate_with_locked_key_warns_and_keeps_pending() {
     ok(&with_key(&w, &["sync"], "", Some(&new)));
     assert!(pending(&w).is_empty());
 }
+
+const REMIND: &str = "file(s) not in 1Password yet; run `ee sync`";
+
+#[test]
+fn auto_sync_retries_pending_names() {
+    let w = auto_world();
+    ok(&new_auto(&w, "a", &body("1"), Some("signedout")));
+    assert_eq!(pending(&w), ["a"]);
+    assert!(titles(&w).is_empty());
+    let o = new_auto(&w, "b", &body("2"), None);
+    ok(&o);
+    assert_eq!(err(&o).matches("warning").count(), 0, "{}", err(&o));
+    assert_eq!(titles(&w), ["ee/a", "ee/b"]);
+    assert!(pending(&w).is_empty());
+}
+
+#[test]
+fn pending_reminder_without_calling_op() {
+    let w = auto_world();
+    let o = new_auto(&w, "a", &body("1"), Some("signedout"));
+    // after a failed auto-sync the warning is enough
+    assert!(!err(&o).contains(REMIND), "{}", err(&o));
+    let _ = fs::remove_file(stub_dir(&w).join("argv.log"));
+    let o = run(ee_op(&w, &["ls"]));
+    ok(&o);
+    assert_eq!(out(&o), "");
+    assert!(err(&o).contains(&format!("1 {REMIND}")), "{}", err(&o));
+    assert_eq!(argv_log(&w), "");
+    // sourcing path: stdout clean, no reminder
+    let o = run(ee_op(&w, &["a"]));
+    assert!(!err(&o).contains(REMIND), "{}", err(&o));
+    assert!(!out(&o).contains("not in 1Password"));
+    // status
+    let o = op_cmd(&w, &["status"]);
+    assert!(err(&o).contains(&format!("1 {REMIND}")), "{}", err(&o));
+    // a store-changing command that syncs fine clears it, no reminder
+    let o = new_auto(&w, "b", &body("2"), None);
+    assert!(!err(&o).contains(REMIND), "{}", err(&o));
+    assert!(!err(&run(ee_op(&w, &["ls"]))).contains(REMIND));
+    // auto_sync off: no reminder
+    ok(&op_cmd(&w, &["off"]));
+    assert!(!err(&run(ee_op(&w, &["ls"]))).contains(REMIND));
+}
+
+#[test]
+fn signed_out_names_both_fixes() {
+    let w = World::new();
+    w.seed("prod", body("one").as_bytes());
+    let mut c = ee_op(&w, &["sync"]);
+    c.env("OP_STUB_FAIL", "signedout");
+    let o = run(c);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    let e = err(&o);
+    assert!(e.contains("unlock the 1Password app"), "{e}");
+    assert!(e.contains("eval $(op signin)"), "{e}");
+}
