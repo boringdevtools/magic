@@ -5,7 +5,7 @@
 
 mod cli;
 mod crypt;
-mod diag;
+pub(crate) mod diag;
 mod edit;
 mod emit;
 mod exec;
@@ -18,7 +18,7 @@ mod migrate;
 #[cfg(feature = "onepassword")]
 mod op;
 mod rotate;
-mod store;
+pub(crate) mod store;
 #[cfg(feature = "onepassword")]
 mod sync;
 mod unlock;

@@ -248,7 +248,17 @@ fn wipe_dir(dir: &Path) {
 
 /// Removes `magic-ee.*` dirs in `base` whose owner process is gone.
 pub fn wipe_stale(base: &Path) {
-    let Ok(rd) = fs::read_dir(base) else { return };
+    for dir in stale_dirs(base) {
+        wipe_dir(&dir);
+    }
+}
+
+/// `magic-ee.*` dirs in `base` whose owner process is gone (read only).
+pub fn stale_dirs(base: &Path) -> Vec<PathBuf> {
+    let mut out = vec![];
+    let Ok(rd) = fs::read_dir(base) else {
+        return out;
+    };
     for e in rd.flatten() {
         if !e.file_name().to_string_lossy().starts_with("magic-ee.") {
             continue;
@@ -271,17 +281,27 @@ pub fn wipe_stale(base: &Path) {
                 .is_some_and(|a| a > Duration::from_secs(60)),
         };
         if stale {
-            wipe_dir(&dir);
+            out.push(dir);
         }
     }
+    out
+}
+
+/// Places a session may have used for its temp dir.
+pub fn temp_bases() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .into_iter()
+        .collect();
+    v.push(PathBuf::from("/dev/shm"));
+    v
 }
 
 /// Stale-dir sweep over the places a session may have used.
 pub fn wipe_stale_default() {
-    if let Some(r) = std::env::var_os("XDG_RUNTIME_DIR") {
-        wipe_stale(Path::new(&r));
+    for b in temp_bases() {
+        wipe_stale(&b);
     }
-    wipe_stale(Path::new("/dev/shm"));
 }
 
 // ------------------------------------------------------------ syntax check
