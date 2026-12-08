@@ -19,27 +19,27 @@ Input: `ee-secrets-2-eval.md` (decisions, authoritative; "2.x" below points into
 
 ## Tasks
 
-| Id  | Title                                                             | Depends  | Group | Files (under `crates/magic/` unless a path starts elsewhere)             |
-| --- | ----------------------------------------------------------------- | -------- | ----- | ------------------------------------------------------------------------ |
-| T0  | Spike: verify the unverified                                      | –        | –     | `docs/plans/ee-secrets-4-spike.md`                                       |
-| T1  | Dependencies, module skeleton, key text form                      | T0       | –     | `Cargo.toml`, `Cargo.lock`, licenses, `src/cmd/env/*.rs`, `key.rs`       |
-| T2  | Crypto and file format                                            | T1       | A     | `src/cmd/env/crypt.rs`                                                   |
-| T3  | Store: names, discovery, config, atomic write, locks              | T1       | A     | `src/cmd/env/store.rs`                                                   |
-| T4  | CLI parser and wrapper protocol                                   | T1       | A     | `src/cmd/env/cli.rs`, `src/cmd/env/emit.rs`                              |
-| T5  | Unlock chain, env / `key_cmd` / passphrase sources, hardening     | T2, T3   | –     | `src/cmd/env/unlock.rs`                                                  |
-| T6  | Kernel-keyring cache and OS keyring                               | T5       | B     | `src/cmd/env/keyring.rs`                                                 |
-| T7  | Sourcing path, dispatch, wrapper v2, stale wrapper                | T4, T5   | B     | `src/cmd/env.rs`, `src/cmd/init.rs`, `tests/it/*`                        |
-| T8  | Key commands: init, status, export, import, passwd, keyring, lock | T6, T7   | –     | `src/cmd/env/keycmd.rs`, `tests/it/key.rs`                               |
-| T9  | `ee new`, `ee edit`, `rm`, `mv` with safe temp files              | T8       | C     | `src/cmd/env/edit.rs`, `src/cmd/env/manage.rs`, `tests/it/edit.rs`       |
-| T10 | Migration of plain files                                          | T8       | C     | `src/cmd/env/migrate.rs`, `tests/it/migrate.rs`                          |
-| T11 | Key rotation                                                      | T8       | C     | `src/cmd/env/rotate.rs`, `tests/it/rotate.rs`                            |
-| T12 | TUI: tags, `^n ^e ^d`, unlock on demand, masked preview           | T9       | D     | `src/cmd/env.rs`, `src/cmd/env/mask.rs`                                  |
-| T13 | `magic env exec`                                                  | T7       | D     | `src/cmd/env/exec.rs`, `tests/it/exec.rs`                                |
-| T14 | `magic doctor` checks                                             | T8       | D     | `src/cmd/doctor.rs`, `src/cmd/env/diag.rs`                               |
-| T15 | Feature `onepassword`: `op` runner, `ee key store --op`           | T8       | E     | `src/cmd/env/op.rs`, `tests/it/op.rs`, `tests/it/bin/op`                 |
-| T16 | Feature `onepassword`: `ee sync`                                  | T15, T9  | –     | `src/cmd/env/op.rs`, `src/cmd/env/sync.rs`, `tests/it/op.rs`             |
-| T17 | Docs: site, project notes, crate notes                            | T14, T16 | F     | `site/pages/docs.md`, `docs/agents/project.md`, `crates/magic/AGENTS.md` |
-| T18 | End-to-end test, leak checks, zsh and fish in CI                  | T16      | F     | `tests/it/e2e.rs`, `tests/it/main.rs`, `scripts/ci-extra.sh`             |
+| Id  | Title                                                             | Depends  | Group | Files (under `crates/magic/` unless a path starts elsewhere)                   |
+| --- | ----------------------------------------------------------------- | -------- | ----- | ------------------------------------------------------------------------------ |
+| T0  | Spike: verify the unverified                                      | –        | –     | `docs/plans/ee-secrets-4-spike.md`                                             |
+| T1  | Dependencies, module skeleton, key text form                      | T0       | –     | `Cargo.toml`, `.cargo/config.toml`, `Cargo.lock`, licenses, `src/cmd/env/*.rs` |
+| T2  | Crypto and file format                                            | T1       | A     | `src/cmd/env/crypt.rs`                                                         |
+| T3  | Store: names, discovery, config, atomic write, locks              | T1       | A     | `src/cmd/env/store.rs`                                                         |
+| T4  | CLI parser and wrapper protocol                                   | T1       | A     | `src/cmd/env/cli.rs`, `src/cmd/env/emit.rs`                                    |
+| T5  | Unlock chain, env / `key_cmd` / passphrase sources, hardening     | T2, T3   | –     | `src/cmd/env/unlock.rs`                                                        |
+| T6  | Kernel-keyring cache and OS keyring                               | T5       | B     | `src/cmd/env/keyring.rs`                                                       |
+| T7  | Sourcing path, dispatch, wrapper v2, stale wrapper                | T4, T5   | B     | `src/cmd/env.rs`, `src/cmd/init.rs`, `tests/it/*`                              |
+| T8  | Key commands: init, status, export, import, passwd, keyring, lock | T6, T7   | –     | `src/cmd/env/keycmd.rs`, `tests/it/key.rs`                                     |
+| T9  | `ee new`, `ee edit`, `rm`, `mv` with safe temp files              | T8       | C     | `src/cmd/env/edit.rs`, `src/cmd/env/manage.rs`, `tests/it/edit.rs`             |
+| T10 | Migration of plain files                                          | T8       | C     | `src/cmd/env/migrate.rs`, `tests/it/migrate.rs`                                |
+| T11 | Key rotation                                                      | T8       | C     | `src/cmd/env/rotate.rs`, `tests/it/rotate.rs`                                  |
+| T12 | TUI: tags, `^n ^e ^d`, unlock on demand, masked preview           | T9       | D     | `src/cmd/env.rs`, `src/cmd/env/mask.rs`                                        |
+| T13 | `magic env exec`                                                  | T7       | D     | `src/cmd/env/exec.rs`, `tests/it/exec.rs`                                      |
+| T14 | `magic doctor` checks                                             | T8       | D     | `src/cmd/doctor.rs`, `src/cmd/env/diag.rs`                                     |
+| T15 | Feature `onepassword`: `op` runner, `ee key store --op`           | T8       | E     | `src/cmd/env/op.rs`, `tests/it/op.rs`, `tests/it/bin/op`                       |
+| T16 | Feature `onepassword`: `ee sync`                                  | T15, T9  | –     | `src/cmd/env/op.rs`, `src/cmd/env/sync.rs`, `tests/it/op.rs`                   |
+| T17 | Docs: site, project notes, crate notes                            | T14, T16 | F     | `site/pages/docs.md`, `docs/agents/project.md`, `crates/magic/AGENTS.md`       |
+| T18 | End-to-end test, leak checks, zsh and fish in CI                  | T16      | F     | `tests/it/e2e.rs`, `tests/it/main.rs`, `scripts/ci-extra.sh`                   |
 
 Tasks with the same group letter can run in parallel (at most 3 agents). T15 (group E) can also run beside group D.
 
@@ -64,7 +64,7 @@ No repo code. Work in a scratch crate outside the repo (`cargo new` in a temp di
 
 ### T1. Dependencies, module skeleton, key text form
 
-Files: modify `crates/magic/Cargo.toml` (the list in the header), `Cargo.lock`, `THIRD_PARTY_LICENSES.md` + `third-party-licenses.json` (`node scripts/licenses.mjs`). Create `src/cmd/env/{cli,key,crypt,store,unlock,keyring,emit,keycmd,edit,manage,migrate,rotate,mask,exec,diag}.rs` and, behind `#[cfg(feature = "onepassword")]`, `op.rs`, `sync.rs`; declare them in `src/cmd/env.rs` (`mod cli;` …). Stubs hold one doc comment each.
+Files: modify `crates/magic/Cargo.toml` (the list in the header), `Cargo.lock`, `THIRD_PARTY_LICENSES.md` + `third-party-licenses.json` (`node scripts/licenses.mjs`); create `.cargo/config.toml` with the `opt-level = 3` override for `scrypt`, `salsa20`, `pbkdf2`, `sha2` from the spike note (S4: work factor 18 takes ~20 s in a debug test build; the root `Cargo.toml` is template-owned). Create `src/cmd/env/{cli,key,crypt,store,unlock,keyring,emit,keycmd,edit,manage,migrate,rotate,mask,exec,diag}.rs` and, behind `#[cfg(feature = "onepassword")]`, `op.rs`, `sync.rs`; declare them in `src/cmd/env.rs` (`mod cli;` …). Stubs hold one doc comment each.
 
 1. Tests in `key.rs` (fail: `MasterKey` missing):
    - `text_form_vector`: `MasterKey::from_bytes([7; 32]).to_text().expose_secret()` equals the test key; length 60.
@@ -98,7 +98,7 @@ Files: `src/cmd/env/crypt.rs` (tests inside).
    pub fn open_slot(file: &[u8], pass: &SecretString) -> Result<Vec<MasterKey>, CryptError>; // max factor 20
    ```
 
-   `seal`: plaintext = `#ee1 <name>\n` + content; `scrypt::Recipient::new(key.to_text())`, `set_work_factor(10)`; then decrypt the result in memory and compare before returning (2.6). `open`: per key `scrypt::Identity` with `set_max_work_factor(12)`; read the **whole** payload into a `Zeroizing<Vec<u8>>` before any return; an I/O error while reading the payload → `Damaged`; strip and check the first line. `Display` texts name no content.
+   `seal`: plaintext = `#ee1 <name>\n` + content; `scrypt::Recipient::new(key.to_text())`, `set_work_factor(10)`; then decrypt the result in memory and compare before returning (2.6). `open`: per key `scrypt::Identity` with `set_max_work_factor(12)`; read the **whole** payload into a `Zeroizing<Vec<u8>>` before any return; an I/O error while reading the payload → `Damaged`; strip and check the first line. One `Decryptor` per key (age stops at the first stanza error); map errors by the S4 table: `DecryptionFailed` → next key, else `Decrypt`; `ExcessiveWork` → `WorkFactor`; any other `DecryptError` or a payload read error → `Damaged`. `Display` texts name no content.
 
 3. No automatic check against the `age` binary: age 1.1.1 reads a passphrase only from a tty. `age -d` recovery is a manual check in T17.
 
@@ -196,7 +196,7 @@ Files: `src/cmd/env/keyring.rs` (tests inside).
    pub fn sources() -> Vec<Box<dyn KeySource>>; pub fn cache() -> Box<dyn KeyCache>;
    ```
 
-   `KernelCache`: user keyring, key type `user`, payload = `format_list` bytes, `set_timeout(ttl_min * 60)` on put **and** on every get (sliding), `invalidate` on clear (calls per S5). `SecretServiceStore`: a current-thread tokio runtime per call, the whole call inside `tokio::time::timeout(3 s)`; unlock a locked collection only when `should_prompt_unlock`; label `magic ee key <keyid>`. `KeychainStore`: service `com.boringdevtools.magic.ee`, account = key id. macOS: `cache()` = `NoCache`.
+   `KernelCache`: user keyring, key type `user`, payload = `format_list` bytes, `set_timeout(ttl_min * 60)` on put **and** on every get (sliding), `invalidate` on clear (calls per S5). Put = `add_key` with a placeholder, `set_timeout`, on error `unlink_key` and miss (a session keyring without `@u` gives `AccessDenied`), then `update` with the payload. `SecretServiceStore`: the async API (not `secret_service::blocking`, which fails under `rt-tokio`) in a current-thread tokio runtime with `enable_all()` per call, the whole call inside `tokio::time::timeout(3 s)`; items in `search_items(..).locked` → "locked"; unlock with `Collection::unlock()` (prompts; `ensure_unlocked` does not) only when `should_prompt_unlock`; label `magic ee key <keyid>`. `KeychainStore`: service `com.boringdevtools.magic.ee`, account = key id. macOS: `cache()` = `NoCache`.
 
 Commit: `feat: ee keyring slot and kernel cache`. Acceptance: cases pass; `cargo build -p magic --no-default-features` builds; CI touches no real keyring.
 
@@ -212,8 +212,8 @@ Files: modify `src/cmd/env.rs`, `src/cmd/init.rs`; create `tests/it/main.rs`, `t
    - `tampered_is_exit_4` (flip the last byte); `swapped_is_exit_4` (copy `a.age` over `b.age`); `unknown_name` → exit 1; `bad_usage` → exit 2.
    - `plain_legacy_prints_source_line`: plain file, no config → `source '<path>'` + warning; with `plain: deny` → exit 1, warning names the file. `ls_goes_to_stderr`: stdout empty. `decrypt_to_pipe` prints the content without `MAGIC_EE_WRAP`.
    - `history_uses_display_name`: after `ee prod`, `.ee_history` has `prod`, mode 0600.
-3. Tests `init.rs` (fail: v1 wrapper): `ee_wrapper_v2` for bash, zsh, fish (skip a missing shell; fail instead when `MAGIC_REQUIRE_SHELLS=1`) with a stub `magic` on `PATH` driven by `STUB_MODE`: `ok` (multi-line with quotes and a comment → both variables set, status 0), `fail` (prints text, exit 3 → status 3, nothing set), `empty` (status 0), `stale` (prints `STALE_LINE` → status 1, message on stderr), `trace` (run under `set -x`, the value `s3cr3t-trace` is absent from stderr; bash and zsh only), `bypass` (`ee decrypt x` output is **not** evaluated). Also `script(sh)` contains `MAGIC_EE_WRAP=2` and `MAGIC_INIT_V=2`; keep `wrapper_evals_cd`.
-4. Implement `init.rs`: the two `ee` functions of 2.5 verbatim (after S1-S3 corrections), `eee` unchanged, plus `export MAGIC_INIT_V=2` (fish: `set -gx MAGIC_INIT_V 2`) for doctor.
+3. Tests `init.rs` (fail: v1 wrapper): `ee_wrapper_v2` for bash, zsh, fish (skip a missing shell; fail instead when `MAGIC_REQUIRE_SHELLS=1`) with a stub `magic` on `PATH` driven by `STUB_MODE`: `ok` (multi-line with quotes and a comment → both variables set, status 0), `fail` (prints text, exit 3 → status 3, nothing set), `empty` (status 0), `stale` (prints `STALE_LINE` → status 1, message on stderr), `trace` (run under `set -x`, fish `set fish_trace 1`: the value `s3cr3t-trace` is absent from stderr), `bypass` (`ee decrypt x` output is **not** evaluated). Also `script(sh)` contains `MAGIC_EE_WRAP=2` and `MAGIC_INIT_V=2`; keep `wrapper_evals_cd`.
+4. Implement `init.rs`: the bash/zsh `ee` function of 2.5 and the fish `ee` function of the spike note (captures first, local `fish_trace`; S2), verbatim, `eee` unchanged, plus `export MAGIC_INIT_V=2` (fish: `set -gx MAGIC_INIT_V 2`) for doctor.
 5. Implement `env.rs::run(args)`: `harden()`; `cli::parse` (usage → stderr, exit 2); `store::sweep`; build `Ctx { paths, cfg, entries, wrap }`; one `match` over **all** commands that calls `keycmd::run`, `edit::run_new`, `edit::run_edit`, `manage::run_rm`, `manage::run_mv`, `migrate::run`, `rotate::run`, `exec::run`, `sync::run`; unfinished ones return `EeError { code: Usage, msg: "not implemented" }`. `Err(e)` → `eprintln!("ee: {}", e.msg)`, `process::exit(e.code)`. Sourcing: resolve the entry → plain: `source` line (policy check) → age: `wrap` is `Stale` → print `STALE_LINE`; `Tty` → hint, exit 2; `V2` → read file, `unlock`, `open`, record usage, `emit`. `new --from <file|->`: read, `seal`, refuse an existing name, `atomic_write`; runs `keycmd::ensure_key` (stub: error "run `ee key init`" unless an env key is set). The picker keeps working: Enter goes through the same sourcing function; discovery uses `store::classify`.
 
 Commit: `feat: ee sources encrypted files through wrapper v2`. Acceptance: all cases pass; with no `.age` file the behaviour for plain files equals today's plus one warning.
@@ -251,7 +251,7 @@ Files: `src/cmd/env/edit.rs`, `src/cmd/env/manage.rs`, `tests/it/edit.rs`.
    pub fn edit_session(ctx, name: &str, original: Option<Zeroizing<String>>, prompt: &dyn Prompt) -> Result<Outcome, EeError>;
    ```
 
-   Session: lock → read + sha256 of the ciphertext → unlock → guard → block INT, QUIT, TERM, HUP with `SigSet::thread_block` → `sigwait` thread (TERM/HUP: kill the child, drop the guard through a shared `Mutex<Option<TempGuard>>`, `exit(128 + n)`) → spawn the editor with `/dev/tty` on stdin/stdout/stderr, `env_remove("MAGIC_EE_KEY")` → exit ≠ 0 aborts → read back by path → equal = `unchanged` → limits → `syntax_check` (finding: `prompt.choose` edit again / save anyway / abort) → sha256 of the file on disk again (changed: overwrite / save as `<name>-conflict-<unix time>` / abort) → `seal` → `atomic_write`. `rm`: lock, unlink, usage entries stay. `mv`: lock both, open, seal under the new name, write, unlink old.
+   Session: lock → read + sha256 of the ciphertext → unlock → guard → block INT, QUIT, TERM, HUP with `SigSet::thread_block` → `sigwait` thread (TERM/HUP: kill the child, drop the guard through a shared `Mutex<Option<TempGuard>>`, `exit(128 + n)`) → spawn the editor with `nix::spawn::posix_spawnp` and an empty signal mask (std `Command` children inherit the blocked mask, S8), `/dev/tty` on stdin/stdout/stderr through `add_dup2`, an `envp` without `MAGIC_EE_KEY*`, `waitpid` → exit ≠ 0 aborts → read back by path → equal = `unchanged` → limits → `syntax_check` (finding: `prompt.choose` edit again / save anyway / abort) → sha256 of the file on disk again (changed: overwrite / save as `<name>-conflict-<unix time>` / abort) → `seal` → `atomic_write`. `rm`: lock, unlink, usage entries stay. `mv`: lock both, open, seal under the new name, write, unlink old.
 
 Commit: `feat: ee new, edit, rm, mv`. Acceptance: cases pass; plaintext exists only in the guard dir and only during the session.
 
@@ -289,7 +289,7 @@ Commit: `feat: ee picker with masked preview and edit keys`. Acceptance: unit ca
 Files: `src/cmd/env/exec.rs`, `tests/it/exec.rs`.
 
 1. Unit: `script(n_files)` = `set -a; eval "$(cat <&3)"; … exec "$@"` (exact text in the test). Integration: `exec_sets_env`: `exec prod -- sh -c 'printf %s "$A"'` → stdout value, works without `MAGIC_EE_WRAP`; `exec_two_files_order` (later wins); `exec_locked` → exit 3, command not run; `exec_argv_clean`: the child reads `/proc/$PPID/cmdline` and its own → no marker (Linux only).
-2. Implement: decrypt all, then `bash` (else `sh`) `-c <script> magic-ee-exec <cmd…>`; contents go through inherited pipes (fd 3, 4, …) written by a thread, never argv or a file. On unix use `CommandExt::exec`. If pipes on extra fds need `unsafe` (`pre_exec`), feed one concatenated stream on **stdin** and document "the command's stdin is /dev/null or the tty reopened" → decide in the task by what compiles under `forbid(unsafe_code)`; record the choice in the module doc.
+2. Implement: decrypt all, then `bash` (else `sh`) `-c <script> magic-ee-exec <cmd…>`; contents go through inherited pipes (fd 3, 4, …) written by a thread, never argv or a file. Extra fds need no `unsafe`: spawn with `nix::spawn::posix_spawnp` + `PosixSpawnFileActions::add_dup2(pipe_r, 3 + i)` (S8; close-on-exec pipes) and `waitpid`, exit with the child's status (no `CommandExt::exec`).
 
 Commit: `feat: magic env exec`. Acceptance: cases pass. Lowest priority: may ship after T18 without blocking.
 
@@ -345,12 +345,10 @@ Commit: `feat: ee end-to-end and leak tests`. Acceptance: all pass locally for t
 
 ## Risks and unverified items
 
-- Still **[U]** after the spike unless it says otherwise: zsh and fish wrappers (first real run is CI in T18); Keychain calls and prompts (no macOS); Secret Service when locked or absent on a real desktop; kernel keyring over SSH and in containers; every `op` flag (the stub encodes assumptions from 2.10); `secret-service 6.0.0` on musl with `cross` (fallback: release builds with `--no-default-features --features portal`).
+- Still **[U]** after the spike unless it says otherwise (zsh 5.9 and fish 3.7 wrappers passed in the spike); Keychain calls and prompts (no macOS); Secret Service when locked or absent on a real desktop; kernel keyring over SSH and in containers; every `op` flag (the stub encodes assumptions from 2.10); `secret-service 6.0.0` on musl with `cross` (fallback: release builds with `--no-default-features --features portal`).
 - `age` API names in T2 and `linux-keyutils`/`secret-service` calls in T6 are from memory of nearby versions: the spike note overrides this plan.
-- T13 may be impossible on extra fds without `unsafe`; the stdin variant changes the child's stdin. It can be dropped from the first release.
 - `ci-extra.sh` adds an apt install to CI time (budget "45 s typical PR"); if too slow, the fix is a template change (`splice`), which this plan does not make.
 - Not solved by design (2.4 of round 2, section 4): same-user malware, rollback of a file, swap and hibernation, old plaintext blocks after migration, editors that copy buffers elsewhere, scrollback after `--reveal`.
-- The fish wrapper returns the status of `magic`, not of the sourced code; a killed `magic` can source a prefix of the user's own file.
 - Rotation with only an environment key is refused; CI users rotate by re-creating the key file by hand (documented in T17).
 - Tests run as root here: mode and ownership checks (`temp_base`, store modes) need one run as a normal user (CI does that).
 
