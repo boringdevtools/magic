@@ -29,7 +29,8 @@ alias ap='magic apps'
 const FISH: &str = r#"function ee
     contains -- "$argv[1]" exec decrypt; and begin; command magic env $argv; return; end
     set -l fish_trace
-    set -l __ee_out (env MAGIC_EE_WRAP=2 magic env $argv | string collect -N)
+    set -l __ee_out
+    env MAGIC_EE_WRAP=2 magic env $argv | read -z __ee_out
     set -l __ee_rc $pipestatus[1]
     test $__ee_rc -eq 0; or return $__ee_rc
     test -n "$__ee_out"; or return 0
@@ -131,6 +132,7 @@ mod tests {
              empty) ;;\n\
              stale) cat '{}';;\n\
              trace) echo 'export C=s3cr3t-trace';;\n\
+             stdin) printf 'export A=%s\\n' \"$(cat)\";;\n\
              bypass) echo 'export A=bypassed';;\n\
              esac\n",
             stale.display()
@@ -170,6 +172,22 @@ mod tests {
                 s.contains("MAGIC_INIT_V=2") || s.contains("MAGIC_INIT_V 2"),
                 "{sh}"
             );
+        }
+    }
+
+    /// The wrapper must hand its own stdin to `magic env` (`--passphrase-stdin`, `new --from -`).
+    #[test]
+    fn wrapper_passes_stdin() {
+        for sh in ["bash", "zsh", "fish"] {
+            if !have(sh) {
+                continue;
+            }
+            let (o, e) = run_stub(
+                sh,
+                "stdin",
+                "echo piped-in > $HOME/in.txt; ee new x --from - < $HOME/in.txt; echo \"A=[$A]\"",
+            );
+            assert!(o.contains("A=[piped-in]"), "{sh}: {o} / {e}");
         }
     }
 
