@@ -1,0 +1,136 @@
+#!/bin/sh
+# Test stub for the 1Password CLI `op` (feature onepassword). Documents live in
+# $OP_STUB_DIR/<vault>/<id> with <id>.title and <id>.version beside them;
+# archived ones move to $OP_STUB_DIR/<vault>/.archive/. Every call appends its
+# argv to $OP_STUB_DIR/argv.log. OP_STUB_FAIL=signedout|timeout simulates failures;
+# OP_STUB_BUMP_ON_ITEM=1 bumps the version on every `item get` (a concurrent edit).
+set -eu
+dir=${OP_STUB_DIR:?OP_STUB_DIR not set}
+mkdir -p "$dir"
+printf '%s\n' "$*" >>"$dir/argv.log"
+
+case ${OP_STUB_FAIL:-} in
+signedout)
+	echo '[ERROR] 2026/01/01 00:00:00 You are not currently signed in. Please run `op signin --help` for instructions' >&2
+	exit 1
+	;;
+timeout)
+	exec sleep 600
+	;;
+esac
+
+die() {
+	echo "[ERROR] 2026/01/01 00:00:00 $*" >&2
+	exit 1
+}
+
+json_str() {
+	printf '"%s"' "$(printf '%s' "$1" | sed 's/[\\"]/\\&/g')"
+}
+
+item_json() { # vault id
+	printf '{"id":"%s","title":%s,"version":%s,"vault":{"id":"%s","name":"%s"},"category":"DOCUMENT"}' \
+		"$2" "$(json_str "$(cat "$dir/$1/$2.title")")" "$(cat "$dir/$1/$2.version")" "$1" "$1"
+}
+
+# Flags may follow the positional words.
+vault='' title='' archive=0 pos=''
+parse() {
+	while [ $# -gt 0 ]; do
+		case $1 in
+		--vault) vault=$2; shift 2 ;;
+		--title) title=$2; shift 2 ;;
+		--format | --account) shift 2 ;;
+		--archive) archive=1; shift ;;
+		--*) die "unknown flag: $1" ;;
+		*) pos="$pos $1"; shift ;;
+		esac
+	done
+}
+
+need_doc() { # id
+	[ -n "$vault" ] || die "--vault is required"
+	case $1 in */* | .* | '') die "bad id" ;; esac
+	[ -f "$dir/$vault/$1" ] || die "\"$1\" isn't an item in the \"$vault\" vault"
+}
+
+if [ "${1:-}" = whoami ]; then
+	echo '{"url":"stub.1password.com","email":"stub@example.com","user_uuid":"U","account_uuid":"A","user_type":"HUMAN"}'
+	exit 0
+fi
+[ $# -ge 2 ] || die "usage: op <group> <command> ..."
+cmd="$1 $2"
+shift 2
+parse "$@"
+# Ids and `-` never contain spaces.
+# shellcheck disable=SC2086
+set -- $pos
+
+case $cmd in
+"vault get")
+	[ -n "${1:-}" ] || die "vault name required"
+	[ -d "$dir/$1" ] || die "\"$1\" isn't a vault in this account. Check the spelling and try again."
+	printf '{"id":"%s","name":"%s"}\n' "$1" "$1"
+	;;
+"vault create")
+	[ -n "${1:-}" ] || die "vault name required"
+	mkdir -p "$dir/$1"
+	printf '{"id":"%s","name":"%s"}\n' "$1" "$1"
+	;;
+"document create")
+	[ "${1:-}" = - ] || die "stub reads documents from stdin only"
+	[ -n "$vault" ] && [ -n "$title" ] || die "--vault and --title are required"
+	mkdir -p "$dir/$vault"
+	n=$(($(cat "$dir/.next" 2>/dev/null || echo 0) + 1))
+	echo "$n" >"$dir/.next"
+	id=$(printf 'stubid%020d' "$n")
+	cat >"$dir/$vault/$id"
+	printf '%s' "$title" >"$dir/$vault/$id.title"
+	echo 1 >"$dir/$vault/$id.version"
+	printf '{"uuid":"%s","createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z","vaultUuid":"%s"}\n' "$id" "$vault"
+	;;
+"document edit")
+	need_doc "${1:-}"
+	[ "${2:-}" = - ] || die "stub reads documents from stdin only"
+	cat >"$dir/$vault/$1"
+	echo $(($(cat "$dir/$vault/$1.version") + 1)) >"$dir/$vault/$1.version"
+	;;
+"document get")
+	need_doc "${1:-}"
+	cat "$dir/$vault/$1"
+	;;
+"document list")
+	[ -n "$vault" ] || die "--vault is required"
+	sep=''
+	printf '['
+	for f in "$dir/$vault"/*.title; do
+		[ -f "$f" ] || continue
+		id=$(basename "$f" .title)
+		printf '%s' "$sep"
+		item_json "$vault" "$id"
+		sep=,
+	done
+	printf ']\n'
+	;;
+"document delete")
+	need_doc "${1:-}"
+	if [ "$archive" = 1 ]; then
+		mkdir -p "$dir/$vault/.archive"
+		mv "$dir/$vault/$1" "$dir/$vault/$1.title" "$dir/$vault/$1.version" "$dir/$vault/.archive/"
+	else
+		rm -f "$dir/$vault/$1" "$dir/$vault/$1.title" "$dir/$vault/$1.version"
+	fi
+	;;
+"item get")
+	need_doc "${1:-}"
+	if [ -n "${OP_STUB_BUMP_ON_ITEM:-}" ]; then
+		# someone else edits the item right now (version only, body unchanged)
+		echo $(($(cat "$dir/$vault/$1.version") + 1)) >"$dir/$vault/$1.version"
+	fi
+	item_json "$vault" "$1"
+	echo
+	;;
+*)
+	die "unsupported command: $cmd"
+	;;
+esac

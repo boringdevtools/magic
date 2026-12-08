@@ -1,0 +1,12 @@
+//! The one integration-test binary of this crate: a module per topic.
+
+mod common;
+mod e2e;
+mod edit;
+mod exec;
+mod key;
+mod migrate;
+#[cfg(feature = "onepassword")]
+mod op;
+mod rotate;
+mod source;
