@@ -264,6 +264,77 @@ fn sighup_cleans_up() {
     signal_session(nix::sys::signal::Signal::SIGHUP, 129);
 }
 
+fn wait_for(p: &std::path::Path) {
+    let t = std::time::Instant::now();
+    while !p.exists() {
+        assert!(t.elapsed() < std::time::Duration::from_secs(10), "no {p:?}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// A terminal sends Ctrl-C to the whole foreground group: the editor dies of
+/// INT, ee itself keeps its INT blocked, reports the editor and cleans up.
+#[test]
+fn sigint_to_group_aborts_cleanly() {
+    use std::os::unix::process::CommandExt;
+    let w = World::new();
+    w.seed("prod", b"export A=1\n");
+    let before = age(&w, "prod");
+    let pidf = w.tmp.path().join("editor.pid");
+    let ed = editor(
+        &w,
+        "ed",
+        &format!(
+            "printf '%sMARKER' \"$m\" >> \"$1\"; echo $$ > {p}.tmp; mv {p}.tmp {p}; exec sleep 30",
+            p = pidf.display()
+        ),
+    );
+    let mut cmd = w.ee(&["edit", "prod"]);
+    cmd.env("VISUAL", &ed).process_group(0);
+    let mut child = cmd.spawn().unwrap();
+    wait_for(&pidf);
+    let editor_pid: i32 = fs::read_to_string(&pidf).unwrap().trim().parse().unwrap();
+    nix::sys::signal::killpg(
+        nix::unistd::Pid::from_raw(child.id() as i32),
+        nix::sys::signal::Signal::SIGINT,
+    )
+    .unwrap();
+    let st = child.wait().unwrap();
+    // editor killed by INT: "stopped abnormally; nothing saved", exit 1
+    assert_eq!(st.code(), Some(1));
+    let t = std::time::Instant::now();
+    while !dead(editor_pid) {
+        assert!(t.elapsed().as_secs() < 5, "editor still alive");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(age(&w, "prod"), before);
+    clean_runtime(&w);
+    w.assert_no_marker();
+}
+
+/// INT to ee alone (no terminal involved) is held back while the editor runs:
+/// the session continues and ends normally.
+#[test]
+fn sigint_to_ee_alone_is_ignored_while_editing() {
+    let w = World::new();
+    w.seed("prod", b"export A=1\n");
+    let before = age(&w, "prod");
+    let started = w.tmp.path().join("started");
+    let ed = editor(&w, "ed", &format!("touch {}; sleep 1", started.display()));
+    let mut child = w.ee(&["edit", "prod"]).env("VISUAL", &ed).spawn().unwrap();
+    wait_for(&started);
+    nix::sys::signal::kill(
+        nix::unistd::Pid::from_raw(child.id() as i32),
+        nix::sys::signal::Signal::SIGINT,
+    )
+    .unwrap();
+    let st = child.wait().unwrap();
+    assert_eq!(st.code(), Some(0));
+    assert_eq!(age(&w, "prod"), before);
+    clean_runtime(&w);
+    w.assert_no_marker();
+}
+
 #[test]
 fn conflict_saves_copy() {
     let w = World::new();

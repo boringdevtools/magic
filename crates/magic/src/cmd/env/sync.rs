@@ -268,6 +268,8 @@ struct Env<'a> {
     unlock: &'a dyn Fn() -> Result<Vec<MasterKey>, EeError>,
     keys: Option<Vec<MasterKey>>,
     now: u64,
+    /// Writes the state file; a seam so tests can make the save fail.
+    save: &'a dyn Fn(&State, &Path) -> Result<(), EeError>,
 }
 
 impl Env<'_> {
@@ -544,7 +546,7 @@ fn sync(ctx: &Ctx, env: &mut Env, vault: &str, dry_run: bool) -> Result<Outcome,
                     };
                     // The change itself happened; a later save may still
                     // record it. Until then the next sync re-compares.
-                    if let Err(e) = state.save(dir) {
+                    if let Err(e) = (env.save)(&state, dir) {
                         let msg = format!("done, but {STATE_FILE} not saved: {}", e.msg);
                         out.failed.push((name, NameError(Exit::Error, msg)));
                         continue;
@@ -576,6 +578,7 @@ pub fn run(ctx: &Ctx, dry_run: bool) -> Result<(), EeError> {
         unlock: &unlock,
         keys: None,
         now: now_secs(),
+        save: &State::save,
     };
     let out = sync(ctx, &mut env, &set.vault, dry_run)?;
     for (name, NameError(_, msg)) in &out.failed {
@@ -665,5 +668,191 @@ mod tests {
         assert!(State::parse(r#"{"vault":"v","files":{"x":{"id":1}}}"#).is_err());
         assert!(State::parse("nope").is_err());
         assert_eq!(State::parse(r#"{"vault":"v"}"#).unwrap().files.len(), 0);
+    }
+
+    // ---- state save failure (fault injection through `Env::save`)
+
+    use std::cell::RefCell;
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::super::emit::Wrap;
+    use super::super::op::OpRunner;
+    use super::super::store::Config;
+
+    /// title, data, version.
+    type Doc = (String, Vec<u8>, u64);
+
+    /// A tiny in-memory vault by id.
+    #[derive(Default)]
+    struct Vault(RefCell<BTreeMap<String, Doc>>);
+
+    impl OpRunner for Vault {
+        fn run(
+            &self,
+            a: &[String],
+            stdin: Option<&[u8]>,
+        ) -> Result<zeroize::Zeroizing<Vec<u8>>, OpError> {
+            let mut m = self.0.borrow_mut();
+            let arg = |i: usize| a.get(i).map_or("", String::as_str);
+            let item = |id: &str, t: &str, v: u64| {
+                format!(r#"{{"id":"{id}","title":"{t}","version":{v}}}"#)
+            };
+            let out = match (arg(0), arg(1)) {
+                ("document", "list") => {
+                    let items: Vec<String> =
+                        m.iter().map(|(id, (t, _, v))| item(id, t, *v)).collect();
+                    format!("[{}]", items.join(",")).into_bytes()
+                }
+                ("document", "create") => {
+                    let id = format!("id{}", m.len() + 1);
+                    let at = a.iter().position(|x| x == "--title").unwrap() + 1;
+                    let title = a[at].clone();
+                    let out = item(&id, &title, 1).into_bytes();
+                    m.insert(id, (title, stdin.unwrap().to_vec(), 1));
+                    out
+                }
+                ("document", "edit") => {
+                    let e = m.get_mut(arg(2)).unwrap();
+                    e.1 = stdin.unwrap().to_vec();
+                    e.2 += 1;
+                    vec![]
+                }
+                ("document", "get") => m[arg(2)].1.clone(),
+                ("item", "get") => {
+                    let (t, _, v) = &m[arg(2)];
+                    item(arg(2), t, *v).into_bytes()
+                }
+                _ => vec![],
+            };
+            Ok(zeroize::Zeroizing::new(out))
+        }
+    }
+
+    struct Fixture {
+        _t: tempfile::TempDir,
+        ctx: Ctx,
+        key: MasterKey,
+    }
+
+    fn fixture(files: &[(&str, &[u8])]) -> Fixture {
+        let t = tempfile::tempdir().unwrap();
+        let store = t.path().join("store");
+        fs::create_dir(&store).unwrap();
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o700)).unwrap();
+        let key = MasterKey::from_bytes([7; 32]);
+        for (n, c) in files {
+            let sealed = crypt::seal(n, c, &key).unwrap();
+            fs::write(store.join(age_file(n)), sealed).unwrap();
+        }
+        Fixture {
+            ctx: Ctx {
+                paths: store::Paths {
+                    store,
+                    data: t.path().join("data"),
+                },
+                cfg: Config::default(),
+                entries: vec![],
+                wrap: Wrap::V2,
+            },
+            _t: t,
+            key,
+        }
+    }
+
+    type Save = dyn Fn(&State, &Path) -> Result<(), EeError>;
+
+    impl Fixture {
+        fn sync(&mut self, vault: &Vault, save: &Save) -> Outcome {
+            self.ctx.entries = store::list(&self.ctx.paths.store).unwrap().0;
+            let unlock = || Ok(vec![MasterKey::from_bytes([7; 32])]);
+            let mut env = Env {
+                client: OpClient {
+                    runner: vault,
+                    vault: "V".into(),
+                    account: None,
+                },
+                unlock: &unlock,
+                keys: None,
+                now: 1000,
+                save,
+            };
+            sync(&self.ctx, &mut env, "V", false).unwrap_or_else(|e| panic!("{}", e.msg))
+        }
+
+        fn open(&self, name: &str) -> Vec<u8> {
+            let b = fs::read(self.ctx.paths.store.join(age_file(name))).unwrap();
+            let (c, _) = crypt::open(name, &b, std::slice::from_ref(&self.key)).unwrap();
+            c.to_vec()
+        }
+
+        fn files(&self) -> Vec<String> {
+            let mut v: Vec<String> = fs::read_dir(&self.ctx.paths.store)
+                .unwrap()
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| n.ends_with(".age"))
+                .collect();
+            v.sort();
+            v
+        }
+    }
+
+    fn failing(_: &State, _: &Path) -> Result<(), EeError> {
+        Err(EeError::new(Exit::Error, "disk full"))
+    }
+
+    fn real(s: &State, d: &Path) -> Result<(), EeError> {
+        s.save(d)
+    }
+
+    fn assert_save_failed(out: &Outcome) {
+        assert_eq!(out.done, 0);
+        assert_eq!(out.failed.len(), 1);
+        let NameError(code, msg) = &out.failed[0].1;
+        assert_eq!(*code, Exit::Error);
+        assert!(
+            msg.contains("not saved") && msg.contains("disk full"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn failed_state_save_after_push_reports_and_converges() {
+        let mut f = fixture(&[("prod", b"export A=1\n")]);
+        let vault = Vault::default();
+        assert_save_failed(&f.sync(&vault, &failing));
+        // uploaded, nothing recorded; the local file is intact and opens
+        assert_eq!(vault.0.borrow().len(), 1);
+        assert!(!f.ctx.paths.store.join(STATE_FILE).exists());
+        assert_eq!(f.open("prod"), b"export A=1\n");
+        // re-run: equal content is adopted; no conflict copy, no second item
+        let out = f.sync(&vault, &real);
+        assert!(out.failed.is_empty());
+        assert_eq!(f.files(), ["prod.age"]);
+        assert_eq!(vault.0.borrow().len(), 1);
+        assert_eq!(f.open("prod"), b"export A=1\n");
+        let text = fs::read_to_string(f.ctx.paths.store.join(STATE_FILE)).unwrap();
+        assert_eq!(State::parse(&text).unwrap().files["prod"].id, "id1");
+        // and it is stable now
+        let out = f.sync(&vault, &real);
+        assert!(out.failed.is_empty() && out.done == 0);
+    }
+
+    #[test]
+    fn failed_state_save_after_pull_reports_and_converges() {
+        let mut f = fixture(&[]);
+        let vault = Vault::default();
+        let remote = crypt::seal("prod", b"export B=2\n", &f.key).unwrap();
+        vault
+            .0
+            .borrow_mut()
+            .insert("r1".into(), ("ee/prod".into(), remote, 4));
+        assert_save_failed(&f.sync(&vault, &failing));
+        assert_eq!(f.open("prod"), b"export B=2\n");
+        let out = f.sync(&vault, &real);
+        assert!(out.failed.is_empty());
+        assert_eq!(f.files(), ["prod.age"]);
+        assert_eq!(f.open("prod"), b"export B=2\n");
+        assert_eq!(vault.0.borrow()["r1"].2, 4);
     }
 }
