@@ -41,6 +41,8 @@ pub struct Facts {
     /// Abandoned `magic-ee.*` editor temp dirs (may hold plaintext).
     pub stale_edit: usize,
     pub init_v: Option<String>,
+    /// `MAGIC_EE_KEY_FILE` problem (path, reason), if set and insecure.
+    pub key_file_problem: Option<(String, String)>,
 }
 
 fn line(level: Level, text: &str, fix: &str) -> Line {
@@ -135,6 +137,13 @@ pub fn lines(f: &Facts) -> Vec<Line> {
             "run any `ee` command to wipe them",
         ));
     }
+    if let Some((p, why)) = &f.key_file_problem {
+        v.push(line(
+            Level::Fail,
+            &format!("MAGIC_EE_KEY_FILE {p}: {why}"),
+            &format!("chmod 600 '{p}'"),
+        ));
+    }
     match f.init_v.as_deref() {
         Some("2") => v.push(line(Level::Ok, "shell wrapper v2", "")),
         _ => v.push(line(
@@ -199,6 +208,14 @@ fn cache_probe() -> bool {
     true
 }
 
+/// Same check as the key source (shared open + fstat). Never reads the body.
+fn key_file_problem() -> Option<(String, String)> {
+    let p = std::env::var("MAGIC_EE_KEY_FILE")
+        .ok()
+        .filter(|v| !v.is_empty())?;
+    super::unlock::open_key_file(&p).err().map(|e| (p, e))
+}
+
 impl Facts {
     /// Reads names, modes, config and `MAGIC_INIT_V`. Never unlocks or prompts.
     pub fn collect(paths: &Paths) -> Facts {
@@ -241,6 +258,7 @@ impl Facts {
                 .map(|b| super::edit::stale_dirs(b).len())
                 .sum(),
             init_v: std::env::var("MAGIC_INIT_V").ok(),
+            key_file_problem: key_file_problem(),
         }
     }
 }
@@ -369,6 +387,17 @@ mod tests {
             ..healthy()
         };
         assert!(has(&lines(&f), Level::Warn, "stale temp"));
+    }
+
+    #[test]
+    fn loose_key_file_fails() {
+        let f = Facts {
+            key_file_problem: Some(("/k".into(), "permissions 0644 are too open".into())),
+            ..healthy()
+        };
+        let v = lines(&f);
+        assert!(has(&v, Level::Fail, "MAGIC_EE_KEY_FILE /k"));
+        assert!(v.iter().any(|l| l.fix == "chmod 600 '/k'"));
     }
 
     #[test]
