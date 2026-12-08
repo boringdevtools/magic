@@ -152,6 +152,53 @@ impl KeyCache for NoCache {
     fn clear(&self, _keyid: &str) {}
 }
 
+/// ssh-style check of a key file's fstat data: regular file, ours, no group/other access.
+pub fn key_file_ok(mode: u32, uid: u32, euid: u32, is_file: bool) -> Result<(), String> {
+    if !is_file {
+        return Err("not a regular file".into());
+    }
+    if uid != euid {
+        return Err(format!("owned by uid {uid}, not you"));
+    }
+    if mode & 0o077 != 0 {
+        return Err(format!("permissions {:04o} are too open", mode & 0o777));
+    }
+    Ok(())
+}
+
+/// Opens once (never blocks on a FIFO), checks the handle (no TOCTOU); `Err` is the reason.
+pub fn open_key_file(path: &str) -> Result<fs::File, String> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(nix::libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    let m = f.metadata().map_err(|e| e.to_string())?;
+    key_file_ok(
+        m.mode(),
+        m.uid(),
+        nix::unistd::geteuid().as_raw(),
+        m.file_type().is_file(),
+    )
+    .map_err(|e| {
+        if e.starts_with("permissions") {
+            format!("{e}; run chmod 600 {path}")
+        } else {
+            e
+        }
+    })?;
+    Ok(f)
+}
+
+fn read_key_file(path: &str) -> Result<Zeroizing<String>, String> {
+    let err = |m: String| format!("MAGIC_EE_KEY_FILE {path}: {m}");
+    let mut f = open_key_file(path).map_err(err)?;
+    let mut t = Zeroizing::new(String::new());
+    f.read_to_string(&mut t).map_err(|e| err(e.to_string()))?;
+    Ok(t)
+}
+
 type EnvFn = Box<dyn Fn(&str) -> Option<String>>;
 
 /// `MAGIC_EE_KEY_FILE` (wins) or `MAGIC_EE_KEY`: a key list.
@@ -177,9 +224,9 @@ impl KeySource for EnvSource {
     fn get(&self) -> Outcome {
         let set = |k: &str| (self.env)(k).filter(|v| !v.is_empty()).map(Zeroizing::new);
         let (var, text) = if let Some(path) = set("MAGIC_EE_KEY_FILE") {
-            match fs::read_to_string(path.as_str()) {
-                Ok(t) => ("MAGIC_EE_KEY_FILE", Zeroizing::new(t)),
-                Err(e) => return Outcome::Stop(format!("MAGIC_EE_KEY_FILE: {e}")),
+            match read_key_file(path.as_str()) {
+                Ok(t) => ("MAGIC_EE_KEY_FILE", t),
+                Err(e) => return Outcome::Stop(e),
             }
         } else if let Some(v) = set("MAGIC_EE_KEY") {
             ("MAGIC_EE_KEY", v)
@@ -701,6 +748,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("key");
         fs::write(&file, format!("{TEST_KEY}\n")).unwrap();
+        fs::set_permissions(&file, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
         let other = k(8).to_text();
         let src = env_of(&[
             ("MAGIC_EE_KEY_FILE", file.to_str().unwrap()),
@@ -720,6 +768,52 @@ mod tests {
         }
         assert!(matches!(env_of(&[]).get(), Outcome::Skip(_)));
         assert!(!env_of(&[]).fills_cache());
+    }
+
+    #[test]
+    fn key_file_check() {
+        assert!(key_file_ok(0o100600, 5, 5, true).is_ok());
+        assert!(key_file_ok(0o100400, 5, 5, true).is_ok());
+        assert!(
+            key_file_ok(0o100644, 5, 5, true)
+                .unwrap_err()
+                .contains("0644")
+        );
+        assert!(key_file_ok(0o100660, 5, 5, true).is_err());
+        assert!(
+            key_file_ok(0o100600, 6, 5, true)
+                .unwrap_err()
+                .contains("uid 6")
+        );
+        assert!(
+            key_file_ok(0o600, 5, 5, false)
+                .unwrap_err()
+                .contains("regular")
+        );
+    }
+
+    #[test]
+    fn open_key_file_refused() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("key");
+        fs::write(&file, format!("{TEST_KEY}\n")).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        match env_of(&[("MAGIC_EE_KEY_FILE", file.to_str().unwrap())]).get() {
+            Outcome::Stop(r) => assert!(r.contains("0644") && r.contains("chmod 600"), "{r}"),
+            _ => panic!("expected Stop"),
+        }
+    }
+
+    #[test]
+    fn fifo_key_file_stops_without_blocking() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("fifo");
+        nix::unistd::mkfifo(&f, nix::sys::stat::Mode::from_bits_truncate(0o600)).unwrap();
+        match env_of(&[("MAGIC_EE_KEY_FILE", f.to_str().unwrap())]).get() {
+            Outcome::Stop(r) => assert!(r.contains("not a regular file"), "{r}"),
+            _ => panic!("expected Stop"),
+        }
     }
 
     fn cmd(argv: &[&str]) -> KeyCmdSource {
