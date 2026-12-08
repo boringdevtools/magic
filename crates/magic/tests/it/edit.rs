@@ -300,8 +300,15 @@ fn sigint_to_group_aborts_cleanly() {
     )
     .unwrap();
     let st = child.wait().unwrap();
-    // editor killed by INT: "stopped abnormally; nothing saved", exit 1
-    assert_eq!(st.code(), Some(1));
+    // The INT reaches the editor and ee together. If ee's signal thread sees it
+    // while the editor still runs, the editor's death aborts the session (exit 1,
+    // "stopped abnormally; nothing saved"); if the editor was already reaped,
+    // the thread aborts like TERM (exit 128 + 2). Both save nothing and wipe.
+    assert!(
+        matches!(st.code(), Some(1) | Some(130)),
+        "exit {:?}",
+        st.code()
+    );
     let t = std::time::Instant::now();
     while !dead(editor_pid) {
         assert!(t.elapsed().as_secs() < 5, "editor still alive");
