@@ -8,16 +8,30 @@ use std::os::fd::{AsRawFd, OwnedFd};
 use std::thread;
 
 use nix::errno::Errno;
-use nix::fcntl::OFlag;
 use nix::sys::signal::{SigSet, Signal};
 use nix::sys::wait::{WaitStatus, waitpid};
-use nix::unistd::pipe2;
 use zeroize::Zeroizing;
 
 use super::emit::{EeError, Exit};
 use super::store::Kind;
 use super::unlock::TtyPrompt;
 use super::{Ctx, edit, open_entry};
+
+/// Pipe with close-on-exec on both ends. macOS has no `pipe2`: set the flag
+/// right after `pipe` (a fork in between may leak the fds to that child only).
+#[cfg(any(target_os = "linux", target_os = "android", target_os = "freebsd"))]
+fn cloexec_pipe() -> nix::Result<(OwnedFd, OwnedFd)> {
+    nix::unistd::pipe2(nix::fcntl::OFlag::O_CLOEXEC)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android", target_os = "freebsd")))]
+fn cloexec_pipe() -> nix::Result<(OwnedFd, OwnedFd)> {
+    use nix::fcntl::{F_SETFD, FdFlag, fcntl};
+    let (r, w) = nix::unistd::pipe()?;
+    fcntl(&r, F_SETFD(FdFlag::FD_CLOEXEC))?;
+    fcntl(&w, F_SETFD(FdFlag::FD_CLOEXEC))?;
+    Ok((r, w))
+}
 
 /// `set -a; eval "$(cat <&3)"; ...; exec "$@"` for `n_files` files.
 pub fn script(n_files: usize) -> String {
@@ -91,7 +105,7 @@ pub fn run(ctx: &Ctx, names: &[String], cmd: &[String]) -> Result<(), EeError> {
     let mut readers = vec![];
     let mut writers = vec![];
     for _ in &contents {
-        let (r, w) = pipe2(OFlag::O_CLOEXEC).map_err(|e| fail(format!("pipe: {e}")))?;
+        let (r, w) = cloexec_pipe().map_err(|e| fail(format!("pipe: {e}")))?;
         readers.push(r);
         writers.push(File::from(w));
     }
