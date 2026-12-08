@@ -7,5 +7,6 @@ pub mod power;
 pub mod repo;
 pub mod run;
 pub mod share;
+pub mod sync;
 pub mod term;
 pub mod update;

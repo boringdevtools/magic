@@ -157,6 +157,23 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "sy (sync)",
+        deps: &[
+            Dep {
+                bins: &["rclone", "rsync"],
+                what: "rclone or rsync",
+                pkgs: ["rclone", "rclone", "rclone", "rclone"],
+                linux_only: false,
+            },
+            Dep {
+                bins: &["inotifywait"],
+                what: "inotifywait (watch for changes)",
+                pkgs: ["inotify-tools", "inotify-tools", "inotify-tools", ""],
+                linux_only: true,
+            },
+        ],
+    },
+    Tool {
         name: "pp (power profiles)",
         deps: &[Dep {
             bins: &["powerprofilesctl", "tuned-adm"],
@@ -365,7 +382,7 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
     let fix = args.iter().any(|a| a == "--fix");
     if args.iter().any(|a| a == "-h" || a == "--help") {
         out!(
-            "Usage: magic doctor [--fix]\n\nChecks PATH, alias symlinks (ee eee rr bt pp ap), shell integration and\noptional tool dependencies. Exits 1 if a required check fails.\n--fix creates missing alias symlinks."
+            "Usage: magic doctor [--fix]\n\nChecks PATH, alias symlinks (ee eee rr bt pp ap sy), shell integration and\noptional tool dependencies. Exits 1 if a required check fails.\n--fix creates missing alias symlinks."
         );
         return Ok(());
     }
