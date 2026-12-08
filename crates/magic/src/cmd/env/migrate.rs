@@ -23,6 +23,8 @@ use super::{Ctx, unlock_keys};
 pub enum Reason {
     Io(String),
     TooLarge,
+    /// The encrypted file's name (plus temp/lock suffixes) would exceed NAME_MAX.
+    TooLong,
 }
 
 impl std::fmt::Display for Reason {
@@ -30,6 +32,11 @@ impl std::fmt::Display for Reason {
         match self {
             Reason::Io(m) => write!(f, "{m}"),
             Reason::TooLarge => write!(f, "too large"),
+            Reason::TooLong => write!(
+                f,
+                "name too long to encrypt (max {} bytes); rename the file, then run `ee migrate` again",
+                store::MAX_STORED_NAME
+            ),
         }
     }
 }
@@ -48,6 +55,9 @@ pub fn plan(candidates: &[(String, Result<u64, String>)]) -> Plan {
     };
     for (name, size) in candidates {
         match size {
+            _ if name.len() > store::MAX_STORED_NAME => {
+                p.skip.push((name.clone(), Reason::TooLong))
+            }
             Err(m) => p.skip.push((name.clone(), Reason::Io(m.clone()))),
             Ok(n) if *n > crypt::MAX_LEN as u64 => p.skip.push((name.clone(), Reason::TooLarge)),
             Ok(_) => p.encrypt.push(name.clone()),
@@ -150,6 +160,9 @@ struct Outcome {
 
 /// Phase 1 for one file; returns the encrypted file's name.
 fn encrypt_one(dir: &Path, keys: &[MasterKey], name: &str) -> Result<(String, [u8; 32]), Reason> {
+    if name.len() > store::MAX_STORED_NAME {
+        return Err(Reason::TooLong);
+    }
     let _lock = store::lock(dir, name).map_err(|e| Reason::Io(e.to_string()))?;
     let content = read_bounded(&dir.join(name)).map_err(|e| Reason::Io(e.to_string()))?;
     if content.len() > crypt::MAX_LEN {
@@ -169,6 +182,9 @@ fn encrypt_one(dir: &Path, keys: &[MasterKey], name: &str) -> Result<(String, [u
     let mut t = now_secs();
     let file = loop {
         let f = target(name, same, t);
+        if f.len() - ".age".len() > store::MAX_STORED_NAME {
+            return Err(Reason::TooLong);
+        }
         if f == own || !dir.join(&f).exists() {
             break f;
         }
@@ -377,6 +393,15 @@ mod tests {
             store: d.to_path_buf(),
             data: d.join("data"),
         }
+    }
+
+    #[test]
+    fn plan_too_long_name() {
+        let long = "x".repeat(store::MAX_STORED_NAME + 1);
+        let ok = "y".repeat(store::MAX_STORED_NAME);
+        let p = plan(&[(long.clone(), Ok(1)), (ok.clone(), Ok(1))]);
+        assert_eq!(p.skip, vec![(long, Reason::TooLong)]);
+        assert_eq!(p.encrypt, vec![ok]);
     }
 
     #[test]

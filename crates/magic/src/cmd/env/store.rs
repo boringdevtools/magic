@@ -54,9 +54,14 @@ pub fn valid_name(name: &str) -> bool {
         && !name.bytes().any(|b| matches!(b, b'/' | 0 | b'\n'))
 }
 
-/// A target of `ee new` / `ee mv`: valid and not a reserved word.
+/// Longest stored name: the longest derived file is the temp file
+/// `.<name>.age.<16 hex>.tmp` (name + 26 bytes), which must fit NAME_MAX (255).
+pub const MAX_STORED_NAME: usize = 255 - (1 + ".age".len() + 1 + 16 + ".tmp".len());
+
+/// A target of `ee new` / `ee mv`: valid, short enough for its derived
+/// files (age, temp, lock) and not a reserved word.
 pub fn new_target_name(name: &str) -> bool {
-    valid_name(name) && !super::cli::WORDS.contains(&name)
+    valid_name(name) && name.len() <= MAX_STORED_NAME && !super::cli::WORDS.contains(&name)
 }
 
 fn is_state_file(file: &str) -> bool {
@@ -355,6 +360,10 @@ mod tests {
             assert!(!new_target_name(w), "{w}");
         }
         assert!(new_target_name("prod"));
+        assert_eq!(MAX_STORED_NAME, 229);
+        assert!(new_target_name(&"x".repeat(MAX_STORED_NAME)));
+        assert!(!new_target_name(&"x".repeat(MAX_STORED_NAME + 1)));
+        assert!(valid_name(&"x".repeat(255)));
         assert!(!new_target_name(".x"));
     }
 
