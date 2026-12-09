@@ -52,7 +52,7 @@ impl fmt::Display for OpError {
             OpError::Missing(m) => write!(f, "cannot run the 1Password CLI: {m}"),
             OpError::SignedOut => write!(
                 f,
-                "1Password CLI is not signed in (run `op signin` or set OP_SERVICE_ACCOUNT_TOKEN)"
+                "1Password CLI is not signed in: unlock the 1Password app (app integration) or run `eval $(op signin)`; or set OP_SERVICE_ACCOUNT_TOKEN"
             ),
             OpError::Timeout => write!(
                 f,
@@ -714,6 +714,7 @@ pub fn run_status(ctx: &Ctx) -> Result<(), EeError> {
     if counts.plain > 0 {
         eprintln!("plain (not synced, run ee migrate): {}", counts.plain);
     }
+    super::sync::remind(ctx);
     let runner = RealOp::new(set.bin.clone());
     match runner.run(&argv_vault_get(&set.vault, set.account.as_deref()), None) {
         Ok(_) => {

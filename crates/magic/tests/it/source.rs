@@ -202,3 +202,20 @@ fn history_uses_display_name() {
         0o600
     );
 }
+
+#[test]
+fn loose_key_file_is_refused() {
+    let w = World::new();
+    w.seed("prod", content().as_bytes());
+    let k = w.write_key_file("loose", KEY);
+    fs::set_permissions(&k, fs::Permissions::from_mode(0o644)).unwrap();
+    let o = w
+        .ee(&["prod"])
+        .env("MAGIC_EE_KEY_FILE", &k)
+        .output()
+        .unwrap();
+    assert_ne!(code(&o), 0);
+    let e = err(&o);
+    assert!(e.contains("0644") && e.contains("chmod 600"), "{e}");
+    assert!(o.stdout.is_empty());
+}

@@ -36,7 +36,7 @@ toml = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["signal", "fs", "resource", "process"] }
+nix = { version = "0.31", features = ["signal", "fs", "resource", "process", "user"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop"], optional = true }

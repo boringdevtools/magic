@@ -617,7 +617,8 @@ fn sync(
     let mut out = Outcome::default();
 
     let mut names: BTreeSet<String> = match only {
-        Some(o) => o.clone(),
+        // Targeted run: the changed names plus everything still pending.
+        Some(o) => o.union(&state.pending).cloned().collect(),
         None => {
             let mut names: BTreeSet<String> = ctx
                 .entries
@@ -765,9 +766,10 @@ fn with_env<T>(
 
 /// Auto-sync after a store change: pushes only `names`. Best effort: one
 /// warning on any failure, and the names stay in the state's `pending` list.
-pub fn auto(ctx: &Ctx, names: &BTreeSet<String>) {
+/// Returns true when it warned.
+pub fn auto(ctx: &Ctx, names: &BTreeSet<String>) -> bool {
     if names.is_empty() {
-        return;
+        return false;
     }
     // Never prompts: a command that must not hang or ask twice. A locked key
     // is a failure like any other (warning, names pending).
@@ -777,12 +779,33 @@ pub fn auto(ctx: &Ctx, names: &BTreeSet<String>) {
     let msg = match r {
         Ok(out) => match out.failed.into_iter().next() {
             Some((n, NameError(_, m))) => format!("{n}: {m}"),
-            None => return,
+            None => return false,
         },
         Err(e) => e.msg,
     };
     let line = msg.lines().next().unwrap_or_default();
     eprintln!("warning: 1Password sync failed: {line}; run `ee sync`");
+    true
+}
+
+/// Number of names in the local state's `pending` list when auto-sync is on.
+/// Reads `.ee_sync.json` only; never calls `op`.
+pub fn pending_count(ctx: &Ctx) -> usize {
+    let Ok(set) = super::op::OpSettings::from_config(ctx.cfg.op.as_ref()) else {
+        return 0;
+    };
+    if ctx.cfg.op.is_none() || !set.auto_sync {
+        return 0;
+    }
+    State::load(&ctx.paths.store, &set.vault).map_or(0, |s| s.pending.len())
+}
+
+/// One stderr line when files wait for a sync.
+pub fn remind(ctx: &Ctx) {
+    let n = pending_count(ctx);
+    if n > 0 {
+        eprintln!("{n} file(s) not in 1Password yet; run `ee sync`");
+    }
 }
 
 fn record_pending(ctx: &Ctx, vault: &str, names: &BTreeSet<String>) {
