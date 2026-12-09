@@ -1,5 +1,6 @@
 //! `magic repo` (eee): fuzzy-pick `~/github.com/<org>/<repo>` and print
 //! `cd <path>` on stdout for the shell wrapper to eval. TUI draws on /dev/tty.
+//! `-o` opens the repo in the native file manager, `-x` in a CLI explorer (no stdout).
 
 use std::collections::HashMap;
 use std::fs;
@@ -54,6 +55,136 @@ fn record_usage(hist: &Path, ulog: &Path, name: &str) {
     record_mru(&mut history, name);
     let _ = fs::write(hist, crate::tui::util::format_history(&history));
     append_usage_log(ulog, name);
+}
+
+/// What Enter does with the picked repo.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+enum Action {
+    #[default]
+    Cd,
+    /// Native file manager (detached).
+    Open,
+    /// CLI file explorer on the tty.
+    Explore,
+}
+
+const USAGE: &str = "usage: eee [-o|--open] [-x|--explore]
+  (default)     pick a repo and cd into it
+  -o, --open    open it in the file manager (open / explorer / xdg-open)
+  -x, --explore open it in a CLI explorer ($MAGIC_EEE_EXPLORER, else yazi, lf, nnn, ranger, broot)
+  picker: enter = chosen action, ctrl+o = file manager, ctrl+x = CLI explorer";
+
+#[derive(Debug, PartialEq)]
+enum Parsed {
+    Run(Action),
+    Help,
+}
+
+/// Action from argv; `Err` carries the unknown argument.
+fn parse_args(args: &[String]) -> Result<Parsed, String> {
+    let mut action = Action::Cd;
+    for a in args {
+        match a.as_str() {
+            "-o" | "--open" => action = Action::Open,
+            "-x" | "--explore" => action = Action::Explore,
+            "-h" | "--help" => return Ok(Parsed::Help),
+            other => return Err(other.to_string()),
+        }
+    }
+    Ok(Parsed::Run(action))
+}
+
+const EXPLORERS: [&str; 5] = ["yazi", "lf", "nnn", "ranger", "broot"];
+
+/// File-manager programs to try for an OS name (`std::env::consts::OS`), in order.
+fn opener_programs(os: &str) -> &'static [&'static str] {
+    match os {
+        "macos" => &["open"],
+        "windows" => &["explorer"],
+        _ => &["xdg-open", "nautilus", "dolphin", "thunar"],
+    }
+}
+
+fn pick_opener(os: &str, which: impl Fn(&str) -> bool) -> Option<&'static str> {
+    opener_programs(os).iter().copied().find(|p| which(p))
+}
+
+/// Explorer command words: `$MAGIC_EEE_EXPLORER` (split on whitespace) if non-blank,
+/// else the first known explorer `which` finds.
+fn explorer_choice(env: Option<&str>, which: impl Fn(&str) -> bool) -> Option<Vec<String>> {
+    if let Some(e) = env {
+        let words: Vec<String> = e.split_whitespace().map(String::from).collect();
+        if !words.is_empty() {
+            return Some(words);
+        }
+    }
+    EXPLORERS
+        .iter()
+        .find(|p| which(p))
+        .map(|p| vec![p.to_string()])
+}
+
+fn on_path(name: &str) -> bool {
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|d| {
+            let f = d.join(name);
+            f.is_file()
+                && fs::metadata(&f)
+                    .map(|m| {
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            m.permissions().mode() & 0o111 != 0
+                        }
+                        #[cfg(not(unix))]
+                        {
+                            let _ = m;
+                            true
+                        }
+                    })
+                    .unwrap_or(false)
+        })
+    })
+}
+
+fn open_in_file_manager(dir: &Path) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let Some(prog) = pick_opener(std::env::consts::OS, on_path) else {
+        anyhow::bail!("eee: no file manager found (xdg-open, nautilus, dolphin, thunar)");
+    };
+    Command::new(prog)
+        .arg(dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("eee: {prog}: {e}"))?;
+    Ok(())
+}
+
+fn explore_in_cli(dir: &Path) -> Result<()> {
+    use std::process::Command;
+    let env = std::env::var("MAGIC_EEE_EXPLORER").ok();
+    let Some(words) = explorer_choice(env.as_deref(), on_path) else {
+        anyhow::bail!(
+            "eee: no CLI explorer found (set MAGIC_EEE_EXPLORER or install yazi, lf, nnn, ranger, broot)"
+        );
+    };
+    let tty = || {
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open("/dev/tty")
+    };
+    Command::new(&words[0])
+        .args(&words[1..])
+        .current_dir(dir)
+        .stdin(tty()?)
+        .stdout(tty()?)
+        .stderr(tty()?)
+        .status()
+        .map_err(|e| anyhow::anyhow!("eee: {}: {e}", words[0]))?;
+    Ok(())
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -155,7 +286,7 @@ impl App {
     }
 }
 
-fn pick(cfg: &Path, repos: Vec<String>) -> io::Result<Option<String>> {
+fn pick(cfg: &Path, repos: Vec<String>, default: Action) -> io::Result<Option<(String, Action)>> {
     let hist = cfg.join(HISTORY_FILE);
     let cnt = cfg.join(COUNTS_FILE);
     let ulog = cfg.join(USAGE_LOG_FILE);
@@ -194,10 +325,17 @@ fn pick(cfg: &Path, repos: Vec<String>) -> io::Result<Option<String>> {
                 SortMode::Frequency => "freq",
                 SortMode::Alphabetical => "a-z",
             };
+            let verb = match default {
+                Action::Cd => "cd",
+                Action::Open => "open",
+                Action::Explore => "explore",
+            };
             Screen {
                 header: app.nav.header(&pal),
                 rows,
-                footer: format!("  ↑↓ navigate  enter cd  ^r report  ^e sort ({label})  esc quit"),
+                footer: format!(
+                    "  ↑↓ navigate  enter {verb}  ^o files  ^x explorer  ^r report  ^e sort ({label})  esc quit"
+                ),
                 cursor: Some(app.nav.cursor_col()),
             }
         };
@@ -217,11 +355,18 @@ fn pick(cfg: &Path, repos: Vec<String>) -> io::Result<Option<String>> {
             }
         } else if k.code == KeyCode::Esc {
             return Ok(None);
-        } else if k.code == KeyCode::Enter {
+        } else if k.code == KeyCode::Enter || is_ctrl(&k, 'o') || is_ctrl(&k, 'x') {
+            let action = if is_ctrl(&k, 'o') {
+                Action::Open
+            } else if is_ctrl(&k, 'x') {
+                Action::Explore
+            } else {
+                default
+            };
             if let Some(name) = app.selected() {
                 record_usage(&hist, &ulog, &name);
                 increment_count(&cnt, &name);
-                return Ok(Some(name));
+                return Ok(Some((name, action)));
             }
         } else if is_ctrl(&k, 'r') {
             app.report = true;
@@ -245,7 +390,17 @@ fn cd_line(path: &Path) -> String {
 }
 
 pub fn run(args: Vec<String>) -> Result<()> {
-    let _ = args;
+    let action = match parse_args(&args) {
+        Ok(Parsed::Run(a)) => a,
+        Ok(Parsed::Help) => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Err(bad) => {
+            eprintln!("eee: unknown argument '{bad}'\n{USAGE}");
+            std::process::exit(2);
+        }
+    };
     let home = home()?;
     let base: PathBuf = home.join("github.com");
     let cfg = home.join(CONFIG_DIR);
@@ -259,10 +414,22 @@ pub fn run(args: Vec<String>) -> Result<()> {
         eprintln!("eee: no repos found in ~/github.com");
         std::process::exit(1);
     }
-    if let Some(repo) = pick(&cfg, repos)? {
+    if let Some((repo, action)) = pick(&cfg, repos, action)? {
         tty_message(&format!("\u{2713} {repo}"));
-        crate::tui::util::warn_if_not_wrapped();
-        println!("{}", cd_line(&base.join(&repo)));
+        let dir = base.join(&repo);
+        let res = match action {
+            Action::Cd => {
+                crate::tui::util::warn_if_not_wrapped();
+                println!("{}", cd_line(&dir));
+                Ok(())
+            }
+            Action::Open => open_in_file_manager(&dir),
+            Action::Explore => explore_in_cli(&dir),
+        };
+        if let Err(e) = res {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
     }
     Ok(())
 }
@@ -278,6 +445,44 @@ mod tests {
     }
 
     use super::*;
+
+    fn a(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn parse_args_selects_action() {
+        assert_eq!(parse_args(&[]), Ok(Parsed::Run(Action::Cd)));
+        assert_eq!(parse_args(&a(&["-o"])), Ok(Parsed::Run(Action::Open)));
+        assert_eq!(
+            parse_args(&a(&["--explore"])),
+            Ok(Parsed::Run(Action::Explore))
+        );
+        assert_eq!(parse_args(&a(&["--help"])), Ok(Parsed::Help));
+        assert_eq!(parse_args(&a(&["-z"])), Err("-z".to_string()));
+    }
+
+    #[test]
+    fn opener_per_os() {
+        assert_eq!(pick_opener("macos", |_| true), Some("open"));
+        assert_eq!(pick_opener("windows", |_| true), Some("explorer"));
+        assert_eq!(pick_opener("linux", |_| true), Some("xdg-open"));
+        assert_eq!(pick_opener("linux", |p| p == "dolphin"), Some("dolphin"));
+        assert_eq!(pick_opener("linux", |_| false), None);
+    }
+
+    #[test]
+    fn explorer_env_wins_then_first_found() {
+        assert_eq!(
+            explorer_choice(Some("hx -x"), |_| true),
+            Some(a(&["hx", "-x"]))
+        );
+        assert_eq!(
+            explorer_choice(Some("  "), |p| p == "nnn" || p == "ranger"),
+            Some(a(&["nnn"]))
+        );
+        assert_eq!(explorer_choice(None, |_| false), None);
+    }
 
     fn repos(names: &[&str]) -> Vec<String> {
         names.iter().map(|s| s.to_string()).collect()
