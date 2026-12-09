@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.7](https://github.com/boringdevtools/magic/compare/v0.1.6...v0.1.7) - 2026-12-09
+
+### Other
+
+- Secure key file handling and pending sync reminders ([#20](https://github.com/boringdevtools/magic/pull/20))
+
 ## [0.1.6](https://github.com/boringdevtools/magic/compare/v0.1.5...v0.1.6) - 2026-12-08
 
 ### Fixed
