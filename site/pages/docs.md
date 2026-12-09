@@ -92,7 +92,7 @@ Unverified: macOS Keychain, Secret Service on a real desktop (locked or absent),
 
 Pick a repo from `~/github.com/<org>/<repo>` and `cd` into it. There is no registration step: clone a repo and it shows up.
 
-`eee -o` opens the pick in the file manager (`open`, `explorer` or `xdg-open`) and `eee -x` in a CLI explorer: `$MAGIC_EEE_EXPLORER`, else the first of yazi, lf, nnn, ranger, broot on `PATH`. Neither changes your directory.
+`eee -o` opens the pick in the file manager (`open`, `explorer` or `xdg-open`) and `eee -x` in a CLI explorer: `$MAGIC_EEE_EXPLORER`, else the first of yazi, lf, nnn, ranger, broot on `PATH`, started in the picked folder (also passed as its last argument). Neither changes your directory.
 
 ```cv
 structured-list Key,Action | Type,filter the list | Enter,cd into the selected repo (or the action set by -o / -x) | Ctrl-O,open in the file manager | Ctrl-X,open in a CLI explorer | Ctrl-E,toggle sort: recent (last 3 days) or A–Z | Ctrl-R,usage report | Esc,quit without output

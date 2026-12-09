@@ -162,8 +162,18 @@ fn open_in_file_manager(dir: &Path) -> Result<()> {
     Ok(())
 }
 
+/// yazi & co. start in `$PWD` (inherited from the shell), not the process cwd:
+/// set both and pass `dir` as the last argument.
+fn explorer_command(words: &[String], dir: &Path) -> std::process::Command {
+    let mut c = std::process::Command::new(&words[0]);
+    c.args(&words[1..])
+        .arg(dir)
+        .current_dir(dir)
+        .env("PWD", dir);
+    c
+}
+
 fn explore_in_cli(dir: &Path) -> Result<()> {
-    use std::process::Command;
     let env = std::env::var("MAGIC_EEE_EXPLORER").ok();
     let Some(words) = explorer_choice(env.as_deref(), on_path) else {
         anyhow::bail!(
@@ -176,9 +186,7 @@ fn explore_in_cli(dir: &Path) -> Result<()> {
             .write(true)
             .open("/dev/tty")
     };
-    Command::new(&words[0])
-        .args(&words[1..])
-        .current_dir(dir)
+    explorer_command(&words, dir)
         .stdin(tty()?)
         .stdout(tty()?)
         .stderr(tty()?)
@@ -449,6 +457,19 @@ mod tests {
 
     fn a(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn explorer_command_starts_in_picked_dir() {
+        use std::ffi::OsStr;
+        let dir = Path::new("/r/acme/proj");
+        let c = explorer_command(&a(&["yazi", "--flag"]), dir);
+        assert_eq!(c.get_program(), "yazi");
+        let args: Vec<&OsStr> = c.get_args().collect();
+        assert_eq!(args, [OsStr::new("--flag"), dir.as_os_str()]);
+        assert_eq!(c.get_current_dir(), Some(dir));
+        let pwd = c.get_envs().find(|(k, _)| *k == "PWD").and_then(|(_, v)| v);
+        assert_eq!(pwd, Some(dir.as_os_str()));
     }
 
     #[test]
