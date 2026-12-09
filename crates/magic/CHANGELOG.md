@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.8](https://github.com/boringdevtools/magic/compare/v0.1.7...v0.1.8) - 2026-12-09
+
+### Other
+
+- Add file manager and CLI explorer modes to `eee` repo picker ([#22](https://github.com/boringdevtools/magic/pull/22))
+
 ## [0.1.7](https://github.com/boringdevtools/magic/compare/v0.1.6...v0.1.7) - 2026-12-09
 
 ### Other
