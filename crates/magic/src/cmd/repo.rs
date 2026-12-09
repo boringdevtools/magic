@@ -149,7 +149,7 @@ fn on_path(name: &str) -> bool {
 
 fn open_in_file_manager(dir: &Path) -> Result<()> {
     use std::process::{Command, Stdio};
-    let Some(prog) = pick_opener(std::env::consts::OS, on_path) else {
+    let Some(prog) = pick_opener(std::env::consts::OS, |p| cfg!(windows) || on_path(p)) else {
         anyhow::bail!("eee: no file manager found (xdg-open, nautilus, dolphin, thunar)");
     };
     Command::new(prog)
@@ -393,7 +393,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let action = match parse_args(&args) {
         Ok(Parsed::Run(a)) => a,
         Ok(Parsed::Help) => {
-            println!("{USAGE}");
+            // stderr: the shell wrapper evals stdout.
+            eprintln!("{USAGE}");
             return Ok(());
         }
         Err(bad) => {
