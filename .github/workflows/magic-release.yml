@@ -73,6 +73,9 @@ jobs:
 
   release:
     needs: build
+    # Attach whatever built: a target that failed or never got a runner (macOS queue) must not
+    # hold back the others. Re-running the failed jobs later uploads the rest (--clobber).
+    if: always() && needs.build.result != 'skipped'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -86,6 +89,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
+          ls magic-*.tar.gz >/dev/null 2>&1 || { echo "::error::no archives built"; exit 1; }
+          for t in x86_64-unknown-linux-musl aarch64-unknown-linux-musl x86_64-apple-darwin aarch64-apple-darwin; do
+            ls magic-*-"$t".tar.gz >/dev/null 2>&1 || echo "::warning::$t missing: re-run the failed build jobs"
+          done
           # release-plz already created the release (with changelog notes): just attach the archives.
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber magic-*.tar.gz*
