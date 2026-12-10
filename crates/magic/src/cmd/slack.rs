@@ -51,11 +51,19 @@ pub fn run(args: Vec<String>) -> Result<()> {
             std::process::exit(code);
         }
     };
-    match cli.cmd {
+    let res = match cli.cmd {
         Cmd::Auth(a) => auth::run(a),
         Cmd::Reply(a) => post::reply(a),
         Cmd::React(a) => post::react(a),
         Cmd::Read(a) => post::read(a),
         Cmd::Watch(a) => watch::run(a),
+    };
+    // Typed exit codes (2 usage, 3 auth, 4 rate limit): exit here, other errors go to main (1).
+    if let Err(e) = &res
+        && let Some(c) = e.downcast_ref::<api::Coded>()
+    {
+        eprintln!("slk: {c}");
+        std::process::exit(c.code);
     }
+    res
 }

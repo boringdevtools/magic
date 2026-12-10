@@ -9,4 +9,5 @@ mod migrate;
 #[cfg(feature = "onepassword")]
 mod op;
 mod rotate;
+mod slack;
 mod source;
