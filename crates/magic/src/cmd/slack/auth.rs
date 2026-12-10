@@ -20,6 +20,12 @@ use super::types::Target;
 pub struct AuthArgs {
     /// login | status | manifest | logout
     pub action: String,
+    /// app name shown in Slack (manifest, login; max 35 chars)
+    #[arg(long, default_value = "magic slk")]
+    pub name: String,
+    /// manifest: print only the one-click "create app" URL
+    #[arg(long)]
+    pub link: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -203,16 +209,35 @@ pub fn parse_target(s: &str, cfg: &Config) -> Result<Target> {
     })
 }
 
-fn manifest_json() -> serde_json::Value {
-    serde_json::json!({
-        "display_information": {"name": "magic slk", "description": "Slack as your own user, for agents"},
+/// Complete app manifest: user-token-only app (no bot user, no events, no redirect URL),
+/// importable as-is via "Create New App → From a manifest".
+fn manifest_json(name: &str) -> Result<serde_json::Value> {
+    let n = name.trim();
+    if n.is_empty() || n.chars().count() > 35 {
+        return Err(coded(2, "--name must be 1-35 characters"));
+    }
+    Ok(serde_json::json!({
+        "_metadata": {"major_version": 1, "minor_version": 1},
+        "display_information": {
+            "name": n,
+            "description": "Personal CLI: watch threads, reply and react as yourself (magic slk)",
+            "background_color": "#2c2d30"
+        },
         "oauth_config": {"scopes": {"user": SCOPES}},
         "settings": {
             "org_deploy_enabled": false,
             "socket_mode_enabled": false,
+            "is_hosted": false,
             "token_rotation_enabled": false
         }
-    })
+    }))
+}
+
+fn manifest_link(m: &serde_json::Value) -> String {
+    format!(
+        "https://api.slack.com/apps?new_app=1&manifest_json={}",
+        urlencode(&m.to_string())
+    )
 }
 
 fn write_private(p: &std::path::Path, data: &str) -> Result<()> {
@@ -237,7 +262,12 @@ fn client_with(token: String) -> Client {
 pub fn run(a: AuthArgs) -> Result<()> {
     match a.action.as_str() {
         "manifest" => {
-            println!("{}", serde_json::to_string_pretty(&manifest_json())?);
+            let m = manifest_json(&a.name)?;
+            if a.link {
+                println!("{}", manifest_link(&m));
+            } else {
+                println!("{}", serde_json::to_string_pretty(&m)?);
+            }
             Ok(())
         }
         "status" => {
@@ -250,7 +280,7 @@ pub fn run(a: AuthArgs) -> Result<()> {
             println!("{o}");
             Ok(())
         }
-        "login" => login(),
+        "login" => login(&a.name),
         "logout" => {
             match std::fs::remove_file(token_path()) {
                 Ok(()) => eprintln!("slack: token file removed"),
@@ -270,14 +300,10 @@ pub fn run(a: AuthArgs) -> Result<()> {
     }
 }
 
-fn login() -> Result<()> {
-    let m = manifest_json();
-    let compact = m.to_string();
-    eprintln!("1. Create the app from this manifest:");
-    eprintln!(
-        "   https://api.slack.com/apps?new_app=1&manifest_json={}",
-        urlencode(&compact)
-    );
+fn login(name: &str) -> Result<()> {
+    let m = manifest_json(name)?;
+    eprintln!("1. Create the app from this manifest (open the link, pick the workspace, Create):");
+    eprintln!("   {}", manifest_link(&m));
     eprintln!("{}", serde_json::to_string_pretty(&m)?);
     eprintln!("2. Install it to your workspace, copy the User OAuth Token (xoxp-...).");
     eprintln!("3. Paste it here and press enter:");

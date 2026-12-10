@@ -353,6 +353,34 @@ fn auth_manifest_lists_scopes() {
 }
 
 #[test]
+fn auth_manifest_is_complete_and_named() {
+    let f = fake(vec![]);
+    let o = Env::new().run(&f, &["auth", "manifest", "--name", "Ada CLI"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+    assert_eq!(v["_metadata"]["major_version"], 1);
+    assert_eq!(v["display_information"]["name"], "Ada CLI");
+    assert!(v["display_information"]["background_color"].is_string());
+    assert!(
+        v["oauth_config"]["scopes"]["bot"].is_null(),
+        "user token only"
+    );
+    assert_eq!(v["settings"]["is_hosted"], false);
+
+    let o = Env::new().run(&f, &["auth", "manifest", "--link"]);
+    let l = out(&o);
+    assert!(
+        l.trim()
+            .starts_with("https://api.slack.com/apps?new_app=1&manifest_json=%7B"),
+        "{l}"
+    );
+
+    let long = "x".repeat(36);
+    let o = Env::new().run(&f, &["auth", "manifest", "--name", &long]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+}
+
+#[test]
 fn login_stores_token_and_config_then_logout() {
     let f = fake(vec![ok(
         r#"{"ok":true,"user_id":"U7","team_id":"T7","team":"Acme"}"#,
