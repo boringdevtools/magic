@@ -21,9 +21,9 @@ pub struct WatchArgs {
     /// channel or thread targets (`C123`, `C123:ts`)
     #[arg(required = true)]
     pub targets: Vec<String>,
-    /// poll interval in seconds
-    #[arg(long, default_value_t = 60)]
-    pub interval: u64,
+    /// poll interval in seconds (default: config `interval_secs`, 60)
+    #[arg(long)]
+    pub interval: Option<u64>,
     /// one pass, then exit
     #[arg(long)]
     pub once: bool,
@@ -50,11 +50,15 @@ pub struct Opts {
 }
 
 /// Integrator seam: build the real client and return it with our user id.
-fn connect() -> Result<(Box<dyn Source>, String)> {
-    bail!("slack watch: client not wired (integrator)")
+fn connect(cfg: &super::auth::Config) -> Result<(Box<dyn Source>, String)> {
+    Ok((
+        Box::new(super::api::Client::from_env()?),
+        cfg.user_id.clone(),
+    ))
 }
 
-/// Integrator seam: the one place target forms are parsed (aliases, permalinks come later).
+/// Minimal parser for unit tests; the CLI uses `auth::parse_target` (aliases, permalinks).
+#[cfg(test)]
 fn parse_target(s: &str) -> Result<Target> {
     let (ch, ts) = match s.split_once(':') {
         Some((c, t)) => (c, Some(t)),
@@ -102,11 +106,12 @@ fn install_signals() {
 fn install_signals() {}
 
 pub fn run(a: WatchArgs) -> Result<()> {
-    let (src, user_id) = connect()?;
+    let cfg = super::auth::config()?;
+    let (src, user_id) = connect(&cfg)?;
     let targets = a
         .targets
         .iter()
-        .map(|t| parse_target(t))
+        .map(|t| super::auth::parse_target(t, &cfg))
         .collect::<Result<Vec<_>>>()?;
     let pretty = match a.fmt.format.as_deref() {
         Some("pretty") => true,
@@ -115,7 +120,7 @@ pub fn run(a: WatchArgs) -> Result<()> {
         None => std::io::stdout().is_terminal(),
     };
     let opts = Opts {
-        interval: Duration::from_secs(a.interval),
+        interval: Duration::from_secs(a.interval.unwrap_or(cfg.interval_secs)),
         once: a.once,
         backfill: a.backfill,
         include_bots: a.include_bots,
@@ -216,7 +221,7 @@ fn poll_target(
             cur.save()?;
         }
         Some(c) => {
-            let msgs: Vec<Message> = fetch(src, t, Some(&c), 100)?
+            let msgs: Vec<Message> = fetch(src, t, Some(&c), 1000)?
                 .into_iter()
                 .filter(|m| newer(&m.ts, &c))
                 .collect();

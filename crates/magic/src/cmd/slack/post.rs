@@ -15,7 +15,7 @@ pub struct ReplyArgs {
     pub target: String,
     /// `-` reads the text from stdin
     pub stdin: Option<String>,
-    /// message text
+    /// message text (`-` reads stdin)
     #[arg(long)]
     pub text: Option<String>,
 }
@@ -53,8 +53,8 @@ fn target_with_ts(s: &str, what: &str) -> Result<(String, String)> {
 pub fn reply(a: ReplyArgs) -> Result<()> {
     let (ch, ts) = target_with_ts(&a.target, "reply")?;
     let text = match (a.text, a.stdin.as_deref()) {
-        (Some(t), None) => t,
-        (None, Some("-")) => {
+        (Some(t), None) if t != "-" => t,
+        (Some(_), None) | (None, Some("-")) => {
             let mut s = String::new();
             std::io::stdin().read_to_string(&mut s)?;
             s.trim_end_matches(['\n', '\r']).to_string()

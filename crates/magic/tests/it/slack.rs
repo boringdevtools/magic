@@ -170,6 +170,28 @@ fn reply_text_from_stdin_and_permalink() {
 }
 
 #[test]
+fn reply_text_dash_reads_stdin() {
+    let f = fake(vec![ok(r#"{"ok":true,"ts":"1.2"}"#)]);
+    let e = Env::new();
+    let mut c = e.cmd(
+        &f.url,
+        Some("xoxp-test"),
+        &["reply", "C9:1.1", "--text", "-"],
+    );
+    let mut ch = c
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    ch.stdin.take().unwrap().write_all(b"piped\n").unwrap();
+    let o = ch.wait_with_output().unwrap();
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let r = f.reqs.lock().unwrap();
+    assert!(r[0].body.contains("text=piped"), "{}", r[0].body);
+}
+
+#[test]
 fn reply_without_thread_is_usage_error() {
     let f = fake(vec![]);
     let o = Env::new().run(&f, &["reply", "C123", "--text", "x"]);
