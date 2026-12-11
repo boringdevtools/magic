@@ -11,8 +11,8 @@ may live in this or any other marketplace (or be local).
 
 ```toml
 [[overlay]]
-name = "auth0"                 # tool; valid_doc_name, unique among overlays
-path = "overlays/auth0.toml"   # valid_doc_path
+name = "auth0" # tool; valid_doc_name, unique among overlays
+path = "overlays/auth0.toml" # valid_doc_path
 sha256 = "<64 hex>"
 ```
 
@@ -21,6 +21,7 @@ sha256 = "<64 hex>"
 `$XDG_DATA_HOME/magic/teach/overlays/<market>/<tool>.toml`.
 
 Commands (no new flag):
+
 - `tch install <tool>@<market>`: installs the doc if the index lists it, and the overlay if listed;
   both in one consent (summary + diff for each, one `y/N`). Overlay only: the overlay is checked
   with `overlay::parse` against the doc `resolve(tool)` would show (local or installed, any market);
@@ -51,7 +52,7 @@ Doc:
 ```toml
 [[var]]
 name = "tenants"
-kind = "list"                  # "string" (default) | "list"
+kind = "list" # "string" (default) | "list"
 description = "Auth0 tenants"
 ```
 
@@ -89,16 +90,17 @@ example `tenants = [{ name = "...", value = "..." }]`. `--section vars` includes
 ## C. `magic teach guide`
 
 Agent-facing authoring page on stdout (≤ ~120 lines): file locations, doc schema fields (top keys
-+ sub-keys per table), caps, string rule, name/var regexes, plain charset, token prefixes, secret
-syntax, list vars, overlays (scopes, merge order, caps, market overlays), minimal doc example,
-workflow (`new` → edit → `lint` → `index` → `marketplace add` / `install`), exit codes.
-Generated from the constants lint uses: doc.rs exports `TOP_KEYS`, `SUB_KEYS` (table/array keys),
-`CAPS` (`(what, max)` used by `lint` itself), `MAX_BYTES`, `MAX_STRING`, `METHODS`; overlay.rs
-exports `TOKEN_PREFIXES`, `MAX_LIST`, `MAX_LIST_ENTRIES`, `PLAIN_CHARSET`. Lint must read the same
-constants (no literal caps left in `lint`). `guide` joins `RESERVED` and args (`guide` takes no
-argument). `AGENT_LINE` gains: ` To write a doc: "magic teach guide".`
-Tests: golden `tests/fixtures/teach/guide.txt`; every `TOP_KEYS`/`SUB_KEYS` key and every cap number
-appears; the minimal example in the guide lints clean (`doc::lint`).
+
+- sub-keys per table), caps, string rule, name/var regexes, plain charset, token prefixes, secret
+  syntax, list vars, overlays (scopes, merge order, caps, market overlays), minimal doc example,
+  workflow (`new` → edit → `lint` → `index` → `marketplace add` / `install`), exit codes.
+  Generated from the constants lint uses: doc.rs exports `TOP_KEYS`, `SUB_KEYS` (table/array keys),
+  `CAPS` (`(what, max)` used by `lint` itself), `MAX_BYTES`, `MAX_STRING`, `METHODS`; overlay.rs
+  exports `TOKEN_PREFIXES`, `MAX_LIST`, `MAX_LIST_ENTRIES`, `PLAIN_CHARSET`. Lint must read the same
+  constants (no literal caps left in `lint`). `guide` joins `RESERVED` and args (`guide` takes no
+  argument). `AGENT_LINE` gains: ` To write a doc: "magic teach guide".`
+  Tests: golden `tests/fixtures/teach/guide.txt`; every `TOP_KEYS`/`SUB_KEYS` key and every cap number
+  appears; the minimal example in the guide lints clean (`doc::lint`).
 
 ## Waves (implementer subagents, sonnet; reviewer after each wave)
 
