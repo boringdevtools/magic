@@ -104,7 +104,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | cpufeatures | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | crc32fast | 1.5.6 | MIT OR Apache-2.0 | no | no | https://github.com/srijs/rust-crc32fast |
 | cargo | critical-section | 1.2.0 | MIT OR Apache-2.0 | no | no | https://github.com/rust-embedded/critical-section |
-| cargo | crossterm | 0.29.0 | MIT | no | no | https://github.com/crossterm-rs/crossterm |
+| cargo | crossterm | 0.29.0 | MIT | yes | no | https://github.com/crossterm-rs/crossterm |
 | cargo | crossterm_winapi | 0.9.1 | MIT | no | no | https://github.com/crossterm-rs/crossterm-winapi |
 | cargo | crypto-bigint | 0.5.5 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/crypto-bigint |
 | cargo | crypto-common | 0.1.7 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
@@ -321,7 +321,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | sha2 | 0.11.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
 | cargo | sha3 | 0.10.9 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
 | cargo | shlex | 2.0.1 | MIT OR Apache-2.0 | no | no | https://github.com/comex/rust-shlex |
-| cargo | signal-hook | 0.3.18 | Apache-2.0/MIT | no | no | https://github.com/vorner/signal-hook |
+| cargo | signal-hook | 0.3.18 | Apache-2.0/MIT | yes | no | https://github.com/vorner/signal-hook |
 | cargo | signal-hook-mio | 0.2.5 | MIT OR Apache-2.0 | no | no | https://github.com/vorner/signal-hook |
 | cargo | signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | no | no | https://github.com/vorner/signal-hook |
 | cargo | simd-adler32 | 0.3.10 | MIT | no | no | https://github.com/mcountryman/simd-adler32 |
@@ -370,7 +370,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | no | no | https://github.com/dtolnay/unicode-ident |
 | cargo | unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | no | no | https://github.com/unicode-rs/unicode-segmentation |
 | cargo | unicode-truncate | 2.0.1 | MIT OR Apache-2.0 | no | no | https://github.com/Aetf/unicode-truncate |
-| cargo | unicode-width | 0.2.3 | MIT OR Apache-2.0 | no | no | https://github.com/unicode-rs/unicode-width |
+| cargo | unicode-width | 0.2.3 | MIT OR Apache-2.0 | yes | no | https://github.com/unicode-rs/unicode-width |
 | cargo | universal-hash | 0.5.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
 | cargo | untrusted | 0.9.0 | ISC | no | no | https://github.com/briansmith/untrusted |
 | cargo | ureq | 3.5.2 | MIT OR Apache-2.0 | yes | no | https://github.com/algesten/ureq |

@@ -1,0 +1,12 @@
+{
+  "name": "@boringdevtools/msh",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "cargo build --release -p msh",
+    "lint": "cargo clippy -p msh --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p msh --check",
+    "typecheck": "cargo check -p msh --all-targets",
+    "test": "cargo nextest run -p msh"
+  }
+}

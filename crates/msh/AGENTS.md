@@ -1,0 +1,15 @@
+# msh
+
+Interactive shell crate (`msh` binary). Plan: `docs/plans/shell-3-plan.md`; decisions: `shell-2-eval.md`.
+
+- T0 skeleton: every module of the plan layout exists; bodies are `unimplemented!()` or empty. `main.rs` argv
+  (`parse_args`) is complete; other modes panic until their task. `#![allow(dead_code)]` in `main.rs` stays until T10.
+- Scripts always `-p msh`, never `--workspace`. Tests: `cargo nextest run -p msh` (CI) or `cargo test -p msh`.
+- `ReadCx` / `Msg::Git` field is `generation`, not `gen` (`gen` is a reserved word in edition 2024).
+- `ast.rs` has no derives yet (T3 adds `Debug`/`PartialEq`, per plan).
+- Tests: units beside pure files; `tests/it/` is one binary (`script`, `pty`, `vt`). `tests/it/vt.rs` (VT
+  screen model) is also included by `src/editor/render.rs` tests via `#[path]`, so its own tests run twice.
+- `pty.rs`: `Pty::spawn(args, env, rows, cols)` (msh) / `spawn_cmd(prog, ...)`, `send`, `expect`, `resize`,
+  `screen`, `wait`; returns `None` (skip) when `setsid -c` is missing. Tests run as root.
+- Release profile: `[profile.release.package.msh]` in `.cargo/config.toml` (`opt-level = "z"`, `codegen-units = 1`,
+  `strip = true`); `file target/release/msh` reports `stripped`, so no T10 workaround is needed.

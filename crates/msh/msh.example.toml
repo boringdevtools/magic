@@ -1,0 +1,84 @@
+# $XDG_CONFIG_HOME/magic/msh.toml
+fallback = "bash"
+path = [
+  "~/.local/bin",
+  "~/.cargo/bin",
+  "~/.local/share/mise/shims", # node, python: shims only, no activate hook
+  "~/.bun/bin",
+  "~/.fly/bin",
+  "~/.krew/bin",
+  "~/go/bin",
+]
+
+[env]
+EDITOR = "nvim"
+VISUAL = "$EDITOR"
+PAGER = "less"
+LESS = "-R"
+GOPATH = "~/go"
+BUN_INSTALL = "~/.bun"
+KUBE_EDITOR = "$EDITOR"
+USE_GKE_GCLOUD_AUTH_PLUGIN = "True"
+
+[alias]
+ll = "ls -lah"
+la = "ls -A"
+".." = "cd .."
+"..." = "cd ../.."
+k = "kubectl"
+# oh-my-zsh git plugin: only the ones the bench script counted as used
+g = "git"
+gst = "git status"
+gco = "git checkout"
+gcb = "git checkout -b"
+gd = "git diff"
+gl = "git pull"
+gp = "git push"
+gpsup = "git push --set-upstream origin $(git branch --show-current)"
+glog = "git log --oneline --decorate --graph"
+# from `magic init msh` (ee and eee are builtins)
+rr = "magic run"
+bt = "magic term"
+pp = "magic power"
+ap = "magic apps"
+bk = "magic backup"
+sy = "magic sync"
+slk = "magic slack"
+tch = "magic teach"
+
+[fn]
+gcaa = 'git add -A && git commit -m "${1:-wip}"'
+mkcd = 'mkdir -p "$1" && cd "$1"'
+# tmux: attach or create one session in a dir
+t = 'tmux new-session -A -s "$1" -c "${2:-$PWD}"'
+# tmux: sessions from "name:dir1[:dir2…]" lines, one window per dir (v2: a magic subcommand)
+tp = { sh = '''
+f="${XDG_CONFIG_HOME:-$HOME/.config}/tmux-sessions"
+line=$(grep "^$1:" "$f") || { echo "tp: no session '$1' in $f" >&2; exit 1; }
+name=${line%%:*}; rest=${line#*:}; first=${rest%%:*}
+if ! tmux has-session -t "=$name" 2>/dev/null; then
+  tmux new-session -d -s "$name" -c "$first"
+  IFS=:; for d in ${rest#*:}; do [ "$d" = "$first" ] || tmux new-window -t "$name" -c "$d"; done
+fi
+if [ -n "$TMUX" ]; then tmux switch-client -t "$name"; else tmux attach -t "$name"; fi
+''' }
+
+[prompt]
+parts = ["dir", "git", "node", "k8s", "gcloud", "duration", "user"]
+dir_parts = 4
+hide_branches = ["main", "master"]
+duration_min_ms = 2000
+
+[prompt.k8s_alias]
+"gke_example-project_europe-west1_prod" = "prod"
+"kind-dev" = "dev"
+
+[prompt.style]
+k8s = "bold red"
+git = "magenta"
+
+[complete]
+cobra = ["kubectl", "helm", "gh", "flyctl"]
+
+[history]
+atuin = "auto"
