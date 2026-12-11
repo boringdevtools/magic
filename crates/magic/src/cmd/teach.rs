@@ -94,6 +94,10 @@ fn dispatch(argv: &[String]) -> Result<()> {
             market,
             section,
         } => show(&tool, market.as_deref(), section, &paths),
+        Action::NewFromHelp { tool, depth } => {
+            println!("{}", new::from_help(&tool, depth, &paths)?.display());
+            Ok(())
+        }
         other => Err(coded(
             1,
             format!("{}: not available in this version", name_of(&other)),
