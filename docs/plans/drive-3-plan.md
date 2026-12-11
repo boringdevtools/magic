@@ -4,11 +4,24 @@ Input: `drive-1-study.md`, `drive-2-eval.md` (decisions; section numbers below r
 the single `magic` binary (`magic drive`, argv0 alias `dr`). No new crates: `toml`, `serde`, `serde_json`, `sha2`,
 `getrandom`, `zeroize`, `tempfile`, `anyhow` exist. Three slices, one `feat:` PR each; no changelog fragment.
 
-## 0. Spike (section 6 of round 2): not run
+## 0. Spike (section 6 of round 2): partial, on rclone 1.60.1
 
-rclone 1.76.1 (linux-amd64 zip from downloads.rclone.org) was downloaded and unpacked, but the session's permission
-layer refused to execute the binary. No bisync, crypt, lock, cap or timing result exists. The distro package was
-not tried (it is older than the 1.76 floor). The spike is task **T0** below and blocks only what is marked `[T0]`.
+T0 session (2026-12-11): the official 1.76.1 `.deb` (dpkg) and `go install` were refused by the permission layer;
+`apt-get install rclone` gave **1.60.1** (Ubuntu 24.04), below the floor. Partial spike on local dirs with an
+env-only crypt remote (`RCLONE_CONFIG_MD_*`, base32), results **[1.60]**:
+
+- Env-only crypt + `bisync --resync` + normal run: works. Remote tree holds only encrypted names. The workdir
+  listing name carries a config hash for env remotes (`…A..MD{5vzBm}_data.path1.lst`): match `*.lst-err` by suffix.
+- `rclone mkdir <R>:data` is needed before the first `--resync` (else "directory not found", exit 1).
+- `rclone obscure -` with empty stdin prints an obscured empty string (not the hyphen); `magic` writes the line.
+- Delete cap: exit **1**, stderr `ERROR : Safety abort: too many deletes (>25%, 9 of 10) on Path1 …` and `Failed to
+  bisync: too many deletes`; `*.lst-new` left, listings kept; the next run aborts the same way (no resync needed).
+  D8 match string = `too many deletes`.
+- Missing check file: exit **2** (not 7 in 1.60), `Bisync critical error: check file check failed`, `Must run
+  --resync to recover`; listings renamed to `*.lst-err`. Run without listings: exit 2, `cannot find prior Path1 or
+  Path2 listings`. So classification keys on `.lst-err` / "Must run --resync" first, exit 7 second.
+- Not in 1.60 (flags unknown): `--resync-mode`, `--conflict-resolve/-loser/-suffix`, `--backup-dir1/2`,
+  `--max-lock`, `--recover`. Items (2), (4), (5), (6) of T0 and the lock exit code stay `[T0]` for a ≥ 1.76 run.
 
 Closed from the docs instead (read 2026-12-11; **[V]** = verbatim on the command reference pages, **[S]** = from a
 summary of the long bisync page, treat as unverified):
@@ -20,7 +33,7 @@ summary of the long bisync page, treat as unverified):
 | `--backup-dir1/2`                  | **[V]** "non-overlapping path on the same remote": `<crypt>:trash/<date>` beside `<crypt>:data` fits the wording; with an env-defined crypt remote `[T0]`          |
 | `--conflict-suffix`                | **[V]** one string or two comma-separated; `{DateOnly}` **[S]**. Resulting file name with `pathname`: docs show no example `[T0]`                                  |
 | `--conflict-resolve newer`         | **[S]** winner copied, loser renamed or deleted per `--conflict-loser`; values `num` (default), `pathname`, `delete` **[V]**                                       |
-| Exit codes                         | **[S]** 0 ok, 1 retryable, 2 usage, 7 critical (needs `--resync`). Code and text for a `--max-delete` abort: not stated `[T0]`                                     |
+| Exit codes                         | **[S]** 0 ok, 1 retryable, 2 usage, 7 critical (needs `--resync`). Cap abort: exit 1 + `too many deletes` **[1.60]**; ≥ 1.76 recheck `[T0]`                                     |
 | Filters change                     | **[S]** rclone keeps an `.md5` beside the filters file and aborts on mismatch. Section 4.1 Q7 stays: `magic` checks first and never starts rclone                  |
 | `--resync`                         | **[V]** default mode `path1`; base directories must exist on both sides. "does not delete anything" **[S]**. `--check-access` together with `--resync`: mixed text |
 | Lock                               | **[S]** `<workdir>/PATH1..PATH2.lck` with the PID; local only (C1 holds). Exit code of a second run `[T0]`                                                         |
@@ -43,7 +56,8 @@ summary of the long bisync page, treat as unverified):
 - D7 Host name: config key `host` (optional) → `/proc/sys/kernel/hostname` → `$HOSTNAME` → `hostname` output;
   lowercased, chars outside `[a-z0-9-]` become `-`.
 - D8 `status` classification uses exit code + workdir (`*.lst-err` = `blocked`) + a stderr match for the delete cap;
-  the match string is a constant set by T0. Until then: exit 7 = `blocked`, other non-zero = `error` (exit 1).
+  the match string is `too many deletes` **[1.60]** (cap = `held`). `.lst-err` or exit 7 = `blocked`, other
+  non-zero = `error` (exit 1).
 - D9 CI workflows are template-owned: real-rclone tests skip when rclone ≥ 1.76 is absent; installing rclone in CI
   is an owner step (`docs/OWNER_TODO.md`).
 
@@ -230,3 +244,10 @@ state.
 
 Everything marked `[T0]`; real providers and modtime precision; two real machines and the lease under clock skew;
 systemd on a real session; `notify-send`; watch limits on big trees. bisync risk (C13) stays accepted.
+
+## Decisions taken while implementing S1
+
+- D10 `classify` order: workdir `*.lst-err`, stderr `Must run --resync` or exit 7 = `blocked`; stderr `too many
+  deletes` = `held`; 0 = `ok`; else `error`. (1.60 reports critical errors as exit 2, see section 0.)
+- D11 `init` runs `rclone mkdir <R>:data` before the first `--resync` (section 0).
+- D12 `drive_real.rs` skips below 1.76.0; this session only had 1.60.1, so the real set is unrun.
