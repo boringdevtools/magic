@@ -294,8 +294,10 @@ mod tests {
 
     #[test]
     fn doc_fixture_deserializes() {
-        let d: Doc = toml::from_str(include_str!("../../../tests/fixtures/teach/docs/auth0.toml"))
-            .unwrap();
+        let d: Doc = toml::from_str(include_str!(
+            "../../../tests/fixtures/teach/docs/auth0.toml"
+        ))
+        .unwrap();
         assert_eq!(d.kind, Kind::Cli);
         assert_eq!(d.vars.len(), 3);
         assert!(d.vars[2].secret);
