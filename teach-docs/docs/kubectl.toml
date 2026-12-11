@@ -1,0 +1,177 @@
+schema = 1
+name = "kubectl"
+kind = "cli"
+summary = "Kubernetes command-line client"
+tool_version = ">=1.28"
+doc_version = 1
+
+[[var]]
+name = "context"
+description = "kubeconfig context name (see kubectl config get-contexts)"
+[[var]]
+name = "namespace"
+description = "namespace to operate in"
+default = "default"
+[[var]]
+name = "kubeconfig"
+description = "path to the kubeconfig file"
+[[var]]
+name = "deployment"
+description = "deployment name"
+
+[auth]
+steps = [
+  "export KUBECONFIG={{kubeconfig}}",
+  "kubectl config get-contexts",
+  "kubectl config use-context {{context}}",
+]
+check = "kubectl --context {{context}} -n {{namespace}} auth whoami"
+
+[[task]]
+title = "List pods as JSON"
+run = "kubectl --context {{context}} -n {{namespace}} get pods -o json"
+parse = "jq -r '.items[].metadata.name'"
+[[task]]
+title = "Describe a deployment"
+run = "kubectl --context {{context}} -n {{namespace}} describe deployment {{deployment}}"
+[[task]]
+title = "Recent logs of a deployment"
+run = "kubectl --context {{context}} -n {{namespace}} logs deployment/{{deployment}} --tail=100"
+[[task]]
+title = "Logs of the previous (crashed) container"
+run = "kubectl --context {{context}} -n {{namespace}} logs deployment/{{deployment}} --previous"
+[[task]]
+title = "Events sorted by time"
+run = "kubectl --context {{context}} -n {{namespace}} get events --sort-by=.metadata.creationTimestamp"
+[[task]]
+title = "Rollout status"
+run = "kubectl --context {{context}} -n {{namespace}} rollout status deployment/{{deployment}}"
+[[task]]
+title = "Restart a deployment"
+run = "kubectl --context {{context}} -n {{namespace}} rollout restart deployment/{{deployment}}"
+[[task]]
+title = "Roll back a deployment"
+run = "kubectl --context {{context}} -n {{namespace}} rollout undo deployment/{{deployment}}"
+[[task]]
+title = "Scale a deployment"
+run = "kubectl --context {{context}} -n {{namespace}} scale deployment/{{deployment}} --replicas=3"
+[[task]]
+title = "Diff a manifest against the cluster"
+run = "kubectl --context {{context}} -n {{namespace}} diff -f manifest.yaml"
+[[task]]
+title = "Validate a manifest on the server"
+run = "kubectl --context {{context}} -n {{namespace}} apply -f manifest.yaml --dry-run=server"
+[[task]]
+title = "Run a command in a pod"
+run = "kubectl --context {{context}} -n {{namespace}} exec deployment/{{deployment}} -- ls /"
+[[task]]
+title = "Port-forward a deployment"
+run = "kubectl --context {{context}} -n {{namespace}} port-forward deployment/{{deployment}} 8080:80"
+[[task]]
+title = "Pick fields with jsonpath"
+run = "kubectl --context {{context}} -n {{namespace}} get pods -o jsonpath='{.items[*].metadata.name}'"
+[[task]]
+title = "CPU and memory use of pods"
+run = "kubectl --context {{context}} -n {{namespace}} top pod"
+
+[[gotcha]]
+text = "Credentials come from cloud CLIs (gcloud container clusters get-credentials, tsh kube login, aws eks update-kubeconfig) that write the kubeconfig; this doc holds no secrets."
+[[gotcha]]
+text = "k is a common alias (alias k=kubectl) with the same flags. Aliases do not expand in non-interactive shells: scripts and agents must write kubectl."
+[[gotcha]]
+text = "current-context is global state in the kubeconfig and shared by all shells; use-context changes it for everyone. Prefer --context on every command."
+[[gotcha]]
+text = "kubectl delete asks no confirmation and acts at once. Check the context and namespace first, and use --dry-run=server to preview."
+[[gotcha]]
+text = "apply changes the cluster. Run diff (exit 1 means differences, not failure) or apply --dry-run=server first, and confirm the context."
+[[gotcha]]
+text = "logs -f / --follow, get -w / --watch and port-forward block until interrupted. Do not run them in an agent without a timeout or background job."
+[[gotcha]]
+text = "exec -it and run -it need a tty; without one use exec POD -- CMD with no -it."
+[[gotcha]]
+text = "kubectl edit opens $EDITOR and hangs in unattended runs. Use patch, apply or set instead."
+[[gotcha]]
+text = "Without -n the namespace comes from the context (usually default). -A / --all-namespaces lists across every namespace and can be large."
+[[gotcha]]
+text = "Use deployment/NAME with logs and exec to avoid looking up pod names; with several containers add -c NAME. logs deployment/NAME shows only one of its pods."
+
+[output]
+json_flag = "-o json"
+errors = "stderr, exit 1 on any error; NotFound and Forbidden are in the message"
+paging = "none; narrow with -n, -l label selectors, --field-selector, --tail or -o jsonpath"
+
+[[command]]
+name = "get"
+summary = "List resources (-o json|yaml|wide|name|jsonpath)"
+[[command]]
+name = "describe"
+summary = "Show details and events of a resource"
+[[command]]
+name = "logs"
+summary = "Print container logs (--tail, --previous, -c, -f)"
+[[command]]
+name = "events"
+summary = "List events"
+[[command]]
+name = "apply"
+summary = "Create or update resources from files (-f, --dry-run)"
+[[command]]
+name = "diff"
+summary = "Diff a manifest against the live state"
+[[command]]
+name = "delete"
+summary = "Delete resources, no confirmation"
+[[command]]
+name = "create"
+summary = "Create a resource from a file or arguments"
+[[command]]
+name = "edit"
+summary = "Edit a resource in $EDITOR"
+[[command]]
+name = "patch"
+summary = "Update fields of a resource"
+[[command]]
+name = "rollout"
+summary = "status, history, restart, undo, pause, resume"
+[[command]]
+name = "scale"
+summary = "Set the replica count"
+[[command]]
+name = "exec"
+summary = "Run a command in a container"
+[[command]]
+name = "port-forward"
+summary = "Forward local ports to a pod or service"
+[[command]]
+name = "cp"
+summary = "Copy files to and from containers"
+[[command]]
+name = "top"
+summary = "CPU and memory use of pods or nodes (needs metrics-server)"
+[[command]]
+name = "config"
+summary = "get-contexts, use-context, current-context, view"
+[[command]]
+name = "auth"
+summary = "whoami, can-i (--list)"
+[[command]]
+name = "label"
+summary = "Add or change labels"
+[[command]]
+name = "annotate"
+summary = "Add or change annotations"
+[[command]]
+name = "set"
+summary = "Set image, env or resources on a workload"
+[[command]]
+name = "wait"
+summary = "Wait for a condition on resources"
+[[command]]
+name = "api-resources"
+summary = "List resource types the server supports"
+[[command]]
+name = "explain"
+summary = "Show documentation of a resource field"
+[[command]]
+name = "cordon"
+summary = "Mark a node unschedulable (also uncordon, drain)"

@@ -1,0 +1,35 @@
+schema = 1
+name = "teach-docs"
+owner = "boringdevtools"
+
+[[doc]]
+name = "auth0"
+path = "docs/auth0.toml"
+kind = "cli"
+summary = "Auth0 tenant management CLI (apps, users, logs, APIs, roles, actions)"
+doc_version = 1
+sha256 = "c6dc2844bba247d75c09f3dbf9320ff9fc6dce1609458b7a161709e76d65dcb7"
+
+[[doc]]
+name = "gcloud"
+path = "docs/gcloud.toml"
+kind = "cli"
+summary = "Google Cloud CLI: projects, compute, GKE, Cloud Run, logging, storage, IAM"
+doc_version = 1
+sha256 = "48348b483049a1db32ca8edf0fc00f3de7326bb76c5f277e9d4f847c2b49c172"
+
+[[doc]]
+name = "kubectl"
+path = "docs/kubectl.toml"
+kind = "cli"
+summary = "Kubernetes command-line client"
+doc_version = 1
+sha256 = "f67f76e90fdc422fd564c2ecd152b92331a36c70833e57ae710ccae5fee0c9bc"
+
+[[doc]]
+name = "tsh"
+path = "docs/tsh.toml"
+kind = "cli"
+summary = "Teleport client: SSH, Kubernetes, databases, apps and access requests through a proxy"
+doc_version = 1
+sha256 = "b52ccdba633c907badd2bfb1c59790b915e7b6bebe2d9466f79f410c7d45f0c3"

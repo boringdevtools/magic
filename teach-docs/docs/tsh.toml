@@ -1,0 +1,174 @@
+schema = 1
+name = "tsh"
+kind = "cli"
+summary = "Teleport client: SSH, Kubernetes, databases, apps and access requests through a proxy"
+doc_version = 1
+
+[[var]]
+name = "proxy"
+description = "Teleport proxy address, host:port"
+[[var]]
+name = "user"
+description = "Teleport username"
+[[var]]
+name = "cluster"
+description = "leaf cluster name (see tsh clusters)"
+[[var]]
+name = "auth_connector"
+description = "SSO authentication connector name"
+[[var]]
+name = "kube_cluster"
+description = "Kubernetes cluster name registered in Teleport"
+[[var]]
+name = "db"
+description = "database name registered in Teleport"
+[[var]]
+name = "db_user"
+description = "database user to connect as"
+[[var]]
+name = "node"
+description = "SSH node hostname or name"
+[[var]]
+name = "app"
+description = "application name registered in Teleport (see tsh apps ls)"
+[[var]]
+name = "login"
+description = "OS login on the node"
+[[var]]
+name = "identity"
+description = "path to a Machine ID (tbot) identity file for non-interactive use"
+default = "./identity"
+
+[auth]
+steps = [
+  "tsh login --proxy={{proxy}} --user={{user}}",
+  "SSO: tsh login --proxy={{proxy}} --auth={{auth_connector}}",
+  "CI or agents without a browser: use a tbot identity file, add -i {{identity}} --proxy={{proxy}} to every tsh command (or export TELEPORT_IDENTITY_FILE and pass --proxy)",
+]
+check = "tsh status --format=json"
+
+[[task]]
+title = "List SSH nodes"
+run = "tsh ls --format=json"
+parse = "jq -r '.[].spec.hostname'"
+[[task]]
+title = "List nodes of a leaf cluster"
+run = "tsh ls --cluster={{cluster}} --format=json"
+[[task]]
+title = "Run one command on a node"
+run = "tsh ssh {{login}}@{{node}} uptime"
+[[task]]
+title = "Copy a file to a node"
+run = "tsh scp ./file {{login}}@{{node}}:/tmp/file"
+[[task]]
+title = "List Kubernetes clusters"
+run = "tsh kube ls --format=json"
+[[task]]
+title = "Log in to a Kubernetes cluster"
+run = "tsh kube login {{kube_cluster}}"
+[[task]]
+title = "List databases"
+run = "tsh db ls --format=json"
+[[task]]
+title = "Log in to a database"
+run = "tsh db login --db-user={{db_user}} {{db}}"
+[[task]]
+title = "Open a database client session"
+run = "tsh db connect --db-user={{db_user}} {{db}}"
+[[task]]
+title = "List applications"
+run = "tsh apps ls --format=json"
+[[task]]
+title = "Get a short-lived app certificate"
+run = "tsh apps login {{app}}"
+[[task]]
+title = "Request extra roles"
+run = "tsh request create --roles=access --reason=ticket-123"
+[[task]]
+title = "List access requests"
+run = "tsh request ls --format=json"
+[[task]]
+title = "List clusters"
+run = "tsh clusters --format=json"
+[[task]]
+title = "Log out"
+run = "tsh logout"
+
+[[gotcha]]
+text = "tsh login opens a browser for SSO and may need an MFA or hardware-key touch; an agent cannot do that, so ask the human to log in, or use a tbot identity file with -i."
+[[gotcha]]
+text = "Certificates are short-lived. After the TTL ends commands fail with an expired-certificate error: run tsh login again (check with tsh status)."
+[[gotcha]]
+text = "tsh kube login changes the kubeconfig current-context; check kubectl config current-context before running kubectl."
+[[gotcha]]
+text = "Access requests (tsh request create) need approval by a reviewer; without --nowait tsh waits. Roles apply after approval via tsh login --request-id."
+[[gotcha]]
+text = "Keep tsh within one major version of the proxy; a client newer or much older than the cluster can fail or lack features."
+[[gotcha]]
+text = "tsh ssh without a command opens an interactive shell: always pass the command to run. In tsh ssh, -f means fork after authentication, not format."
+[[gotcha]]
+text = "--format=json works on ls, status, kube ls, db ls, apps ls, request ls, request show, clusters and sessions ls; ssh, scp and request create have no output format; login -f means identity file format (file, openssh, kubernetes), not json."
+[[gotcha]]
+text = "Do not put identity file contents in logs or commits; only the path is a variable here, and it is a credential."
+
+[output]
+json_flag = "--format=json"
+errors = "stderr, non-zero exit; expired or missing login says to run tsh login"
+
+[[command]]
+name = "login"
+summary = "Log in to a proxy and get certificates"
+[[command]]
+name = "logout"
+summary = "Remove certificates"
+[[command]]
+name = "status"
+summary = "Show the current login, roles and certificate expiry"
+[[command]]
+name = "ls"
+summary = "List SSH nodes"
+[[command]]
+name = "ssh"
+summary = "Run a command or shell on a node"
+[[command]]
+name = "scp"
+summary = "Copy files to or from a node"
+[[command]]
+name = "clusters"
+summary = "List trusted clusters"
+[[command]]
+name = "kube"
+summary = "Kubernetes: ls, login, exec, join"
+[[command]]
+name = "kubectl"
+summary = "Run kubectl through Teleport"
+[[command]]
+name = "db"
+summary = "Databases: ls, login, connect, config, env, logout"
+[[command]]
+name = "apps"
+summary = "Applications: ls, login, logout, config"
+[[command]]
+name = "request"
+summary = "Access requests: create, ls, show, review"
+[[command]]
+name = "mfa"
+summary = "Manage MFA devices: add, ls, rm"
+[[command]]
+name = "join"
+summary = "Join an active SSH or Kubernetes session"
+[[command]]
+name = "play"
+summary = "Replay a recorded session"
+[[command]]
+name = "config"
+summary = "Print OpenSSH configuration"
+[[command]]
+name = "env"
+summary = "Print commands that set session environment variables"
+[[command]]
+name = "aws"
+summary = "Run the AWS CLI through Teleport"
+[[command]]
+name = "mcp"
+summary = "MCP servers: ls, login, logout, config"

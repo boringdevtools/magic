@@ -12,5 +12,6 @@ mod rotate;
 mod slack;
 mod source;
 mod teach;
+mod teach_docs;
 mod teach_market;
 mod teach_new;

@@ -1,0 +1,185 @@
+schema = 1
+name = "auth0"
+kind = "cli"
+summary = "Auth0 tenant management CLI (apps, users, logs, APIs, roles, actions)"
+tool_version = ">=1.0"
+doc_version = 1
+
+[[var]]
+name = "tenant"
+description = "tenant domain, e.g. acme.eu.auth0.com"
+[[var]]
+name = "client_id"
+description = "M2M application client id used for non-interactive login"
+[[var]]
+name = "client_secret"
+description = "M2M application client secret"
+secret = true
+[[var]]
+name = "app_id"
+description = "application (client) id to show"
+[[var]]
+name = "user_email"
+description = "user email to search for"
+[[var]]
+name = "user_id"
+description = "user id, e.g. auth0|123"
+[[var]]
+name = "log_filter"
+description = "Lucene log filter"
+default = "type:f"
+
+[auth]
+steps = [
+  "Interactive (human, browser, device flow): auth0 login",
+  "Interactive, extra scopes for the api command: auth0 login --scopes read:client_grants",
+  'Non-interactive / CI (machine, no browser): auth0 login --domain {{tenant}} --client-id {{client_id}} --client-secret "{{client_secret}}"',
+  "Optional env auth, nothing stored: set AUTH0_CLI_AUTH_MODE=env plus AUTH0_DOMAIN and either AUTH0_CLIENT_ID and AUTH0_CLIENT_SECRET, or AUTH0_API_TOKEN",
+]
+check = "auth0 tenants list --json"
+
+[[task]]
+title = "List applications"
+run = "auth0 apps list --json --no-input"
+parse = "jq -r '.[] | .client_id + \" \" + .name'"
+[[task]]
+title = "Show one application"
+run = "auth0 apps show {{app_id}} --json --no-input"
+[[task]]
+title = "Search users by email"
+run = "auth0 users search --query email:\"{{user_email}}\" --json --no-input"
+[[task]]
+title = "Search users, newest 50, sorted"
+run = "auth0 users search --query email:\"{{user_email}}\" --sort \"created_at:-1\" --number 50 --json --no-input"
+[[task]]
+title = "Recent logs"
+run = "auth0 logs list --number 50 --json --no-input"
+[[task]]
+title = "Filter logs (Lucene)"
+run = "auth0 logs list --filter \"{{log_filter}}\" --number 50 --json --no-input"
+[[task]]
+title = "Stream logs (runs until interrupted; use a timeout)"
+run = "auth0 logs tail --json-compact --number 10"
+[[task]]
+title = "List APIs (resource servers)"
+run = "auth0 apis list --json --no-input"
+[[task]]
+title = "List roles"
+run = "auth0 roles list --json --no-input"
+[[task]]
+title = "List actions"
+run = "auth0 actions list --json --no-input"
+[[task]]
+title = "Switch the default tenant (changes global state)"
+run = "auth0 tenants use {{tenant}}"
+[[task]]
+title = "Raw Management API GET"
+run = "auth0 api get \"clients/{{app_id}}\" --no-input"
+[[task]]
+title = "Raw API GET with query parameters"
+run = "auth0 api get \"users\" -q \"q=email:{{user_email}}\" -q \"search_engine=v3\" --no-input"
+[[task]]
+title = "Query one tenant without changing the default"
+run = "auth0 apps list --tenant {{tenant}} --json --no-input"
+[[task]]
+title = "Discover query parameters of a list command"
+run = "auth0 users search --schema --json"
+
+[[gotcha]]
+text = "Without --no-input the CLI may prompt (pickers, confirmations) and hang an agent; it also prints tables unless --json or --json-compact is given."
+[[gotcha]]
+text = "Plain auth0 login is the device flow: a human must approve in a browser. Agents use the client-credentials login instead."
+[[gotcha]]
+text = "Client-credentials login needs an M2M application authorized for the Management API with the scopes the task needs; missing scopes give 403."
+[[gotcha]]
+text = "--force on delete commands (and auth0 api delete) skips the confirmation prompt: never add it unless the user asked for that deletion."
+[[gotcha]]
+text = "auth0 tenants use changes the default tenant globally for every later shell. Prefer --tenant {{tenant}} per command."
+[[gotcha]]
+text = "--reveal-secrets (-r) prints client_secret and signing keys: avoid it unless needed, and never paste the output into chat or commits."
+[[gotcha]]
+text = "Management API rate limits apply to every command; most list commands (apps, apis, users search, logs) cap --number at 1000 (default 100). Back off and retry on 429."
+[[gotcha]]
+text = "AUTH0_AGENT_MODE=true or --agent-mode forces JSON output and no prompts; it is auto-enabled for AI agents, so check --help if output looks different."
+[[gotcha]]
+text = "Interactive sessions expire; calls then fail until auth0 login is repeated. Client-credentials logins avoid this."
+
+[output]
+json_flag = "--json"
+errors = "stderr, non-zero exit; --json-compact for one line per record, --csv on list commands, --debug for HTTP detail"
+
+[[command]]
+name = "login"
+summary = "Authenticate (device flow, or client credentials with --domain/--client-id/--client-secret)"
+[[command]]
+name = "logout"
+summary = "Remove stored credentials"
+[[command]]
+name = "tenants"
+summary = "list, use, open: manage logged-in tenants"
+[[command]]
+name = "apps"
+summary = "Applications: list, show, create, update, delete, open, use, search (Early Access)"
+[[command]]
+name = "apis"
+summary = "APIs (resource servers) and their scopes"
+[[command]]
+name = "users"
+summary = "Users: search, search-by-email, show, create, update, delete, roles, blocks"
+[[command]]
+name = "roles"
+summary = "Roles and their permissions"
+[[command]]
+name = "orgs"
+summary = "Organizations, members, invitations"
+[[command]]
+name = "actions"
+summary = "Actions: list, create, deploy, update, delete"
+[[command]]
+name = "rules"
+summary = "Legacy rules"
+[[command]]
+name = "connections"
+summary = "Identity connections"
+[[command]]
+name = "client-grants"
+summary = "Client grants (M2M application to API access)"
+[[command]]
+name = "logs"
+summary = "list, tail, show tenant logs"
+[[command]]
+name = "api"
+summary = "auth0 api <method> <path>: raw Management API call (-q, --data)"
+[[command]]
+name = "domains"
+summary = "Custom domains"
+[[command]]
+name = "email"
+summary = "Email provider and templates"
+[[command]]
+name = "universal-login"
+summary = "Universal Login branding and templates"
+[[command]]
+name = "sessions"
+summary = "User sessions"
+[[command]]
+name = "refresh-tokens"
+summary = "Refresh tokens"
+[[command]]
+name = "guardian"
+summary = "MFA factors and policies"
+[[command]]
+name = "flows"
+summary = "Forms and flows"
+[[command]]
+name = "quickstarts"
+summary = "Quickstart apps"
+[[command]]
+name = "test"
+summary = "Test login and token flows"
+[[command]]
+name = "terraform"
+summary = "terraform generate: export tenant config"
+[[command]]
+name = "completion"
+summary = "Shell completion scripts"
