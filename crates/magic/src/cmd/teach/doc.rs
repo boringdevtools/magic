@@ -258,6 +258,13 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
             out.push(Issue::error(format!("var[{i}].name: duplicate name")));
         }
         seen.push(&v.name);
+        if let Some(dv) = &v.default
+            && !super::overlay::plain_ok(dv)
+        {
+            out.push(Issue::error(format!(
+                "var[{i}].default: must match [A-Za-z0-9._:/@+=,-]{{1,128}}"
+            )));
+        }
         if v.secret && v.default.is_some() {
             out.push(Issue::error(format!(
                 "var[{i}].default: a secret var must not have a default"
@@ -294,14 +301,24 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
                     if !a.base_url.starts_with("https://") {
                         out.push(Issue::error("api.base_url: must start with https://"));
                     }
+                    // Rendered inside a double-quoted shell string in a code span.
+                    if a.base_url
+                        .chars()
+                        .any(|c| c.is_whitespace() || matches!(c, '`' | '"' | '\'' | '$' | '\\'))
+                    {
+                        out.push(Issue::error(
+                            "api.base_url: must not contain whitespace, quotes, backticks, $ or \\",
+                        ));
+                    }
                     let ok_auth = a.auth == "bearer"
                         || a.auth == "basic"
-                        || a.auth
-                            .strip_prefix("header:")
-                            .is_some_and(|n| !n.is_empty() && !n.contains(char::is_whitespace));
+                        || a.auth.strip_prefix("header:").is_some_and(|n| {
+                            !n.is_empty()
+                                && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                        });
                     if !ok_auth {
                         out.push(Issue::error(
-                            "api.auth: must be bearer, basic or header:<Name>",
+                            "api.auth: must be bearer, basic or header:<Name> (Name: [A-Za-z0-9-])",
                         ));
                     }
                     if !d.vars.iter().any(|v| v.name == a.token_var && v.secret) {
@@ -333,10 +350,19 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
         if s.contains("TODO") {
             out.push(Issue::error(format!("{key}: contains TODO")));
         }
+        let substituted = key.starts_with("auth.steps[")
+            || key == "auth.check"
+            || key == "api.base_url"
+            || (key.starts_with("gotcha[") && key.ends_with("].text"))
+            || (key.starts_with("task[") && (key.ends_with("].run") || key.ends_with("].parse")));
         for n in placeholders(s) {
             if !d.vars.iter().any(|v| v.name == n) {
                 out.push(Issue::error(format!(
                     "{key}: undeclared variable `{{{{{n}}}}}`"
+                )));
+            } else if !substituted {
+                out.push(Issue::warning(format!(
+                    "{key}: `{{{{{n}}}}}` is not substituted in this field"
                 )));
             }
         }
@@ -401,12 +427,22 @@ mod tests {
     #[test]
     fn bad_fixtures() {
         let cases: &[(&str, &str, &str, &str)] = &[
-            (bad!("name_bad"), "Demo", "name", "name"),
+            (bad!("name_bad"), "Demo", "name: must match", "name"),
             (bad!("name_reserved"), "list", "reserved name", "reserved"),
             (bad!("name_stem"), "other", "file stem", "stem"),
             (bad!("kind_unknown"), "demo", "kind", "kind"),
-            (bad!("doc_version_zero"), "demo", "doc_version", "dv"),
-            (bad!("var_name_bad"), "demo", "var[0].name", "vn"),
+            (
+                bad!("doc_version_zero"),
+                "demo",
+                "doc_version: must be at least 1",
+                "dv",
+            ),
+            (
+                bad!("var_name_bad"),
+                "demo",
+                "var[0].name: must match",
+                "vn",
+            ),
             (
                 bad!("var_duplicate"),
                 "demo",
@@ -469,7 +505,24 @@ mod tests {
                 "cc",
             ),
             (bad!("api_missing"), "demo", "api: required", "am"),
-            (bad!("base_url_http"), "demo", "api.base_url", "bu"),
+            (
+                bad!("base_url_http"),
+                "demo",
+                "api.base_url: must start with https://",
+                "bu",
+            ),
+            (
+                bad!("base_url_quote"),
+                "demo",
+                "api.base_url: must not contain",
+                "bq",
+            ),
+            (
+                bad!("var_default_charset"),
+                "demo",
+                "var[0].default: must match",
+                "dc",
+            ),
             (bad!("api_auth_bad"), "demo", "api.auth", "aa"),
             (bad!("token_var_not_secret"), "demo", "api.token_var", "tv"),
             (bad!("endpoint_method"), "demo", "endpoint[0].method", "em"),
@@ -607,5 +660,19 @@ mod tests {
         assert_eq!(lint(&t, &s), vec![]);
         let (t, s) = nm(41);
         assert!(has(&t, &s, "name"));
+    }
+
+    #[test]
+    fn review_rules() {
+        let base = "schema = 1\nname = \"demo\"\nkind = \"api\"\nsummary = \"Demo\"\ndoc_version = 1\n[[var]]\nname = \"tok\"\ndescription = \"token\"\nsecret = true\n[api]\nbase_url = \"https://x.test\"\ntoken_var = \"tok\"\n";
+        let ok = format!("{base}auth = \"header:X-Api-Key\"\n");
+        assert!(lint(&ok, "demo").is_empty(), "{:?}", lint(&ok, "demo"));
+        let bad = format!("{base}auth = 'header:X\"; id'\n");
+        assert!(has(&bad, "demo", "api.auth: must be"));
+        let cli = "schema = 1\nname = \"demo\"\nkind = \"cli\"\nsummary = \"uses {{x}}\"\ndoc_version = 1\n[[var]]\nname = \"x\"\ndescription = \"d\"\ndefault = \"eu-1\"\n";
+        let is = lint(cli, "demo");
+        assert_eq!(is.len(), 1, "{is:?}");
+        assert_eq!(is[0].level, Level::Warning);
+        assert!(is[0].msg.starts_with("summary: `{{x}}` is not substituted"));
     }
 }

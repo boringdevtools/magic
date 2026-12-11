@@ -16,7 +16,8 @@ const TOKEN_PREFIXES: [&str; 7] = [
 ];
 const MAX_LIST: usize = 5;
 
-fn plain_ok(s: &str) -> bool {
+/// The plain value charset of 2.7 (also used by `doc::lint` for `[[var]] default`).
+pub fn plain_ok(s: &str) -> bool {
     (1..=128).contains(&s.len())
         && s.bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._:/@+=,-".contains(&b))
