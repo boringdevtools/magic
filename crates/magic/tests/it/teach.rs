@@ -361,3 +361,94 @@ fn overlay_mode_kept_after_show() {
         0o600
     );
 }
+
+const PROJECT: &str =
+    "[vars]\ntenant = \"proj.eu.auth0.com\"\n[[gotcha]]\ntext = \"Project gotcha.\"\n";
+
+/// Writes a project overlay under `cwd` (with a `.git` dir) and returns its canonical path.
+fn project_overlay(w: &W) -> PathBuf {
+    let cwd = w.tmp.path().join("cwd");
+    fs::create_dir_all(cwd.join(".git")).unwrap();
+    let p = cwd.join(".magic/teach/auth0.toml");
+    w.put(p.clone(), PROJECT);
+    fs::canonicalize(p).unwrap()
+}
+
+fn sha256(b: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
+}
+
+#[test]
+fn untrusted_project_overlay_ignored() {
+    let w = W::new();
+    w.install_fixtures();
+    let p = project_overlay(&w);
+    let o = w.run(&["auth0"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let s = out(&o);
+    let line4 = format!(
+        "project overlay ignored (not trusted): {}; a human runs \"magic teach trust\"",
+        p.display()
+    );
+    assert_eq!(s.lines().nth(3), Some(line4.as_str()), "{s}");
+    assert!(s.contains("| overlay: user\n"));
+    assert!(!s.contains("Project gotcha"));
+    assert!(s.contains("- tenant = acme.eu.auth0.com (user)"));
+}
+
+#[test]
+fn trusted_project_overlay_merged() {
+    let w = W::new();
+    w.install_fixtures();
+    let p = project_overlay(&w);
+    let toml = format!(
+        "schema = 1\n[[trusted]]\npath = \"{}\"\nsha256 = \"{}\"\n",
+        p.display(),
+        sha256(PROJECT.as_bytes())
+    );
+    w.put(w.tmp.path().join("state/magic/teach/trust.toml"), &toml);
+    let o = w.run(&["auth0"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let s = out(&o);
+    assert!(s.contains("| overlay: user, project\n"), "{s}");
+    assert!(s.contains("- tenant = proj.eu.auth0.com (project)"), "{s}");
+    assert!(s.contains("--domain proj.eu.auth0.com"), "{s}");
+    assert!(s.contains("- (project) Project gotcha.\n"), "{s}");
+    assert!(!s.contains("not trusted"));
+    // A changed file is untrusted again.
+    fs::write(&p, PROJECT.replace("Project", "Changed")).unwrap();
+    let s = out(&w.run(&["auth0"]));
+    assert!(s.contains("project overlay ignored (not trusted)"), "{s}");
+    assert!(!s.contains("Changed gotcha"));
+}
+
+#[test]
+fn trust_without_tty_exit_1() {
+    let w = W::new();
+    w.install_fixtures();
+    project_overlay(&w);
+    let o = w.run(&["trust"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(!w.tmp.path().join("state/magic/teach/trust.toml").exists());
+}
+
+#[test]
+fn show_lints_secret_default() {
+    let w = W::new();
+    let doc = fs::read_to_string(fixture("docs/auth0.toml"))
+        .unwrap()
+        .replace("secret = true", "secret = true\ndefault = \"x\"");
+    w.put(w.doc_path("auth0"), &doc);
+    let o = w.run(&["auth0"]);
+    assert_eq!(code(&o), 1);
+    assert!(out(&o).is_empty());
+    assert!(
+        err(&o).contains("secret var must not have a default"),
+        "{}",
+        err(&o)
+    );
+}

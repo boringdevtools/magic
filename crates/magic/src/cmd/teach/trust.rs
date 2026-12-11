@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 
 use super::paths::Paths;
+use super::store::{sha256_hex, write_atomic};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trusted {
@@ -73,7 +73,7 @@ impl Store {
 
     /// Missing file = empty store.
     pub fn load(paths: &Paths) -> Result<Store> {
-        let f = store_path(paths);
+        let f = paths.trust_file();
         match fs::read_to_string(&f) {
             Ok(t) => Store::parse(&t).with_context(|| f.display().to_string()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Store::default()),
@@ -81,16 +81,13 @@ impl Store {
         }
     }
 
-    /// Atomic write: tempfile in the same dir, then persist.
+    /// Atomic write (tmp + rename).
     pub fn save(&self, paths: &Paths) -> Result<()> {
-        let f = store_path(paths);
-        let dir = f.parent().context("trust.toml has no parent")?;
-        fs::create_dir_all(dir)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        tmp.write_all(self.to_toml().as_bytes())?;
-        tmp.as_file().sync_all()?;
-        tmp.persist(&f).map_err(|e| e.error)?;
-        Ok(())
+        let f = paths.trust_file();
+        if let Some(dir) = f.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        write_atomic(&f, self.to_toml().as_bytes(), None)
     }
 }
 
@@ -99,17 +96,6 @@ pub enum ProjectOverlay {
     Absent,
     Untrusted(PathBuf),
     Trusted(PathBuf, String),
-}
-
-pub fn store_path(paths: &Paths) -> PathBuf {
-    paths.state.join("teach").join("trust.toml")
-}
-
-pub fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 /// Walk up from `cwd`: first dir where `marker(dir)` is an existing path; stop after the dir

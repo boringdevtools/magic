@@ -66,8 +66,6 @@ impl Paths {
         self.user_overlays_dir().join(format!("{tool}.toml"))
     }
 
-    // Used by trust.rs (T5, `teach trust`).
-    #[allow(dead_code)]
     pub fn trust_file(&self) -> PathBuf {
         self.state.join("teach").join("trust.toml")
     }

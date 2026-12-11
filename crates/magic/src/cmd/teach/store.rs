@@ -103,8 +103,6 @@ pub fn near<'a>(tool: &str, names: &'a [String]) -> Vec<&'a str> {
         .collect()
 }
 
-// Used by S2 (install, lock) and trust.
-#[allow(dead_code)]
 pub fn sha256_hex(bytes: &[u8]) -> String {
     Sha256::digest(bytes)
         .iter()
@@ -113,8 +111,6 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 /// tmp file in the same dir + rename; `mode` applied before the rename.
-// Used by S2 (install, lock.toml) and S3 (`teach new`), and by trust.
-#[allow(dead_code)]
 pub fn write_atomic(path: &Path, bytes: &[u8], mode: Option<u32>) -> Result<()> {
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty());
     let dir = dir.unwrap_or_else(|| Path::new("."));
