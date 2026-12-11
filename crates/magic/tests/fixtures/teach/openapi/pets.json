@@ -1,0 +1,27 @@
+{
+  "openapi": "3.0.3",
+  "info": { "title": "Pet store", "version": "1.0.0" },
+  "servers": [{ "url": "https://pets.example.com/v1/" }],
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": { "type": "http", "scheme": "bearer" }
+    }
+  },
+  "paths": {
+    "/pets": {
+      "get": { "summary": "List pets", "tags": ["pets"] },
+      "post": { "operationId": "createPet", "tags": ["pets"] }
+    },
+    "/pets/{id}": {
+      "parameters": [{ "name": "id", "in": "path" }],
+      "get": { "summary": "Show a pet\n  with a   long\tname", "tags": ["pets"] },
+      "delete": { "summary": "Remove a pet", "tags": ["pets", "admin"] }
+    },
+    "/owners": {
+      "get": { "summary": "List owners", "tags": ["owners"] },
+      "options": { "summary": "CORS" }
+    },
+    "/shared": { "$ref": "#/components/pathItems/shared" },
+    "/health": { "get": {} }
+  }
+}

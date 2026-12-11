@@ -1,0 +1,37 @@
+schema = 1
+name = "auth0"
+kind = "cli"
+summary = "Auth0 tenant management CLI"
+tool_version = ">=1.4"
+doc_version = 3
+
+[[var]]
+name = "tenant"
+description = "tenant domain"
+[[var]]
+name = "client_id"
+description = "M2M application client id"
+[[var]]
+name = "client_secret"
+description = "M2M application client secret"
+secret = true
+[auth]
+steps = [
+  'auth0 login --domain {{tenant}} --client-id {{client_id}} --client-secret "{{client_secret}}"',
+]
+check = "auth0 tenants list --json"
+[[task]]
+title = "List applications"
+run = "auth0 apps list --json"
+parse = "jq -r '.[].client_id'"
+[[gotcha]]
+text = "Always pass --json and --no-input: without them the CLI prints a table and prompts on a tty."
+[output]
+json_flag = "--json"
+errors = "stderr, exit 1"
+[[command]]
+name = "apps"
+summary = "Manage applications"
+[[command]]
+name = "logs"
+summary = "Show tenant logs"

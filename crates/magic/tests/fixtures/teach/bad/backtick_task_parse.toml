@@ -1,0 +1,9 @@
+schema = 1
+name = "demo"
+kind = "cli"
+summary = "Demo"
+doc_version = 1
+[[task]]
+title = "t"
+run = "a"
+parse = "jq `x`"

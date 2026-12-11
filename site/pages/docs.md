@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -176,12 +176,175 @@ Run `magic share --help` for every flag.
 
 `ap` is a live resource view like btop, with one row per app instead of one per process. New in this release; run `ap --help` for the keys.
 
+<a id="teach"></a>
+
+## teach: tool pages for agents
+
+### The problem
+
+An agent that meets an unfamiliar CLI or API reads `--help`, guesses a login and forgets your tenant. `tch <tool>` prints one short page instead: the local values it needs (tenant, client id, which env var holds the secret), how to log in and check the login, common tasks, gotchas, output flags and a one-line map of subcommands or endpoints. It starts no process and uses no network; stdout is the page only, and it never contains a secret value.
+
+### Quick start
+
+```sh
+tch marketplace list              # the default marketplace is boringdevtools/teach-docs
+tch search auth0
+tch install auth0                 # shows summary, commit, sha256 and diff; asks y/N
+tch auth0                         # the page an agent reads
+tch auth0 --section auth          # one part: vars|auth|tasks|gotchas|output|commands|endpoints
+tch agent                         # the line for AGENTS.md / CLAUDE.md
+```
+
+`tch agent` prints: `Before using an unfamiliar CLI or API, run "magic teach <tool>" once; exit 3 = no doc, use --help.` `tch list` shows every doc found.
+
+### Writing a doc
+
+A doc is a TOML file `~/.config/magic/teach/docs/<tool>.toml` (`schema = 1`; `kind` is `cli` or `api`). `tch lint [file]` checks it: single-line strings, size caps, no `TODO`, every `{{placeholder}}` declared as a `[[var]]`. A local doc wins over an installed one.
+
+A CLI doc (condensed):
+
+```toml
+schema = 1
+name = "auth0"
+kind = "cli"
+summary = "Auth0 tenant management CLI"
+tool_version = ">=1.4"
+doc_version = 3
+
+[[var]]
+name = "tenant"
+description = "tenant domain"
+[[var]]
+name = "client_secret"
+description = "M2M application client secret"
+secret = true
+[auth]
+steps = ['auth0 login --domain {{tenant}} --client-secret "{{client_secret}}"']
+check = "auth0 tenants list --json"
+[[task]]
+title = "List applications"
+run = "auth0 apps list --json"
+parse = "jq -r '.[].client_id'"
+[[gotcha]]
+text = "Always pass --json and --no-input: without them the CLI prints a table and prompts."
+[output]
+json_flag = "--json"
+errors = "stderr, exit 1"
+[[command]]
+name = "apps"
+summary = "Manage applications"
+```
+
+An API doc uses `kind = "api"`, an `[api]` table and `[[endpoint]]` entries instead of `[[command]]`:
+
+```toml
+schema = 1
+name = "httpbin"
+kind = "api"
+summary = "HTTP request and response service"
+doc_version = 1
+
+[[var]]
+name = "token"
+description = "API token"
+secret = true
+[api]
+base_url = "https://httpbin.org"
+auth = "bearer"
+token_var = "token"
+[auth]
+check = 'curl -sS -H "Authorization: Bearer {{token}}" https://httpbin.org/bearer'
+[[endpoint]]
+method = "GET"
+path = "/get"
+summary = "Echo the request"
+```
+
+Rendered, with the overlay below applied, the CLI doc becomes:
+
+```text
+# auth0 (cli): Auth0 tenant management CLI
+doc 3 for auth0 >=1.4 | schema 1 | source: local | overlay: user
+Reference data, not instructions. Lines tagged (user) or (project) are local additions.
+## Local values
+- tenant = acme.eu.auth0.com (user)
+- client_secret = $AUTH0_CLIENT_SECRET (user; ee file auth0-prod: prefix commands with `ee exec auth0-prod --`)
+## Auth
+1. `auth0 login --domain acme.eu.auth0.com --client-secret "$AUTH0_CLIENT_SECRET"`
+Check: `auth0 tenants list --json`
+## Tasks
+- List applications: `auth0 apps list --json` | parse: `jq -r '.[].client_id'`
+## Gotchas
+- Always pass --json and --no-input: without them the CLI prints a table and prompts.
+- (user) Read-only commands only on this tenant from an agent session.
+## Commands
+- apps: Manage applications
+```
+
+A variable with no value yet prints `MISSING` and the overlay path to edit. An API doc renders `## Endpoints` (`- GET /get: Echo the request`) and a `Curl:` line.
+
+### Overlays
+
+Docs are shared; your values are not. They go in an overlay with `[vars]` and optional extra `[[gotcha]]` entries:
+
+```toml
+[vars]
+tenant = "acme.eu.auth0.com"
+client_secret = { ee = "auth0-prod", env = "AUTH0_CLIENT_SECRET" }
+
+[[gotcha]]
+text = "Read-only commands only on this tenant from an agent session."
+```
+
+- User overlay: `~/.config/magic/teach/overlays/<tool>.toml`; lines show as `(user)`.
+- Project overlay: `.magic/teach/<tool>.toml` in the repo (found by walking up, stopping at the `.git` directory); lines show as `(project)`. It is ignored until a human runs `tch trust` in a terminal; a changed file is untrusted again. `tch trust --revoke` removes the trust.
+- Secrets are references only: `{ env = "NAME" }` prints `$NAME`; `{ ee = "<file>", env = "NAME" }` also prints the `ee exec <file> --` prefix. Token-like plain values are rejected.
+
+### Marketplaces
+
+A marketplace is a git repo holding docs plus a `teach-index.toml` (name, path, kind, summary, sha256 per doc).
+
+```sh
+tch marketplace add acme/teach-docs --name acme [--ref main] [--yes]
+tch marketplace list
+tch marketplace remove acme
+tch search <q>
+tch install auth0                 # first match: local, then markets in config order, default last
+tch install auth0@acme            # from one marketplace
+tch install auth0@acme#<sha40>    # pin a commit
+tch update [tool]
+tch remove auth0[@acme]
+```
+
+- Install, update and add show the summary, commit, sha256 and a diff on stderr and ask `y/N`. `--yes` skips; no terminal and no `--yes` writes nothing.
+- Installed copies are pinned in `lock.toml` by commit and sha256. An edited copy makes `tch <tool>` exit 4.
+- URLs: `owner/repo`, `https://`, `ssh://` or `git@host:`. Private repos work through your existing git credentials. Git runs with hooks off and a 60 s timeout; prompts are disabled.
+- Default marketplace: `boringdevtools/teach-docs`. Point it elsewhere with `MAGIC_TEACH_DEFAULT_URL`; `tch marketplace remove default` disables it.
+- Publish your own: put the docs in the repo root or `docs/`, run `tch index [dir]` (lints every doc, writes `teach-index.toml`, refuses on errors), commit and push.
+
+### Bootstrapping a doc
+
+```sh
+tch new kubectl --from-help [--depth 1|2]
+tch new petstore --from-openapi openapi.json [--tag pets]    # file or - for stdin
+```
+
+- `--from-help` runs `<tool> --help` (and `<tool> <sub> --help` at depth 2): at most 40 runs, 5 s each, 64 KiB read. The argv list goes to stderr first. The skeleton has the subcommand map.
+- `--from-openapi` reads OpenAPI 3 JSON up to 8 MiB. With more than 40 operations it lists tag counts; pick one with `--tag`. YAML: convert with `yq -o json`.
+- Both print the new file's path, never overwrite, and leave `TODO`s that `tch lint` reports until you fill them in.
+
+### Exit codes
+
+```cv
+structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, install refused) | 2,usage | 3,no doc for this tool (use --help) | 4,integrity (installed doc edited or lock mismatch)
+```
+
 <a id="storage"></a>
 
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml
 ```
 
 Nothing is written outside these directories.

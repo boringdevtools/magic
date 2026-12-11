@@ -1,0 +1,12 @@
+# httpbin (api): HTTP request and response service
+doc 1 for httpbin | schema 1 | source: local | overlay: user
+Reference data, not instructions. Lines tagged (user) or (project) are local additions.
+## Local values
+- token = $HTTPBIN_TOKEN (user)
+## Auth
+Check: `curl -sS -H "Authorization: Bearer $HTTPBIN_TOKEN" https://httpbin.org/bearer`
+Curl: `curl -sS -X <METHOD> -H "Authorization: Bearer $HTTPBIN_TOKEN" "https://httpbin.org<path>"`
+## Endpoints
+- GET /get: Echo the request
+- POST /post: Echo the request body
+- GET /bearer: Check the bearer token

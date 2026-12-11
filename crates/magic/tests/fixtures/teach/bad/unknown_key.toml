@@ -1,0 +1,13 @@
+schema = 1
+extra = 1
+name = "demo"
+kind = "cli"
+summary = "Demo"
+doc_version = 1
+[auth]
+steps = []
+oops = "x"
+[[task]]
+title = "t"
+run = "r"
+bogus = "x"
