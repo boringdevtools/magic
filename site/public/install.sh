@@ -280,6 +280,11 @@ do_install() {
   cp "${tmpdir}/${name}/magic" "${INSTALL_DIR}/.magic.new.$$"
   chmod +x "${INSTALL_DIR}/.magic.new.$$"
   mv -f "${INSTALL_DIR}/.magic.new.$$" "${INSTALL_DIR}/magic"
+  if [ -f "${tmpdir}/${name}/msh" ]; then
+    cp "${tmpdir}/${name}/msh" "${INSTALL_DIR}/.msh.new.$$"
+    chmod +x "${INSTALL_DIR}/.msh.new.$$"
+    mv -f "${INSTALL_DIR}/.msh.new.$$" "${INSTALL_DIR}/msh"
+  fi
   for l in $LINKS; do
     ln -sf magic "${INSTALL_DIR}/${l}"
   done
@@ -330,7 +335,7 @@ do_install() {
 }
 
 do_uninstall() {
-  for bin in magic $LINKS; do
+  for bin in magic msh $LINKS; do
     if [ -e "${INSTALL_DIR}/${bin}" ] || [ -L "${INSTALL_DIR}/${bin}" ]; then
       rm -f "${INSTALL_DIR}/${bin}"
       log "removed ${INSTALL_DIR}/${bin}"

@@ -52,11 +52,25 @@ alias slk='magic slack'
 alias tch='magic teach'
 "#;
 
+const MSH: &str = r#"# magic init msh: merge into $XDG_CONFIG_HOME/magic/msh.toml (msh reads TOML; nothing to eval).
+# ee and eee are msh builtins; msh exports MAGIC_INIT_V=2 itself.
+[alias]
+rr = "magic run"
+bt = "magic term"
+pp = "magic power"
+ap = "magic apps"
+bk = "magic backup"
+sy = "magic sync"
+slk = "magic slack"
+tch = "magic teach"
+"#;
+
 pub fn script(shell: &str) -> anyhow::Result<&'static str> {
     Ok(match shell {
         "bash" | "zsh" => BASH,
         "fish" => FISH,
-        other => bail!("unknown shell '{other}' (use bash, zsh, fish)"),
+        "msh" => MSH,
+        other => bail!("unknown shell '{other}' (use bash, zsh, fish, msh)"),
     })
 }
 
@@ -74,7 +88,29 @@ mod tests {
                 assert!(s.contains(&format!("alias {a}=")), "{sh} missing {a}");
             }
         }
-        assert!(script("nu").is_err());
+        let e = script("nu").unwrap_err().to_string();
+        assert_eq!(e, "unknown shell 'nu' (use bash, zsh, fish, msh)");
+    }
+
+    #[test]
+    fn msh_matches_bash_aliases() {
+        let t: toml::Table = script("msh").unwrap().parse().unwrap();
+        let got: std::collections::BTreeMap<String, String> = t["alias"]
+            .as_table()
+            .unwrap()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.as_str().unwrap().to_string()))
+            .collect();
+        let want: std::collections::BTreeMap<String, String> = BASH
+            .lines()
+            .filter_map(|l| l.strip_prefix("alias "))
+            .map(|l| {
+                let (k, v) = l.split_once('=').unwrap();
+                (k.to_string(), v.trim_matches('\'').to_string())
+            })
+            .collect();
+        assert_eq!(got, want);
+        assert!(!got.contains_key("ee") && !got.contains_key("eee"));
     }
 
     /// The wrappers must eval the binary's stdout so `cd` really changes `$PWD`.
