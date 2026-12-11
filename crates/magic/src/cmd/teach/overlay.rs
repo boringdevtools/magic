@@ -3,7 +3,9 @@
 use anyhow::{Result, bail};
 
 use super::doc::string_problem;
-use super::types::{Doc, Gotcha, Issue, Merged, MergedVar, Overlay, Scope, Task, VarValue};
+use super::types::{
+    Doc, Gotcha, Issue, ListEntry, Merged, MergedVar, Overlay, Scope, Task, VarKind, VarValue,
+};
 
 const TOKEN_PREFIXES: [&str; 7] = [
     "xoxp-",
@@ -70,11 +72,121 @@ fn list<'a>(t: &'a toml::Table, key: &str) -> Result<Vec<&'a toml::Table>> {
         .collect()
 }
 
-fn parse_var(name: &str, v: &toml::Value, secret: bool) -> Result<VarValue> {
+/// What the var is declared as: a doc var (`Str`/`List`), or unknown (`Any`, `parse_shape`).
+#[derive(Clone, Copy)]
+enum Decl {
+    Str { secret: bool },
+    List,
+    Any,
+}
+
+const MAX_ENTRIES: usize = 20;
+
+fn parse_ref(key: &str, t: &toml::Table) -> Result<VarValue> {
+    for k in t.keys() {
+        if k != "env" && k != "ee" {
+            bail!("`{key}`: unknown reference key `{k}`");
+        }
+    }
+    let env = match t.get("env") {
+        Some(toml::Value::String(s)) => s.clone(),
+        Some(_) => bail!("`{key}.env`: must be a string"),
+        None => bail!("`{key}.env`: missing"),
+    };
+    if !env_ok(&env) {
+        bail!("`{key}.env`: does not match [A-Z_][A-Z0-9_]*");
+    }
+    let ee = match t.get("ee") {
+        Some(toml::Value::String(s)) => {
+            if !plain_ok(s) {
+                bail!("`{key}.ee`: value does not match [A-Za-z0-9._:/@+=,-]{{1,128}}");
+            }
+            Some(s.clone())
+        }
+        Some(_) => bail!("`{key}.ee`: must be a string"),
+        None => None,
+    };
+    Ok(VarValue::Ref { env, ee })
+}
+
+fn name_ok(s: &str) -> bool {
+    let b = s.as_bytes();
+    (1..=40).contains(&b.len())
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || b"._-".contains(c))
+}
+
+fn parse_list(key: &str, arr: &[toml::Value]) -> Result<VarValue> {
+    if arr.len() > MAX_ENTRIES {
+        bail!("`{key}`: more than {MAX_ENTRIES} entries");
+    }
+    let mut out: Vec<ListEntry> = Vec::new();
+    for (i, e) in arr.iter().enumerate() {
+        let ek = format!("{key}[{i}]");
+        let Some(t) = e.as_table() else {
+            bail!("`{ek}`: must be a table");
+        };
+        for k in t.keys() {
+            if !["name", "value", "note", "env"].contains(&k.as_str()) {
+                bail!("`{ek}`: unknown key `{k}`");
+            }
+        }
+        let get = |k: &str, required: bool| -> Result<Option<String>> {
+            match t.get(k) {
+                Some(toml::Value::String(s)) => Ok(Some(s.clone())),
+                Some(_) => bail!("`{ek}.{k}`: must be a string"),
+                None if required => bail!("`{ek}.{k}`: missing"),
+                None => Ok(None),
+            }
+        };
+        let name = get("name", true)?.unwrap_or_default();
+        if !name_ok(&name) {
+            bail!("`{ek}.name`: does not match [a-z0-9][a-z0-9._-]{{0,39}}");
+        }
+        if out.iter().any(|x| x.name == name) {
+            bail!("`{ek}.name`: duplicate name");
+        }
+        let value = get("value", true)?.unwrap_or_default();
+        if !plain_ok(&value) {
+            bail!("`{ek}.value`: value does not match [A-Za-z0-9._:/@+=,-]{{1,128}}");
+        }
+        if TOKEN_PREFIXES.iter().any(|p| value.starts_with(p)) {
+            bail!("`{ek}.value`: value looks like a token");
+        }
+        let note = get("note", false)?;
+        if let Some(n) = &note {
+            if let Some(why) = string_problem(n) {
+                bail!("`{ek}.note`: {why}");
+            }
+            if n.len() > 120 {
+                bail!("`{ek}.note`: longer than 120 bytes");
+            }
+        }
+        let env = get("env", false)?;
+        if env.as_deref().is_some_and(|e| !env_ok(e)) {
+            bail!("`{ek}.env`: does not match [A-Z_][A-Z0-9_]*");
+        }
+        out.push(ListEntry {
+            name,
+            value,
+            note,
+            env,
+        });
+    }
+    Ok(VarValue::List(out))
+}
+
+fn parse_var(name: &str, v: &toml::Value, decl: Decl) -> Result<VarValue> {
     let key = format!("vars.{name}");
     match v {
+        toml::Value::Array(arr) => match decl {
+            Decl::Str { .. } => bail!("`{key}`: a list is only allowed on a list var"),
+            _ => parse_list(&key, arr),
+        },
+        _ if matches!(decl, Decl::List) => bail!("`{key}`: a list var takes an array of tables"),
         toml::Value::String(s) => {
-            if secret {
+            if matches!(decl, Decl::Str { secret: true }) {
                 bail!("`{key}`: a secret var takes only a reference ({{ env = \"NAME\" }})");
             }
             if !plain_ok(s) {
@@ -86,33 +198,10 @@ fn parse_var(name: &str, v: &toml::Value, secret: bool) -> Result<VarValue> {
             Ok(VarValue::Plain(s.clone()))
         }
         toml::Value::Table(t) => {
-            if !secret {
+            if matches!(decl, Decl::Str { secret: false }) {
                 bail!("`{key}`: a reference is only allowed on a secret var");
             }
-            for k in t.keys() {
-                if k != "env" && k != "ee" {
-                    bail!("`{key}`: unknown reference key `{k}`");
-                }
-            }
-            let env = match t.get("env") {
-                Some(toml::Value::String(s)) => s.clone(),
-                Some(_) => bail!("`{key}.env`: must be a string"),
-                None => bail!("`{key}.env`: missing"),
-            };
-            if !env_ok(&env) {
-                bail!("`{key}.env`: does not match [A-Z_][A-Z0-9_]*");
-            }
-            let ee = match t.get("ee") {
-                Some(toml::Value::String(s)) => {
-                    if !plain_ok(s) {
-                        bail!("`{key}.ee`: value does not match [A-Za-z0-9._:/@+=,-]{{1,128}}");
-                    }
-                    Some(s.clone())
-                }
-                Some(_) => bail!("`{key}.ee`: must be a string"),
-                None => None,
-            };
-            Ok(VarValue::Ref { env, ee })
+            parse_ref(&key, t)
         }
         _ => bail!("`{key}`: must be a string or a reference table"),
     }
@@ -121,6 +210,16 @@ fn parse_var(name: &str, v: &toml::Value, secret: bool) -> Result<VarValue> {
 /// Deserialize an overlay and check it against `doc`; warnings (unknown keys) are returned,
 /// rule violations are an error naming the key, never the value.
 pub fn parse(text: &str, doc: &Doc) -> Result<(Overlay, Vec<Issue>)> {
+    parse_inner(text, Some(doc))
+}
+
+/// Like `parse` without a doc: any valid var name, plain or reference strings, list rules.
+#[allow(dead_code)] // used by the market wave
+pub fn parse_shape(text: &str) -> Result<(Overlay, Vec<Issue>)> {
+    parse_inner(text, None)
+}
+
+fn parse_inner(text: &str, doc: Option<&Doc>) -> Result<(Overlay, Vec<Issue>)> {
     let table: toml::Table = match text.parse() {
         Ok(t) => t,
         Err(e) => {
@@ -142,10 +241,24 @@ pub fn parse(text: &str, doc: &Doc) -> Result<(Overlay, Vec<Issue>)> {
         None => {}
         Some(toml::Value::Table(vars)) => {
             for (name, v) in vars {
-                let Some(var) = doc.vars.iter().find(|d| &d.name == name) else {
-                    bail!("`vars.{name}`: not declared in the doc");
+                let decl = match doc {
+                    Some(doc) => {
+                        let Some(var) = doc.vars.iter().find(|d| &d.name == name) else {
+                            bail!("`vars.{name}`: not declared in the doc");
+                        };
+                        match var.kind {
+                            VarKind::List => Decl::List,
+                            VarKind::String => Decl::Str { secret: var.secret },
+                        }
+                    }
+                    None => {
+                        if !super::doc::valid_var_name(name) {
+                            bail!("`vars.{name}`: invalid var name");
+                        }
+                        Decl::Any
+                    }
                 };
-                o.vars.insert(name.clone(), parse_var(name, v, var.secret)?);
+                o.vars.insert(name.clone(), parse_var(name, v, decl)?);
             }
         }
         Some(_) => bail!("`vars`: must be a table"),
@@ -228,10 +341,19 @@ mod tests {
     use super::*;
 
     fn doc() -> Doc {
-        toml::from_str(include_str!(
+        let mut d: Doc = toml::from_str(include_str!(
             "../../../tests/fixtures/teach/docs/auth0.toml"
         ))
-        .unwrap()
+        .unwrap();
+        d.vars.push(crate::cmd::teach::types::Var {
+            name: "tenants".into(),
+            description: "T".into(),
+            example: None,
+            default: None,
+            secret: false,
+            kind: VarKind::List,
+        });
+        d
     }
 
     fn err(text: &str) -> String {
@@ -339,12 +461,94 @@ mod tests {
                 "SECRETVAL",
             ),
             ("[vars]\ntenant = SECRETVAL\n", "line 2", "SECRETVAL"),
+            (
+                "[vars]\ntenants = [{ name = \"a\", value = \"ok\" }, { name = \"b\", value = \"bad SECRETVAL\" }]\n",
+                "vars.tenants[1].value",
+                "SECRETVAL",
+            ),
+            (
+                "[vars]\ntenants = [{ name = \"a\", value = \"ok\", note = \"SECRETVAL\\n\" }]\n",
+                "vars.tenants[0].note",
+                "SECRETVAL",
+            ),
+            (
+                "[vars]\ntenants = [{ name = \"a\", value = \"ok\", env = \"lowSECRETVAL\" }]\n",
+                "vars.tenants[0].env",
+                "SECRETVAL",
+            ),
+            (
+                "[vars]\ntenants = [{ name = \"a\", value = \"ok\", SECRETVAL = \"x\" }]\n",
+                "vars.tenants[0]",
+                "\"x\"",
+            ),
+            (
+                "[vars]\ntenants = [{ name = \"Bad SECRETVAL\", value = \"ok\" }]\n",
+                "vars.tenants[0].name",
+                "SECRETVAL",
+            ),
+            (
+                "[vars]\ntenants = \"SECRETVAL\"\n",
+                "vars.tenants",
+                "SECRETVAL",
+            ),
+            (
+                "[vars]\ntenant = [{ name = \"a\", value = \"SECRETVAL\" }]\n",
+                "vars.tenant",
+                "SECRETVAL",
+            ),
         ];
         for (text, key, value) in cases {
             let m = err(text);
             assert!(m.contains(key), "{m} lacks {key}");
             assert!(!m.contains(value), "{m} leaks {value}");
         }
+    }
+
+    #[test]
+    fn list_values_and_shape() {
+        let text = "[vars]\ntenants = [{ name = \"acme-prod\", value = \"a.eu\", note = \"ro\", env = \"A_S\" }, { name = \"dev\", value = \"d\" }]\n";
+        let (o, _) = parse(text, &doc()).unwrap();
+        let VarValue::List(l) = &o.vars["tenants"] else {
+            panic!()
+        };
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].env.as_deref(), Some("A_S"));
+        assert_eq!(l[1].note, None);
+        let (o, _) = parse("[vars]\ntenants = []\n", &doc()).unwrap();
+        assert_eq!(o.vars["tenants"], VarValue::List(vec![]));
+        assert!(err("[vars]\ntenants = [{ name = \"a\", value = \"x\" }, { name = \"a\", value = \"y\" }]\n").contains("vars.tenants[1].name"));
+        let many = "{ name = \"a\", value = \"x\" },".repeat(21);
+        assert!(err(&format!("[vars]\ntenants = [{many}]\n")).contains("vars.tenants"));
+        let (o, _) = parse_shape(text).unwrap();
+        assert!(matches!(o.vars["tenants"], VarValue::List(_)));
+        let (o, _) =
+            parse_shape("[vars]\nfoo = \"bar\"\nsec = { env = \"X\", ee = \"f\" }\n").unwrap();
+        assert_eq!(o.vars.len(), 2);
+        assert!(parse_shape("[vars]\nBad = \"x\"\n").is_err());
+        assert!(parse_shape("[vars]\nfoo = \"has space\"\n").is_err());
+        assert!(parse_shape("[vars]\nfoo = { env = \"lower\" }\n").is_err());
+    }
+
+    #[test]
+    fn list_replaces_whole_by_scope() {
+        let l = |n: &str| {
+            VarValue::List(vec![ListEntry {
+                name: n.into(),
+                value: "v".into(),
+                note: None,
+                env: None,
+            }])
+        };
+        let mut u = Overlay::default();
+        u.vars.insert("tenants".into(), l("u1"));
+        let mut p = Overlay::default();
+        p.vars.insert("tenants".into(), l("p1"));
+        let m = merge(&doc(), Some(&u), Some(&p));
+        let t = m.vars.iter().find(|v| v.var.name == "tenants").unwrap();
+        assert_eq!(t.value, Some((l("p1"), Scope::Project)));
+        let m = merge(&doc(), Some(&u), None);
+        let t = m.vars.iter().find(|v| v.var.name == "tenants").unwrap();
+        assert_eq!(t.value, Some((l("u1"), Scope::User)));
     }
 
     #[test]

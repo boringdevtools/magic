@@ -50,6 +50,15 @@ pub struct Doc {
     pub endpoints: Vec<Endpoint>,
 }
 
+/// `kind` of a `[[var]]`: one value, or a list of named entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VarKind {
+    #[default]
+    String,
+    List,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Var {
     pub name: String,
@@ -60,6 +69,8 @@ pub struct Var {
     pub default: Option<String>,
     #[serde(default)]
     pub secret: bool,
+    #[serde(default)]
+    pub kind: VarKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -124,6 +135,18 @@ pub enum VarValue {
         #[serde(default)]
         ee: Option<String>,
     },
+    List(Vec<ListEntry>),
+}
+
+/// One entry of a list var (`env` is a reference name, rendered `$ENV`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ListEntry {
+    pub name: String,
+    pub value: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub env: Option<String>,
 }
 
 /// A user or project overlay. Unknown keys are ignored here (`overlay::parse` warns).

@@ -2,7 +2,7 @@
 
 use anyhow::{Result, anyhow, bail};
 
-use super::types::{Doc, Issue, Kind, RESERVED};
+use super::types::{Doc, Issue, Kind, RESERVED, VarKind};
 
 /// The string rule shared by docs and overlays: single line, ≤ 300 bytes, no control, bidi or
 /// zero-width characters. `None` = fine, else the reason (never the value).
@@ -35,6 +35,15 @@ pub fn parse(text: &str) -> Result<Doc> {
         && *n > 1
     {
         bail!("schema {n} is newer than this magic reads (1): update magic");
+    }
+    if let Some(toml::Value::Array(vars)) = table.get("var") {
+        for (i, v) in vars.iter().enumerate() {
+            match v.get("kind") {
+                None => {}
+                Some(toml::Value::String(s)) if s == "string" || s == "list" => {}
+                Some(_) => bail!("var[{i}].kind: must be \"string\" or \"list\""),
+            }
+        }
     }
     toml::from_str(text).map_err(|e| anyhow!("invalid doc: {e}"))
 }
@@ -123,7 +132,14 @@ fn unknown_walk(t: &toml::Table) -> Vec<Issue> {
     let arrays: [(&str, &[&str]); 5] = [
         (
             "var",
-            &["name", "description", "example", "default", "secret"],
+            &[
+                "name",
+                "description",
+                "example",
+                "default",
+                "secret",
+                "kind",
+            ],
         ),
         ("task", &["title", "run", "parse"]),
         ("gotcha", &["text"]),
@@ -270,7 +286,25 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
                 "var[{i}].default: a secret var must not have a default"
             )));
         }
+        if v.kind == VarKind::List {
+            if v.secret {
+                out.push(Issue::error(format!(
+                    "var[{i}].secret: a list var must not be secret"
+                )));
+            }
+            if v.default.is_some() {
+                out.push(Issue::error(format!(
+                    "var[{i}].default: a list var must not have a default"
+                )));
+            }
+        }
     }
+    cap(
+        &mut out,
+        "list var",
+        d.vars.iter().filter(|v| v.kind == VarKind::List).count(),
+        4,
+    );
 
     // counts
     cap(&mut out, "task", d.tasks.len(), 15);
@@ -359,6 +393,14 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
             if !d.vars.iter().any(|v| v.name == n) {
                 out.push(Issue::error(format!(
                     "{key}: undeclared variable `{{{{{n}}}}}`"
+                )));
+            } else if d
+                .vars
+                .iter()
+                .any(|v| v.name == n && v.kind == VarKind::List)
+            {
+                out.push(Issue::error(format!(
+                    "{key}: `{{{{{n}}}}}` is a list var and is never substituted"
                 )));
             } else if !substituted {
                 out.push(Issue::warning(format!(
@@ -563,6 +605,36 @@ mod tests {
         assert!(msgs.iter().any(|m| m.contains("extra")));
         assert!(msgs.iter().any(|m| m.contains("auth.oops")));
         assert!(msgs.iter().any(|m| m.contains("task[0].bogus")));
+    }
+
+    #[test]
+    fn list_var_rules() {
+        let v = |extra: &str| {
+            format!(
+                "{}[[var]]\nname = \"t\"\ndescription = \"d\"\n{extra}",
+                head()
+            )
+        };
+        assert!(lint(&v("kind = \"list\"\n"), "demo").is_empty());
+        assert!(lint(&v("kind = \"string\"\n"), "demo").is_empty());
+        assert!(has(&v("kind = \"map\"\n"), "demo", "var[0].kind"));
+        assert!(has(
+            &v("kind = \"list\"\nsecret = true\n"),
+            "demo",
+            "var[0].secret"
+        ));
+        assert!(has(
+            &v("kind = \"list\"\ndefault = \"x\"\n"),
+            "demo",
+            "var[0].default"
+        ));
+        let mut s = v("kind = \"list\"\n");
+        s.push_str("[[task]]\ntitle = \"a\"\nrun = \"echo {{t}}\"\n");
+        assert!(has(&s, "demo", "task[0].run: `{{t}}` is a list var"));
+        let many = repeat(5, |i| {
+            format!("[[var]]\nname = \"l{i}\"\ndescription = \"d\"\nkind = \"list\"\n")
+        });
+        assert!(has(&many, "demo", "list var: 5 entries"));
     }
 
     #[test]

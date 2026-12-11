@@ -1,6 +1,6 @@
 //! The page (plan "Rendering rules"). Pure.
 
-use super::types::{Kind, Merged, Meta, Scope, Section, Source, VarValue};
+use super::types::{Kind, Merged, Meta, Scope, Section, Source, VarKind, VarValue};
 
 /// `false` for `commands` on an API doc and `endpoints` on a CLI doc (caller exits 2).
 pub fn section_allowed(kind: Kind, section: Section) -> bool {
@@ -134,13 +134,15 @@ fn lookup(m: &Merged, name: &str) -> Option<String> {
         .iter()
         .find(|v| v.var.name == name)
         .and_then(|v| v.value.as_ref())
-        .map(|(val, _)| shown(val))
+        .and_then(|(val, _)| shown(val))
 }
 
-fn shown(v: &VarValue) -> String {
+/// Lists are never expanded inline.
+fn shown(v: &VarValue) -> Option<String> {
     match v {
-        VarValue::Plain(s) => s.clone(),
-        VarValue::Ref { env, .. } => format!("${env}"),
+        VarValue::Plain(s) => Some(s.clone()),
+        VarValue::Ref { env, .. } => Some(format!("${env}")),
+        VarValue::List(_) => None,
     }
 }
 
@@ -179,11 +181,14 @@ fn body(m: &Merged, meta: &Meta, s: Section) -> Vec<String> {
                         "- {name} = ${env} ({}; ee file {f}: prefix commands with `ee exec {f} --`)",
                         scope.as_str()
                     )),
+                    VarValue::List(_) => {}
                 }
             }
             for v in m.vars.iter().filter(|v| v.value.is_none()) {
                 let name = &v.var.name;
-                let example = if v.var.secret {
+                let example = if v.var.kind == VarKind::List {
+                    format!("{name} = [{{ name = \"...\", value = \"...\" }}]")
+                } else if v.var.secret {
                     format!("{name} = {{ env = \"NAME\" }}")
                 } else {
                     format!("{name} = \"...\"")
@@ -193,6 +198,29 @@ fn body(m: &Merged, meta: &Meta, s: Section) -> Vec<String> {
                     v.var.description,
                     meta.user_overlay_path.display()
                 ));
+            }
+            for v in &m.vars {
+                if let Some((VarValue::List(entries), scope)) = &v.value {
+                    l.push(format!(
+                        "### {} ({}): {}",
+                        v.var.name,
+                        scope.as_str(),
+                        v.var.description
+                    ));
+                    if entries.is_empty() {
+                        l.push("- (none)".into());
+                    }
+                    for e in entries {
+                        let mut line = format!("- {} = {}", e.name, e.value);
+                        if let Some(env) = &e.env {
+                            line.push_str(&format!(" | env ${env}"));
+                        }
+                        if let Some(n) = &e.note {
+                            line.push_str(&format!(" | {n}"));
+                        }
+                        l.push(line);
+                    }
+                }
             }
         }
         Section::Auth => {
@@ -331,6 +359,30 @@ mod tests {
             page,
             include_str!("../../../tests/fixtures/teach/auth0.page.txt")
         );
+    }
+
+    const LIST_DOC: &str = "schema = 1\nname = \"lt\"\nkind = \"cli\"\nsummary = \"S\"\ndoc_version = 1\n\
+[[var]]\nname = \"tenants\"\ndescription = \"Auth0 tenants\"\nkind = \"list\"\n\
+[[var]]\nname = \"other\"\ndescription = \"Other\"\nkind = \"list\"\n\
+[[task]]\ntitle = \"t\"\nrun = \"x {{tenants}}\"\n";
+
+    #[test]
+    fn list_vars_render() {
+        let ov = "[vars]\ntenants = [{ name = \"acme-prod\", value = \"a.eu.auth0.com\", note = \"read-only\", env = \"ACME_SECRET\" }, { name = \"dev\", value = \"d\" }]\n";
+        let page = render(&merged(LIST_DOC, Some(ov)), &meta(), Some(Section::Vars));
+        assert!(page.contains(
+            "- other: MISSING (Other). Add `other = [{ name = \"...\", value = \"...\" }]` under [vars]"
+        ));
+        assert!(page.ends_with(
+            "### tenants (user): Auth0 tenants\n- acme-prod = a.eu.auth0.com | env $ACME_SECRET | read-only\n- dev = d\n"
+        ), "{page}");
+        let page = render(
+            &merged(LIST_DOC, Some("[vars]\ntenants = []\n")),
+            &meta(),
+            None,
+        );
+        assert!(page.contains("### tenants (user): Auth0 tenants\n- (none)\n"));
+        assert!(page.contains("`x {{tenants}}`"), "{page}");
     }
 
     #[test]
