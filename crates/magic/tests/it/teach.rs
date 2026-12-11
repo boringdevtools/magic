@@ -323,7 +323,6 @@ fn later_slices_not_available() {
         &["search", "x"][..],
         &["install", "x"],
         &["index"],
-        &["new", "x", "--from-help"],
     ] {
         let o = w.run(args);
         assert_eq!(code(&o), 1, "{args:?}");
