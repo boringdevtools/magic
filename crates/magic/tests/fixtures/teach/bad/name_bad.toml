@@ -1,0 +1,5 @@
+schema = 1
+name = "Demo"
+kind = "cli"
+summary = "Demo"
+doc_version = 1

@@ -1,0 +1,17 @@
+schema = 1
+name = "demo"
+kind = "api"
+summary = "Demo"
+doc_version = 1
+[[var]]
+name = "tok"
+description = "token"
+secret = true
+[api]
+base_url = "https://x.test"
+auth = "bearer"
+token_var = "tok"
+[[endpoint]]
+method = "FETCH"
+path = "/a"
+summary = "s"

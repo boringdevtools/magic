@@ -1,0 +1,11 @@
+schema = 1
+name = "demo"
+kind = "cli"
+summary = "Demo"
+doc_version = 1
+[[var]]
+name = "a"
+description = "d"
+[[var]]
+name = "a"
+description = "d"

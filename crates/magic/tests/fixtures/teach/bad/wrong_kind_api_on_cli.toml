@@ -1,0 +1,9 @@
+schema = 1
+name = "demo"
+kind = "cli"
+summary = "Demo"
+doc_version = 1
+[api]
+base_url = "https://x.test"
+auth = "bearer"
+token_var = "tok"
