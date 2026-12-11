@@ -33,7 +33,7 @@ summary of the long bisync page, treat as unverified):
 | `--backup-dir1/2`                  | **[V]** "non-overlapping path on the same remote": `<crypt>:trash/<date>` beside `<crypt>:data` fits the wording; with an env-defined crypt remote `[T0]`          |
 | `--conflict-suffix`                | **[V]** one string or two comma-separated; `{DateOnly}` **[S]**. Resulting file name with `pathname`: docs show no example `[T0]`                                  |
 | `--conflict-resolve newer`         | **[S]** winner copied, loser renamed or deleted per `--conflict-loser`; values `num` (default), `pathname`, `delete` **[V]**                                       |
-| Exit codes                         | **[S]** 0 ok, 1 retryable, 2 usage, 7 critical (needs `--resync`). Cap abort: exit 1 + `too many deletes` **[1.60]**; ≥ 1.76 recheck `[T0]`                                     |
+| Exit codes                         | **[S]** 0 ok, 1 retryable, 2 usage, 7 critical (needs `--resync`). Cap abort: exit 1 + `too many deletes` **[1.60]**; ≥ 1.76 recheck `[T0]`                        |
 | Filters change                     | **[S]** rclone keeps an `.md5` beside the filters file and aborts on mismatch. Section 4.1 Q7 stays: `magic` checks first and never starts rclone                  |
 | `--resync`                         | **[V]** default mode `path1`; base directories must exist on both sides. "does not delete anything" **[S]**. `--check-access` together with `--resync`: mixed text |
 | Lock                               | **[S]** `<workdir>/PATH1..PATH2.lck` with the PID; local only (C1 holds). Exit code of a second run `[T0]`                                                         |

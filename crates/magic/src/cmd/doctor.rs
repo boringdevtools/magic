@@ -62,6 +62,29 @@ struct Tool {
 
 const TOOLS: &[Tool] = &[
     Tool {
+        name: "drive (encrypted folder sync)",
+        deps: &[
+            Dep {
+                bins: &["rclone"],
+                what: "rclone (1.76.0 or newer)",
+                pkgs: ["rclone", "rclone", "rclone", "rclone"],
+                linux_only: false,
+            },
+            Dep {
+                bins: &["inotifywait"],
+                what: "inotifywait (change events; else interval-only)",
+                pkgs: ["inotify-tools", "inotify-tools", "inotify-tools", ""],
+                linux_only: true,
+            },
+            Dep {
+                bins: &["systemctl"],
+                what: "systemctl (drive install)",
+                pkgs: ["systemd", "systemd", "systemd", ""],
+                linux_only: true,
+            },
+        ],
+    },
+    Tool {
         name: "bt (terminal in the browser)",
         deps: &[
             Dep {
@@ -243,6 +266,86 @@ pub enum Status {
 
 fn pkg_fix(pm: Pm, pkgs: [&str; 4], bin: &str) -> String {
     install_cmd(pm, &pkgs).unwrap_or_else(|| format!("install `{bin}` with your package manager"))
+}
+
+/// Minimum rclone for `drive` (bisync fixes).
+const DRIVE_RCLONE_MIN: (u64, u64, u64) = (1, 76, 0);
+
+/// Parses the first line of `rclone version` (`rclone v1.60.1-DEV`).
+pub fn parse_rclone_version(text: &str) -> Option<(u64, u64, u64)> {
+    let v = text
+        .lines()
+        .next()?
+        .split_whitespace()
+        .nth(1)?
+        .strip_prefix('v')?;
+    let mut it = v.split('.').map(|p| {
+        p.chars()
+            .take_while(char::is_ascii_digit)
+            .collect::<String>()
+            .parse::<u64>()
+            .ok()
+    });
+    Some((it.next()??, it.next()??, it.next()??))
+}
+
+/// Rows (status, "message: fix") for the `drive` checks.
+pub fn drive_lines(
+    have: &dyn Fn(&str) -> bool,
+    rclone_version: Option<&str>,
+    max_user_watches: Option<u64>,
+    dirs: Option<u64>,
+    pm: Pm,
+) -> Vec<(Status, String)> {
+    let mut v = Vec::new();
+    if !have("rclone") {
+        let fix = pkg_fix(pm, ["rclone", "rclone", "rclone", "rclone"], "rclone");
+        v.push((
+            Status::Warn,
+            format!("rclone not found (drive needs 1.76.0 or newer): {fix}"),
+        ));
+    } else {
+        match rclone_version.and_then(parse_rclone_version) {
+            Some(x) if x >= DRIVE_RCLONE_MIN => {
+                v.push((Status::Ok, format!("rclone {}.{}.{}", x.0, x.1, x.2)));
+            }
+            Some(x) => v.push((
+                Status::Warn,
+                format!(
+                    "rclone {}.{}.{} is too old, drive needs 1.76.0 or newer: install a current release from rclone.org",
+                    x.0, x.1, x.2
+                ),
+            )),
+            None => v.push((Status::Warn, "rclone version unreadable, drive needs 1.76.0 or newer".into())),
+        }
+    }
+    if have("inotifywait") {
+        v.push((Status::Ok, "inotifywait".into()));
+    } else {
+        let fix = pkg_fix(
+            pm,
+            ["inotify-tools", "inotify-tools", "inotify-tools", ""],
+            "inotifywait",
+        );
+        v.push((
+            Status::Warn,
+            format!("inotifywait not found, drive runs interval-only: {fix}"),
+        ));
+    }
+    if let (Some(w), Some(d)) = (max_user_watches, dirs) {
+        if w < d {
+            v.push((
+                Status::Warn,
+                format!("fs.inotify.max_user_watches {w} is below {d} watched directories: sudo sysctl fs.inotify.max_user_watches={}", (d * 2).max(65536)),
+            ));
+        } else {
+            v.push((
+                Status::Ok,
+                format!("fs.inotify.max_user_watches {w} for {d} directories"),
+            ));
+        }
+    }
+    v
 }
 
 /// Lines (status, message, fix) for the `share --control` checks on Hyprland/sway.
@@ -497,6 +600,32 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    {
+        o.head("drive (versions and limits)");
+        let have = |b: &str| which(b).is_some();
+        let ver = which("rclone").and_then(|p| {
+            let out = std::process::Command::new(p).arg("version").output().ok()?;
+            Some(String::from_utf8_lossy(&out.stdout).into_owned())
+        });
+        let watches = std::fs::read_to_string("/proc/sys/fs/inotify/max_user_watches")
+            .ok()
+            .and_then(|t| t.trim().parse().ok());
+        // dirs: None until drive.toml is readable from here (private module).
+        for (st, msg) in drive_lines(&have, ver.as_deref(), watches, None, pm) {
+            // Presence of the binaries is already listed by TOOLS above.
+            if msg.starts_with("rclone not found") || msg.starts_with("inotifywait") {
+                continue;
+            }
+            match st {
+                Status::Ok => o.ok(&msg),
+                Status::Warn => {
+                    o.optional_missing += 1;
+                    o.warn(&msg, "");
+                }
+            }
+        }
+    }
+
     if let Some(wm) = Wm::detect() {
         o.head("share --control (Wayland)");
         let have = |b: &str| which(b).is_some();
@@ -660,5 +789,64 @@ mod tests {
         let p = d.path().to_str().unwrap();
         assert!(find_in(p, "tool").is_some());
         assert!(find_in(p, "nope").is_none());
+    }
+
+    fn dl(bins: &[&str], v: Option<&str>, w: Option<u64>, d: Option<u64>) -> Vec<(Status, String)> {
+        drive_lines(&|b| bins.contains(&b), v, w, d, Pm::Dnf)
+    }
+
+    #[test]
+    fn rclone_versions() {
+        assert_eq!(
+            parse_rclone_version("rclone v1.60.1-DEV\n- os/arch"),
+            Some((1, 60, 1))
+        );
+        assert_eq!(parse_rclone_version("rclone v1.76.0"), Some((1, 76, 0)));
+        assert_eq!(parse_rclone_version("nonsense"), None);
+    }
+
+    #[test]
+    fn drive_all_good() {
+        let l = dl(
+            &["rclone", "inotifywait"],
+            Some("rclone v1.76.0"),
+            Some(65536),
+            Some(100),
+        );
+        assert!(l.iter().all(|(s, _)| *s == Status::Ok), "{l:?}");
+        assert!(!l.is_empty());
+    }
+
+    #[test]
+    fn drive_rows() {
+        let l = dl(&["inotifywait"], None, None, None);
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0].0, Status::Warn);
+        assert!(l[0].1.contains("rclone not found"));
+        let l = dl(
+            &["rclone", "inotifywait"],
+            Some("rclone v1.60.1-DEV"),
+            None,
+            None,
+        );
+        assert!(
+            l.iter()
+                .any(|(s, m)| *s == Status::Warn && m.contains("1.76.0"))
+        );
+        let l = dl(&["rclone"], Some("rclone v1.76.0"), None, None);
+        assert!(
+            l.iter()
+                .any(|(s, m)| *s == Status::Warn && m.contains("interval-only"))
+        );
+        let l = dl(
+            &["rclone", "inotifywait"],
+            Some("rclone v1.76.0"),
+            Some(8192),
+            Some(9000),
+        );
+        assert!(
+            l.iter()
+                .any(|(s, m)| *s == Status::Warn && m.contains("sysctl"))
+        );
     }
 }

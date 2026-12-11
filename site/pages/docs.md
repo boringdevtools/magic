@@ -176,6 +176,38 @@ Run `magic share --help` for every flag.
 
 `ap` is a live resource view like btop, with one row per app instead of one per process. New in this release; run `ap --help` for the keys.
 
+<a id="drive"></a>
+
+## drive: encrypted folder sync
+
+`drive` keeps a local folder and a remote in two-way sync with `rclone bisync`. The remote only sees ciphertext (an rclone crypt remote built from the environment; the key is the ee file `drive-<name>`). Needs rclone 1.76.0 or newer; `magic doctor` checks it.
+
+```cv
+structured-list Command,Action | drive init <name> <local> <remote>,write the config entry, create the key, first sync (push, pull or merge) | drive once [<name>],one sync pass (no name = all drives) | drive status [--format jsonl or pretty],last run, status (ok, held, blocked, needs resync), conflicts | drive resync <name>,rebuild the bisync listings after a blocked state | drive key export or import,move the key to another machine | drive config,print the config path
+```
+
+Config `~/.config/magic/drive.toml`, written by `drive init`, never overwritten:
+
+```toml
+[[drive]]
+name = "docs" # [a-z0-9_]+, also the ee file `drive-docs`
+local = "~/Drive"
+remote = "box:drive/docs" # plain rclone remote; magic wraps it in crypt
+mirrors = ["b2:my-bucket/docs"]
+encrypt = true # false = no crypt, one warning per run
+interval = "15m"
+mirror_interval = "1h"
+max_delete = 25 # percent
+trash_days = 30
+name_encoding = "base32" # base64 only on case-sensitive remotes
+exclude = ["*.partial", "*~", ".~lock.*#", ".DS_Store"]
+args = [] # extra rclone flags
+```
+
+State lives in `~/.local/state/magic/drive/<name>.json`. Exit codes: 0 ok, 1 error, 2 usage, 3 key locked, 4 held or blocked.
+
+Limits: bisync is not a backup (deleted files go to a dated trash, not forever); a drive with more than `max_delete` percent deletions is held, not synced; both sides edited leaves two files; the watch loop (`run`), systemd install, mirrors and `check` are not shipped yet; tested only against local remotes, not real providers.
+
 <a id="teach"></a>
 
 ## teach: tool pages for agents
