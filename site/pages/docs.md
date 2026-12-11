@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -176,12 +176,23 @@ Run `magic share --help` for every flag.
 
 `ap` is a live resource view like btop, with one row per app instead of one per process. New in this release; run `ap --help` for the keys.
 
+<a id="teach"></a>
+
+## teach: tool pages for agents
+
+`tch <tool>` prints a short page about a CLI or API for a coding agent: the local values it needs (tenant, client id, which env var holds the secret), how to log in and check the login, common tasks, gotchas, output flags and a one-line map of subcommands or endpoints. It starts no process and uses no network; stdout is the page only.
+
+- Docs are TOML files in `~/.config/magic/teach/docs/<tool>.toml` (schema 1). `tch lint` checks them: single-line strings, size caps, no `TODO`, every placeholder declared as a `[[var]]`.
+- Your values go in `~/.config/magic/teach/overlays/<tool>.toml` under `[vars]`. Secrets are references only: `token = { env = "API_TOKEN" }` or `{ ee = "prod", env = "API_TOKEN" }`; the page prints `$API_TOKEN` and the `ee exec prod --` prefix, never a value. Token-like plain values are rejected.
+- A repo can commit `.magic/teach/<tool>.toml`. It is ignored until a human runs `tch trust` in a terminal; a changed file is untrusted again.
+- `tch list`, `tch <tool> --section auth`, `tch agent` (prints the line to put in `AGENTS.md`). Exit codes: 0 ok, 1 error, 2 usage, 3 no doc for this tool, 4 integrity.
+
 <a id="storage"></a>
 
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml
 ```
 
 Nothing is written outside these directories.
