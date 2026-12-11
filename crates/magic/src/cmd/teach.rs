@@ -12,7 +12,7 @@ mod openapi;
 mod overlay;
 mod paths;
 mod render;
-mod store;
+pub(crate) mod store;
 mod trust;
 mod types;
 

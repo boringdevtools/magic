@@ -501,7 +501,9 @@ mod tests {
         let made = refresh_links(d.path());
         assert_eq!(
             made,
-            vec!["eee", "rr", "bt", "pp", "ap", "bk", "sy", "slk", "tch"]
+            vec![
+                "eee", "rr", "bt", "pp", "ap", "bk", "sy", "slk", "tch", "dr"
+            ]
         );
         assert_eq!(std::fs::read(d.path().join("ee")).unwrap(), b"real file");
         assert!(refresh_links(d.path()).is_empty());

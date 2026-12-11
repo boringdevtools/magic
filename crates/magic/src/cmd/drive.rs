@@ -3,6 +3,11 @@
 //! 2 usage / invalid config / refused, 3 ee key locked, 4 drive blocked, held or needs resync.
 mod args;
 mod config;
+mod key;
+mod lease;
+mod plan;
+mod state;
+mod status;
 
 use std::fmt;
 use std::path::PathBuf;
