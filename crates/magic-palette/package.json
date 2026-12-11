@@ -1,0 +1,16 @@
+{
+  "name": "@boringdevtools/magic-palette",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "bash ../../scripts/palette-deps.sh && cargo build --release -p magic-palette",
+    "lint": "bash ../../scripts/palette-deps.sh && cargo clippy -p magic-palette --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p magic-palette --check",
+    "typecheck": "bash ../../scripts/palette-deps.sh && cargo check -p magic-palette --all-targets",
+    "test": "bash ../../scripts/palette-deps.sh && cargo nextest run -p magic-palette"
+  },
+  "dependencies": {
+    "@boringdevtools/palette-core": "workspace:*",
+    "@boringdevtools/palette-kaihuman": "workspace:*"
+  }
+}

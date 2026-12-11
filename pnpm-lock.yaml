@@ -189,9 +189,30 @@ importers:
         version: 7.0.2
       vite-plus:
         specifier: 'catalog:'
-        version: 1.5.1(@vitest/ui@5.1.0(vitest@5.1.0))(typescript@7.0.2)
+        version: 1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2)
 
-  crates/magic: {}
+  crates/magic:
+    dependencies:
+      '@boringdevtools/palette-core':
+        specifier: workspace:*
+        version: link:../palette-core
+
+  crates/magic-palette:
+    dependencies:
+      '@boringdevtools/palette-core':
+        specifier: workspace:*
+        version: link:../palette-core
+      '@boringdevtools/palette-kaihuman':
+        specifier: workspace:*
+        version: link:../palette-kaihuman
+
+  crates/palette-core: {}
+
+  crates/palette-kaihuman:
+    dependencies:
+      '@boringdevtools/palette-core':
+        specifier: workspace:*
+        version: link:../palette-core
 
   packages/shared:
     devDependencies:
@@ -200,7 +221,7 @@ importers:
         version: 7.0.2
       vite-plus:
         specifier: 'catalog:'
-        version: 1.5.1(@vitest/ui@5.1.0(vitest@5.1.0))(typescript@7.0.2)
+        version: 1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2)
 
 packages:
 
@@ -1535,7 +1556,7 @@ snapshots:
       '@testing-library/dom': 10.4.2
       '@testing-library/user-event': 14.6.13(@testing-library/dom@10.4.2)
       '@vitest/browser': 5.1.0(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))(vitest@5.1.0)
-      vitest: 5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))
+      vitest: 5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))
     transitivePeerDependencies:
       - bufferutil
       - msw
@@ -1552,7 +1573,7 @@ snapshots:
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))
+      vitest: 5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))
       ws: 8.23.0
     transitivePeerDependencies:
       - bufferutil
@@ -1590,7 +1611,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.0
-      vitest: 5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))
+      vitest: 5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))
 
   '@vitest/utils@5.1.0':
     dependencies:
@@ -1781,7 +1802,7 @@ snapshots:
 
   obug@3.0.0: {}
 
-  oxfmt@0.76.0(vite-plus@1.5.1(@vitest/ui@5.1.0(vitest@5.1.0))(typescript@7.0.2)):
+  oxfmt@0.76.0(vite-plus@1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2)):
     dependencies:
       tinypool: 2.2.0
     optionalDependencies:
@@ -1804,7 +1825,7 @@ snapshots:
       '@oxfmt/binding-win32-arm64-msvc': 0.76.0
       '@oxfmt/binding-win32-ia32-msvc': 0.76.0
       '@oxfmt/binding-win32-x64-msvc': 0.76.0
-      vite-plus: 1.5.1(@vitest/ui@5.1.0(vitest@5.1.0))(typescript@7.0.2)
+      vite-plus: 1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2)
 
   oxlint-tsgolint@7.0.2005:
     optionalDependencies:
@@ -1815,7 +1836,7 @@ snapshots:
       '@oxlint-tsgolint/win32-arm64': 7.0.2005
       '@oxlint-tsgolint/win32-x64': 7.0.2005
 
-  oxlint@1.91.0(oxlint-tsgolint@7.0.2005)(vite-plus@1.5.1(@vitest/ui@5.1.0(vitest@5.1.0))(typescript@7.0.2)):
+  oxlint@1.91.0(oxlint-tsgolint@7.0.2005)(vite-plus@1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2)):
     optionalDependencies:
       '@oxlint/binding-android-arm-eabi': 1.91.0
       '@oxlint/binding-android-arm64': 1.91.0
@@ -1837,7 +1858,7 @@ snapshots:
       '@oxlint/binding-win32-ia32-msvc': 1.91.0
       '@oxlint/binding-win32-x64-msvc': 1.91.0
       oxlint-tsgolint: 7.0.2005
-      vite-plus: 1.5.1(@vitest/ui@5.1.0(vitest@5.1.0))(typescript@7.0.2)
+      vite-plus: 1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2)
 
   pathe@2.0.3: {}
 
@@ -1918,7 +1939,7 @@ snapshots:
       '@typescript/typescript-win32-arm64': 7.0.2
       '@typescript/typescript-win32-x64': 7.0.2
 
-  vite-plus@1.5.1(@vitest/ui@5.1.0(vitest@5.1.0))(typescript@7.0.2):
+  vite-plus@1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2):
     dependencies:
       '@oxc-project/runtime': 0.157.0
       '@oxc-project/types': 0.157.0
@@ -1930,11 +1951,11 @@ snapshots:
       '@vitest/snapshot': 5.1.0
       '@vitest/spy': 5.1.0
       '@vitest/utils': 5.1.0
-      oxfmt: 0.76.0(vite-plus@1.5.1(@vitest/ui@5.1.0(vitest@5.1.0))(typescript@7.0.2))
-      oxlint: 1.91.0(oxlint-tsgolint@7.0.2005)(vite-plus@1.5.1(@vitest/ui@5.1.0(vitest@5.1.0))(typescript@7.0.2))
+      oxfmt: 0.76.0(vite-plus@1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2))
+      oxlint: 1.91.0(oxlint-tsgolint@7.0.2005)(vite-plus@1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2))
       oxlint-tsgolint: 7.0.2005
       vite: '@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2)'
-      vitest: 5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))
+      vitest: 5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))
     optionalDependencies:
       '@voidzero-dev/vite-plus-darwin-arm64': 1.5.1
       '@voidzero-dev/vite-plus-darwin-x64': 1.5.1
@@ -1979,7 +2000,7 @@ snapshots:
       - vue-tsc
       - yaml
 
-  vitest@5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0(vitest@5.1.0))(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2)):
+  vitest@5.1.0(@vitest/browser-preview@5.1.0)(@vitest/ui@5.1.0)(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2)):
     dependencies:
       '@types/chai': 5.2.3
       '@vitest/mocker': 5.1.0(@voidzero-dev/vite-plus-core@1.5.1(typescript@7.0.2))

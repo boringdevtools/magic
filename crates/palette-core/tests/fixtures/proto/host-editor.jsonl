@@ -1,0 +1,5 @@
+{"type":"editor","view":"braindump","event":"open"}
+{"type":"editor","view":"braindump","event":"changed","text":"hello\nworld"}
+{"type":"editor","view":"braindump","event":"key","key":"ctrl+n"}
+{"type":"editor","view":"braindump","event":"pick","item":"dump:7"}
+{"type":"editor","view":"braindump","event":"hidden","text":"final"}

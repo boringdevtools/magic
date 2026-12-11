@@ -1,0 +1,19 @@
+> {"type":"query","id":1,"mode":"bookmarks","text":"g","submit":false,"main":false}
+< {"type":"items","id":1,"items":[],"more":true,"replace":true}
+> {"type":"query","id":2,"mode":"bookmarks","text":"gi","submit":false,"main":false}
+c 1
+x {"type":"items","id":1,"items":[{"id":"a","title":"late"}],"more":false,"replace":false}
+? {"type":"items","id":1,"items":[],"more":false,"replace":false}
+> {"type":"query","id":3,"mode":"repos","text":"m","submit":false,"main":false}
+< {"type":"items","id":3,"items":[],"more":false,"replace":true}
+< {"type":"items","id":2,"items":[],"more":false,"replace":true}
+? {"type":"done","id":2}
+> {"type":"action","id":4,"action":"default","item":"bm:1"}
+< {"type":"effect","do":"hide"}
+< {"type":"done","id":4}
+> {"type":"query","id":5,"mode":"capture","text":"x","submit":true,"main":false}
+> {"type":"cancel","id":5}
+x {"type":"error","id":5,"message":"aborted"}
+? {"type":"done","id":5}
+? {"type":"done","id":99}
+< {"type":"error","message":"no id: always shown"}

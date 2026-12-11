@@ -1,0 +1,47 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": [
+        "src/**",
+        "Cargo.toml",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/scripts/palette-deps.sh"
+      ],
+      "outputs": ["$TURBO_ROOT$/target/release/magic-palette"]
+    },
+    "lint": {
+      "inputs": [
+        "src/**",
+        "tests/**",
+        "Cargo.toml",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/scripts/palette-deps.sh"
+      ]
+    },
+    "format:check": { "inputs": ["src/**", "tests/**", "Cargo.toml"] },
+    "typecheck": {
+      "inputs": [
+        "src/**",
+        "tests/**",
+        "Cargo.toml",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/scripts/palette-deps.sh"
+      ]
+    },
+    "test": {
+      "inputs": [
+        "src/**",
+        "tests/**",
+        "Cargo.toml",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/scripts/palette-deps.sh"
+      ]
+    }
+  }
+}
