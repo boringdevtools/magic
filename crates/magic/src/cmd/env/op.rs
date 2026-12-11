@@ -690,7 +690,7 @@ pub fn run_setup(
             )
         })?;
     }
-    super::sync::run(ctx, false)
+    super::sync::run(ctx, false, true)
 }
 
 /// `ee op status`: config, vault reachability, local counts.

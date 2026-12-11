@@ -852,7 +852,7 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
             keep_plain,
         } => migrate::run(&ctx, dry_run, keep_plain)?,
         #[cfg(feature = "onepassword")]
-        Command::Sync { dry_run } => sync::run(&ctx, dry_run)?,
+        Command::Sync { dry_run, yes } => sync::run(&ctx, dry_run, yes)?,
         #[cfg(feature = "onepassword")]
         Command::Restore { name } => sync::restore(&ctx, name.as_deref())?,
         #[cfg(feature = "onepassword")]

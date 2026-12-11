@@ -31,6 +31,8 @@ pub fn run_rm(ctx: &mut Ctx, name: &str) -> Result<(), EeError> {
     fs::remove_file(&file).map_err(err_io)?;
     sync_dir(ctx);
     ctx.reload();
+    #[cfg(feature = "onepassword")]
+    super::sync::tombstone(ctx, name);
     eprintln!("removed {name}");
     Ok(())
 }
@@ -87,6 +89,8 @@ pub fn run_mv(ctx: &mut Ctx, old: &str, new: &str) -> Result<(), EeError> {
     }
     sync_dir(ctx);
     ctx.reload();
+    #[cfg(feature = "onepassword")]
+    super::sync::tombstone(ctx, old);
     eprintln!("moved {old} to {new}");
     Ok(())
 }

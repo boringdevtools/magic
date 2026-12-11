@@ -146,6 +146,18 @@ fn content(w: &World, name: &str) -> String {
     out(&o)
 }
 
+/// Marks op sync as configured (`ee rm`/`ee mv` then record tombstones).
+fn enable_op(w: &World) {
+    fs::create_dir_all(w.store()).unwrap();
+    let p = w.store().join("config.json");
+    let mut c: serde_json::Value = fs::read_to_string(&p)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    c["op"] = serde_json::json!({});
+    fs::write(&p, serde_json::to_string(&c).unwrap()).unwrap();
+}
+
 /// Replaces the encrypted file `name` with new content.
 fn change(w: &World, name: &str, body: &str) {
     let o = w.ee(&["rm", name]).output().unwrap();
@@ -315,6 +327,19 @@ fn local_delete_archives_remote() {
     assert!(!archived.is_empty());
     assert!(argv_log(&w).contains("--archive"));
     assert!(state(&w).unwrap()["files"].get("prod").is_none());
+}
+
+#[test]
+fn manual_delete_without_tombstone_restores() {
+    let w = World::new();
+    enable_op(&w);
+    w.seed("prod", body("one").as_bytes());
+    ok(&sync(&w));
+    fs::remove_file(age_path(&w, "prod")).unwrap();
+    ok(&sync_at(&w, &stub_dir(&w), &["--yes"]));
+    assert_eq!(documents(&w, VAULT).len(), 1);
+    assert_eq!(content(&w, "prod"), body("one"));
+    assert!(!argv_log(&w).contains("--archive"));
 }
 
 #[test]

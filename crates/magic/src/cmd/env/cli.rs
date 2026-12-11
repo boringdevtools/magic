@@ -27,7 +27,7 @@ pub const USAGE: &str = "usage: ee [<name>]\n\
        ee key store [--op]\n\
        ee lock\n\
        ee migrate [--dry-run] [--keep-plain]\n\
-       ee sync [--dry-run]\n\
+       ee sync [--dry-run] [--yes]\n\
        ee restore <name>|--all   (1Password copy replaces the local file)\n\
        ee help";
 
@@ -107,6 +107,8 @@ pub enum Command {
     },
     Sync {
         dry_run: bool,
+        /// Restore names missing locally without asking.
+        yes: bool,
     },
     /// Forces remote -> local; `None` = every remote item (`--all`).
     Restore {
@@ -247,12 +249,13 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
             })
         }
         "sync" => {
-            let (pos, fl) = split(rest, &["--dry-run"])?;
+            let (pos, fl) = split(rest, &["--dry-run", "--yes"])?;
             if !pos.is_empty() {
                 return usage("sync takes no names");
             }
             Ok(Command::Sync {
-                dry_run: !fl.is_empty(),
+                dry_run: fl.contains(&"--dry-run"),
+                yes: fl.contains(&"--yes"),
             })
         }
         "restore" => {
@@ -515,7 +518,20 @@ mod tests {
             ),
             (vec!["help"], Help),
             (vec!["--help"], Help),
-            (vec!["sync", "--dry-run"], Sync { dry_run: true }),
+            (
+                vec!["sync", "--dry-run"],
+                Sync {
+                    dry_run: true,
+                    yes: false,
+                },
+            ),
+            (
+                vec!["sync", "--yes"],
+                Sync {
+                    dry_run: false,
+                    yes: true,
+                },
+            ),
             (vec!["restore", "--all"], Restore { name: None }),
             (
                 vec!["restore", "prod"],

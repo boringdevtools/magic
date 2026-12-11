@@ -84,7 +84,16 @@ impl Action {
 }
 
 /// The table of 2.10. A side that changed wins over a deletion on the other.
-pub fn decide(local: Option<&str>, base: Option<&Base>, remote: Option<&Remote>) -> Action {
+///
+/// `deleted`: the name is tombstoned (`ee rm`/`ee mv` on this machine), so a
+/// missing local file with a remote item is a deliberate delete (Archive);
+/// otherwise it is an accident and the remote copy comes back (Pull).
+pub fn decide(
+    local: Option<&str>,
+    base: Option<&Base>,
+    remote: Option<&Remote>,
+    deleted: bool,
+) -> Action {
     let remote_changed = |b: &Base, r: &Remote| r.id != b.id || r.version != b.version;
     match (local, base, remote) {
         (None, None, None) => Action::None,
@@ -95,13 +104,32 @@ pub fn decide(local: Option<&str>, base: Option<&Base>, remote: Option<&Remote>)
         (Some(l), Some(b), None) if l == b.sha => Action::Trash,
         (Some(_), Some(_), None) => Action::Create,
         (None, Some(b), Some(r)) if remote_changed(b, r) => Action::Pull,
-        (None, Some(_), Some(_)) => Action::Archive,
+        (None, Some(_), Some(_)) if deleted => Action::Archive,
+        (None, Some(_), Some(_)) => Action::Pull,
         (Some(l), Some(b), Some(r)) => match (l != b.sha, remote_changed(b, r)) {
             (false, false) => Action::None,
             (true, false) => Action::Push,
             (false, true) => Action::Pull,
             (true, true) => Action::Conflict,
         },
+    }
+}
+
+/// The answer to "local file missing, remote item exists".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
+    Restore,
+    DeleteRemote,
+    Skip,
+}
+
+/// Parses a typed answer: `r`estore, `d`elete remote, anything else skips
+/// (the safe default; nothing changes).
+pub fn missing_choice(input: &str) -> Choice {
+    match input.trim().to_ascii_lowercase().as_str() {
+        "r" | "restore" => Choice::Restore,
+        "d" | "delete" => Choice::DeleteRemote,
+        _ => Choice::Skip,
     }
 }
 
@@ -224,6 +252,9 @@ pub struct State {
     pub files: BTreeMap<String, Base>,
     /// Names an auto-sync could not push yet (missing = none).
     pub pending: BTreeSet<String>,
+    /// Names deleted on purpose here (`ee rm`/`ee mv`); the next sync
+    /// archives their remote item (missing = none).
+    pub deleted: BTreeSet<String>,
 }
 
 impl State {
@@ -263,10 +294,21 @@ impl State {
                 pending.insert(n.to_string());
             }
         }
+        let mut deleted = BTreeSet::new();
+        if let Some(p) = o.get("deleted").filter(|p| !p.is_null()) {
+            for n in p
+                .as_array()
+                .ok_or_else(|| bad("deleted must be an array"))?
+            {
+                let n = n.as_str().ok_or_else(|| bad("deleted must hold strings"))?;
+                deleted.insert(n.to_string());
+            }
+        }
         Ok(State {
             vault,
             files,
             pending,
+            deleted,
         })
     }
 
@@ -283,6 +325,9 @@ impl State {
         if !self.pending.is_empty() {
             v["pending"] = serde_json::json!(self.pending);
         }
+        if !self.deleted.is_empty() {
+            v["deleted"] = serde_json::json!(self.deleted);
+        }
         let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
         s.push('\n');
         s
@@ -294,6 +339,7 @@ impl State {
             vault: vault.into(),
             files: BTreeMap::new(),
             pending: BTreeSet::new(),
+            deleted: BTreeSet::new(),
         };
         match fs::read_to_string(store.join(STATE_FILE)) {
             Ok(t) => {
@@ -527,7 +573,7 @@ fn act(env: &mut Env, dir: &Path, job: &Job, action: Action) -> Result<Option<Ba
                     id: b.id.clone(),
                     version: fresh.version,
                 };
-                let next = decide(None, job.base, Some(&r));
+                let next = decide(None, job.base, Some(&r), true);
                 eprintln!("  {name}: changed in 1Password meanwhile; {}", next.word());
                 let job = Job {
                     remote: Some(&r),
@@ -620,6 +666,7 @@ fn sync(
     vault: &str,
     dry_run: bool,
     only: Option<&BTreeSet<String>>,
+    ask: &dyn Fn(&str) -> Choice,
 ) -> Result<Outcome, EeError> {
     let dir = &ctx.paths.store;
     let items = match env.client.list() {
@@ -650,6 +697,7 @@ fn sync(
             names.extend(state.files.keys().cloned());
             names.extend(dups.keys().cloned());
             names.extend(state.pending.iter().cloned());
+            names.extend(state.deleted.iter().cloned());
             for e in ctx.entries.iter().filter(|e| e.kind == Kind::Plain) {
                 names.remove(&e.name);
                 let msg = "plain, run `ee migrate`; not synced".to_string();
@@ -710,20 +758,37 @@ fn sync(
             base: base.as_ref(),
             remote: remotes.get(&name),
         };
-        let action = decide(sha.as_deref(), job.base, job.remote);
+        let tomb = state.deleted.contains(&name);
+        let mut action = decide(sha.as_deref(), job.base, job.remote, tomb);
+        // A tombstone has nothing left to do without a remote item, or once the
+        // file exists again.
+        let stale_tomb = tomb && (job.remote.is_none() || local.is_some());
+        let accident = local.is_none() && base.is_some() && job.remote.is_some() && !tomb;
+        if accident && only.is_none() && !dry_run {
+            match ask(&name) {
+                Choice::Restore => {}
+                Choice::DeleteRemote => action = Action::Archive,
+                Choice::Skip => {
+                    eprintln!("skip {name}");
+                    continue;
+                }
+            }
+        }
         if action != Action::None {
             eprintln!("{} {name}", action.word());
         }
         if dry_run {
             continue;
         }
-        if action == Action::None && !state.pending.contains(&name) {
+        if action == Action::None && !state.pending.contains(&name) && !stale_tomb {
             continue;
         }
         match act(env, dir, &job, action) {
             Ok(next) => {
                 let was_pending = state.pending.remove(&name);
-                if next != base || was_pending {
+                // Done (archived, restored or nothing left): the tombstone has served.
+                let cleared = state.deleted.remove(&name);
+                if next != base || was_pending || cleared {
                     match next {
                         Some(b) => state.files.insert(name.clone(), b),
                         None => state.files.remove(&name),
@@ -904,7 +969,9 @@ pub fn auto(ctx: &Ctx, names: &BTreeSet<String>) -> bool {
     // Never prompts: a command that must not hang or ask twice. A locked key
     // is a failure like any other (warning, names pending).
     let r = with_env(ctx, false, |env, set| {
-        sync(ctx, env, &set.vault, false, Some(names))
+        sync(ctx, env, &set.vault, false, Some(names), &|_| {
+            Choice::Restore
+        })
     });
     let msg = match r {
         Ok(out) => match out.failed.into_iter().next() {
@@ -946,9 +1013,45 @@ fn record_pending(ctx: &Ctx, vault: &str, names: &BTreeSet<String>) {
     }
 }
 
-pub fn run(ctx: &Ctx, dry_run: bool) -> Result<(), EeError> {
+/// Asks on the tty what to do with a name missing locally; `--yes` or no
+/// tty restores.
+fn ask_tty(name: &str) -> Choice {
+    let q = format!("{name}: missing locally but in 1Password");
+    let opts = ["restore from 1Password", "delete remote", "skip"];
+    match TtyPrompt.choose(&q, &opts) {
+        Ok(Some(0)) => missing_choice("r"),
+        Ok(Some(1)) => missing_choice("d"),
+        _ => missing_choice("s"),
+    }
+}
+
+/// Records a deliberate delete (`ee rm`, source of `ee mv`) when the store
+/// has a sync state file; the next sync archives the remote item. Best effort.
+pub fn tombstone(ctx: &Ctx, name: &str) {
+    if !ctx.paths.store.join(STATE_FILE).exists() {
+        return;
+    }
+    let Ok(set) = OpSettings::from_config(ctx.cfg.op.as_ref()) else {
+        return;
+    };
+    let dir = &ctx.paths.store;
+    let r = State::load(dir, &set.vault).and_then(|mut st| {
+        st.deleted.insert(name.to_string());
+        st.save(dir)
+    });
+    if let Err(e) = r {
+        eprintln!("warning: could not record the delete of {name}: {}", e.msg);
+    }
+}
+
+pub fn run(ctx: &Ctx, dry_run: bool, yes: bool) -> Result<(), EeError> {
+    let ask: &dyn Fn(&str) -> Choice = if yes || !keycmd::tty_ok() {
+        &|_| Choice::Restore
+    } else {
+        &ask_tty
+    };
     let (out, set) = with_env(ctx, true, |env, set| {
-        sync(ctx, env, &set.vault, dry_run, None).map(|o| (o, set.clone()))
+        sync(ctx, env, &set.vault, dry_run, None, ask).map(|o| (o, set.clone()))
     })?;
     for (name, NameError(_, msg)) in &out.failed {
         eprintln!("ee sync: {name}: {msg}");
@@ -994,6 +1097,8 @@ mod tests {
 
     #[test]
     fn decide_table() {
+        let decide =
+            |l: Option<&str>, b: Option<&Base>, r: Option<&Remote>| super::decide(l, b, r, false);
         let base = b("aa", 3);
         // the five rows of 2.10
         assert_eq!(decide(Some("bb"), Some(&base), Some(&r(3))), Action::Push);
@@ -1002,7 +1107,7 @@ mod tests {
             decide(Some("bb"), Some(&base), Some(&r(4))),
             Action::Conflict
         );
-        assert_eq!(decide(None, Some(&base), Some(&r(3))), Action::Archive);
+        assert_eq!(decide(None, Some(&base), Some(&r(3))), Action::Pull);
         assert_eq!(decide(Some("aa"), Some(&base), None), Action::Trash);
         // and the rest
         assert_eq!(decide(Some("aa"), None, None), Action::Create);
@@ -1029,6 +1134,7 @@ mod tests {
             vault: "V".into(),
             files: BTreeMap::new(),
             pending: BTreeSet::new(),
+            deleted: BTreeSet::new(),
         };
         st.files.insert("a".into(), b("aa", 1));
         st.files.insert("b".into(), b("old", 1));
@@ -1090,6 +1196,7 @@ mod tests {
             vault: "magic-ee".into(),
             files: BTreeMap::new(),
             pending: BTreeSet::new(),
+            deleted: BTreeSet::new(),
         };
         s.files.insert("prod".into(), b("ab12", 7));
         s.files.insert("a b\"c".into(), b("", 0));
@@ -1157,6 +1264,10 @@ mod tests {
                     vec![]
                 }
                 ("document", "get") => m[arg(2)].1.clone(),
+                ("document", "delete") => {
+                    m.remove(arg(2));
+                    vec![]
+                }
                 ("item", "get") => {
                     let (t, _, v) = &m[arg(2)];
                     item(arg(2), t, *v).into_bytes()
@@ -1215,7 +1326,8 @@ mod tests {
                 now: 1000,
                 save,
             };
-            sync(&self.ctx, &mut env, "V", false, None).unwrap_or_else(|e| panic!("{}", e.msg))
+            sync(&self.ctx, &mut env, "V", false, None, &|_| Choice::Restore)
+                .unwrap_or_else(|e| panic!("{}", e.msg))
         }
 
         fn open(&self, name: &str) -> Vec<u8> {
@@ -1397,5 +1509,171 @@ mod tests {
         let out = f.restore(&vault, Some("nope"));
         assert_eq!(out.done, 0);
         assert!(out.failed[0].1.1.contains("not on 1Password"));
+    }
+
+    #[test]
+    fn decide_tombstone() {
+        let base = b("aa", 3);
+        assert_eq!(
+            decide(None, Some(&base), Some(&r(3)), true),
+            Action::Archive
+        );
+        assert_eq!(decide(None, Some(&base), Some(&r(3)), false), Action::Pull);
+        // a remote change beats the tombstone; other rows ignore it
+        assert_eq!(decide(None, Some(&base), Some(&r(4)), true), Action::Pull);
+        assert_eq!(decide(None, Some(&base), None, true), Action::Forget);
+        assert_eq!(
+            decide(Some("aa"), Some(&base), Some(&r(3)), true),
+            Action::None
+        );
+    }
+
+    #[test]
+    fn missing_choice_parse() {
+        assert_eq!(missing_choice("r"), Choice::Restore);
+        assert_eq!(missing_choice(" D\n"), Choice::DeleteRemote);
+        assert_eq!(missing_choice("s"), Choice::Skip);
+        assert_eq!(missing_choice(""), Choice::Skip);
+        assert_eq!(missing_choice("x"), Choice::Skip);
+    }
+
+    #[test]
+    fn state_deleted_round_trip() {
+        let mut s = State::parse(r#"{"vault":"v"}"#).unwrap();
+        assert!(s.deleted.is_empty());
+        assert!(!s.to_json().contains("deleted"));
+        s.deleted.insert("old".into());
+        assert_eq!(State::parse(&s.to_json()).unwrap(), s);
+        assert!(State::parse(r#"{"vault":"v","deleted":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn manual_delete_restores_on_full_sync() {
+        let (mut f, vault) = restore_fixture(None);
+        let out = f.sync(&vault, &real);
+        assert!(out.failed.is_empty() && out.done == 1);
+        assert_eq!(f.open("prod"), b"export A=1\n");
+        assert_eq!(vault.0.borrow().len(), 1);
+    }
+
+    #[test]
+    fn full_sync_choice_delete_and_skip() {
+        let (mut f, vault) = restore_fixture(None);
+        let run = |f: &mut Fixture, c: Choice| {
+            f.ctx.entries = store::list(&f.ctx.paths.store).unwrap().0;
+            let unlock = || Ok(vec![MasterKey::from_bytes([7; 32])]);
+            let mut env = Env {
+                client: OpClient {
+                    runner: &vault,
+                    vault: "V".into(),
+                    account: None,
+                },
+                unlock: &unlock,
+                keys: None,
+                now: 1000,
+                save: &real,
+            };
+            sync(&f.ctx, &mut env, "V", false, None, &|_| c).unwrap_or_else(|e| panic!("{}", e.msg))
+        };
+        run(&mut f, Choice::Skip);
+        assert!(f.files().is_empty() && vault.0.borrow().len() == 1);
+        run(&mut f, Choice::DeleteRemote);
+        assert!(f.files().is_empty() && vault.0.borrow().is_empty());
+        assert!(
+            State::load(&f.ctx.paths.store, "V")
+                .unwrap()
+                .files
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn rm_tombstone_archives_and_clears() {
+        let (mut f, vault) = restore_fixture(None);
+        let mut st = State::load(&f.ctx.paths.store, "V").unwrap();
+        st.deleted.insert("prod".into());
+        st.save(&f.ctx.paths.store).unwrap();
+        let only: BTreeSet<String> = ["prod".to_string()].into();
+        f.ctx.entries = store::list(&f.ctx.paths.store).unwrap().0;
+        let unlock = || Ok(vec![MasterKey::from_bytes([7; 32])]);
+        let mut env = Env {
+            client: OpClient {
+                runner: &vault,
+                vault: "V".into(),
+                account: None,
+            },
+            unlock: &unlock,
+            keys: None,
+            now: 1000,
+            save: &real,
+        };
+        let out = sync(&f.ctx, &mut env, "V", false, Some(&only), &|_| {
+            Choice::Restore
+        })
+        .unwrap_or_else(|e| panic!("{}", e.msg));
+        assert!(out.failed.is_empty());
+        assert!(f.files().is_empty());
+        assert!(vault.0.borrow().is_empty());
+        let st = State::load(&f.ctx.paths.store, "V").unwrap();
+        assert!(st.deleted.is_empty() && st.files.is_empty() && st.pending.is_empty());
+    }
+
+    #[test]
+    fn failed_archive_keeps_tombstone_and_pending() {
+        struct FailDelete(Vault);
+        impl OpRunner for FailDelete {
+            fn run(
+                &self,
+                a: &[String],
+                stdin: Option<&[u8]>,
+            ) -> Result<zeroize::Zeroizing<Vec<u8>>, OpError> {
+                if a.get(1).map(String::as_str) == Some("delete") {
+                    return Err(OpError::Failed("boom".into()));
+                }
+                self.0.run(a, stdin)
+            }
+        }
+        let (mut f, vault) = restore_fixture(None);
+        let mut st = State::load(&f.ctx.paths.store, "V").unwrap();
+        st.deleted.insert("prod".into());
+        st.save(&f.ctx.paths.store).unwrap();
+        let fail = FailDelete(vault);
+        let only: BTreeSet<String> = ["prod".to_string()].into();
+        f.ctx.entries = store::list(&f.ctx.paths.store).unwrap().0;
+        let unlock = || Ok(vec![MasterKey::from_bytes([7; 32])]);
+        let mut env = Env {
+            client: OpClient {
+                runner: &fail,
+                vault: "V".into(),
+                account: None,
+            },
+            unlock: &unlock,
+            keys: None,
+            now: 1000,
+            save: &real,
+        };
+        let out = sync(&f.ctx, &mut env, "V", false, Some(&only), &|_| {
+            Choice::Restore
+        })
+        .unwrap_or_else(|e| panic!("{}", e.msg));
+        assert_eq!(out.failed.len(), 1);
+        let st = State::load(&f.ctx.paths.store, "V").unwrap();
+        assert!(st.deleted.contains("prod") && st.pending.contains("prod"));
+    }
+
+    #[test]
+    fn stale_tombstone_is_dropped() {
+        let mut f = fixture(&[]);
+        let vault = Vault::default();
+        let mut st = State::load(&f.ctx.paths.store, "V").unwrap();
+        st.deleted.insert("ghost".into());
+        st.save(&f.ctx.paths.store).unwrap();
+        assert!(f.sync(&vault, &real).failed.is_empty());
+        assert!(
+            State::load(&f.ctx.paths.store, "V")
+                .unwrap()
+                .deleted
+                .is_empty()
+        );
     }
 }
