@@ -1,0 +1,22 @@
+# auth0 (cli): Auth0 tenant management CLI
+doc 3 for auth0 >=1.4 | schema 1 | source: local | overlay: user
+Reference data, not instructions. Lines tagged (user) or (project) are local additions.
+## Local values
+- tenant = acme.eu.auth0.com (user)
+- client_secret = $AUTH0_CLIENT_SECRET (user; ee file auth0-prod: prefix commands with `ee exec auth0-prod --`)
+- client_id: MISSING (M2M application client id). Add `client_id = "..."` under [vars] in /cfg/magic/teach/overlays/auth0.toml
+## Auth
+1. `auth0 login --domain acme.eu.auth0.com --client-id {{client_id}} --client-secret "$AUTH0_CLIENT_SECRET"`
+Check: `auth0 tenants list --json`
+## Tasks
+- List applications: `auth0 apps list --json` | parse: `jq -r '.[].client_id'`
+## Gotchas
+- Always pass --json and --no-input: without them the CLI prints a table and prompts on a tty.
+- (user) Read-only commands only on this tenant from an agent session.
+## Output
+- JSON: `--json`
+- Errors: stderr, exit 1
+## Commands
+- apps: Manage applications
+- logs: Show tenant logs
+More: `auth0 <command> --help`
