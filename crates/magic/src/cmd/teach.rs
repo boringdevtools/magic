@@ -163,20 +163,37 @@ fn list(paths: &Paths) -> Result<()> {
     Ok(())
 }
 
-/// Lints an overlay file against the local doc of the same name.
+/// Lints an overlay file against `resolve(tool)` (local or installed doc); without any doc only
+/// the shape is checked, with one warning.
 fn lint_overlay(file: &Path, text: &str, paths: &Paths) -> Vec<Issue> {
     let tool = stem(file);
-    let doc = store::read_opt(&paths.local_doc(&tool))
-        .ok()
-        .flatten()
-        .and_then(|t| doc::parse(&t).ok());
-    let Some(doc) = doc else {
-        return vec![Issue::error(format!(
-            "no valid doc `{tool}` to check the overlay against"
-        ))];
+    let doc = match store::resolve(&tool, None, paths) {
+        Ok(Some(r)) => match doc::parse(&r.text) {
+            Ok(d) => Some(d),
+            Err(_) => {
+                return vec![Issue::error(format!(
+                    "no valid doc `{tool}` to check the overlay against"
+                ))];
+            }
+        },
+        Ok(None) => None,
+        Err(e) => return vec![Issue::error(e.to_string())],
     };
-    match overlay::parse(text, &doc) {
-        Ok((_, w)) => w,
+    let (res, note) = match &doc {
+        Some(d) => (overlay::parse(text, d), None),
+        None => (
+            overlay::parse_shape(text),
+            Some(Issue::warning(format!(
+                "no doc {} found; checked shape only",
+                store::escape_controls(&tool)
+            ))),
+        ),
+    };
+    match res {
+        Ok((_, mut w)) => {
+            w.extend(note);
+            w
+        }
         Err(e) => vec![Issue::error(e.to_string())],
     }
 }
@@ -251,6 +268,31 @@ fn show(tool: &str, market: Option<&str>, section: Option<Section>, paths: &Path
         Some(text) => Some(load_overlay(&user_path, &text, &doc)?),
         None => None,
     };
+    let mut market_overlays = Vec::new();
+    for (market, path, text) in store::installed_overlays(paths, tool)? {
+        match overlay::parse(&text, &doc) {
+            Ok((o, warnings)) => {
+                report(&path, &warnings, true);
+                market_overlays.push((market, o));
+            }
+            Err(e) => {
+                eprintln!(
+                    "{}: error: {}",
+                    path.display(),
+                    store::escape_controls(&e.to_string())
+                );
+                eprintln!(
+                    "teach: run \"magic teach remove {}@{market}\" or update the marketplace",
+                    store::escape_controls(tool)
+                );
+                return Err(coded(1, ""));
+            }
+        }
+    }
+    let markets: Vec<(String, &Overlay)> = market_overlays
+        .iter()
+        .map(|(m, o)| (m.clone(), o))
+        .collect();
     let mut untrusted = None;
     let project = match trust::project_overlay(&std::env::current_dir()?, tool, paths)? {
         ProjectOverlay::Absent => None,
@@ -261,7 +303,7 @@ fn show(tool: &str, market: Option<&str>, section: Option<Section>, paths: &Path
         ProjectOverlay::Trusted(p, text) => Some(load_overlay(&p, &text, &doc)?),
     };
 
-    let merged = overlay::merge(&doc, user.as_ref(), project.as_ref());
+    let merged = overlay::merge(&doc, &markets, user.as_ref(), project.as_ref());
     let meta = Meta {
         source: res.source,
         user_overlay_path: user_path,

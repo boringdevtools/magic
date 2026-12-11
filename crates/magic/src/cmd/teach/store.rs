@@ -148,7 +148,6 @@ pub fn installed_overlay_path(paths: &Paths, market: &str, tool: &str) -> PathBu
 
 /// Installed market overlays of `tool` as `(market, path, text)`, in resolution order. Each file's
 /// sha256 must equal its lock entry (mismatch or missing file: exit 4).
-#[allow(dead_code)] // read by `show` (a later task)
 pub fn installed_overlays(paths: &Paths, tool: &str) -> Result<Vec<(String, PathBuf, String)>> {
     let lock = read_lock(paths)?;
     let markets = sorted_markets(paths, tool, lock.overlay.keys().collect());

@@ -201,10 +201,9 @@ fn find_overlay<'a>(idx: &'a Index, tool: &str) -> Option<&'a IndexOverlay> {
     idx.overlays.iter().find(|o| o.name == tool)
 }
 
-// shape check: W2-A hook.
 /// Shape check without a doc: var names, plain values, refs, lists, caps.
-fn check_overlay_shape(_text: &str) -> Result<()> {
-    Ok(())
+fn check_overlay_shape(text: &str) -> Result<()> {
+    overlay::parse_shape(text).map(|_| ())
 }
 
 /// An overlay file of a checkout (sha256 = index entry, else exit 4), checked against `doc`.

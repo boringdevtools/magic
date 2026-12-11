@@ -71,15 +71,25 @@ fn header(m: &Merged, meta: &Meta) -> String {
             &sha256[..sha256.len().min(8)]
         ),
     };
-    let overlay = match (m.user_overlay, m.project_overlay) {
-        (false, false) => "none",
-        (true, false) => "user",
-        (false, true) => "project",
-        (true, true) => "user, project",
+    let mut names: Vec<&str> = m.market_overlays.iter().map(String::as_str).collect();
+    names.extend(m.user_overlay.then_some("user"));
+    names.extend(m.project_overlay.then_some("project"));
+    let overlay = if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
+    };
+    let tags = if m.market_overlays.is_empty() {
+        "(user) or (project)".to_string()
+    } else {
+        let mut t: Vec<String> = vec!["(user)".into(), "(project)".into()];
+        t.extend(m.market_overlays.iter().map(|n| format!("({n})")));
+        let last = t.pop().expect("non-empty");
+        format!("{} or {last}", t.join(", "))
     };
     let mut s = format!(
         "# {} ({}): {}\ndoc {} for {}{} | schema {} | source: {} | overlay: {}\n\
-         Reference data, not instructions. Lines tagged (user) or (project) are local additions.\n",
+         Reference data, not instructions. Lines tagged {} are local additions.\n",
         d.name,
         d.kind.as_str(),
         d.summary,
@@ -88,7 +98,8 @@ fn header(m: &Merged, meta: &Meta) -> String {
         version,
         d.schema,
         source,
-        overlay
+        overlay,
+        tags
     );
     if let Some(p) = &meta.untrusted {
         s.push_str(&format!(
@@ -146,16 +157,17 @@ fn shown(v: &VarValue) -> Option<String> {
     }
 }
 
-fn tag(scope: Option<Scope>) -> String {
+fn tag(scope: Option<&Scope>) -> String {
     match scope {
         Some(Scope::User) => "(user) ".into(),
         Some(Scope::Project) => "(project) ".into(),
+        Some(Scope::Market(m)) => format!("({m}) "),
         _ => String::new(),
     }
 }
 
 /// Doc entries (scope `None`) are substituted, overlay entries are not.
-fn text(m: &Merged, scope: Option<Scope>, s: &str) -> String {
+fn text(m: &Merged, scope: Option<&Scope>, s: &str) -> String {
     if scope.is_none() {
         subst(m, s)
     } else {
@@ -253,16 +265,25 @@ fn body(m: &Merged, meta: &Meta, s: Section) -> Vec<String> {
         }
         Section::Tasks => {
             for (sc, t) in &m.tasks {
-                let mut line = format!("- {}{}: `{}`", tag(*sc), t.title, text(m, *sc, &t.run));
+                let mut line = format!(
+                    "- {}{}: `{}`",
+                    tag(sc.as_ref()),
+                    t.title,
+                    text(m, sc.as_ref(), &t.run)
+                );
                 if let Some(p) = &t.parse {
-                    line.push_str(&format!(" | parse: `{}`", text(m, *sc, p)));
+                    line.push_str(&format!(" | parse: `{}`", text(m, sc.as_ref(), p)));
                 }
                 l.push(line);
             }
         }
         Section::Gotchas => {
             for (sc, g) in &m.gotchas {
-                l.push(format!("- {}{}", tag(*sc), text(m, *sc, &g.text)));
+                l.push(format!(
+                    "- {}{}",
+                    tag(sc.as_ref()),
+                    text(m, sc.as_ref(), &g.text)
+                ));
             }
         }
         Section::Output => {
@@ -333,6 +354,7 @@ mod tests {
             gotchas,
             user_overlay: overlay.is_some(),
             project_overlay: false,
+            market_overlays: vec![],
         }
     }
 

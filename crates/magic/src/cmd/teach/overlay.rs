@@ -220,7 +220,6 @@ pub fn parse(text: &str, doc: &Doc) -> Result<(Overlay, Vec<Issue>)> {
 }
 
 /// Like `parse` without a doc: any valid var name, plain or reference strings, list rules.
-#[allow(dead_code)] // used by the market wave
 pub fn parse_shape(text: &str) -> Result<(Overlay, Vec<Issue>)> {
     parse_inner(text, None)
 }
@@ -298,8 +297,14 @@ fn parse_inner(text: &str, doc: Option<&Doc>) -> Result<(Overlay, Vec<Issue>)> {
     Ok((o, issues))
 }
 
-/// doc `default` < user < project for vars; lists append doc, user, project.
-pub fn merge(doc: &Doc, user: Option<&Overlay>, project: Option<&Overlay>) -> Merged {
+/// Vars: doc `default` < markets (first in the slice wins) < user < project. Lists append the doc,
+/// the markets in order, user, project.
+pub fn merge(
+    doc: &Doc,
+    markets: &[(String, &Overlay)],
+    user: Option<&Overlay>,
+    project: Option<&Overlay>,
+) -> Merged {
     let vars = doc
         .vars
         .iter()
@@ -310,6 +315,13 @@ pub fn merge(doc: &Doc, user: Option<&Overlay>, project: Option<&Overlay>) -> Me
                 .or_else(|| {
                     user.and_then(|o| o.vars.get(&v.name))
                         .map(|x| (x.clone(), Scope::User))
+                })
+                .or_else(|| {
+                    markets.iter().find_map(|(m, o)| {
+                        o.vars
+                            .get(&v.name)
+                            .map(|x| (x.clone(), Scope::Market(m.clone())))
+                    })
                 })
                 .or_else(|| {
                     v.default
@@ -326,11 +338,15 @@ pub fn merge(doc: &Doc, user: Option<&Overlay>, project: Option<&Overlay>) -> Me
         doc.tasks.iter().map(|t| (None, t.clone())).collect();
     let mut gotchas: Vec<(Option<Scope>, Gotcha)> =
         doc.gotchas.iter().map(|g| (None, g.clone())).collect();
-    for (scope, o) in [(Scope::User, user), (Scope::Project, project)] {
-        if let Some(o) = o {
-            tasks.extend(o.tasks.iter().map(|t| (Some(scope), t.clone())));
-            gotchas.extend(o.gotchas.iter().map(|g| (Some(scope), g.clone())));
-        }
+    let mut layers: Vec<(Scope, &Overlay)> = markets
+        .iter()
+        .map(|(m, o)| (Scope::Market(m.clone()), *o))
+        .collect();
+    layers.extend(user.map(|o| (Scope::User, o)));
+    layers.extend(project.map(|o| (Scope::Project, o)));
+    for (scope, o) in layers {
+        tasks.extend(o.tasks.iter().map(|t| (Some(scope.clone()), t.clone())));
+        gotchas.extend(o.gotchas.iter().map(|g| (Some(scope.clone()), g.clone())));
     }
     Merged {
         doc: doc.clone(),
@@ -339,6 +355,7 @@ pub fn merge(doc: &Doc, user: Option<&Overlay>, project: Option<&Overlay>) -> Me
         gotchas,
         user_overlay: user.is_some(),
         project_overlay: project.is_some(),
+        market_overlays: markets.iter().map(|(m, _)| m.clone()).collect(),
     }
 }
 
@@ -549,10 +566,10 @@ mod tests {
         u.vars.insert("tenants".into(), l("u1"));
         let mut p = Overlay::default();
         p.vars.insert("tenants".into(), l("p1"));
-        let m = merge(&doc(), Some(&u), Some(&p));
+        let m = merge(&doc(), &[], Some(&u), Some(&p));
         let t = m.vars.iter().find(|v| v.var.name == "tenants").unwrap();
         assert_eq!(t.value, Some((l("p1"), Scope::Project)));
-        let m = merge(&doc(), Some(&u), None);
+        let m = merge(&doc(), &[], Some(&u), None);
         let t = m.vars.iter().find(|v| v.var.name == "tenants").unwrap();
         assert_eq!(t.value, Some((l("u1"), Scope::User)));
     }
@@ -607,7 +624,7 @@ mod tests {
         let user = ov(&[("tenant", "u"), ("client_id", "u")], "user");
         let project = ov(&[("tenant", "p")], "project");
 
-        let m = merge(&d, Some(&user), Some(&project));
+        let m = merge(&d, &[], Some(&user), Some(&project));
         let val = |i: usize| m.vars[i].value.clone();
         assert_eq!(val(0), Some((VarValue::Plain("p".into()), Scope::Project)));
         assert_eq!(val(1), Some((VarValue::Plain("u".into()), Scope::User)));
@@ -623,12 +640,39 @@ mod tests {
         assert_eq!(m.gotchas[g + 1].0, Some(Scope::Project));
         assert!(m.user_overlay && m.project_overlay);
 
-        let m = merge(&d, None, None);
+        let m = merge(&d, &[], None, None);
         assert_eq!(
             m.vars[0].value,
             Some((VarValue::Plain("dflt".into()), Scope::Default))
         );
         assert!(!m.user_overlay && !m.project_overlay);
         assert_eq!(m.tasks.len(), n);
+    }
+}
+
+#[cfg(test)]
+mod market_tests {
+    use super::*;
+
+    #[test]
+    fn markets_rank_between_default_and_user() {
+        let d: Doc = toml::from_str(include_str!(
+            "../../../tests/fixtures/teach/docs/auth0.toml"
+        ))
+        .unwrap();
+        let (a, _) = parse("[vars]\ntenant = \"a\"\n[[gotcha]]\ntext = \"ga\"\n", &d).unwrap();
+        let (b, _) = parse("[vars]\ntenant = \"b\"\nclient_id = \"b\"\n", &d).unwrap();
+        let (u, _) = parse("[vars]\nclient_id = \"u\"\n", &d).unwrap();
+        let mk = [("a".to_string(), &a), ("b".to_string(), &b)];
+        let m = merge(&d, &mk, Some(&u), None);
+        let v = |i: usize| m.vars[i].value.clone().unwrap();
+        assert_eq!(
+            v(0),
+            (VarValue::Plain("a".into()), Scope::Market("a".into()))
+        );
+        assert_eq!(v(1), (VarValue::Plain("u".into()), Scope::User));
+        assert_eq!(m.market_overlays, ["a", "b"]);
+        let n = d.gotchas.len();
+        assert_eq!(m.gotchas[n].0, Some(Scope::Market("a".into())));
     }
 }

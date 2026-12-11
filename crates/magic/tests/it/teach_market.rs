@@ -672,3 +672,72 @@ fn tampered_repo_overlay_exit_4() {
     assert_eq!(code(&o), 4, "{}", err(&o));
     assert!(!overlay_file(&m, "acme").exists());
 }
+
+const ACME_OVERLAY: &str =
+    "[vars]\ntenant = \"acme.eu.auth0.com\"\n[[gotcha]]\ntext = \"Acme tenants are read-only.\"\n";
+
+#[test]
+fn show_merges_market_overlay_with_user_on_top() {
+    let m = M::new();
+    m.publish();
+    overlay_repo(&m, ACME_OVERLAY);
+    publish2(&m);
+    add_named(&m, &m.url(), "def");
+    add_named(&m, m.p("bare2.git").to_str().unwrap(), "acme");
+    assert_eq!(code(&m.run(&["install", "auth0@def", "--yes"])), 0);
+    assert_eq!(code(&m.run(&["install", "auth0@acme", "--yes"])), 0);
+
+    let user = m.p("config/magic/teach/overlays/auth0.toml");
+    fs::create_dir_all(user.parent().unwrap()).unwrap();
+    fs::write(&user, "[vars]\ntenant = \"mine.auth0.com\"\n").unwrap();
+    let o = m.run(&["auth0"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let page = out(&o);
+    assert!(page.contains("overlay: acme, user"), "{page}");
+    assert!(
+        page.contains("Lines tagged (user), (project) or (acme) are local additions."),
+        "{page}"
+    );
+    assert!(page.contains("- tenant = mine.auth0.com (user)"), "{page}");
+    assert!(
+        page.contains("- (acme) Acme tenants are read-only."),
+        "{page}"
+    );
+
+    fs::remove_file(&user).unwrap();
+    let page = out(&m.run(&["auth0"]));
+    assert!(
+        page.contains("- tenant = acme.eu.auth0.com (acme)"),
+        "{page}"
+    );
+    assert!(page.contains("overlay: acme\n"), "{page}");
+
+    // a violation against the shown doc: exit 1, names the file, suggests remove
+    let f = overlay_file(&m, "acme");
+    let bad = "[vars]\nnope = \"x\"\n";
+    fs::write(&f, bad).unwrap();
+    let lock = m.p("data/magic/teach/lock.toml");
+    let t = fs::read_to_string(&lock).unwrap();
+    let old = lock_sha(&t, "auth0@acme");
+    fs::write(&lock, t.replace(&old, &sha256(bad.as_bytes()))).unwrap();
+    let o = m.run(&["auth0"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(
+        err(&o).contains("auth0.toml: error:") && err(&o).contains("teach remove auth0@acme"),
+        "{}",
+        err(&o)
+    );
+
+    // tampered installed overlay: exit 4
+    fs::write(&f, ACME_OVERLAY).unwrap();
+    let o = m.run(&["auth0"]);
+    assert_eq!(code(&o), 4, "{}", err(&o));
+}
+
+/// The sha256 recorded for the overlay lock entry `key`.
+fn lock_sha(lock: &str, key: &str) -> String {
+    let at = lock.find(&format!("[overlay.\"{key}\"]")).unwrap();
+    let rest = &lock[at..];
+    let i = rest.find("sha256 = \"").unwrap() + 10;
+    rest[i..i + 64].to_string()
+}

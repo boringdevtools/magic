@@ -257,7 +257,10 @@ fn lint_all_and_file() {
         "{e}"
     );
     assert!(
-        e.contains(&format!("{}: error: ", w.overlay_path("ghost").display())),
+        e.contains(&format!(
+            "{}: warning: no doc ghost found; checked shape only",
+            w.overlay_path("ghost").display()
+        )),
         "{e}"
     );
     // explicit file

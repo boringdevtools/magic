@@ -161,17 +161,20 @@ pub struct Overlay {
 }
 
 /// Where a var value or a list entry comes from. Doc entries of lists carry no scope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     Default,
+    /// An installed marketplace overlay, by market name.
+    Market(String),
     User,
     Project,
 }
 
 impl Scope {
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Scope::Default => "default",
+            Scope::Market(m) => m,
             Scope::User => "user",
             Scope::Project => "project",
         }
@@ -185,7 +188,7 @@ pub struct MergedVar {
     pub value: Option<(VarValue, Scope)>,
 }
 
-/// Doc + overlays after `overlay::merge`. Lists: doc entries (`None`), then user, then project.
+/// Doc + overlays after `overlay::merge`. Lists: doc entries (`None`), then markets, user, project.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Merged {
     pub doc: Doc,
@@ -194,6 +197,8 @@ pub struct Merged {
     pub gotchas: Vec<(Option<Scope>, Gotcha)>,
     pub user_overlay: bool,
     pub project_overlay: bool,
+    /// Names of the market overlays merged, in resolution order.
+    pub market_overlays: Vec<String>,
 }
 
 /// Provenance of the shown doc.
