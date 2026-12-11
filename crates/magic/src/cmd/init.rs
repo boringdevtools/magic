@@ -26,6 +26,7 @@ alias pp='magic power'
 alias ap='magic apps'
 alias bk='magic backup'
 alias sy='magic sync'
+alias slk='magic slack'
 "#;
 
 const FISH: &str = r#"function ee
@@ -46,6 +47,7 @@ alias pp='magic power'
 alias ap='magic apps'
 alias bk='magic backup'
 alias sy='magic sync'
+alias slk='magic slack'
 "#;
 
 pub fn script(shell: &str) -> anyhow::Result<&'static str> {
@@ -66,7 +68,7 @@ mod tests {
         assert!(script("fish").unwrap().contains("function ee"));
         for sh in ["bash", "zsh", "fish"] {
             let s = script(sh).unwrap();
-            for a in ["rr", "bt", "pp", "ap", "bk", "sy"] {
+            for a in ["rr", "bt", "pp", "ap", "bk", "sy", "slk"] {
                 assert!(s.contains(&format!("alias {a}=")), "{sh} missing {a}");
             }
         }
