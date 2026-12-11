@@ -146,6 +146,18 @@ fn content(w: &World, name: &str) -> String {
     out(&o)
 }
 
+/// Marks op sync as configured (`ee rm`/`ee mv` then record tombstones).
+fn enable_op(w: &World) {
+    fs::create_dir_all(w.store()).unwrap();
+    let p = w.store().join("config.json");
+    let mut c: serde_json::Value = fs::read_to_string(&p)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_else(|| serde_json::json!({}));
+    c["op"] = serde_json::json!({});
+    fs::write(&p, serde_json::to_string(&c).unwrap()).unwrap();
+}
+
 /// Replaces the encrypted file `name` with new content.
 fn change(w: &World, name: &str, body: &str) {
     let o = w.ee(&["rm", name]).output().unwrap();
@@ -315,6 +327,19 @@ fn local_delete_archives_remote() {
     assert!(!archived.is_empty());
     assert!(argv_log(&w).contains("--archive"));
     assert!(state(&w).unwrap()["files"].get("prod").is_none());
+}
+
+#[test]
+fn manual_delete_without_tombstone_restores() {
+    let w = World::new();
+    enable_op(&w);
+    w.seed("prod", body("one").as_bytes());
+    ok(&sync(&w));
+    fs::remove_file(age_path(&w, "prod")).unwrap();
+    ok(&sync_at(&w, &stub_dir(&w), &["--yes"]));
+    assert_eq!(documents(&w, VAULT).len(), 1);
+    assert_eq!(content(&w, "prod"), body("one"));
+    assert!(!argv_log(&w).contains("--archive"));
 }
 
 #[test]
@@ -1012,4 +1037,111 @@ fn signed_out_names_both_fixes() {
     let e = err(&o);
     assert!(e.contains("unlock the 1Password app"), "{e}");
     assert!(e.contains("eval $(op signin)"), "{e}");
+}
+
+/// Three documents in a shared vault, pushed from a first world.
+fn fresh_vault() -> (World, PathBuf) {
+    let w1 = World::new();
+    let dir = stub_dir(&w1);
+    for n in ["a", "b", "c"] {
+        w1.seed(n, body(n).as_bytes());
+    }
+    ok(&sync(&w1));
+    assert_eq!(documents(&w1, VAULT).len(), 3);
+    (w1, dir)
+}
+
+#[test]
+fn fresh_machine_pulls_all_with_key_file() {
+    let (_w1, dir) = fresh_vault();
+    let w2 = World::new();
+    assert!(!w2.store().join(".ee_sync.json").exists());
+    ok(&sync_at(&w2, &dir, &[]));
+    for n in ["a", "b", "c"] {
+        assert!(age_path(&w2, n).is_file(), "{n}");
+        assert_eq!(content(&w2, n), body(n));
+    }
+    let st = state(&w2).unwrap();
+    for n in ["a", "b", "c"] {
+        assert!(st["files"][n].is_object(), "{st}");
+    }
+    // a second sync makes no content calls
+    let before = fs::read_to_string(dir.join("argv.log")).unwrap();
+    ok(&sync_at(&w2, &dir, &[]));
+    let log = fs::read_to_string(dir.join("argv.log")).unwrap();
+    let new = &log[before.len()..];
+    for c in ["document get", "document edit", "document create"] {
+        assert!(!new.contains(c), "{c}: {new}");
+    }
+    assert_stub_clean(&dir);
+}
+
+#[test]
+fn fresh_machine_without_key_is_locked() {
+    let (_w1, dir) = fresh_vault();
+    let w2 = World::new();
+    let mut c = ee_op_at(&w2, &dir, &["sync"]);
+    c.env_remove("MAGIC_EE_KEY_FILE");
+    let o = run(c);
+    assert_eq!(code(&o), 3, "{}", err(&o));
+    let files: Vec<_> = fs::read_dir(w2.store())
+        .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(
+        files.iter().all(|f| !f.to_string_lossy().ends_with(".age")),
+        "{files:?}"
+    );
+}
+
+// ---- refresh before use ----
+
+fn set_auto_sync(w: &World, on: bool) {
+    let p = w.store().join("config.json");
+    let mut c: serde_json::Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+    c["op"]["auto_sync"] = serde_json::json!(on);
+    fs::write(&p, serde_json::to_string(&c).unwrap()).unwrap();
+}
+
+fn set_checked(w: &World, t: u64) {
+    let p = w.store().join(".ee_sync.json");
+    let mut s: serde_json::Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+    s["checked"] = serde_json::json!(t);
+    fs::write(&p, serde_json::to_string(&s).unwrap()).unwrap();
+}
+
+#[test]
+fn refresh_before_use_pulls_once_per_interval() {
+    let w1 = World::new();
+    let w2 = World::new();
+    let dir = stub_dir(&w1);
+    w1.seed("prod", body("one").as_bytes());
+    ok(&sync(&w1));
+    enable_op(&w2);
+    set_auto_sync(&w2, true);
+    ok(&sync_at(&w2, &dir, &[]));
+    change(&w1, "prod", &body("two"));
+    ok(&sync(&w1));
+    // w2 has not looked for a day: decrypt refreshes first
+    set_checked(&w2, 1);
+    let o = run(ee_op_at(&w2, &dir, &["decrypt", "prod"]));
+    ok(&o);
+    assert_eq!(out(&o), body("two"));
+    assert_eq!(state(&w2).unwrap()["files"]["prod"]["version"], 2);
+    // within the interval: no op call at all, for decrypt and exec
+    let calls = argv_log(&w1);
+    let o = run(ee_op_at(&w2, &dir, &["decrypt", "prod"]));
+    ok(&o);
+    ok(&run(ee_op_at(&w2, &dir, &["exec", "prod", "--", "true"])));
+    assert_eq!(argv_log(&w1), calls);
+    // `ee op off` and the switch disable it
+    set_checked(&w2, 1);
+    let mut c = ee_op_at(&w2, &dir, &["ls"]);
+    c.env("MAGIC_EE_NO_REFRESH", "1");
+    ok(&run(c));
+    assert_eq!(argv_log(&w1), calls);
+    set_auto_sync(&w2, false);
+    let calls = argv_log(&w1);
+    ok(&run(ee_op_at(&w2, &dir, &["ls"])));
+    ok(&run(ee_op_at(&w2, &dir, &["decrypt", "prod"])));
+    assert_eq!(argv_log(&w1), calls);
 }

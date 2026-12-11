@@ -182,3 +182,13 @@ delete_generic_password(service: &str, account: &str) -> Result<()>
 ## Still unverified
 
 bash 3.2; fish < 3.7; Docker seccomp and SSH sessions for the kernel keyring; a Secret Service prompt on a real desktop; Keychain at run time; every `op` flag.
+
+## T0: op document JSON (ee sync bidir)
+
+UNVERIFIED: no real `op` here; shapes derived from the 1Password CLI v2 docs.
+
+- `op document list --format json`: array of item summaries `{"id","title","version":N,"vault":{"id","name"},"last_edited_by","created_at","updated_at"}` (same as `op item list`).
+- `op document create --format json`: camelCase `{"uuid","createdAt","updatedAt","vaultUuid"}`, no version.
+- `op document edit`: no JSON with a version (treated as empty).
+
+Conclusion: list carries `version` (assumed), so no per-name `item get`. Create/edit output carries no version, so D5 stays off (post-write `item get` kept). Fixture tests in `op.rs` (`parse_list_document_fixture`, `parse_create_document_fixture`) pass with the existing parsers.

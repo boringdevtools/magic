@@ -233,7 +233,12 @@ pub struct OpSettings {
     pub key_vault: String,
     /// `op.auto_sync`: set by `ee op setup`, cleared by `ee op off`.
     pub auto_sync: bool,
+    /// `op.pull_interval`: seconds between refreshes before use (0 = off).
+    pub pull_interval: u64,
 }
+
+/// Default `op.pull_interval`: one day.
+pub const PULL_INTERVAL: u64 = 86400;
 
 impl OpSettings {
     pub fn from_config(v: Option<&serde_json::Value>) -> Result<OpSettings, String> {
@@ -243,6 +248,7 @@ impl OpSettings {
             vault: SYNC_VAULT.into(),
             key_vault: KEY_VAULT.into(),
             auto_sync: false,
+            pull_interval: PULL_INTERVAL,
         };
         let Some(v) = v else { return Ok(s) };
         let o = v.as_object().ok_or("config.json: op must be an object")?;
@@ -267,6 +273,14 @@ impl OpSettings {
             None | Some(serde_json::Value::Null) => {}
             Some(serde_json::Value::Bool(b)) => s.auto_sync = *b,
             Some(_) => return Err("config.json: op.auto_sync must be true or false".into()),
+        }
+        match o.get("pull_interval") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(x) => {
+                s.pull_interval = x
+                    .as_u64()
+                    .ok_or("config.json: op.pull_interval must be a number of seconds (0 = off)")?
+            }
         }
         Ok(s)
     }
@@ -690,16 +704,19 @@ pub fn run_setup(
             )
         })?;
     }
-    super::sync::run(ctx, false)
+    super::sync::run(ctx, false, true)
 }
 
 /// `ee op status`: config, vault reachability, local counts.
-pub fn run_status(ctx: &Ctx) -> Result<(), EeError> {
+pub fn run_status(ctx: &Ctx, remote: bool) -> Result<(), EeError> {
     if ctx.cfg.op.is_none() {
         return Err(EeError::new(
             Exit::Error,
             "1Password sync is not set up; run `ee op setup`",
         ));
+    }
+    if remote {
+        return super::sync::run_remote_status(ctx);
     }
     let set =
         OpSettings::from_config(ctx.cfg.op.as_ref()).map_err(|m| EeError::new(Exit::Error, m))?;
@@ -978,6 +995,44 @@ mod tests {
         assert!(matches!(parse_item(b"[]"), Err(OpError::Parse(_))));
     }
 
+    // UNVERIFIED fixtures: shapes taken from the 1Password CLI v2 docs, not real `op` output.
+    #[test]
+    fn parse_list_document_fixture() {
+        let json = br#"[
+ {"id":"abc123","title":"ee/work","version":3,"vault":{"id":"v1","name":"magic-ee"},
+  "last_edited_by":"u1","created_at":"2025-01-02T03:04:05Z","updated_at":"2025-02-03T04:05:06Z",
+  "additional_information":"x","extra":{"k":[1,2]}},
+ {"id":"def456","title":"ee/home.env","version":12,"vault":{"id":"v1","name":"magic-ee"},
+  "last_edited_by":"u2","created_at":"2025-01-02T03:04:05Z","updated_at":"2025-02-03T04:05:06Z"}
+]"#;
+        let l = parse_list(json).unwrap();
+        assert_eq!(
+            l,
+            vec![
+                Item {
+                    id: "abc123".into(),
+                    title: "ee/work".into(),
+                    version: 3
+                },
+                Item {
+                    id: "def456".into(),
+                    title: "ee/home.env".into(),
+                    version: 12
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_create_document_fixture() {
+        let json = br#"{"uuid":"newid1","createdAt":"2025-01-02T03:04:05Z","updatedAt":"2025-01-02T03:04:05Z","vaultUuid":"v1"}"#;
+        let it = parse_item(json).unwrap();
+        assert_eq!(it.id, "newid1");
+        assert_eq!(it.version, 0);
+        // `document edit` prints no JSON: not parseable as an item.
+        assert!(parse_item(b"").is_err());
+    }
+
     #[test]
     fn parse_list_forms() {
         assert_eq!(parse_list(b"[]").unwrap(), vec![]);
@@ -1029,10 +1084,16 @@ mod tests {
                 account: Some("a".into()),
                 vault: "v".into(),
                 key_vault: "k".into(),
-                auto_sync: false
+                auto_sync: false,
+                pull_interval: PULL_INTERVAL,
             }
         );
         assert!(!d.auto_sync);
+        assert_eq!(d.pull_interval, 86400);
+        let v = serde_json::json!({"pull_interval": 0});
+        assert_eq!(OpSettings::from_config(Some(&v)).unwrap().pull_interval, 0);
+        let v = serde_json::json!({"pull_interval": "x"});
+        assert!(OpSettings::from_config(Some(&v)).is_err());
         let v = serde_json::json!({"auto_sync": true});
         assert!(OpSettings::from_config(Some(&v)).unwrap().auto_sync);
         let v = serde_json::json!({"auto_sync": null});
