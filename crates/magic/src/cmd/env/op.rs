@@ -978,6 +978,44 @@ mod tests {
         assert!(matches!(parse_item(b"[]"), Err(OpError::Parse(_))));
     }
 
+    // UNVERIFIED fixtures: shapes taken from the 1Password CLI v2 docs, not real `op` output.
+    #[test]
+    fn parse_list_document_fixture() {
+        let json = br#"[
+ {"id":"abc123","title":"ee/work","version":3,"vault":{"id":"v1","name":"magic-ee"},
+  "last_edited_by":"u1","created_at":"2025-01-02T03:04:05Z","updated_at":"2025-02-03T04:05:06Z",
+  "additional_information":"x","extra":{"k":[1,2]}},
+ {"id":"def456","title":"ee/home.env","version":12,"vault":{"id":"v1","name":"magic-ee"},
+  "last_edited_by":"u2","created_at":"2025-01-02T03:04:05Z","updated_at":"2025-02-03T04:05:06Z"}
+]"#;
+        let l = parse_list(json).unwrap();
+        assert_eq!(
+            l,
+            vec![
+                Item {
+                    id: "abc123".into(),
+                    title: "ee/work".into(),
+                    version: 3
+                },
+                Item {
+                    id: "def456".into(),
+                    title: "ee/home.env".into(),
+                    version: 12
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_create_document_fixture() {
+        let json = br#"{"uuid":"newid1","createdAt":"2025-01-02T03:04:05Z","updatedAt":"2025-01-02T03:04:05Z","vaultUuid":"v1"}"#;
+        let it = parse_item(json).unwrap();
+        assert_eq!(it.id, "newid1");
+        assert_eq!(it.version, 0);
+        // `document edit` prints no JSON: not parseable as an item.
+        assert!(parse_item(b"").is_err());
+    }
+
     #[test]
     fn parse_list_forms() {
         assert_eq!(parse_list(b"[]").unwrap(), vec![]);
