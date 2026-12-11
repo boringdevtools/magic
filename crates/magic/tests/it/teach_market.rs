@@ -361,3 +361,115 @@ fn marketplace_remove() {
     assert!(!out(&m.run(&["marketplace", "list"])).contains("acme"));
     assert_eq!(code(&m.run(&["marketplace", "remove", "acme"])), 1);
 }
+
+#[test]
+fn update_applies_each_tool_with_its_lock() {
+    let m = M::new();
+    m.publish();
+    m.add_market();
+    assert_eq!(code(&m.run(&["install", "auth0@acme", "--yes"])), 0);
+    assert_eq!(code(&m.run(&["install", "httpbin@acme", "--yes"])), 0);
+    for n in ["auth0", "httpbin"] {
+        let t = fixture(&format!("docs/{n}.toml")).replacen("summary = \"", "summary = \"New: ", 1);
+        m.write_work(&format!("{n}.toml"), &t);
+    }
+    m.publish();
+    let mut t = fs::read_to_string(m.p("work/httpbin.toml")).unwrap();
+    t.push_str("\n# after indexing\n");
+    m.write_work("httpbin.toml", &t);
+    m.commit_push();
+    let o = m.run(&["update", "--yes"]);
+    assert_eq!(code(&o), 4, "{}", err(&o));
+    assert!(
+        fs::read_to_string(m.installed("acme", "auth0"))
+            .unwrap()
+            .contains("New: ")
+    );
+    let o = m.run(&["auth0"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+}
+
+#[test]
+fn update_repairs_tampered_installed_file() {
+    let m = M::new();
+    m.publish();
+    m.add_market();
+    assert_eq!(code(&m.run(&["install", "auth0@acme", "--yes"])), 0);
+    let f = m.installed("acme", "auth0");
+    fs::write(&f, "garbage\n").unwrap();
+    let o = m.run(&["update", "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert_eq!(fs::read_to_string(&f).unwrap(), fixture("docs/auth0.toml"));
+    assert_eq!(code(&m.run(&["auth0"])), 0);
+    fs::remove_file(&f).unwrap();
+    let o = m.run(&["update", "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert_eq!(fs::read_to_string(&f).unwrap(), fixture("docs/auth0.toml"));
+}
+
+#[test]
+fn bare_install_fails_when_an_earlier_market_is_down() {
+    let m = M::new();
+    m.publish();
+    m.add_market();
+    let copy = m.p("bare2.git");
+    git(
+        m.tmp.path(),
+        &["clone", "-q", "--bare", &m.url(), copy.to_str().unwrap()],
+    );
+    fs::remove_dir_all(m.p("bare.git")).unwrap();
+    let url2 = copy.to_str().unwrap().to_string();
+    let env = [("MAGIC_TEACH_DEFAULT_URL", url2.as_str())];
+    let o = m.run_env(&["install", "auth0", "--yes"], &env);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("auth0@<market>"), "{}", err(&o));
+    assert!(err(&o).contains("acme"), "{}", err(&o));
+    assert!(!m.installed("default", "auth0").exists());
+    let o = m.run_env(&["install", "auth0@default", "--yes"], &env);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(err(&o).contains("auth0@default"), "{}", err(&o));
+}
+
+#[test]
+fn index_entry_must_match_the_doc_header() {
+    let m = M::new();
+    m.publish();
+    let p = m.p("work/teach-index.toml");
+    let idx = fs::read_to_string(&p).unwrap();
+    let idx2 = idx.replacen("summary = \"", "summary = \"Lies: ", 1);
+    assert_ne!(idx, idx2);
+    fs::write(&p, idx2).unwrap();
+    m.commit_push();
+    m.add_market();
+    let o = m.run(&["install", "auth0@acme", "--yes"]);
+    assert_eq!(code(&o), 4, "{}", err(&o));
+    assert!(!m.installed("acme", "auth0").exists());
+}
+
+#[test]
+fn pinned_install_reads_index_at_pin_and_restores_cache() {
+    let m = M::new();
+    let first = m.publish();
+    fs::remove_file(m.p("work/httpbin.toml")).unwrap();
+    m.publish();
+    m.add_market();
+    let spec = format!("httpbin@acme#{first}");
+    let o = m.run(&["install", &spec, "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let spec = format!("httpbin#{first}");
+    assert_eq!(code(&m.run(&["install", &spec, "--yes"])), 0);
+    let o = m.run(&["search", "httpbin"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert_eq!(out(&o), "", "stale cache index");
+}
+
+#[test]
+fn market_add_declined_removes_cache_clone() {
+    let m = M::new();
+    m.publish();
+    let url = m.url();
+    let o = m.run(&["marketplace", "add", &url, "--name", "acme"]);
+    assert_eq!(code(&o), 1);
+    assert!(!m.p("cache/magic/teach/src/acme").exists());
+    assert!(!m.p("cache/teach/src/acme").exists());
+}

@@ -177,6 +177,16 @@ fn read_repo_doc(dir: &Path, d: &IndexDoc) -> Result<String> {
     if bad {
         return Err(coded(1, format!("{}: doc does not lint", d.path)));
     }
+    let parsed = doc::parse(&text).map_err(|e| coded(1, format!("{}: {e}", d.path)))?;
+    if parsed.kind != d.kind || parsed.summary != d.summary || parsed.doc_version != d.doc_version {
+        return Err(coded(
+            4,
+            format!(
+                "{}: kind/summary/doc_version differ from the index entry",
+                d.path
+            ),
+        ));
+    }
     Ok(text)
 }
 
@@ -228,7 +238,13 @@ pub fn market_add(
         url,
         git_ref: git_ref.map(str::to_string),
     };
-    let co = fetch(paths, &m)?;
+    let co = match fetch(paths, &m) {
+        Ok(c) => c,
+        Err(e) => {
+            let _ = fs::remove_dir_all(src_dir(paths, &name));
+            return Err(e);
+        }
+    };
     eprintln!(
         "marketplace {name}\n  url    {}\n  commit {}\n  index  {} (owner {})\n  docs   {}",
         m.url,
@@ -237,7 +253,10 @@ pub fn market_add(
         escape_controls(&co.index.owner),
         co.index.docs.len()
     );
-    confirm(yes, &format!("Add marketplace {name}?"))?;
+    if let Err(e) = confirm(yes, &format!("Add marketplace {name}?")) {
+        let _ = fs::remove_dir_all(src_dir(paths, &name));
+        return Err(e);
+    }
     cfg.marketplaces.push(m);
     write_atomic(
         &config_path(paths),
@@ -322,33 +341,79 @@ pub fn install(spec: &str, yes: bool, paths: &Paths) -> Result<()> {
         }
         None => all.iter().collect(),
     };
+    let mut pinned_in: Vec<&Marketplace> = Vec::new();
+    let res = install_in(&spec, &cands, yes, paths, &mut pinned_in);
+    // A pin leaves the cache detached at that commit: put it back on the ref.
+    for m in pinned_in {
+        let _ = fetch(paths, m);
+    }
+    res
+}
+
+fn install_in<'a>(
+    spec: &super::index::Spec,
+    cands: &[&'a Marketplace],
+    yes: bool,
+    paths: &Paths,
+    pinned_in: &mut Vec<&'a Marketplace>,
+) -> Result<()> {
     let explicit = spec.market.is_some();
     let mut found = None;
-    for m in cands {
-        let co = match fetch(paths, m) {
+    let mut failed: Vec<String> = Vec::new();
+    for &m in cands {
+        let mut co = match fetch(paths, m) {
             Ok(c) => c,
             Err(e) if !explicit => {
                 eprintln!("note: marketplace {}: {e}", m.name);
+                failed.push(m.name.clone());
                 continue;
             }
             Err(e) => return Err(e),
         };
+        if let Some(sha) = &spec.sha {
+            pinned_in.push(m);
+            match git::pin(&co.dir, sha, DEFAULT_TIMEOUT, allow_file()) {
+                Ok(h) => co.sha = h,
+                Err(e) if !explicit => {
+                    eprintln!("note: marketplace {}: {}", m.name, escape_controls(&e));
+                    continue;
+                }
+                Err(e) => return Err(git_err(e)),
+            }
+            co.index = read_index(&co.dir)?;
+        }
         if find(&co.index, &spec.tool).is_some() {
             found = Some((m, co));
             break;
         }
     }
-    let Some((m, mut co)) = found else {
+    if !explicit && !failed.is_empty() {
+        return Err(coded(
+            1,
+            format!(
+                "marketplace {} could not be fetched, so {} may exist there: use {}@<market>",
+                failed.join(", "),
+                escape_controls(&spec.tool),
+                escape_controls(&spec.tool)
+            ),
+        ));
+    }
+    let Some((m, co)) = found else {
+        if spec.sha.is_some() {
+            return Err(coded(
+                3,
+                format!(
+                    "{} is not in the index at that commit",
+                    escape_controls(&spec.tool)
+                ),
+            ));
+        }
         eprintln!(
             "no teach doc for {tool} in any marketplace",
             tool = escape_controls(&spec.tool)
         );
         return Err(coded(3, ""));
     };
-    if let Some(sha) = &spec.sha {
-        co.sha = git::pin(&co.dir, sha, DEFAULT_TIMEOUT, allow_file()).map_err(git_err)?;
-        co.index = read_index(&co.dir)?;
-    }
     let Some(d) = find(&co.index, &spec.tool) else {
         return Err(coded(
             3,
@@ -405,7 +470,6 @@ pub fn update(tool: Option<&str>, yes: bool, paths: &Paths) -> Result<()> {
         };
     }
     let all = markets(paths)?;
-    let mut changed = false;
     for (mname, tools) in by_market {
         let Some(m) = all.iter().find(|m| m.name == mname) else {
             eprintln!(
@@ -434,10 +498,10 @@ pub fn update(tool: Option<&str>, yes: bool, paths: &Paths) -> Result<()> {
                 sha256: d.sha256.clone(),
                 pinned: false,
             };
-            if entry.sha256 == d.sha256 {
+            if entry.sha256 == d.sha256 && read_opt(&target)?.as_deref() == Some(text.as_str()) {
                 if entry != new_entry {
                     lock.doc.insert(key.clone(), new_entry);
-                    changed = true;
+                    write_lock(paths, &lock)?;
                 }
                 eprintln!("{key} is up to date");
                 continue;
@@ -448,12 +512,9 @@ pub fn update(tool: Option<&str>, yes: bool, paths: &Paths) -> Result<()> {
             confirm(yes, &format!("Update {key}?"))?;
             write_atomic(&target, text.as_bytes(), None)?;
             lock.doc.insert(key.clone(), new_entry);
-            changed = true;
+            write_lock(paths, &lock)?;
             eprintln!("updated {key}");
         }
-    }
-    if changed {
-        write_lock(paths, &lock)?;
     }
     Ok(())
 }
