@@ -4,7 +4,7 @@
 /// Every subcommand word (`ee <word>`); none may be a new/mv target name.
 pub const WORDS: &[&str] = &[
     "use", "new", "edit", "rm", "mv", "ls", "show", "decrypt", "exec", "key", "lock", "migrate",
-    "help", "sync", "op",
+    "help", "sync", "restore", "op",
 ];
 
 pub const USAGE: &str = "usage: ee [<name>]\n\
@@ -28,6 +28,7 @@ pub const USAGE: &str = "usage: ee [<name>]\n\
        ee lock\n\
        ee migrate [--dry-run] [--keep-plain]\n\
        ee sync [--dry-run]\n\
+       ee restore <name>|--all   (1Password copy replaces the local file)\n\
        ee help";
 
 #[derive(Debug, PartialEq, Eq)]
@@ -106,6 +107,10 @@ pub enum Command {
     },
     Sync {
         dry_run: bool,
+    },
+    /// Forces remote -> local; `None` = every remote item (`--all`).
+    Restore {
+        name: Option<String>,
     },
     Op(OpCmd),
     Help,
@@ -249,6 +254,16 @@ pub fn parse(args: &[String]) -> Result<Command, Usage> {
             Ok(Command::Sync {
                 dry_run: !fl.is_empty(),
             })
+        }
+        "restore" => {
+            let (pos, fl) = split(rest, &["--all"])?;
+            match (pos.as_slice(), fl.is_empty()) {
+                ([], false) => Ok(Command::Restore { name: None }),
+                ([n], true) => Ok(Command::Restore {
+                    name: Some(name(n)?),
+                }),
+                _ => usage("restore: expected <name> or --all"),
+            }
         }
         "op" if !rest.is_empty() => parse_op(rest),
         n if n.starts_with('-') => usage(format!("unknown option {n:?}")),
@@ -501,6 +516,13 @@ mod tests {
             (vec!["help"], Help),
             (vec!["--help"], Help),
             (vec!["sync", "--dry-run"], Sync { dry_run: true }),
+            (vec!["restore", "--all"], Restore { name: None }),
+            (
+                vec!["restore", "prod"],
+                Restore {
+                    name: Some(s("prod")),
+                },
+            ),
             (
                 vec!["op", "setup"],
                 Op(OpCmd::Setup {
@@ -542,6 +564,9 @@ mod tests {
             vec!["op", "setup", "x"],
             vec!["op", "status", "x"],
             vec!["new", "op"],
+            vec!["restore"],
+            vec!["restore", "a", "--all"],
+            vec!["restore", "a", "b"],
         ] {
             assert!(matches!(p(&args), Err(Usage(_))), "{args:?}");
         }
@@ -551,7 +576,7 @@ mod tests {
     fn words_cover_every_subcommand() {
         for w in [
             "use", "new", "edit", "rm", "mv", "ls", "show", "decrypt", "exec", "key", "lock",
-            "migrate", "help", "sync", "op",
+            "migrate", "help", "sync", "restore", "op",
         ] {
             assert!(WORDS.contains(&w), "{w}");
         }

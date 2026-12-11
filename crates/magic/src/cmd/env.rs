@@ -854,6 +854,8 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
         #[cfg(feature = "onepassword")]
         Command::Sync { dry_run } => sync::run(&ctx, dry_run)?,
         #[cfg(feature = "onepassword")]
+        Command::Restore { name } => sync::restore(&ctx, name.as_deref())?,
+        #[cfg(feature = "onepassword")]
         Command::Op(cmd) => match cmd {
             cli::OpCmd::Setup {
                 vault,
@@ -871,6 +873,13 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
             return Err(EeError::new(
                 Exit::Error,
                 "ee op needs a build with the onepassword feature",
+            ));
+        }
+        #[cfg(not(feature = "onepassword"))]
+        Command::Restore { .. } => {
+            return Err(EeError::new(
+                Exit::Error,
+                "ee restore needs a build with the onepassword feature",
             ));
         }
         #[cfg(not(feature = "onepassword"))]

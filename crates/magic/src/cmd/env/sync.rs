@@ -105,6 +105,20 @@ pub fn decide(local: Option<&str>, base: Option<&Base>, remote: Option<&Remote>)
     }
 }
 
+/// `ee restore`: the remote always wins. Pull when the remote item exists
+/// (whatever the local file or the base says), else nothing to restore.
+pub fn decide_restore(
+    _local: Option<&str>,
+    _base: Option<&Base>,
+    remote: Option<&Remote>,
+) -> Action {
+    if remote.is_some() {
+        Action::Pull
+    } else {
+        Action::None
+    }
+}
+
 /// Local files by sync state (`ee op status`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Counts {
@@ -525,33 +539,39 @@ fn act(env: &mut Env, dir: &Path, job: &Job, action: Action) -> Result<Option<Ba
             Ok(None)
         }
         Action::Trash => {
-            let trash = dir.join(TRASH);
-            fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(&trash)?;
-            let from = dir.join(age_file(name));
-            // hard_link never replaces: an older trashed copy stays.
-            let mut n = 1;
-            let to = loop {
-                let to = if n == 1 {
-                    format!("{name}-{}.age", env.now)
-                } else {
-                    format!("{name}-{}-{n}.age", env.now)
-                };
-                match fs::hard_link(&from, trash.join(&to)) {
-                    Ok(()) => break to,
-                    Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
-                    Err(e) => return Err(e.into()),
-                }
-            };
-            fs::remove_file(&from)?;
-            let _ = fs::File::open(&trash).and_then(|d| d.sync_all());
+            let to = trash_copy(dir, name, env.now)?;
+            fs::remove_file(dir.join(age_file(name)))?;
             let _ = fs::File::open(dir).and_then(|d| d.sync_all());
             eprintln!("  {name}: gone from 1Password; local file moved to {TRASH}/{to}");
             Ok(None)
         }
     }
+}
+
+/// Hard-links the local file of `name` into `.trash/` under a free name and
+/// returns that name. Never replaces an older trashed copy; the original stays.
+fn trash_copy(dir: &Path, name: &str, now: u64) -> io::Result<String> {
+    let trash = dir.join(TRASH);
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&trash)?;
+    let from = dir.join(age_file(name));
+    let mut n = 1;
+    let to = loop {
+        let to = if n == 1 {
+            format!("{name}-{now}.age")
+        } else {
+            format!("{name}-{now}-{n}.age")
+        };
+        match fs::hard_link(&from, trash.join(&to)) {
+            Ok(()) => break to,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e),
+        }
+    };
+    let _ = fs::File::open(&trash).and_then(|d| d.sync_all());
+    Ok(to)
 }
 
 /// Both sides changed: equal content is adopted, else the remote content is
@@ -732,6 +752,116 @@ fn sync(
         }
     }
     Ok(out)
+}
+
+/// Forced remote -> local for one name: downloads and verifies the remote
+/// copy, moves an existing different local file to `.trash/`, installs it.
+fn restore_one(env: &mut Env, dir: &Path, job: &Job) -> Result<Base, NameError> {
+    let r = job.remote.ok_or_else(inconsistent)?;
+    let data = env.client.get(&r.id)?;
+    open(env, job.name, &data, "remote copy")?;
+    if job.local.is_some_and(|l| l != data.as_slice()) {
+        let to = trash_copy(dir, job.name, env.now)?;
+        eprintln!("  {}: local file kept as {TRASH}/{to}", job.name);
+    }
+    store::atomic_write(dir, &age_file(job.name), &data, FailPoint::None)?;
+    Ok(Base {
+        id: r.id.clone(),
+        version: r.version,
+        sha: sha_hex(&data),
+    })
+}
+
+/// `ee restore`: `only` = one name (must exist remotely), else every remote item.
+fn restore_with(
+    ctx: &Ctx,
+    env: &mut Env,
+    vault: &str,
+    only: Option<&str>,
+) -> Result<Outcome, EeError> {
+    let dir = &ctx.paths.store;
+    let items = env.client.list().map_err(op_err)?;
+    let mut state = State::load(dir, vault)?;
+    let (remotes, dups) = remote_index(items, &state);
+    let mut out = Outcome::default();
+    let names: Vec<String> = match only {
+        Some(n) => vec![n.to_string()],
+        None => remotes.keys().chain(dups.keys()).cloned().collect(),
+    };
+    for name in names {
+        let fail = |out: &mut Outcome, m: String| {
+            out.failed.push((name.clone(), NameError(Exit::Error, m)));
+        };
+        if let Some(m) = dups.get(&name) {
+            fail(&mut out, m.clone());
+            continue;
+        }
+        let _lock = match store::lock(dir, &name) {
+            Ok(l) => l,
+            Err(e) => {
+                fail(&mut out, e.to_string());
+                continue;
+            }
+        };
+        let local = match fs::read(dir.join(age_file(&name))) {
+            Ok(b) => Some(b),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => {
+                fail(&mut out, e.to_string());
+                continue;
+            }
+        };
+        let sha = local.as_deref().map(sha_hex);
+        let base = state.files.get(&name).cloned();
+        let job = Job {
+            name: &name,
+            local: local.as_deref(),
+            base: base.as_ref(),
+            remote: remotes.get(&name),
+        };
+        if decide_restore(sha.as_deref(), job.base, job.remote) != Action::Pull {
+            fail(&mut out, "not on 1Password; nothing to restore".into());
+            continue;
+        }
+        eprintln!("restore {name}");
+        match restore_one(env, dir, &job) {
+            Ok(b) => {
+                state.files.insert(name.clone(), b);
+                state.pending.remove(&name);
+                if let Err(e) = (env.save)(&state, dir) {
+                    let m = format!("done, but {STATE_FILE} not saved: {}", e.msg);
+                    fail(&mut out, m);
+                    continue;
+                }
+                out.done += 1;
+            }
+            Err(NameError(Exit::Locked, m)) => return Err(EeError::new(Exit::Locked, m)),
+            Err(e) => out.failed.push((name.clone(), e)),
+        }
+    }
+    Ok(out)
+}
+
+pub fn restore(ctx: &Ctx, only: Option<&str>) -> Result<(), EeError> {
+    let (out, set) = with_env(ctx, true, |env, set| {
+        restore_with(ctx, env, &set.vault, only).map(|o| (o, set.clone()))
+    })?;
+    for (name, NameError(_, msg)) in &out.failed {
+        eprintln!("ee restore: {name}: {msg}");
+    }
+    match out.failed.iter().map(|(_, e)| e.0).max_by_key(|c| c.code()) {
+        None => {
+            eprintln!(
+                "restored {} file(s) from 1Password vault {}",
+                out.done, set.vault
+            );
+            Ok(())
+        }
+        Some(code) => Err(EeError::new(
+            code,
+            format!("{} name(s) not restored", out.failed.len()),
+        )),
+    }
 }
 
 /// Runs `f` with an `Env` on the real `op`.
@@ -1163,5 +1293,109 @@ mod tests {
         assert_eq!(f.files(), ["prod.age"]);
         assert_eq!(f.open("prod"), b"export B=2\n");
         assert_eq!(vault.0.borrow()["r1"].2, 4);
+    }
+
+    #[test]
+    fn decide_restore_remote_wins() {
+        let base = b("aa", 3);
+        for local in [None, Some("aa"), Some("zz")] {
+            for bs in [None, Some(&base)] {
+                assert_eq!(decide_restore(local, bs, Some(&r(3))), Action::Pull);
+                assert_eq!(decide_restore(local, bs, None), Action::None);
+            }
+        }
+    }
+
+    fn restore_fixture(local: Option<&[u8]>) -> (Fixture, Vault) {
+        let mut f = fixture(&[("prod", b"export A=1\n")]);
+        let vault = Vault::default();
+        assert!(f.sync(&vault, &real).failed.is_empty());
+        let mut st = State::load(&f.ctx.paths.store, "V").unwrap();
+        st.pending.insert("prod".into());
+        st.save(&f.ctx.paths.store).unwrap();
+        let p = f.ctx.paths.store.join(age_file("prod"));
+        match local {
+            Some(b) => fs::write(&p, b).unwrap(),
+            None => fs::remove_file(&p).unwrap(),
+        }
+        (f, vault)
+    }
+
+    impl Fixture {
+        fn restore(&mut self, vault: &Vault, only: Option<&str>) -> Outcome {
+            let unlock = || Ok(vec![MasterKey::from_bytes([7; 32])]);
+            let mut env = Env {
+                client: OpClient {
+                    runner: vault,
+                    vault: "V".into(),
+                    account: None,
+                },
+                unlock: &unlock,
+                keys: None,
+                now: 2000,
+                save: &real,
+            };
+            restore_with(&self.ctx, &mut env, "V", only).unwrap_or_else(|e| panic!("{}", e.msg))
+        }
+    }
+
+    #[test]
+    fn restore_deleted_local_file() {
+        let (mut f, vault) = restore_fixture(None);
+        let out = f.restore(&vault, Some("prod"));
+        assert!(out.failed.is_empty() && out.done == 1);
+        assert_eq!(f.open("prod"), b"export A=1\n");
+        assert!(!f.ctx.paths.store.join(TRASH).exists());
+        // remote untouched, state consistent: a sync now does nothing
+        assert_eq!(vault.0.borrow()["id1"].2, 1);
+        let out = f.sync(&vault, &real);
+        assert!(out.failed.is_empty() && out.done == 0);
+    }
+
+    #[test]
+    fn restore_corrupt_local_file_goes_to_trash() {
+        let (mut f, vault) = restore_fixture(Some(b"garbage"));
+        let out = f.restore(&vault, None);
+        assert!(out.failed.is_empty() && out.done == 1);
+        assert_eq!(f.open("prod"), b"export A=1\n");
+        let t = fs::read(f.ctx.paths.store.join(TRASH).join("prod-2000.age")).unwrap();
+        assert_eq!(t, b"garbage");
+        let text = fs::read_to_string(f.ctx.paths.store.join(STATE_FILE)).unwrap();
+        let base = &State::parse(&text).unwrap().files["prod"];
+        assert_eq!((base.id.as_str(), base.version), ("id1", 1));
+        assert!(State::parse(&text).unwrap().pending.is_empty());
+        let out = f.sync(&vault, &real);
+        assert!(out.failed.is_empty() && out.done == 0);
+    }
+
+    #[test]
+    fn restore_locked_key_changes_nothing() {
+        let (mut f, vault) = restore_fixture(Some(b"garbage"));
+        let unlock = || Err(EeError::new(Exit::Locked, "locked"));
+        let mut env = Env {
+            client: OpClient {
+                runner: &vault,
+                vault: "V".into(),
+                account: None,
+            },
+            unlock: &unlock,
+            keys: None,
+            now: 2000,
+            save: &real,
+        };
+        let e = restore_with(&f.ctx, &mut env, "V", None).err().unwrap();
+        assert_eq!(e.code.code(), 3);
+        let p = f.ctx.paths.store.join(age_file("prod"));
+        assert_eq!(fs::read(p).unwrap(), b"garbage");
+        assert!(!f.ctx.paths.store.join(TRASH).exists());
+        f.ctx.entries.clear();
+    }
+
+    #[test]
+    fn restore_unknown_name_fails() {
+        let (mut f, vault) = restore_fixture(None);
+        let out = f.restore(&vault, Some("nope"));
+        assert_eq!(out.done, 0);
+        assert!(out.failed[0].1.1.contains("not on 1Password"));
     }
 }
