@@ -45,6 +45,7 @@ Agent-first Slack CLI acting as the user (xoxp). Subcommand of the single `magic
 ## Session B (branch `claude/slack-watch`): watch + cursors
 
 Only against `types::Source` (fake in tests); a `client` factory is wired by the integrator.
+
 - `watch <target>... [--interval S] [--once] [--backfill N] [--include-bots] [--exec CMD] [--format]`.
 - Cursor store per target key (`C…` / `C…:ts`), atomic write, saved after every emit batch.
 - Cold start: no cursor → seed with latest ts (`history limit=1` / last reply), emit nothing unless
