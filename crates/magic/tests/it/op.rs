@@ -1092,3 +1092,56 @@ fn fresh_machine_without_key_is_locked() {
         "{files:?}"
     );
 }
+
+// ---- refresh before use ----
+
+fn set_auto_sync(w: &World, on: bool) {
+    let p = w.store().join("config.json");
+    let mut c: serde_json::Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+    c["op"]["auto_sync"] = serde_json::json!(on);
+    fs::write(&p, serde_json::to_string(&c).unwrap()).unwrap();
+}
+
+fn set_checked(w: &World, t: u64) {
+    let p = w.store().join(".ee_sync.json");
+    let mut s: serde_json::Value = serde_json::from_str(&fs::read_to_string(&p).unwrap()).unwrap();
+    s["checked"] = serde_json::json!(t);
+    fs::write(&p, serde_json::to_string(&s).unwrap()).unwrap();
+}
+
+#[test]
+fn refresh_before_use_pulls_once_per_interval() {
+    let w1 = World::new();
+    let w2 = World::new();
+    let dir = stub_dir(&w1);
+    w1.seed("prod", body("one").as_bytes());
+    ok(&sync(&w1));
+    enable_op(&w2);
+    set_auto_sync(&w2, true);
+    ok(&sync_at(&w2, &dir, &[]));
+    change(&w1, "prod", &body("two"));
+    ok(&sync(&w1));
+    // w2 has not looked for a day: decrypt refreshes first
+    set_checked(&w2, 1);
+    let o = run(ee_op_at(&w2, &dir, &["decrypt", "prod"]));
+    ok(&o);
+    assert_eq!(out(&o), body("two"));
+    assert_eq!(state(&w2).unwrap()["files"]["prod"]["version"], 2);
+    // within the interval: no op call at all, for decrypt and exec
+    let calls = argv_log(&w1);
+    let o = run(ee_op_at(&w2, &dir, &["decrypt", "prod"]));
+    ok(&o);
+    ok(&run(ee_op_at(&w2, &dir, &["exec", "prod", "--", "true"])));
+    assert_eq!(argv_log(&w1), calls);
+    // `ee op off` and the switch disable it
+    set_checked(&w2, 1);
+    let mut c = ee_op_at(&w2, &dir, &["ls"]);
+    c.env("MAGIC_EE_NO_REFRESH", "1");
+    ok(&run(c));
+    assert_eq!(argv_log(&w1), calls);
+    set_auto_sync(&w2, false);
+    let calls = argv_log(&w1);
+    ok(&run(ee_op_at(&w2, &dir, &["ls"])));
+    ok(&run(ee_op_at(&w2, &dir, &["decrypt", "prod"])));
+    assert_eq!(argv_log(&w1), calls);
+}

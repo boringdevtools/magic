@@ -818,14 +818,30 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
         Command::Rm(name) => manage::run_rm(&mut ctx, &name)?,
         Command::Mv(a, b) => manage::run_mv(&mut ctx, &a, &b)?,
         Command::Ls => {
+            #[cfg(feature = "onepassword")]
+            if sync::refresh(&ctx) {
+                ctx.reload();
+            }
             let code = list(&ctx);
             #[cfg(feature = "onepassword")]
             sync::remind(&ctx);
             return Ok(code);
         }
         Command::Show { .. } => return Err(not_implemented()),
-        Command::Decrypt(name) => decrypt(&ctx, &name, &prompt)?,
-        Command::Exec { names, cmd } => exec::run(&ctx, &names, &cmd)?,
+        Command::Decrypt(name) => {
+            #[cfg(feature = "onepassword")]
+            if sync::refresh(&ctx) {
+                ctx.reload();
+            }
+            decrypt(&ctx, &name, &prompt)?
+        }
+        Command::Exec { names, cmd } => {
+            #[cfg(feature = "onepassword")]
+            if sync::refresh(&ctx) {
+                ctx.reload();
+            }
+            exec::run(&ctx, &names, &cmd)?
+        }
         Command::Key(KeyCmd::Rotate { passphrase_stdin }) => {
             rotate::run(&mut ctx, passphrase_stdin, &prompt)?
         }

@@ -233,7 +233,12 @@ pub struct OpSettings {
     pub key_vault: String,
     /// `op.auto_sync`: set by `ee op setup`, cleared by `ee op off`.
     pub auto_sync: bool,
+    /// `op.pull_interval`: seconds between refreshes before use (0 = off).
+    pub pull_interval: u64,
 }
+
+/// Default `op.pull_interval`: one day.
+pub const PULL_INTERVAL: u64 = 86400;
 
 impl OpSettings {
     pub fn from_config(v: Option<&serde_json::Value>) -> Result<OpSettings, String> {
@@ -243,6 +248,7 @@ impl OpSettings {
             vault: SYNC_VAULT.into(),
             key_vault: KEY_VAULT.into(),
             auto_sync: false,
+            pull_interval: PULL_INTERVAL,
         };
         let Some(v) = v else { return Ok(s) };
         let o = v.as_object().ok_or("config.json: op must be an object")?;
@@ -267,6 +273,14 @@ impl OpSettings {
             None | Some(serde_json::Value::Null) => {}
             Some(serde_json::Value::Bool(b)) => s.auto_sync = *b,
             Some(_) => return Err("config.json: op.auto_sync must be true or false".into()),
+        }
+        match o.get("pull_interval") {
+            None | Some(serde_json::Value::Null) => {}
+            Some(x) => {
+                s.pull_interval = x
+                    .as_u64()
+                    .ok_or("config.json: op.pull_interval must be a number of seconds (0 = off)")?
+            }
         }
         Ok(s)
     }
@@ -1067,10 +1081,16 @@ mod tests {
                 account: Some("a".into()),
                 vault: "v".into(),
                 key_vault: "k".into(),
-                auto_sync: false
+                auto_sync: false,
+                pull_interval: PULL_INTERVAL,
             }
         );
         assert!(!d.auto_sync);
+        assert_eq!(d.pull_interval, 86400);
+        let v = serde_json::json!({"pull_interval": 0});
+        assert_eq!(OpSettings::from_config(Some(&v)).unwrap().pull_interval, 0);
+        let v = serde_json::json!({"pull_interval": "x"});
+        assert!(OpSettings::from_config(Some(&v)).is_err());
         let v = serde_json::json!({"auto_sync": true});
         assert!(OpSettings::from_config(Some(&v)).unwrap().auto_sync);
         let v = serde_json::json!({"auto_sync": null});

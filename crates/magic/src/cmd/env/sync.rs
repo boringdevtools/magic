@@ -255,6 +255,23 @@ pub struct State {
     /// Names deleted on purpose here (`ee rm`/`ee mv`); the next sync
     /// archives their remote item (missing = none).
     pub deleted: BTreeSet<String>,
+    /// Unix seconds of the last refresh list (missing = never).
+    pub checked: u64,
+}
+
+/// True when a refresh is due: `interval` seconds passed since `checked`
+/// (0 = refresh is off).
+pub fn due(checked: u64, now: u64, interval: u64) -> bool {
+    interval > 0 && now.saturating_sub(checked) >= interval
+}
+
+/// What a run may do.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Full,
+    /// Refresh before use: only Pull/Trash/Forget/Conflict; never uploads,
+    /// archives or creates, and stamps `State::checked`.
+    PullOnly,
 }
 
 impl State {
@@ -304,11 +321,16 @@ impl State {
                 deleted.insert(n.to_string());
             }
         }
+        let checked = match o.get("checked") {
+            None | Some(serde_json::Value::Null) => 0,
+            Some(c) => c.as_u64().ok_or_else(|| bad("checked must be a number"))?,
+        };
         Ok(State {
             vault,
             files,
             pending,
             deleted,
+            checked,
         })
     }
 
@@ -328,6 +350,9 @@ impl State {
         if !self.deleted.is_empty() {
             v["deleted"] = serde_json::json!(self.deleted);
         }
+        if self.checked > 0 {
+            v["checked"] = serde_json::json!(self.checked);
+        }
         let mut s = serde_json::to_string_pretty(&v).unwrap_or_default();
         s.push('\n');
         s
@@ -340,6 +365,7 @@ impl State {
             files: BTreeMap::new(),
             pending: BTreeSet::new(),
             deleted: BTreeSet::new(),
+            checked: 0,
         };
         match fs::read_to_string(store.join(STATE_FILE)) {
             Ok(t) => {
@@ -683,6 +709,19 @@ fn sync(
     only: Option<&BTreeSet<String>>,
     ask: &dyn Fn(&str) -> Choice,
 ) -> Result<Outcome, EeError> {
+    sync_mode(ctx, env, vault, dry_run, only, ask, Mode::Full)
+}
+
+fn sync_mode(
+    ctx: &Ctx,
+    env: &mut Env,
+    vault: &str,
+    dry_run: bool,
+    only: Option<&BTreeSet<String>>,
+    ask: &dyn Fn(&str) -> Choice,
+    mode: Mode,
+) -> Result<Outcome, EeError> {
+    let pull_only = mode == Mode::PullOnly;
     let dir = &ctx.paths.store;
     let items = match env.client.list() {
         Ok(i) => i,
@@ -716,6 +755,9 @@ fn sync(
             names.extend(state.deleted.iter().cloned());
             for e in ctx.entries.iter().filter(|e| e.kind == Kind::Plain) {
                 names.remove(&e.name);
+                if pull_only {
+                    continue;
+                }
                 let msg = "plain, run `ee migrate`; not synced".to_string();
                 out.failed
                     .push((e.name.clone(), NameError(Exit::Error, msg)));
@@ -749,6 +791,9 @@ fn sync(
     for (i, name) in names.iter().enumerate() {
         let name = name.clone();
         if let Some(m) = dups.get(&name) {
+            if pull_only {
+                continue;
+            }
             fail(
                 &mut out,
                 &mut state,
@@ -800,6 +845,14 @@ fn sync(
                     continue;
                 }
             }
+        }
+        if pull_only
+            && !matches!(
+                action,
+                Action::Pull | Action::Trash | Action::Forget | Action::Conflict
+            )
+        {
+            continue;
         }
         if action != Action::None {
             eprintln!("{} {name}", action.word());
@@ -853,6 +906,11 @@ fn sync(
             }
             Err(e) => fail(&mut out, &mut state, name, e),
         }
+    }
+    if only.is_none() && !dry_run {
+        // A full run listed the vault: the next refresh is due one interval from now.
+        state.checked = env.now;
+        let _ = (env.save)(&state, dir);
     }
     Ok(out)
 }
@@ -1023,6 +1081,70 @@ pub fn auto(ctx: &Ctx, names: &BTreeSet<String>) -> bool {
     true
 }
 
+/// Refresh before use (`exec`, `decrypt`, `ls`): at most once per
+/// `op.pull_interval`, one `list`, then only pulls (see `Mode::PullOnly`).
+/// Never prompts, never fails the command: one warning and the local copy is
+/// used. Returns true when local files changed (the caller reloads).
+pub fn refresh(ctx: &Ctx) -> bool {
+    let disabled = std::env::var("MAGIC_EE_NO_REFRESH").is_ok_and(|v| v == "1");
+    // Only with op sync switched on (`ee op setup`; `ee op off` and manual-only
+    // stores skip it).
+    let on = ctx.cfg.op.is_some()
+        && OpSettings::from_config(ctx.cfg.op.as_ref()).is_ok_and(|s| s.auto_sync);
+    if disabled || !on {
+        return false;
+    }
+    let r = with_env(ctx, false, |env, set| refresh_with(ctx, env, set));
+    match r {
+        Ok(changed) => changed,
+        Err(e) => {
+            let line = e.msg.lines().next().unwrap_or_default();
+            eprintln!("warning: 1Password refresh failed: {line}; using the local copy");
+            false
+        }
+    }
+}
+
+fn refresh_with(ctx: &Ctx, env: &mut Env, set: &OpSettings) -> Result<bool, EeError> {
+    if set.pull_interval == 0 {
+        return Ok(false);
+    }
+    let state = State::load(&ctx.paths.store, &set.vault)?;
+    if !due(state.checked, env.now, set.pull_interval) {
+        return Ok(false);
+    }
+    // Cheap no-prompt key check first: locked = no `op` call, no warning, no
+    // stamp (the next call retries). The unlocked keys are reused by the sync;
+    // exec/decrypt unlock again, which the key cache makes cheap.
+    match (env.unlock)() {
+        Ok(k) => env.keys = Some(k),
+        Err(_) => return Ok(false),
+    }
+    let out = match sync_mode(
+        ctx,
+        env,
+        &set.vault,
+        false,
+        None,
+        &|_| Choice::Restore,
+        Mode::PullOnly,
+    ) {
+        Ok(o) => o,
+        Err(e) => {
+            // Offline or `op` failing: look again only after one interval.
+            let mut st = State::load(&ctx.paths.store, &set.vault)?;
+            st.checked = env.now;
+            let _ = (env.save)(&st, &ctx.paths.store);
+            return Err(e);
+        }
+    };
+    if let Some((n, NameError(_, m))) = out.failed.first() {
+        let line = m.lines().next().unwrap_or_default();
+        eprintln!("warning: 1Password refresh: {n}: {line}; using the local copy");
+    }
+    Ok(out.done > 0)
+}
+
 /// Number of names in the local state's `pending` list when auto-sync is on.
 /// Reads `.ee_sync.json` only; never calls `op`.
 pub fn pending_count(ctx: &Ctx) -> usize {
@@ -1173,6 +1295,7 @@ mod tests {
             files: BTreeMap::new(),
             pending: BTreeSet::new(),
             deleted: BTreeSet::new(),
+            checked: 0,
         };
         st.files.insert("a".into(), b("aa", 1));
         st.files.insert("b".into(), b("old", 1));
@@ -1235,6 +1358,7 @@ mod tests {
             files: BTreeMap::new(),
             pending: BTreeSet::new(),
             deleted: BTreeSet::new(),
+            checked: 0,
         };
         s.files.insert("prod".into(), b("ab12", 7));
         s.files.insert("a b\"c".into(), b("", 0));
@@ -1864,6 +1988,216 @@ mod tests {
         assert!(vault.0.borrow().values().all(|(t, _, _)| t != "ee/b"));
         let st = State::load(&f.ctx.paths.store, "V").unwrap();
         assert!(st.pending.is_empty() && st.deleted.is_empty());
+    }
+
+    // ---- refresh before use
+
+    #[test]
+    fn due_table() {
+        assert!(!due(0, 100, 0));
+        assert!(due(0, 100, 50));
+        assert!(!due(80, 100, 50));
+        assert!(due(50, 100, 50));
+        assert!(!due(200, 100, 50));
+    }
+
+    #[test]
+    fn state_checked_back_compat() {
+        let s = State::parse(r#"{"vault":"v"}"#).unwrap();
+        assert_eq!(s.checked, 0);
+        assert!(!s.to_json().contains("checked"));
+        let t = State::parse(r#"{"vault":"v","checked":1234}"#).unwrap();
+        assert_eq!(t.checked, 1234);
+        assert_eq!(State::parse(&t.to_json()).unwrap(), t);
+        assert!(State::parse(r#"{"vault":"v","checked":"x"}"#).is_err());
+    }
+
+    /// Logs every call as "<a0> <a1>".
+    struct Log<'a> {
+        inner: &'a Vault,
+        calls: RefCell<Vec<String>>,
+    }
+    impl OpRunner for Log<'_> {
+        fn run(
+            &self,
+            a: &[String],
+            stdin: Option<&[u8]>,
+        ) -> Result<zeroize::Zeroizing<Vec<u8>>, OpError> {
+            self.calls.borrow_mut().push(a[..2].join(" "));
+            self.inner.run(a, stdin)
+        }
+    }
+
+    fn log_of(vault: &Vault) -> Log<'_> {
+        Log {
+            inner: vault,
+            calls: RefCell::new(vec![]),
+        }
+    }
+
+    fn settings(interval: u64) -> OpSettings {
+        let mut s = OpSettings::from_config(None).unwrap();
+        s.vault = "V".into();
+        s.pull_interval = interval;
+        s
+    }
+
+    fn refresh_in(
+        f: &Fixture,
+        log: &Log,
+        now: u64,
+        interval: u64,
+        unlock: &dyn Fn() -> Result<Vec<MasterKey>, EeError>,
+    ) -> Result<bool, EeError> {
+        let mut env = Env {
+            client: OpClient {
+                runner: log,
+                vault: "V".into(),
+                account: None,
+            },
+            unlock,
+            keys: None,
+            now,
+            save: &real,
+        };
+        refresh_with(&f.ctx, &mut env, &settings(interval))
+    }
+
+    fn ok_keys() -> Result<Vec<MasterKey>, EeError> {
+        Ok(vec![MasterKey::from_bytes([7; 32])])
+    }
+
+    fn put(f: &Fixture, name: &str, body: &[u8]) {
+        let sealed = crypt::seal(name, body, &f.key).unwrap();
+        fs::write(f.ctx.paths.store.join(age_file(name)), sealed).unwrap();
+    }
+
+    fn remote_set(vault: &Vault, f: &Fixture, name: &str, body: &[u8], v: u64) {
+        let sealed = crypt::seal(name, body, &f.key).unwrap();
+        let title = format!("ee/{name}");
+        for (t, d, ver) in vault.0.borrow_mut().values_mut() {
+            if *t == title {
+                *d = sealed.clone();
+                *ver = v;
+            }
+        }
+    }
+
+    #[test]
+    fn refresh_pull_only_never_pushes_archives_or_creates() {
+        let mut f = fixture(&[("a", b"A=1\n"), ("b", b"B=1\n"), ("c", b"C=1\n")]);
+        let vault = Vault::default();
+        assert!(f.sync(&vault, &real).failed.is_empty());
+        // push candidate, archive candidate (tombstone), create candidate, remote change
+        put(&f, "a", b"A=2\n");
+        fs::remove_file(f.ctx.paths.store.join(age_file("c"))).unwrap();
+        let mut st = State::load(&f.ctx.paths.store, "V").unwrap();
+        st.deleted.insert("c".into());
+        st.save(&f.ctx.paths.store).unwrap();
+        put(&f, "d", b"D=1\n");
+        remote_set(&vault, &f, "b", b"B=9\n", 5);
+        f.ctx.entries = store::list(&f.ctx.paths.store).unwrap().0;
+        let log = log_of(&vault);
+        assert!(refresh_in(&f, &log, 5000, 100, &ok_keys).unwrap());
+        assert_eq!(log.calls.borrow().join(","), "document list,document get");
+        assert_eq!(f.open("b"), b"B=9\n");
+        assert_eq!(f.open("a"), b"A=2\n");
+        let st = State::load(&f.ctx.paths.store, "V").unwrap();
+        assert_eq!(st.checked, 5000);
+        assert!(st.deleted.contains("c"));
+        assert_eq!(vault.0.borrow().len(), 3);
+    }
+
+    #[test]
+    fn refresh_conflict_saves_copy_and_keeps_local() {
+        let mut f = fixture(&[("a", b"A=1\n")]);
+        let vault = Vault::default();
+        assert!(f.sync(&vault, &real).failed.is_empty());
+        put(&f, "a", b"A=local\n");
+        remote_set(&vault, &f, "a", b"A=remote\n", 4);
+        f.ctx.entries = store::list(&f.ctx.paths.store).unwrap().0;
+        let log = log_of(&vault);
+        refresh_in(&f, &log, 5000, 100, &ok_keys).unwrap();
+        assert_eq!(f.open("a"), b"A=local\n");
+        let copies: Vec<String> = f
+            .files()
+            .into_iter()
+            .filter(|n| n.contains("-conflict-"))
+            .collect();
+        assert_eq!(copies.len(), 1);
+        assert_eq!(f.open(copies[0].trim_end_matches(".age")), b"A=remote\n");
+        let calls = log.calls.borrow().join(",");
+        assert!(
+            !calls.contains("edit") && !calls.contains("create"),
+            "{calls}"
+        );
+    }
+
+    #[test]
+    fn refresh_not_due_and_interval_zero_make_no_calls() {
+        let mut f = fixture(&[("a", b"A=1\n")]);
+        let vault = Vault::default();
+        assert!(f.sync(&vault, &real).failed.is_empty());
+        let log = log_of(&vault);
+        assert!(!refresh_in(&f, &log, 5000, 100, &ok_keys).unwrap());
+        assert_eq!(log.calls.borrow().len(), 1);
+        assert!(!refresh_in(&f, &log, 5050, 100, &ok_keys).unwrap());
+        assert!(!refresh_in(&f, &log, 99999, 0, &ok_keys).unwrap());
+        assert_eq!(log.calls.borrow().len(), 1);
+        assert!(!refresh_in(&f, &log, 5100, 100, &ok_keys).unwrap());
+        assert_eq!(log.calls.borrow().len(), 2);
+    }
+
+    #[test]
+    fn refresh_locked_is_quiet_makes_no_calls_and_stays_due() {
+        let (f, vault) = pushed_elsewhere();
+        let log = log_of(&vault);
+        let locked = || Err(EeError::new(Exit::Locked, "locked"));
+        assert!(!refresh_in(&f, &log, 5000, 100, &locked).unwrap());
+        assert!(log.calls.borrow().is_empty());
+        assert_eq!(f.open("a"), b"A=1\n");
+        // the setup sync stamped 1000; the skipped refresh did not move it
+        assert_eq!(State::load(&f.ctx.paths.store, "V").unwrap().checked, 1000);
+    }
+
+    struct Down;
+    impl OpRunner for Down {
+        fn run(
+            &self,
+            _: &[String],
+            _: Option<&[u8]>,
+        ) -> Result<zeroize::Zeroizing<Vec<u8>>, OpError> {
+            Err(OpError::Failed("offline".into()))
+        }
+    }
+
+    #[test]
+    fn refresh_offline_errors_once_per_interval() {
+        let (f, _vault) = pushed_elsewhere();
+        let mut env = Env {
+            client: OpClient {
+                runner: &Down,
+                vault: "V".into(),
+                account: None,
+            },
+            unlock: &ok_keys,
+            keys: None,
+            now: 5000,
+            save: &real,
+        };
+        assert!(refresh_with(&f.ctx, &mut env, &settings(100)).is_err());
+        assert_eq!(State::load(&f.ctx.paths.store, "V").unwrap().checked, 5000);
+        env.now = 5050;
+        assert!(!refresh_with(&f.ctx, &mut env, &settings(100)).unwrap());
+    }
+
+    #[test]
+    fn refresh_public_needs_op_auto_sync() {
+        let mut f = fixture(&[("a", b"A=1\n")]);
+        assert!(!refresh(&f.ctx));
+        f.ctx.cfg.op = Some(serde_json::json!({"bin": "/nonexistent/op", "auto_sync": false}));
+        assert!(!refresh(&f.ctx));
+        assert!(!f.ctx.paths.store.join(STATE_FILE).exists());
     }
 
     #[test]
