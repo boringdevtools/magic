@@ -1,0 +1,28 @@
+schema = 1
+name = "httpbin"
+kind = "api"
+summary = "HTTP request and response service"
+doc_version = 1
+
+[[var]]
+name = "token"
+description = "API token"
+secret = true
+[api]
+base_url = "https://httpbin.org"
+auth = "bearer"
+token_var = "token"
+[auth]
+check = 'curl -sS -H "Authorization: Bearer {{token}}" https://httpbin.org/bearer'
+[[endpoint]]
+method = "GET"
+path = "/get"
+summary = "Echo the request"
+[[endpoint]]
+method = "POST"
+path = "/post"
+summary = "Echo the request body"
+[[endpoint]]
+method = "GET"
+path = "/bearer"
+summary = "Check the bearer token"
