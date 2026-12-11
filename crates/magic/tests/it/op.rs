@@ -1038,3 +1038,57 @@ fn signed_out_names_both_fixes() {
     assert!(e.contains("unlock the 1Password app"), "{e}");
     assert!(e.contains("eval $(op signin)"), "{e}");
 }
+
+/// Three documents in a shared vault, pushed from a first world.
+fn fresh_vault() -> (World, PathBuf) {
+    let w1 = World::new();
+    let dir = stub_dir(&w1);
+    for n in ["a", "b", "c"] {
+        w1.seed(n, body(n).as_bytes());
+    }
+    ok(&sync(&w1));
+    assert_eq!(documents(&w1, VAULT).len(), 3);
+    (w1, dir)
+}
+
+#[test]
+fn fresh_machine_pulls_all_with_key_file() {
+    let (_w1, dir) = fresh_vault();
+    let w2 = World::new();
+    assert!(!w2.store().join(".ee_sync.json").exists());
+    ok(&sync_at(&w2, &dir, &[]));
+    for n in ["a", "b", "c"] {
+        assert!(age_path(&w2, n).is_file(), "{n}");
+        assert_eq!(content(&w2, n), body(n));
+    }
+    let st = state(&w2).unwrap();
+    for n in ["a", "b", "c"] {
+        assert!(st["files"][n].is_object(), "{st}");
+    }
+    // a second sync makes no content calls
+    let before = fs::read_to_string(dir.join("argv.log")).unwrap();
+    ok(&sync_at(&w2, &dir, &[]));
+    let log = fs::read_to_string(dir.join("argv.log")).unwrap();
+    let new = &log[before.len()..];
+    for c in ["document get", "document edit", "document create"] {
+        assert!(!new.contains(c), "{c}: {new}");
+    }
+    assert_stub_clean(&dir);
+}
+
+#[test]
+fn fresh_machine_without_key_is_locked() {
+    let (_w1, dir) = fresh_vault();
+    let w2 = World::new();
+    let mut c = ee_op_at(&w2, &dir, &["sync"]);
+    c.env_remove("MAGIC_EE_KEY_FILE");
+    let o = run(c);
+    assert_eq!(code(&o), 3, "{}", err(&o));
+    let files: Vec<_> = fs::read_dir(w2.store())
+        .map(|rd| rd.flatten().map(|e| e.file_name()).collect())
+        .unwrap_or_default();
+    assert!(
+        files.iter().all(|f| !f.to_string_lossy().ends_with(".age")),
+        "{files:?}"
+    );
+}
