@@ -4,6 +4,7 @@
 mod args;
 mod doc;
 mod git;
+mod guide;
 mod helpparse;
 mod index;
 mod market;
@@ -63,7 +64,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
 }
 
 /// The line `teach agent` prints (teach-2-eval.md section 5).
-const AGENT_LINE: &str = "Before using an unfamiliar CLI or API, run \"magic teach <tool>\" once; exit 3 = no doc, use --help.";
+const AGENT_LINE: &str = "Before using an unfamiliar CLI or API, run \"magic teach <tool>\" once; exit 3 = no doc, use --help. To write a doc: \"magic teach guide\".";
 
 fn dispatch(argv: &[String]) -> Result<()> {
     let action = match args::parse(argv) {
@@ -84,6 +85,10 @@ fn dispatch(argv: &[String]) -> Result<()> {
         }
         Action::Agent => {
             println!("{AGENT_LINE}");
+            Ok(())
+        }
+        Action::Guide => {
+            print!("{}", guide::render());
             Ok(())
         }
         Action::List => list(&paths),

@@ -273,7 +273,7 @@ impl Issue {
 }
 
 /// Subcommand words; a doc cannot use one as its name (D2).
-pub const RESERVED: [&str; 12] = [
+pub const RESERVED: [&str; 13] = [
     "list",
     "search",
     "lint",
@@ -285,6 +285,7 @@ pub const RESERVED: [&str; 12] = [
     "remove",
     "index",
     "new",
+    "guide",
     "help",
 ];
 

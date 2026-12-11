@@ -7,7 +7,7 @@ use super::types::{
     Doc, Gotcha, Issue, ListEntry, Merged, MergedVar, Overlay, Scope, Task, VarKind, VarValue,
 };
 
-const TOKEN_PREFIXES: [&str; 7] = [
+pub const TOKEN_PREFIXES: [&str; 7] = [
     "xoxp-",
     "xoxb-",
     "ghp_",
@@ -16,7 +16,12 @@ const TOKEN_PREFIXES: [&str; 7] = [
     "eyJ",
     "AKIA",
 ];
-const MAX_LIST: usize = 5;
+/// Most `[[task]]` / `[[gotcha]]` entries per overlay.
+pub const MAX_LIST: usize = 5;
+/// The plain value charset (regex form), see [`plain_ok`].
+pub const PLAIN_CHARSET: &str = "[A-Za-z0-9._:/@+=,-]{1,128}";
+/// Longest list var note (bytes).
+pub const MAX_NOTE: usize = 120;
 
 /// The plain value charset of 2.7 (also used by `doc::lint` for `[[var]] default`).
 pub fn plain_ok(s: &str) -> bool {
@@ -80,7 +85,8 @@ enum Decl {
     Any,
 }
 
-const MAX_ENTRIES: usize = 20;
+/// Most entries of a list var value.
+pub const MAX_LIST_ENTRIES: usize = 20;
 
 fn parse_ref(key: &str, t: &toml::Table) -> Result<VarValue> {
     for k in t.keys() {
@@ -99,7 +105,7 @@ fn parse_ref(key: &str, t: &toml::Table) -> Result<VarValue> {
     let ee = match t.get("ee") {
         Some(toml::Value::String(s)) => {
             if !plain_ok(s) {
-                bail!("`{key}.ee`: value does not match [A-Za-z0-9._:/@+=,-]{{1,128}}");
+                bail!("`{key}.ee`: value does not match {PLAIN_CHARSET}");
             }
             Some(s.clone())
         }
@@ -118,8 +124,8 @@ fn name_ok(s: &str) -> bool {
 }
 
 fn parse_list(key: &str, arr: &[toml::Value]) -> Result<VarValue> {
-    if arr.len() > MAX_ENTRIES {
-        bail!("`{key}`: more than {MAX_ENTRIES} entries");
+    if arr.len() > MAX_LIST_ENTRIES {
+        bail!("`{key}`: more than {MAX_LIST_ENTRIES} entries");
     }
     let mut out: Vec<ListEntry> = Vec::new();
     for (i, e) in arr.iter().enumerate() {
@@ -149,7 +155,7 @@ fn parse_list(key: &str, arr: &[toml::Value]) -> Result<VarValue> {
         }
         let value = get("value", true)?.unwrap_or_default();
         if !plain_ok(&value) {
-            bail!("`{ek}.value`: value does not match [A-Za-z0-9._:/@+=,-]{{1,128}}");
+            bail!("`{ek}.value`: value does not match {PLAIN_CHARSET}");
         }
         if TOKEN_PREFIXES.iter().any(|p| value.starts_with(p)) {
             bail!("`{ek}.value`: value looks like a token");
@@ -159,8 +165,8 @@ fn parse_list(key: &str, arr: &[toml::Value]) -> Result<VarValue> {
             if let Some(why) = string_problem(n) {
                 bail!("`{ek}.note`: {why}");
             }
-            if n.len() > 120 {
-                bail!("`{ek}.note`: longer than 120 bytes");
+            if n.len() > MAX_NOTE {
+                bail!("`{ek}.note`: longer than {MAX_NOTE} bytes");
             }
         }
         let env = get("env", false)?;
@@ -190,7 +196,7 @@ fn parse_var(name: &str, v: &toml::Value, decl: Decl) -> Result<VarValue> {
                 bail!("`{key}`: a secret var takes only a reference ({{ env = \"NAME\" }})");
             }
             if !plain_ok(s) {
-                bail!("`{key}`: value does not match [A-Za-z0-9._:/@+=,-]{{1,128}}");
+                bail!("`{key}`: value does not match {PLAIN_CHARSET}");
             }
             if TOKEN_PREFIXES.iter().any(|p| s.starts_with(p)) {
                 bail!("`{key}`: value looks like a token");

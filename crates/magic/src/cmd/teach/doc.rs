@@ -4,11 +4,13 @@ use anyhow::{Result, anyhow, bail};
 
 use super::types::{Doc, Issue, Kind, RESERVED, VarKind};
 
+const MAX_STRING_MSG: &str = "longer than 300 bytes";
+
 /// The string rule shared by docs and overlays: single line, ≤ 300 bytes, no control, bidi or
 /// zero-width characters. `None` = fine, else the reason (never the value).
 pub fn string_problem(s: &str) -> Option<&'static str> {
-    if s.len() > 300 {
-        return Some("longer than 300 bytes");
+    if s.len() > MAX_STRING {
+        return Some(MAX_STRING_MSG);
     }
     if s.contains('\n') || s.contains('\r') {
         return Some("not a single line");
@@ -48,10 +50,14 @@ pub fn parse(text: &str) -> Result<Doc> {
     toml::from_str(text).map_err(|e| anyhow!("invalid doc: {e}"))
 }
 
-const MAX_BYTES: usize = 12 * 1024;
-const METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
+pub const MAX_BYTES: usize = 12 * 1024;
+/// Longest string value (bytes), see [`string_problem`].
+pub const MAX_STRING: usize = 300;
+pub const METHODS: [&str; 6] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"];
+/// Most `[[var]]` entries that may be `kind = "list"`.
+pub const MAX_LIST_VARS: usize = 4;
 
-const TOP_KEYS: [&str; 14] = [
+pub const TOP_KEYS: [&str; 14] = [
     "schema",
     "name",
     "kind",
@@ -66,6 +72,39 @@ const TOP_KEYS: [&str; 14] = [
     "command",
     "api",
     "endpoint",
+];
+
+/// Known keys of the sub-tables (`[auth]`, `[output]`, `[api]`) and the arrays of tables.
+pub const SUB_KEYS: [(&str, &[&str]); 8] = [
+    ("auth", &["steps", "check"]),
+    ("output", &["json_flag", "errors", "paging"]),
+    ("api", &["base_url", "auth", "token_var"]),
+    (
+        "var",
+        &[
+            "name",
+            "description",
+            "example",
+            "default",
+            "secret",
+            "kind",
+        ],
+    ),
+    ("task", &["title", "run", "parse"]),
+    ("gotcha", &["text"]),
+    ("command", &["name", "summary"]),
+    ("endpoint", &["method", "path", "summary"]),
+];
+
+/// `(what, max)` entry caps enforced by [`lint`].
+pub const CAPS: [(&str, usize); 7] = [
+    ("var", 12),
+    ("list var", MAX_LIST_VARS),
+    ("task", 15),
+    ("gotcha", 10),
+    ("auth.steps", 6),
+    ("command", 40),
+    ("endpoint", 40),
 ];
 
 /// `[a-z0-9][a-z0-9-]{0,39}`
@@ -112,47 +151,20 @@ fn unknown_keys(t: &toml::Table, known: &[&str], path: &str, out: &mut Vec<Issue
     }
 }
 
-fn sub<'a>(t: &'a toml::Table, key: &str) -> Option<&'a toml::Table> {
-    t.get(key).and_then(|v| v.as_table())
-}
-
 fn unknown_walk(t: &toml::Table) -> Vec<Issue> {
     let mut out = Vec::new();
     unknown_keys(t, &TOP_KEYS, "", &mut out);
-    let tables: [(&str, &[&str]); 3] = [
-        ("auth", &["steps", "check"]),
-        ("output", &["json_flag", "errors", "paging"]),
-        ("api", &["base_url", "auth", "token_var"]),
-    ];
-    for (name, known) in tables {
-        if let Some(s) = sub(t, name) {
-            unknown_keys(s, known, name, &mut out);
-        }
-    }
-    let arrays: [(&str, &[&str]); 5] = [
-        (
-            "var",
-            &[
-                "name",
-                "description",
-                "example",
-                "default",
-                "secret",
-                "kind",
-            ],
-        ),
-        ("task", &["title", "run", "parse"]),
-        ("gotcha", &["text"]),
-        ("command", &["name", "summary"]),
-        ("endpoint", &["method", "path", "summary"]),
-    ];
-    for (name, known) in arrays {
-        if let Some(toml::Value::Array(a)) = t.get(name) {
-            for (i, e) in a.iter().enumerate() {
-                if let Some(e) = e.as_table() {
-                    unknown_keys(e, known, &format!("{name}[{i}]"), &mut out);
+    for (name, known) in SUB_KEYS {
+        match t.get(name) {
+            Some(toml::Value::Table(s)) => unknown_keys(s, known, name, &mut out),
+            Some(toml::Value::Array(a)) => {
+                for (i, e) in a.iter().enumerate() {
+                    if let Some(e) = e.as_table() {
+                        unknown_keys(e, known, &format!("{name}[{i}]"), &mut out);
+                    }
                 }
             }
+            _ => {}
         }
     }
     out
@@ -220,7 +232,11 @@ fn strings(d: &Doc) -> Vec<(String, &str)> {
     v
 }
 
-fn cap(out: &mut Vec<Issue>, what: &str, n: usize, max: usize) {
+fn cap(out: &mut Vec<Issue>, what: &str, n: usize) {
+    let max = CAPS
+        .iter()
+        .find(|(w, _)| *w == what)
+        .map_or(usize::MAX, |c| c.1);
     if n > max {
         out.push(Issue::error(format!("{what}: {n} entries, at most {max}")));
     }
@@ -231,8 +247,9 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
     let mut out = Vec::new();
     if text.len() > MAX_BYTES {
         out.push(Issue::error(format!(
-            "file: {} bytes, larger than 12 KiB",
-            text.len()
+            "file: {} bytes, larger than {} KiB",
+            text.len(),
+            MAX_BYTES / 1024
         )));
     }
     let d = match parse(text) {
@@ -262,7 +279,7 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
     }
 
     // vars
-    cap(&mut out, "var", d.vars.len(), 12);
+    cap(&mut out, "var", d.vars.len());
     let mut seen: Vec<&str> = Vec::new();
     for (i, v) in d.vars.iter().enumerate() {
         if !valid_var_name(&v.name) {
@@ -278,7 +295,8 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
             && !super::overlay::plain_ok(dv)
         {
             out.push(Issue::error(format!(
-                "var[{i}].default: must match [A-Za-z0-9._:/@+=,-]{{1,128}}"
+                "var[{i}].default: must match {}",
+                super::overlay::PLAIN_CHARSET
             )));
         }
         if v.secret && v.default.is_some() {
@@ -303,20 +321,19 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
         &mut out,
         "list var",
         d.vars.iter().filter(|v| v.kind == VarKind::List).count(),
-        4,
     );
 
     // counts
-    cap(&mut out, "task", d.tasks.len(), 15);
-    cap(&mut out, "gotcha", d.gotchas.len(), 10);
+    cap(&mut out, "task", d.tasks.len());
+    cap(&mut out, "gotcha", d.gotchas.len());
     if let Some(a) = &d.auth {
-        cap(&mut out, "auth.steps", a.steps.len(), 6);
+        cap(&mut out, "auth.steps", a.steps.len());
     }
 
     // kind-specific sections
     match d.kind {
         Kind::Cli => {
-            cap(&mut out, "command", d.commands.len(), 40);
+            cap(&mut out, "command", d.commands.len());
             if d.api.is_some() {
                 out.push(Issue::error("api: not allowed for kind cli"));
             }
@@ -328,7 +345,7 @@ pub fn lint(text: &str, stem: &str) -> Vec<Issue> {
             if !d.commands.is_empty() {
                 out.push(Issue::error("command: not allowed for kind api"));
             }
-            cap(&mut out, "endpoint", d.endpoints.len(), 40);
+            cap(&mut out, "endpoint", d.endpoints.len());
             match &d.api {
                 None => out.push(Issue::error("api: required for kind api")),
                 Some(a) => {
