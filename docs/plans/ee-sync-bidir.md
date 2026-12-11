@@ -34,9 +34,9 @@ Scope: `crates/magic/src/cmd/env/{sync,op}.rs`, `env.rs`, `cli.rs`. Analysis onl
 ## Decisions
 
 - D1. Restore is explicit: `ee restore <name>|--all` forces remote -> local for existing remote items. The remote always wins, and it needs a key.
-- D2. A missing local file with a remote item and a base becomes **Pull**, not Archive, unless the name is tombstoned. `ee rm` and `ee mv` (source name) add it to `state.deleted` before syncing; the targeted sync archives it and then drops the tombstone. This makes deliberate deletes propagate and accidents self-heal.
+- D2. A missing local file with a remote item and a base becomes **Pull**, not Archive, unless the name is tombstoned. `ee rm` and `ee mv` (source name) add it to `state.deleted` before syncing; the targeted sync archives it and then drops the tombstone. This makes deliberate deletes propagate and accidents self-heal. A full `ee sync` on a tty asks per such name (restore from remote / delete remote / skip); with no tty it restores.
 - D3. Targeted and auto runs also visit remote-changed names: `remotes` whose `id`/`version` differ from the state or that are absent from the state. This costs 0 extra `op` calls (the list is already fetched) plus a `get` per truly changed name.
-- D4. A throttled pull-before-use. `exec` and `decrypt` call `sync::refresh` in pull-only mode, at most once per `op.pull_interval` (default 300 s; 0 = off; `MAGIC_EE_NO_REFRESH=1`). State gets `checked: u64`. Offline or locked gives one warning and uses the local copy. Cost: 1 `list` per interval.
+- D4. A throttled pull-before-use. `exec` and `decrypt` call `sync::refresh` in pull-only mode, at most once per `op.pull_interval` (default 86400 s = daily; 0 = off; `MAGIC_EE_NO_REFRESH=1`). State gets `checked: u64`. Offline or locked gives one warning and uses the local copy. Cost: 1 `list` per interval.
 - D5. Keep the pre-write `item get` guard (it is the race protection). Drop the post-write `item get` only if T0 shows `edit`/`create` output carries the version.
 
 ## Tasks (TDD; test first, then change)
@@ -59,9 +59,11 @@ Order: T0, T1, T2, T3, T5, T4, T6, T7. T1 and T2 can ship alone; T3 and T4 touch
 - Refresh costs exactly 1 call per interval, and `get` only for changed versions.
 - `get` is the only transfer of content; a possible further saving is `op document get` of N items in parallel threads (the runner is sync; not worth it before T0).
 
-## Open questions (user)
+## Decisions from the user
 
-1. D2: should a manual `rm` of `~/.../*.age` outside `ee rm` restore from remote (proposed), or still delete the remote as today?
-2. D4: is a pull before `exec`/`decrypt` acceptable (adds 1 `op` call, ~1 s, at most every 5 min), or only on `ee sync`/shell start?
-3. Conflicts: keep "local wins on next push, remote kept as `-conflict-`", or prefer remote and keep the local copy as the conflict file?
-4. Fresh machine: how does the master key arrive (`ee key` from the op key vault, a passphrase slot, or by hand)? Needed for T5.
+1. A missing local file restores from the remote; on a tty `ee sync` asks first (T2 adds the prompt, `--yes` = restore).
+2. Refresh before use at most once a day (`op.pull_interval` = 86400).
+3. Conflict: local wins on the next push, remote kept as `-conflict-` (unchanged).
+4. Fresh machine: the user sets the master key (`ee key` / `MAGIC_EE_KEY_FILE`). `ee sync` never fetches it; with no key it exits 3 (locked). T5 uses `MAGIC_EE_KEY_FILE`.
+
+No open questions left; T0 may add one (does `op document list` return `version`).
