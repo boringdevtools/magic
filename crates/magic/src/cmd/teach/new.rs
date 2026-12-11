@@ -14,7 +14,7 @@ use anyhow::Result;
 use super::helpparse::{self, Sub};
 use super::paths::Paths;
 use super::types::{Auth, Command as DocCommand, Doc, Gotcha, Kind, Task};
-use super::{coded, doc, store};
+use super::{coded, doc};
 
 pub const MAX_RUNS: usize = 40;
 const MAX_COMMANDS: usize = 40;
@@ -66,6 +66,9 @@ pub fn crawl(depth: u8, run: &mut dyn FnMut(&[String]) -> Option<String>) -> Vec
 
 fn clean(s: &str) -> String {
     let mut t: String = s.chars().filter(|c| !c.is_control()).collect();
+    while t.contains("{{") {
+        t = t.replace("{{", "{ {");
+    }
     while doc::string_problem(&t).is_some() && !t.is_empty() {
         if t.len() > 300 {
             let mut n = 300;
@@ -216,11 +219,40 @@ pub fn check_target(tool: &str, paths: &Paths) -> Result<PathBuf> {
     Ok(path)
 }
 
+/// Creates `path` (mode 0644) with `bytes`, never replacing an existing file (exit 1).
+fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut f = match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(path)
+    {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(coded(
+                1,
+                format!("{} exists; not overwriting", path.display()),
+            ));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if let Err(e) = f.write_all(bytes).and_then(|()| f.sync_all()) {
+        let _ = std::fs::remove_file(path);
+        return Err(e.into());
+    }
+    Ok(())
+}
+
 /// Writes the skeleton of `d` to the local docs dir, never over an existing file.
 /// Prints the hint on stderr; the caller prints the returned path on stdout.
 pub fn write_skeleton(d: &Doc, paths: &Paths) -> Result<PathBuf> {
     let path = check_target(&d.name, paths)?;
-    store::write_atomic(&path, skeleton(d).as_bytes(), Some(0o644))?;
+    write_new(&path, skeleton(d).as_bytes())?;
     eprintln!(
         "fill the TODOs, then run `magic teach lint {}`",
         path.display()
@@ -457,6 +489,27 @@ mod tests {
         assert_eq!(e.downcast_ref::<super::super::Coded>().unwrap().code, 1);
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert!(write_skeleton(&help_doc("Bad Name", &[]), &p).is_err());
+    }
+
+    #[test]
+    fn write_new_does_not_clobber_late_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("d.toml");
+        write_new(&f, b"one").unwrap();
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o644
+        );
+        let e = write_new(&f, b"two").unwrap_err();
+        assert_eq!(e.downcast_ref::<super::super::Coded>().unwrap().code, 1);
+        assert_eq!(std::fs::read(&f).unwrap(), b"one");
+    }
+
+    #[test]
+    fn clean_rewrites_template_braces() {
+        assert_eq!(clean("a {{x}} b"), "a { {x}} b");
+        assert!(!clean("{{{{y}}}}").contains("{{"));
     }
 
     #[test]

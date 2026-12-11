@@ -7,6 +7,7 @@ use std::fmt;
 
 use serde_json::Value;
 
+use super::doc;
 use super::types::{Api, Doc, Endpoint, Kind, Var};
 
 pub const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -130,8 +131,17 @@ pub fn convert(
     if text.len() > MAX_BYTES {
         return Err(OpenapiError::TooLarge);
     }
-    let first = text.trim_start_matches('\u{feff}').trim_start();
-    if first.starts_with("openapi:") {
+    let first = text
+        .trim_start_matches('\u{feff}')
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with('#'))
+        .unwrap_or("");
+    if first == "---"
+        || first.starts_with("--- ")
+        || first.starts_with("openapi:")
+        || first.starts_with("swagger:")
+    {
         return Err(OpenapiError::Yaml);
     }
     let spec: Value =
@@ -225,6 +235,8 @@ pub fn convert(
     {
         Some(u)
             if u.starts_with("https://")
+                && doc::string_problem(u).is_none()
+                && !u.contains("{{")
                 && !u
                     .chars()
                     .any(|c| c.is_whitespace() || matches!(c, '`' | '"' | '\'' | '$' | '\\')) =>
@@ -418,6 +430,39 @@ mod tests {
         assert!(!w.is_empty());
         v.as_object_mut().unwrap().remove("servers");
         assert_eq!(conv(&v, None).unwrap().0.api.unwrap().base_url, "TODO");
+    }
+
+    #[test]
+    fn bad_server_urls_are_todo() {
+        let long = format!("https://a.example/{}", "x".repeat(400));
+        for u in [
+            "https://a.example/\u{202E}x".to_string(),
+            "https://a.example/\u{200B}x".to_string(),
+            "https://a.example/{{x}}".to_string(),
+            long,
+        ] {
+            let mut v = spec();
+            v["servers"] = json!([{ "url": u }]);
+            let (d, w) = conv(&v, None).unwrap();
+            assert_eq!(d.api.unwrap().base_url, "TODO", "{u}");
+            assert!(!w.is_empty());
+        }
+    }
+
+    #[test]
+    fn yaml_variants() {
+        for t in [
+            "# comment\nopenapi: 3.0.0\n",
+            "---\nopenapi: 3.0.0\n",
+            "\n# c\n\n---\ninfo: {}\n",
+            "swagger: '2.0'\n",
+        ] {
+            assert_eq!(
+                convert(t, "x", None).unwrap_err(),
+                OpenapiError::Yaml,
+                "{t}"
+            );
+        }
     }
 
     #[test]
