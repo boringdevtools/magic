@@ -473,3 +473,202 @@ fn market_add_declined_removes_cache_clone() {
     assert!(!m.p("cache/magic/teach/src/acme").exists());
     assert!(!m.p("cache/teach/src/acme").exists());
 }
+
+// ---- marketplace overlays ----
+
+/// A second repo (`work2` / `bare2.git`) holding only `overlays/auth0.toml`.
+fn overlay_repo(m: &M, overlay: &str) {
+    let w = m.p("work2");
+    let bare = m.p("bare2.git");
+    fs::create_dir_all(w.join("overlays")).unwrap();
+    fs::create_dir_all(&bare).unwrap();
+    git(&w, &["init", "-q", "-b", "main"]);
+    git(&bare, &["init", "-q", "--bare", "-b", "main"]);
+    git(&w, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    fs::write(w.join("overlays/auth0.toml"), overlay).unwrap();
+}
+
+fn publish2(m: &M) -> String {
+    let w = m.p("work2");
+    let o = m.run(&["index", w.to_str().unwrap()]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    git(&w, &["add", "-A"]);
+    git(&w, &["commit", "-q", "-m", "x"]);
+    git(&w, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    git(&w, &["rev-parse", "HEAD"]).trim().to_string()
+}
+
+fn add_named(m: &M, url: &str, name: &str) {
+    let o = m.run(&["marketplace", "add", url, "--name", name, "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+}
+
+fn overlay_file(m: &M, market: &str) -> PathBuf {
+    m.p(&format!("data/magic/teach/overlays/{market}/auth0.toml"))
+}
+
+fn lock_text(m: &M) -> String {
+    fs::read_to_string(m.p("data/magic/teach/lock.toml")).unwrap()
+}
+
+#[test]
+fn index_writes_overlay_entries() {
+    let m = M::new();
+    overlay_repo(&m, &fixture("overlays/auth0.toml"));
+    publish2(&m);
+    let idx = fs::read_to_string(m.p("work2/teach-index.toml")).unwrap();
+    assert!(
+        idx.contains("[[overlay]]") && idx.contains("overlays/auth0.toml"),
+        "{idx}"
+    );
+    assert!(!idx.contains("[[doc]]"), "{idx}");
+    // a repo without overlays writes no overlay key
+    m.publish();
+    let idx = fs::read_to_string(m.p("work/teach-index.toml")).unwrap();
+    assert!(!idx.contains("overlay"), "{idx}");
+}
+
+#[test]
+fn index_rejects_overlay_against_same_repo_doc() {
+    let m = M::new();
+    fs::create_dir_all(m.p("work/overlays")).unwrap();
+    fs::write(
+        m.p("work/overlays/auth0.toml"),
+        fixture("overlays/undeclared.toml"),
+    )
+    .unwrap();
+    let w = m.p("work");
+    let o = m.run(&["index", w.to_str().unwrap()]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("overlays/auth0.toml"), "{}", err(&o));
+}
+
+#[test]
+fn install_overlay_from_other_market() {
+    let m = M::new();
+    m.publish();
+    overlay_repo(&m, &fixture("overlays/auth0.toml"));
+    let sha2 = publish2(&m);
+    add_named(&m, &m.url(), "def");
+    add_named(&m, m.p("bare2.git").to_str().unwrap(), "acme");
+
+    // overlay without a doc: exit 3
+    let o = m.run(&["install", "auth0@acme", "--yes"]);
+    assert_eq!(code(&o), 3, "{}", err(&o));
+    assert!(err(&o).contains("install the doc first"), "{}", err(&o));
+    assert!(!overlay_file(&m, "acme").exists());
+
+    let o = m.run(&["install", "auth0@def", "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(!overlay_file(&m, "def").exists());
+    // a market with only an overlay does not satisfy a bare install of another tool
+    let o = m.run(&["install", "auth0@acme", "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert_eq!(
+        fs::read_to_string(overlay_file(&m, "acme")).unwrap(),
+        fixture("overlays/auth0.toml")
+    );
+    assert!(!m.installed("acme", "auth0").exists());
+    let lock = lock_text(&m);
+    assert!(
+        lock.contains("[overlay.\"auth0@acme\"]") && lock.contains(&sha2),
+        "{lock}"
+    );
+    let o = m.run(&["install", "auth0@acme", "--yes"]);
+    assert!(err(&o).contains("already installed"), "{}", err(&o));
+
+    // update picks up a new overlay commit
+    fs::write(
+        m.p("work2/overlays/auth0.toml"),
+        fixture("overlays/auth0_v2.toml"),
+    )
+    .unwrap();
+    let sha3 = publish2(&m);
+    let o = m.run(&["update", "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(err(&o).contains("updated auth0@acme"), "{}", err(&o));
+    assert_eq!(
+        fs::read_to_string(overlay_file(&m, "acme")).unwrap(),
+        fixture("overlays/auth0_v2.toml")
+    );
+    assert!(lock_text(&m).contains(&sha3));
+
+    // remove deletes the overlay (market only has an overlay: counted as installed)
+    let o = m.run(&["remove", "auth0@acme"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(!overlay_file(&m, "acme").exists());
+    assert!(!lock_text(&m).contains("overlay"));
+    assert!(m.installed("def", "auth0").exists());
+}
+
+#[test]
+fn bare_install_takes_the_docs_market_overlay() {
+    let m = M::new();
+    fs::create_dir_all(m.p("work/overlays")).unwrap();
+    fs::write(
+        m.p("work/overlays/auth0.toml"),
+        fixture("overlays/auth0.toml"),
+    )
+    .unwrap();
+    m.publish();
+    add_named(&m, &m.url(), "def");
+    let o = m.run(&["install", "auth0", "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(m.installed("def", "auth0").exists());
+    assert!(overlay_file(&m, "def").exists());
+    let o = m.run(&["remove", "auth0"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(!m.installed("def", "auth0").exists() && !overlay_file(&m, "def").exists());
+}
+
+#[test]
+fn overlay_with_undeclared_var_is_rejected() {
+    let m = M::new();
+    m.publish();
+    // bypass `index` (it would refuse): hand-write the entry
+    overlay_repo(&m, &fixture("overlays/undeclared.toml"));
+    let w = m.p("work2");
+    let text = fixture("overlays/undeclared.toml");
+    let idx = format!(
+        "schema = 1\nname = \"o\"\nowner = \"o\"\n[[overlay]]\nname = \"auth0\"\npath = \"overlays/auth0.toml\"\nsha256 = \"{}\"\n",
+        sha256(text.as_bytes())
+    );
+    fs::write(w.join("teach-index.toml"), idx).unwrap();
+    git(&w, &["add", "-A"]);
+    git(&w, &["commit", "-q", "-m", "x"]);
+    git(&w, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    add_named(&m, &m.url(), "def");
+    add_named(&m, m.p("bare2.git").to_str().unwrap(), "acme");
+    assert_eq!(code(&m.run(&["install", "auth0@def", "--yes"])), 0);
+    let o = m.run(&["install", "auth0@acme", "--yes"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(!overlay_file(&m, "acme").exists());
+}
+
+fn sha256(b: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(b))
+}
+
+#[test]
+fn tampered_repo_overlay_exit_4() {
+    let m = M::new();
+    m.publish();
+    overlay_repo(&m, &fixture("overlays/auth0.toml"));
+    publish2(&m);
+    fs::write(
+        m.p("work2/overlays/auth0.toml"),
+        fixture("overlays/auth0_v2.toml"),
+    )
+    .unwrap();
+    let w = m.p("work2");
+    git(&w, &["add", "-A"]);
+    git(&w, &["commit", "-q", "-m", "tamper"]);
+    git(&w, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
+    add_named(&m, &m.url(), "def");
+    add_named(&m, m.p("bare2.git").to_str().unwrap(), "acme");
+    assert_eq!(code(&m.run(&["install", "auth0@def", "--yes"])), 0);
+    let o = m.run(&["install", "auth0@acme", "--yes"]);
+    assert_eq!(code(&o), 4, "{}", err(&o));
+    assert!(!overlay_file(&m, "acme").exists());
+}

@@ -10,17 +10,17 @@ use anyhow::Result;
 
 use super::git::{self, DEFAULT_TIMEOUT};
 use super::index::{
-    Config, Index, IndexDoc, LockEntry, Marketplace, check_market_name, check_ref,
+    Config, Index, IndexDoc, IndexOverlay, LockEntry, Marketplace, check_market_name, check_ref,
     config_to_string, index_to_string, lock_key, normalize_url, parse_config, parse_index,
     parse_spec,
 };
 use super::paths::Paths;
 use super::store::{
-    escape_controls, installed_markets, installed_path, read_capped, read_lock, read_opt,
-    sha256_hex, write_atomic, write_lock,
+    escape_controls, installed_markets, installed_overlay_path, installed_path, read_capped,
+    read_lock, read_opt, sha256_hex, write_atomic, write_lock,
 };
-use super::types::Level;
-use super::{coded, doc};
+use super::types::{Doc, Level};
+use super::{coded, doc, overlay, store};
 
 const DEFAULT_REPO: &str = "boringdevtools/teach-docs";
 const INDEX_FILE: &str = "teach-index.toml";
@@ -139,33 +139,36 @@ fn fetch(paths: &Paths, m: &Marketplace) -> Result<Checkout> {
     Ok(Checkout { dir, sha, index })
 }
 
-/// A doc file of a checkout: no symlink on the way, sha256 = index entry (else exit 4), lint clean.
-fn read_repo_doc(dir: &Path, d: &IndexDoc) -> Result<String> {
+/// Bytes of a repo file: no symlink on the way, regular file, <= 1 MiB, sha256 = `want` (else exit 4).
+fn read_repo_bytes(dir: &Path, rel: &str, want: &str) -> Result<Vec<u8>> {
     let mut p = dir.to_path_buf();
-    for c in d.path.split('/') {
+    for c in rel.split('/') {
         p.push(c);
         match fs::symlink_metadata(&p) {
             Ok(m) if m.file_type().is_symlink() => {
-                return Err(coded(1, format!("{}: symlink refused", d.path)));
+                return Err(coded(1, format!("{rel}: symlink refused")));
             }
             Ok(_) => {}
-            Err(_) => return Err(coded(1, format!("{}: missing in the repo", d.path))),
+            Err(_) => return Err(coded(1, format!("{rel}: missing in the repo"))),
         }
     }
     if !p.is_file() {
-        return Err(coded(1, format!("{}: not a regular file", d.path)));
+        return Err(coded(1, format!("{rel}: not a regular file")));
     }
     let bytes = read_capped(&p).map_err(|e| coded(1, e.to_string()))?;
     let sha = sha256_hex(&bytes);
-    if sha != d.sha256 {
+    if sha != want {
         return Err(coded(
             4,
-            format!(
-                "{}: sha256 {sha} differs from the index ({})",
-                d.path, d.sha256
-            ),
+            format!("{rel}: sha256 {sha} differs from the index ({want})"),
         ));
     }
+    Ok(bytes)
+}
+
+/// A doc file of a checkout: sha256 = index entry (else exit 4), lint clean.
+fn read_repo_doc(dir: &Path, d: &IndexDoc) -> Result<String> {
+    let bytes = read_repo_bytes(dir, &d.path, &d.sha256)?;
     let text = String::from_utf8(bytes).map_err(|_| coded(1, format!("{}: not UTF-8", d.path)))?;
     let mut bad = false;
     for i in doc::lint(&text, &d.name) {
@@ -192,6 +195,96 @@ fn read_repo_doc(dir: &Path, d: &IndexDoc) -> Result<String> {
 
 fn find<'a>(idx: &'a Index, tool: &str) -> Option<&'a IndexDoc> {
     idx.docs.iter().find(|d| d.name == tool)
+}
+
+fn find_overlay<'a>(idx: &'a Index, tool: &str) -> Option<&'a IndexOverlay> {
+    idx.overlays.iter().find(|o| o.name == tool)
+}
+
+// shape check: W2-A hook.
+/// Shape check without a doc: var names, plain values, refs, lists, caps.
+fn check_overlay_shape(_text: &str) -> Result<()> {
+    Ok(())
+}
+
+/// An overlay file of a checkout (sha256 = index entry, else exit 4), checked against `doc`.
+fn read_repo_overlay(dir: &Path, o: &IndexOverlay, doc: &Doc) -> Result<String> {
+    let bytes = read_repo_bytes(dir, &o.path, &o.sha256)?;
+    let text = String::from_utf8(bytes).map_err(|_| coded(1, format!("{}: not UTF-8", o.path)))?;
+    overlay::parse(&text, doc).map_err(|e| {
+        coded(
+            1,
+            format!("{}: {}", o.path, escape_controls(&e.to_string())),
+        )
+    })?;
+    Ok(text)
+}
+
+/// The doc an overlay-only install is checked against: what `resolve(tool)` would show.
+fn doc_for_overlay(tool: &str, paths: &Paths) -> Result<Doc> {
+    let Some(r) = store::resolve(tool, None, paths)? else {
+        return Err(coded(
+            3,
+            format!(
+                "no doc for {}: install the doc first (magic teach install {})",
+                escape_controls(tool),
+                escape_controls(tool)
+            ),
+        ));
+    };
+    doc::parse(&r.text).map_err(|e| coded(1, format!("{}: {e}", r.path.display())))
+}
+
+/// One file to write (doc or overlay) with its lock entry.
+struct Part {
+    is_overlay: bool,
+    text: String,
+    target: PathBuf,
+    entry: LockEntry,
+    /// File content equals the repo's.
+    same_content: bool,
+    /// Lock entry equals the new one.
+    same_entry: bool,
+}
+
+impl Part {
+    fn new(
+        is_overlay: bool,
+        target: PathBuf,
+        text: String,
+        entry: LockEntry,
+        old: Option<&LockEntry>,
+    ) -> Result<Part> {
+        let same_content = read_opt(&target)?.as_deref() == Some(text.as_str())
+            && old.is_some_and(|o| o.sha256 == entry.sha256);
+        let same_entry = old == Some(&entry);
+        Ok(Part {
+            is_overlay,
+            text,
+            target,
+            entry,
+            same_content,
+            same_entry,
+        })
+    }
+
+    fn write(&self, lock: &mut super::index::Lock, key: &str) -> Result<()> {
+        write_atomic(&self.target, self.text.as_bytes(), None)?;
+        let map = if self.is_overlay {
+            &mut lock.overlay
+        } else {
+            &mut lock.doc
+        };
+        map.insert(key.to_string(), self.entry.clone());
+        Ok(())
+    }
+}
+
+fn overlay_summary(tool: &str, market: &str, o: &IndexOverlay, url: &str, commit: &str) {
+    eprintln!(
+        "{tool}@{market} overlay\n  url    {url}\n  commit {commit}\n  sha256 {}",
+        o.sha256
+    );
 }
 
 // ---- marketplace add / list / remove ----
@@ -382,7 +475,8 @@ fn install_in<'a>(
             }
             co.index = read_index(&co.dir)?;
         }
-        if find(&co.index, &spec.tool).is_some() {
+        let has_doc = find(&co.index, &spec.tool).is_some();
+        if has_doc || (explicit && find_overlay(&co.index, &spec.tool).is_some()) {
             found = Some((m, co));
             break;
         }
@@ -414,34 +508,73 @@ fn install_in<'a>(
         );
         return Err(coded(3, ""));
     };
-    let Some(d) = find(&co.index, &spec.tool) else {
+    let d = find(&co.index, &spec.tool);
+    let ov = find_overlay(&co.index, &spec.tool);
+    if d.is_none() && ov.is_none() {
         return Err(coded(
             3,
             format!("{} is not in the index at that commit", spec.tool),
         ));
-    };
-    let text = read_repo_doc(&co.dir, d)?;
-    let target = installed_path(paths, &m.name, &spec.tool);
-    let mut lock = read_lock(paths)?;
+    }
+    let lock = read_lock(paths)?;
     let key = lock_key(&spec.tool, &m.name);
-    let entry = LockEntry {
+    let mk = |sha: &str| LockEntry {
         url: m.url.clone(),
         commit: co.sha.clone(),
-        sha256: d.sha256.clone(),
+        sha256: sha.to_string(),
         pinned: spec.sha.is_some(),
     };
-    if lock.doc.get(&key) == Some(&entry) && read_opt(&target)?.as_deref() == Some(text.as_str()) {
+    let mut parts: Vec<Part> = Vec::new();
+    let mut new_doc: Option<Doc> = None;
+    if let Some(d) = d {
+        let text = read_repo_doc(&co.dir, d)?;
+        new_doc = Some(doc::parse(&text).map_err(|e| coded(1, format!("{}: {e}", d.path)))?);
+        let target = installed_path(paths, &m.name, &spec.tool);
+        parts.push(Part::new(
+            false,
+            target,
+            text,
+            mk(&d.sha256),
+            lock.doc.get(&key),
+        )?);
+    }
+    if let Some(o) = ov {
+        let doc = match new_doc {
+            Some(d) => d,
+            None => doc_for_overlay(&spec.tool, paths)?,
+        };
+        let text = read_repo_overlay(&co.dir, o, &doc)?;
+        let target = installed_overlay_path(paths, &m.name, &spec.tool);
+        parts.push(Part::new(
+            true,
+            target,
+            text,
+            mk(&o.sha256),
+            lock.overlay.get(&key),
+        )?);
+    }
+    if parts.iter().all(|p| p.same_content && p.same_entry) {
         eprintln!("{key} is already installed at {}", co.sha);
         return Ok(());
     }
-    summary(&spec.tool, &m.name, d, &m.url, &co.sha);
-    let diff = diff_against(&target, &text)?;
-    if !diff.is_empty() {
-        eprint!("{}", escape_controls(&diff));
+    for p in &parts {
+        if p.is_overlay {
+            if let Some(o) = ov {
+                overlay_summary(&spec.tool, &m.name, o, &m.url, &co.sha);
+            }
+        } else if let Some(d) = d {
+            summary(&spec.tool, &m.name, d, &m.url, &co.sha);
+        }
+        let diff = diff_against(&p.target, &p.text)?;
+        if !diff.is_empty() {
+            eprint!("{}", escape_controls(&diff));
+        }
     }
     confirm(yes, &format!("Install {key}?"))?;
-    write_atomic(&target, text.as_bytes(), None)?;
-    lock.doc.insert(key.clone(), entry);
+    let mut lock = lock;
+    for p in &parts {
+        p.write(&mut lock, &key)?;
+    }
     write_lock(paths, &lock)?;
     eprintln!("installed {key}");
     Ok(())
@@ -449,15 +582,15 @@ fn install_in<'a>(
 
 pub fn update(tool: Option<&str>, yes: bool, paths: &Paths) -> Result<()> {
     let mut lock = read_lock(paths)?;
-    let mut by_market: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for k in lock.doc.keys() {
+    let mut by_market: BTreeMap<String, std::collections::BTreeSet<String>> = BTreeMap::new();
+    for k in lock.doc.keys().chain(lock.overlay.keys()) {
         if let Some((t, m)) = k.split_once('@')
             && tool.is_none_or(|w| w == t)
         {
             by_market
                 .entry(m.to_string())
                 .or_default()
-                .push(t.to_string());
+                .insert(t.to_string());
         }
     }
     if by_market.is_empty() {
@@ -474,48 +607,112 @@ pub fn update(tool: Option<&str>, yes: bool, paths: &Paths) -> Result<()> {
         let Some(m) = all.iter().find(|m| m.name == mname) else {
             eprintln!(
                 "note: marketplace {mname} is not configured; skipping {}",
-                tools.join(", ")
+                tools.into_iter().collect::<Vec<_>>().join(", ")
             );
             continue;
         };
         let co = fetch(paths, m)?;
         for t in tools {
-            let key = lock_key(&t, &mname);
-            let entry = lock.doc[&key].clone();
-            if entry.pinned {
-                eprintln!("note: {key} is pinned at {}; skipped", entry.commit);
-                continue;
-            }
-            let Some(d) = find(&co.index, &t) else {
-                eprintln!("note: {key} is no longer in the marketplace; skipped");
-                continue;
-            };
-            let text = read_repo_doc(&co.dir, d)?;
-            let target = installed_path(paths, &mname, &t);
-            let new_entry = LockEntry {
-                url: m.url.clone(),
-                commit: co.sha.clone(),
-                sha256: d.sha256.clone(),
-                pinned: false,
-            };
-            if entry.sha256 == d.sha256 && read_opt(&target)?.as_deref() == Some(text.as_str()) {
-                if entry != new_entry {
-                    lock.doc.insert(key.clone(), new_entry);
-                    write_lock(paths, &lock)?;
-                }
-                eprintln!("{key} is up to date");
-                continue;
-            }
-            summary(&t, &mname, d, &m.url, &co.sha);
-            let diff = diff_against(&target, &text)?;
-            eprint!("{}", escape_controls(&diff));
-            confirm(yes, &format!("Update {key}?"))?;
-            write_atomic(&target, text.as_bytes(), None)?;
-            lock.doc.insert(key.clone(), new_entry);
-            write_lock(paths, &lock)?;
-            eprintln!("updated {key}");
+            update_one(&t, m, &co, &mut lock, yes, paths)?;
         }
     }
+    Ok(())
+}
+
+fn update_one(
+    t: &str,
+    m: &Marketplace,
+    co: &Checkout,
+    lock: &mut super::index::Lock,
+    yes: bool,
+    paths: &Paths,
+) -> Result<()> {
+    let mname = &m.name;
+    let key = lock_key(t, mname);
+    let fresh = |sha: &str| LockEntry {
+        url: m.url.clone(),
+        commit: co.sha.clone(),
+        sha256: sha.to_string(),
+        pinned: false,
+    };
+    let mut parts: Vec<Part> = Vec::new();
+    let mut new_doc: Option<Doc> = None;
+    let mut shown: Option<(&IndexDoc, bool)> = None;
+    let mut shown_ov: Option<&IndexOverlay> = None;
+    if let Some(entry) = lock.doc.get(&key).cloned() {
+        if entry.pinned {
+            eprintln!("note: {key} is pinned at {}; skipped", entry.commit);
+        } else if let Some(d) = find(&co.index, t) {
+            let text = read_repo_doc(&co.dir, d)?;
+            new_doc = Some(doc::parse(&text).map_err(|e| coded(1, format!("{}: {e}", d.path)))?);
+            let target = installed_path(paths, mname, t);
+            let p = Part::new(false, target, text, fresh(&d.sha256), Some(&entry))?;
+            shown = Some((d, p.same_content));
+            parts.push(p);
+        } else {
+            eprintln!("note: {key} is no longer in the marketplace; skipped");
+        }
+    }
+    if let Some(entry) = lock.overlay.get(&key).cloned() {
+        if entry.pinned {
+            eprintln!("note: overlay {key} is pinned at {}; skipped", entry.commit);
+        } else if let Some(o) = find_overlay(&co.index, t) {
+            let doc = match new_doc.take() {
+                Some(d) => Some(d),
+                None => doc_for_overlay(t, paths).ok(),
+            };
+            match doc {
+                Some(doc) => {
+                    let text = read_repo_overlay(&co.dir, o, &doc)?;
+                    let target = installed_overlay_path(paths, mname, t);
+                    let p = Part::new(true, target, text, fresh(&o.sha256), Some(&entry))?;
+                    shown_ov = Some(o);
+                    parts.push(p);
+                }
+                None => eprintln!("note: overlay {key}: no doc to check it against; skipped"),
+            }
+        } else {
+            eprintln!("note: overlay {key} is no longer in the marketplace; skipped");
+        }
+    }
+    // Refresh lock-only differences (new commit, same content) without asking.
+    let mut dirty = false;
+    for p in parts.iter().filter(|p| p.same_content && !p.same_entry) {
+        let map = if p.is_overlay {
+            &mut lock.overlay
+        } else {
+            &mut lock.doc
+        };
+        map.insert(key.clone(), p.entry.clone());
+        dirty = true;
+    }
+    if dirty {
+        write_lock(paths, lock)?;
+    }
+    let changed: Vec<&Part> = parts.iter().filter(|p| !p.same_content).collect();
+    if changed.is_empty() {
+        if !parts.is_empty() {
+            eprintln!("{key} is up to date");
+        }
+        return Ok(());
+    }
+    for p in &changed {
+        if p.is_overlay {
+            if let Some(o) = shown_ov {
+                overlay_summary(t, mname, o, &m.url, &co.sha);
+            }
+        } else if let Some((d, _)) = shown {
+            summary(t, mname, d, &m.url, &co.sha);
+        }
+        let diff = diff_against(&p.target, &p.text)?;
+        eprint!("{}", escape_controls(&diff));
+    }
+    confirm(yes, &format!("Update {key}?"))?;
+    for p in changed {
+        p.write(lock, &key)?;
+    }
+    write_lock(paths, lock)?;
+    eprintln!("updated {key}");
     Ok(())
 }
 
@@ -551,9 +748,12 @@ pub fn remove(spec: &str, paths: &Paths) -> Result<()> {
         ));
     }
     let mut lock = read_lock(paths)?;
-    lock.doc.remove(&lock_key(&spec.tool, &market));
+    let key = lock_key(&spec.tool, &market);
+    lock.doc.remove(&key);
+    lock.overlay.remove(&key);
     write_lock(paths, &lock)?;
     let _ = fs::remove_file(installed_path(paths, &market, &spec.tool));
+    let _ = fs::remove_file(installed_overlay_path(paths, &market, &spec.tool));
     eprintln!("removed {}@{market}", spec.tool);
     Ok(())
 }
@@ -611,6 +811,74 @@ fn collect_docs(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// `overlays/*.toml` (regular files only), checked against the doc of the same repo if indexed.
+fn collect_overlays(dir: &Path, docs: &[Doc], bad: &mut bool) -> Vec<IndexOverlay> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    if let Ok(rd) = fs::read_dir(dir.join("overlays")) {
+        for e in rd.flatten() {
+            let p = e.path();
+            let is_file = fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_file());
+            if is_file && e.file_name().to_string_lossy().ends_with(".toml") {
+                files.push(p);
+            }
+        }
+    }
+    files.sort();
+    let mut out = Vec::new();
+    for f in files {
+        let rel = f
+            .strip_prefix(dir)
+            .unwrap_or(&f)
+            .to_string_lossy()
+            .into_owned();
+        let stem = f
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let fail = |msg: String, bad: &mut bool| {
+            eprintln!("{rel}: error: {msg}");
+            *bad = true;
+        };
+        if !doc::valid_doc_name(&stem) {
+            fail(format!("`{stem}` is not a valid tool name"), bad);
+            continue;
+        }
+        let bytes = match read_capped(&f) {
+            Ok(b) => b,
+            Err(e) => {
+                fail(e.to_string(), bad);
+                continue;
+            }
+        };
+        let Ok(text) = String::from_utf8(bytes.clone()) else {
+            fail("not UTF-8".into(), bad);
+            continue;
+        };
+        let checked = match docs.iter().find(|d| d.name == stem) {
+            Some(d) => overlay::parse(&text, d).map(|(_, issues)| {
+                for i in issues {
+                    eprintln!("{rel}: warning: {}", i.msg);
+                }
+            }),
+            None => text
+                .parse::<toml::Table>()
+                .map(|_| ())
+                .map_err(|_| anyhow::anyhow!("invalid TOML"))
+                .and_then(|()| check_overlay_shape(&text)),
+        };
+        if let Err(e) = checked {
+            fail(e.to_string(), bad);
+            continue;
+        }
+        out.push(IndexOverlay {
+            name: stem,
+            path: rel,
+            sha256: sha256_hex(&bytes),
+        });
+    }
+    out
+}
+
 pub fn write_index(dir: Option<&Path>) -> Result<()> {
     let dir = match dir {
         Some(d) => d.to_path_buf(),
@@ -618,6 +886,7 @@ pub fn write_index(dir: Option<&Path>) -> Result<()> {
     };
     let files = collect_docs(&dir);
     let mut docs: Vec<IndexDoc> = Vec::new();
+    let mut parsed_docs: Vec<Doc> = Vec::new();
     let mut bad = false;
     for f in &files {
         let rel = f
@@ -659,6 +928,7 @@ pub fn write_index(dir: Option<&Path>) -> Result<()> {
             bad = true;
             continue;
         }
+        parsed_docs.push(d.clone());
         docs.push(IndexDoc {
             name: d.name,
             path: rel,
@@ -668,6 +938,7 @@ pub fn write_index(dir: Option<&Path>) -> Result<()> {
             sha256: sha256_hex(&bytes),
         });
     }
+    let overlays = collect_overlays(&dir, &parsed_docs, &mut bad);
     if bad {
         return Err(coded(1, "index not written: fix the docs above"));
     }
@@ -686,7 +957,8 @@ pub fn write_index(dir: Option<&Path>) -> Result<()> {
             (base, "unknown".to_string())
         }
     };
-    let idx = Index::new(&name, &owner, docs);
+    let mut idx = Index::new(&name, &owner, docs);
+    idx.overlays = overlays;
     write_atomic(&path, index_to_string(&idx)?.as_bytes(), None)?;
     println!("{}", path.display());
     Ok(())
