@@ -187,12 +187,16 @@ Run `magic share --help` for every flag.
 - A repo can commit `.magic/teach/<tool>.toml`. It is ignored until a human runs `tch trust` in a terminal; a changed file is untrusted again.
 - `tch list`, `tch <tool> --section auth`, `tch agent` (prints the line to put in `AGENTS.md`). Exit codes: 0 ok, 1 error, 2 usage, 3 no doc for this tool, 4 integrity.
 
+Marketplaces are git repos holding docs plus a `teach-index.toml` (name, path, sha256 per doc). `tch marketplace add <owner/repo|git-url> [--name N] [--ref R]`, `tch search <q>`, `tch install <tool>[@market][#<commit>]`, `tch update [tool]`, `tch remove <tool>`. Install and update show the summary, commit, sha256 and a diff on stderr and ask `y/N` (`--yes` skips; no terminal and no `--yes` = nothing written). Installed copies are pinned in `lock.toml` by commit and sha256; an edited copy makes `tch <tool>` exit 4. A local doc wins over an installed one. Marketplace authors run `tch index [dir]` to write the index. Only `https://`, `ssh://` and `git@host:` URLs; git runs with hooks off and a 60 s timeout.
+
+`tch new <tool> --from-help [--depth 1|2]` runs `<tool> --help` (and `<tool> <sub> --help`, at most 40 runs, 5 s each, 64 KiB read) and writes a skeleton doc with the subcommand map; the argv list goes to stderr first. `tch new <tool> --from-openapi <file|->` turns an OpenAPI 3 JSON file (≤ 8 MiB; `--tag T` when it has more than 40 operations; YAML: convert with `yq -o json`) into an API doc. Both print the new file's path, never overwrite, and leave `TODO`s that `tch lint` reports until you fill them.
+
 <a id="storage"></a>
 
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml
 ```
 
 Nothing is written outside these directories.
