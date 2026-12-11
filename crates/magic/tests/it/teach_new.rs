@@ -126,3 +126,32 @@ fn existing_doc_is_not_overwritten_and_missing_tool_fails() {
     assert_eq!(code(&o), 1);
     assert!(err(&o).contains("not found on PATH"), "{}", err(&o));
 }
+
+#[test]
+fn from_openapi_writes_api_skeleton() {
+    let w = W::new();
+    let spec = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/teach/openapi/pets.json");
+    let o = w.run(&["new", "pets", "--from-openapi", spec.to_str().unwrap()]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let path = PathBuf::from(out(&o).trim_end());
+    assert_eq!(path, w.tmp.path().join("config/magic/teach/docs/pets.toml"));
+    let text = fs::read_to_string(&path).unwrap();
+    assert!(text.contains("kind = \"api\""), "{text}");
+    assert!(text.contains("[[endpoint]]"), "{text}");
+    // Existing doc: exit 1, untouched.
+    let o = w.run(&["new", "pets", "--from-openapi", spec.to_str().unwrap()]);
+    assert_eq!(code(&o), 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), text);
+    // YAML input: exit 2 with the yq hint, nothing written.
+    let yaml = w.tmp.path().join("api.yaml");
+    fs::write(&yaml, "openapi: 3.0.0\n").unwrap();
+    let o = w.run(&["new", "other", "--from-openapi", yaml.to_str().unwrap()]);
+    assert_eq!(code(&o), 2);
+    assert!(err(&o).contains("yq -o json"), "{}", err(&o));
+    assert!(
+        !w.tmp
+            .path()
+            .join("config/magic/teach/docs/other.toml")
+            .exists()
+    );
+}

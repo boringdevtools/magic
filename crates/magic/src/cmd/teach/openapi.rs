@@ -1,6 +1,5 @@
 //! OpenAPI 3 JSON -> api `Doc` (pure). `teach new --from-openapi` wires it; no `$ref` resolution,
 //! YAML is rejected with a hint. Plan: docs/plans/teach-3-plan.md (T10).
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::collections::BTreeMap;
 use std::fmt;

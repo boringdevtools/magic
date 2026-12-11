@@ -14,7 +14,7 @@ use anyhow::Result;
 use super::helpparse::{self, Sub};
 use super::paths::Paths;
 use super::types::{Auth, Command as DocCommand, Doc, Gotcha, Kind, Task};
-use super::{coded, doc};
+use super::{coded, doc, store};
 
 pub const MAX_RUNS: usize = 40;
 const MAX_COMMANDS: usize = 40;
@@ -246,6 +246,35 @@ fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
         return Err(e.into());
     }
     Ok(())
+}
+
+/// `new <tool> --from-openapi <file|->`: OpenAPI 3 JSON (≤ 8 MiB) → api skeleton.
+/// YAML input = exit 2 with the `yq -o json` hint; other conversion errors exit 1.
+pub fn from_openapi(tool: &str, file: &str, tag: Option<&str>, paths: &Paths) -> Result<PathBuf> {
+    check_target(tool, paths)?;
+    let cap = super::openapi::MAX_BYTES as u64 + 1;
+    let mut buf = Vec::new();
+    if file == "-" {
+        std::io::stdin().take(cap).read_to_end(&mut buf)?;
+    } else {
+        std::fs::File::open(file)
+            .map_err(|e| coded(1, format!("{file}: {e}")))?
+            .take(cap)
+            .read_to_end(&mut buf)?;
+    }
+    let text = String::from_utf8(buf).map_err(|_| coded(1, "openapi: input is not UTF-8"))?;
+    let (d, warnings) = super::openapi::convert(&text, tool, tag).map_err(|e| {
+        let code = if matches!(e, super::openapi::OpenapiError::Yaml) {
+            2
+        } else {
+            1
+        };
+        coded(code, format!("openapi: {e}"))
+    })?;
+    for w in warnings {
+        eprintln!("teach: warning: {}", store::escape_controls(&w));
+    }
+    write_skeleton(&d, paths)
 }
 
 /// Writes the skeleton of `d` to the local docs dir, never over an existing file.

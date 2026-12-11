@@ -111,10 +111,11 @@ fn dispatch(argv: &[String]) -> Result<()> {
         Action::Update { tool, yes } => market::update(tool.as_deref(), yes, &paths),
         Action::Remove(spec) => market::remove(&spec, &paths),
         Action::Index(dir) => market::write_index(dir.as_deref()),
-        Action::NewFromOpenapi { .. } => Err(coded(
-            1,
-            "new --from-openapi: not available in this version",
-        )),
+        Action::NewFromOpenapi { tool, file, tag } => {
+            let p = new::from_openapi(&tool, &file, tag.as_deref(), &paths)?;
+            println!("{}", p.display());
+            Ok(())
+        }
     }
 }
 
