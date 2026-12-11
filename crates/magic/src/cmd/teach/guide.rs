@@ -111,7 +111,7 @@ pub fn render() -> String {
         "- Every string: one line, at most {MAX_STRING} bytes, no control, bidi or zero-width characters."
     ));
     p(
-        "- No `TODO` anywhere. No backtick in auth.steps, auth.check, output.json_flag, task run/parse.",
+        "- No `TODO` in any string. No backtick in auth.steps, auth.check, output.json_flag, task run/parse.",
     );
     p("- doc name: [a-z0-9][a-z0-9-]{0,39}. var name: [a-z][a-z0-9_]{0,31}, unique.");
     p(&format!(
@@ -137,7 +137,9 @@ pub fn render() -> String {
     p("## Variables");
     p("- {{var}} is substituted only in: auth.steps, auth.check, api.base_url, task run/parse,");
     p("  gotcha text. Elsewhere it is a lint warning. Undeclared {{x}} is an error.");
-    p("- Local values come from overlays, a var default, or the process environment.");
+    p(
+        "- Local values come from overlays (market < user < project) or a var default; a secret shows as $ENV.",
+    );
     p("- secret = true: no default; the overlay gives only a reference, never the value:");
     p("    token = { env = \"NAME\" }   or   token = { ee = \"file\", env = \"NAME\" }");
     p(&format!(
@@ -164,6 +166,7 @@ pub fn render() -> String {
     ));
     p("Scopes: market (from `install`) < user < project. For a var the highest scope wins; lists");
     p("append in order doc, market, user, project. Project overlays need `magic teach trust`.");
+    p("Several marketplaces setting one var: the first in config order wins (`default` is last).");
     p("");
     p("## Minimal example (mytool.toml)");
     for l in EXAMPLE_DOC.lines() {
@@ -259,7 +262,9 @@ mod tests {
     fn string_message_matches_cap() {
         assert_eq!(
             doc::string_problem(&"x".repeat(MAX_STRING + 1)),
-            Some(&*format!("longer than {MAX_STRING} bytes"))
+            Some(std::borrow::Cow::Owned(format!(
+                "longer than {MAX_STRING} bytes"
+            )))
         );
     }
 }

@@ -267,7 +267,8 @@ impl Part {
         })
     }
 
-    fn write(&self, lock: &mut super::index::Lock, key: &str) -> Result<()> {
+    /// Write the file, then its lock entry at once: any crash point leaves file and lock matching.
+    fn write(&self, lock: &mut super::index::Lock, key: &str, paths: &Paths) -> Result<()> {
         write_atomic(&self.target, self.text.as_bytes(), None)?;
         let map = if self.is_overlay {
             &mut lock.overlay
@@ -275,7 +276,7 @@ impl Part {
             &mut lock.doc
         };
         map.insert(key.to_string(), self.entry.clone());
-        Ok(())
+        write_lock(paths, lock)
     }
 }
 
@@ -517,6 +518,11 @@ fn install_in<'a>(
     }
     let lock = read_lock(paths)?;
     let key = lock_key(&spec.tool, &m.name);
+    if ov.is_none() && lock.overlay.contains_key(&key) {
+        eprintln!(
+            "note: overlay {key} is no longer in the marketplace; the installed copy stays (magic teach remove {key} removes it)"
+        );
+    }
     let mk = |sha: &str| LockEntry {
         url: m.url.clone(),
         commit: co.sha.clone(),
@@ -572,9 +578,8 @@ fn install_in<'a>(
     confirm(yes, &format!("Install {key}?"))?;
     let mut lock = lock;
     for p in &parts {
-        p.write(&mut lock, &key)?;
+        p.write(&mut lock, &key, paths)?;
     }
-    write_lock(paths, &lock)?;
     eprintln!("installed {key}");
     Ok(())
 }
@@ -658,7 +663,16 @@ fn update_one(
         } else if let Some(o) = find_overlay(&co.index, t) {
             let doc = match new_doc.take() {
                 Some(d) => Some(d),
-                None => doc_for_overlay(t, paths).ok(),
+                None => match doc_for_overlay(t, paths) {
+                    Ok(d) => Some(d),
+                    Err(e)
+                        if e.downcast_ref::<super::Coded>()
+                            .is_some_and(|c| c.code == 3) =>
+                    {
+                        None
+                    }
+                    Err(e) => return Err(e),
+                },
             };
             match doc {
                 Some(doc) => {
@@ -708,9 +722,8 @@ fn update_one(
     }
     confirm(yes, &format!("Update {key}?"))?;
     for p in changed {
-        p.write(lock, &key)?;
+        p.write(lock, &key, paths)?;
     }
-    write_lock(paths, lock)?;
     eprintln!("updated {key}");
     Ok(())
 }
@@ -813,7 +826,12 @@ fn collect_docs(dir: &Path) -> Vec<PathBuf> {
 /// `overlays/*.toml` (regular files only), checked against the doc of the same repo if indexed.
 fn collect_overlays(dir: &Path, docs: &[Doc], bad: &mut bool) -> Vec<IndexOverlay> {
     let mut files: Vec<PathBuf> = Vec::new();
-    if let Ok(rd) = fs::read_dir(dir.join("overlays")) {
+    let odir = dir.join("overlays");
+    let odir_link = fs::symlink_metadata(&odir).is_ok_and(|m| m.file_type().is_symlink());
+    if odir_link {
+        eprintln!("overlays: error: symlink refused");
+        *bad = true;
+    } else if let Ok(rd) = fs::read_dir(&odir) {
         for e in rd.flatten() {
             let p = e.path();
             let is_file = fs::symlink_metadata(&p).is_ok_and(|m| m.file_type().is_file());
@@ -823,19 +841,28 @@ fn collect_overlays(dir: &Path, docs: &[Doc], bad: &mut bool) -> Vec<IndexOverla
         }
     }
     files.sort();
+    if files.len() > super::index::MAX_DOCS {
+        eprintln!(
+            "overlays: error: more than {} overlays",
+            super::index::MAX_DOCS
+        );
+        *bad = true;
+        return Vec::new();
+    }
     let mut out = Vec::new();
     for f in files {
-        let rel = f
+        let raw_rel = f
             .strip_prefix(dir)
             .unwrap_or(&f)
             .to_string_lossy()
             .into_owned();
+        let rel = escape_controls(&raw_rel);
         let stem = f
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let fail = |msg: String, bad: &mut bool| {
-            eprintln!("{rel}: error: {msg}");
+            eprintln!("{rel}: error: {}", escape_controls(&msg));
             *bad = true;
         };
         if !doc::valid_doc_name(&stem) {
@@ -856,7 +883,7 @@ fn collect_overlays(dir: &Path, docs: &[Doc], bad: &mut bool) -> Vec<IndexOverla
         let checked = match docs.iter().find(|d| d.name == stem) {
             Some(d) => overlay::parse(&text, d).map(|(_, issues)| {
                 for i in issues {
-                    eprintln!("{rel}: warning: {}", i.msg);
+                    eprintln!("{rel}: warning: {}", escape_controls(&i.msg));
                 }
             }),
             None => text
@@ -871,7 +898,7 @@ fn collect_overlays(dir: &Path, docs: &[Doc], bad: &mut bool) -> Vec<IndexOverla
         }
         out.push(IndexOverlay {
             name: stem,
-            path: rel,
+            path: raw_rel,
             sha256: sha256_hex(&bytes),
         });
     }

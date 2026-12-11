@@ -282,8 +282,9 @@ fn show(tool: &str, market: Option<&str>, section: Option<Section>, paths: &Path
                     store::escape_controls(&e.to_string())
                 );
                 eprintln!(
-                    "teach: run \"magic teach remove {}@{market}\" or update the marketplace",
-                    store::escape_controls(tool)
+                    "teach: run \"magic teach remove {}@{}\" or update the marketplace",
+                    store::escape_controls(tool),
+                    store::escape_controls(&market)
                 );
                 return Err(coded(1, ""));
             }

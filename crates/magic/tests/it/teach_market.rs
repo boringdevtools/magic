@@ -741,3 +741,238 @@ fn lock_sha(lock: &str, key: &str) -> String {
     let i = rest.find("sha256 = \"").unwrap() + 10;
     rest[i..i + 64].to_string()
 }
+
+// ---- overlay install/update edge cases ----
+
+/// Market `def` = doc only, market `acme` = overlay only (`ACME_OVERLAY`); both installed.
+fn two_markets(m: &M) -> String {
+    m.publish();
+    overlay_repo(m, ACME_OVERLAY);
+    let sha2 = publish2(m);
+    add_named(m, &m.url(), "def");
+    add_named(m, m.p("bare2.git").to_str().unwrap(), "acme");
+    assert_eq!(code(&m.run(&["install", "auth0@def", "--yes"])), 0);
+    assert_eq!(code(&m.run(&["install", "auth0@acme", "--yes"])), 0);
+    sha2
+}
+
+/// One market `def` holding the doc and `overlays/auth0.toml`.
+fn one_market_with_overlay(m: &M) -> String {
+    fs::create_dir_all(m.p("work/overlays")).unwrap();
+    fs::write(m.p("work/overlays/auth0.toml"), ACME_OVERLAY).unwrap();
+    let sha = m.publish();
+    add_named(m, &m.url(), "def");
+    sha
+}
+
+fn set_overlay2(m: &M, text: &str) -> String {
+    fs::write(m.p("work2/overlays/auth0.toml"), text).unwrap();
+    publish2(m)
+}
+
+const ACME_OVERLAY2: &str = "[vars]\ntenant = \"other.eu.auth0.com\"\n";
+
+#[test]
+fn update_skips_pinned_overlay() {
+    let m = M::new();
+    m.publish();
+    overlay_repo(&m, ACME_OVERLAY);
+    let sha2 = publish2(&m);
+    add_named(&m, &m.url(), "def");
+    add_named(&m, m.p("bare2.git").to_str().unwrap(), "acme");
+    assert_eq!(code(&m.run(&["install", "auth0@def", "--yes"])), 0);
+    let spec = format!("auth0@acme#{sha2}");
+    let o = m.run(&["install", &spec, "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(lock_text(&m).contains("pinned = true"));
+    set_overlay2(&m, ACME_OVERLAY2);
+    let o = m.run(&["update", "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(
+        err(&o).contains("overlay auth0@acme is pinned"),
+        "{}",
+        err(&o)
+    );
+    assert_eq!(
+        fs::read_to_string(overlay_file(&m, "acme")).unwrap(),
+        ACME_OVERLAY
+    );
+}
+
+#[test]
+fn sha_pin_applies_to_doc_and_overlay() {
+    let m = M::new();
+    let sha = one_market_with_overlay(&m);
+    let spec = format!("auth0@def#{sha}");
+    let o = m.run(&["install", &spec, "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(m.installed("def", "auth0").exists() && overlay_file(&m, "def").exists());
+    let lock = lock_text(&m);
+    assert_eq!(lock.matches("pinned = true").count(), 2, "{lock}");
+}
+
+#[test]
+fn doc_update_revalidates_market_overlay() {
+    let m = M::new();
+    one_market_with_overlay(&m);
+    assert_eq!(code(&m.run(&["install", "auth0@def", "--yes"])), 0);
+    let old = fs::read_to_string(m.installed("def", "auth0")).unwrap();
+    // new doc without var `tenant`; hand-add the overlay entry (`index` would refuse it)
+    let new = old
+        .replace("name = \"tenant\"", "name = \"domain\"")
+        .replace("{{tenant}}", "{{domain}}");
+    assert_ne!(old, new);
+    m.write_work("auth0.toml", &new);
+    let ov = fs::read(m.p("work/overlays/auth0.toml")).unwrap();
+    fs::remove_file(m.p("work/overlays/auth0.toml")).unwrap();
+    let w = m.p("work");
+    assert_eq!(code(&m.run(&["index", w.to_str().unwrap()])), 0);
+    fs::write(m.p("work/overlays/auth0.toml"), &ov).unwrap();
+    let mut idx = fs::read_to_string(m.p("work/teach-index.toml")).unwrap();
+    idx.push_str(&format!(
+        "\n[[overlay]]\nname = \"auth0\"\npath = \"overlays/auth0.toml\"\nsha256 = \"{}\"\n",
+        sha256(&ov)
+    ));
+    fs::write(m.p("work/teach-index.toml"), idx).unwrap();
+    m.commit_push();
+    let o = m.run(&["update", "--yes"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("overlays/auth0.toml"), "{}", err(&o));
+    assert_eq!(
+        fs::read_to_string(m.installed("def", "auth0")).unwrap(),
+        old
+    );
+}
+
+#[test]
+fn update_refreshes_lock_only_without_asking() {
+    let m = M::new();
+    m.publish();
+    overlay_repo(&m, ACME_OVERLAY);
+    publish2(&m);
+    add_named(&m, &m.url(), "def");
+    add_named(&m, m.p("bare2.git").to_str().unwrap(), "acme");
+    assert_eq!(code(&m.run(&["install", "auth0@def", "--yes"])), 0);
+    assert_eq!(code(&m.run(&["install", "auth0@acme", "--yes"])), 0);
+    fs::write(m.p("work2/README"), "x\n").unwrap();
+    let sha3 = publish2(&m);
+    // no --yes and no tty: must not need to ask
+    let o = m.run(&["update", "auth0"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(lock_text(&m).contains(&sha3));
+    assert_eq!(
+        fs::read_to_string(overlay_file(&m, "acme")).unwrap(),
+        ACME_OVERLAY
+    );
+}
+
+#[test]
+fn update_propagates_tampered_doc_when_doc_is_pinned() {
+    let m = M::new();
+    let sha = one_market_with_overlay(&m);
+    let spec = format!("auth0@def#{sha}");
+    assert_eq!(code(&m.run(&["install", &spec, "--yes"])), 0);
+    // doc pinned, overlay not
+    let lock = lock_text(&m);
+    let at = lock.find("[overlay.").unwrap();
+    let (a, b) = lock.split_at(at);
+    fs::write(
+        m.p("data/magic/teach/lock.toml"),
+        format!("{a}{}", b.replace("pinned = true", "pinned = false")),
+    )
+    .unwrap();
+    let f = m.installed("def", "auth0");
+    let mut t = fs::read_to_string(&f).unwrap();
+    t.push_str("# edited\n");
+    fs::write(&f, t).unwrap();
+    let o = m.run(&["update", "--yes"]);
+    assert_eq!(code(&o), 4, "{}", err(&o));
+}
+
+#[test]
+fn declined_overlay_install_writes_nothing() {
+    let m = M::new();
+    one_market_with_overlay(&m);
+    let o = m.run(&["install", "auth0@def"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(!m.installed("def", "auth0").exists());
+    assert!(!overlay_file(&m, "def").exists());
+    assert!(!m.p("data/magic/teach/lock.toml").exists());
+}
+
+#[test]
+fn missing_or_changed_installed_overlay_exit_4() {
+    let m = M::new();
+    two_markets(&m);
+    let f = overlay_file(&m, "acme");
+    fs::write(&f, ACME_OVERLAY2).unwrap();
+    assert_eq!(code(&m.run(&["auth0"])), 4);
+    fs::remove_file(&f).unwrap();
+    assert_eq!(code(&m.run(&["auth0"])), 4);
+}
+
+#[test]
+fn remove_is_ambiguous_with_an_overlay_only_market() {
+    let m = M::new();
+    two_markets(&m);
+    let o = m.run(&["remove", "auth0"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("def, acme"), "{}", err(&o));
+    assert!(overlay_file(&m, "acme").exists());
+    let o = m.run(&["remove", "auth0@acme"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(!overlay_file(&m, "acme").exists());
+    assert!(!lock_text(&m).contains("auth0@acme"));
+    assert!(m.installed("def", "auth0").exists());
+}
+
+#[test]
+fn install_notes_an_overlay_gone_from_the_index() {
+    let m = M::new();
+    one_market_with_overlay(&m);
+    assert_eq!(code(&m.run(&["install", "auth0@def", "--yes"])), 0);
+    fs::remove_file(m.p("work/overlays/auth0.toml")).unwrap();
+    m.publish();
+    let o = m.run(&["install", "auth0@def", "--yes"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(
+        err(&o).contains("overlay auth0@def is no longer in the marketplace"),
+        "{}",
+        err(&o)
+    );
+    assert!(overlay_file(&m, "def").exists());
+}
+
+#[test]
+fn index_escapes_overlay_names_and_refuses_symlinked_dir() {
+    let m = M::new();
+    fs::create_dir_all(m.p("work/overlays")).unwrap();
+    fs::write(m.p("work/overlays/a\u{1b}[31mb.toml"), "[vars]\n").unwrap();
+    let w = m.p("work");
+    let o = m.run(&["index", w.to_str().unwrap()]);
+    assert_eq!(code(&o), 1);
+    assert!(!err(&o).contains('\u{1b}'), "{:?}", err(&o));
+    assert!(err(&o).contains("not a valid tool name"), "{}", err(&o));
+
+    let m = M::new();
+    fs::create_dir_all(m.p("elsewhere")).unwrap();
+    fs::write(m.p("elsewhere/auth0.toml"), ACME_OVERLAY).unwrap();
+    symlink(m.p("elsewhere"), m.p("work/overlays")).unwrap();
+    let w = m.p("work");
+    let o = m.run(&["index", w.to_str().unwrap()]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("symlink"), "{}", err(&o));
+}
+
+#[test]
+fn index_caps_overlay_count() {
+    let m = M::new();
+    fs::create_dir_all(m.p("work/overlays")).unwrap();
+    for i in 0..1001 {
+        fs::write(m.p(&format!("work/overlays/o{i}.toml")), "[vars]\n").unwrap();
+    }
+    let w = m.p("work");
+    let o = m.run(&["index", w.to_str().unwrap()]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("more than 1000 overlays"), "{}", err(&o));
+}

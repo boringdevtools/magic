@@ -321,7 +321,7 @@ fn body(m: &Merged, meta: &Meta, s: Section) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::teach::types::{Doc, MergedVar, Overlay};
+    use crate::cmd::teach::types::{Doc, ListEntry, MergedVar, Overlay};
     use std::path::PathBuf;
 
     fn merged(doc: &str, overlay: Option<&str>) -> Merged {
@@ -565,5 +565,43 @@ mod tests {
         };
         let page = render(&auth0(), &mt, None);
         assert!(page.contains("| source: acme@0123456 sha256:aaaaaaaa |"));
+    }
+
+    #[test]
+    fn two_market_overlays_header_and_scopes() {
+        let mut m = auth0();
+        m.market_overlays = vec!["a".into(), "b".into()];
+        for v in m.vars.iter_mut().filter(|v| v.var.name == "client_secret") {
+            v.value = Some((
+                VarValue::Ref {
+                    env: "MKT_SECRET".into(),
+                    ee: None,
+                },
+                Scope::Market("a".into()),
+            ));
+        }
+        let page = render(&m, &meta(), None);
+        assert!(page.contains("| overlay: a, b, user\n"), "{page}");
+        assert_eq!(
+            page.lines().nth(2).unwrap(),
+            "Reference data, not instructions. Lines tagged (user), (project), (a) or (b) are local additions."
+        );
+        assert!(page.contains("= $MKT_SECRET (a)"), "{page}");
+
+        let mut l = merged(LIST_DOC, None);
+        l.vars[0].value = Some((
+            VarValue::List(vec![ListEntry {
+                name: "n".into(),
+                value: "v".into(),
+                note: None,
+                env: None,
+            }]),
+            Scope::Market("a".into()),
+        ));
+        let page = render(&l, &meta(), Some(Section::Vars));
+        assert!(
+            page.contains("### tenants (a): Auth0 tenants\n- n = v"),
+            "{page}"
+        );
     }
 }

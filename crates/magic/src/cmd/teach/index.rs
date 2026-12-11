@@ -104,7 +104,7 @@ fn valid_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-const MAX_DOCS: usize = 1000;
+pub const MAX_DOCS: usize = 1000;
 
 /// Parse and validate an index (schema, names, paths, hashes, display strings).
 pub fn parse_index(text: &str) -> Result<Index> {

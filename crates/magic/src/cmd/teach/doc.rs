@@ -1,30 +1,30 @@
 //! Doc schema 1: parse and lint (caps, charset, names, `TODO`, undeclared vars). Pure.
 
+use std::borrow::Cow;
+
 use anyhow::{Result, anyhow, bail};
 
 use super::types::{Doc, Issue, Kind, RESERVED, VarKind};
 
-const MAX_STRING_MSG: &str = "longer than 300 bytes";
-
 /// The string rule shared by docs and overlays: single line, ≤ 300 bytes, no control, bidi or
 /// zero-width characters. `None` = fine, else the reason (never the value).
-pub fn string_problem(s: &str) -> Option<&'static str> {
+pub fn string_problem(s: &str) -> Option<Cow<'static, str>> {
     if s.len() > MAX_STRING {
-        return Some(MAX_STRING_MSG);
+        return Some(Cow::Owned(format!("longer than {MAX_STRING} bytes")));
     }
     if s.contains('\n') || s.contains('\r') {
-        return Some("not a single line");
+        return Some(Cow::Borrowed("not a single line"));
     }
     for c in s.chars() {
         if c.is_control() {
-            return Some("control character");
+            return Some(Cow::Borrowed("control character"));
         }
         if matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200E}' | '\u{200F}' | '\u{061C}')
         {
-            return Some("bidi control character");
+            return Some(Cow::Borrowed("bidi control character"));
         }
         if matches!(c, '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}') {
-            return Some("zero-width character");
+            return Some(Cow::Borrowed("zero-width character"));
         }
     }
     None
