@@ -1,4 +1,3 @@
-#![cfg_attr(not(test), allow(dead_code))]
 //! Marketplace formats (teach-2-eval.md 2.5/2.6): `teach-index.toml`, `lock.toml`, `teach.toml`,
 //! URL normalisation, market names, `tool[@market][#sha40]`. Pure: no I/O, no env.
 

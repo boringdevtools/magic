@@ -317,24 +317,6 @@ fn help_and_usage() {
 }
 
 #[test]
-fn later_slices_not_available() {
-    let w = W::new();
-    for args in [
-        &["search", "x"][..],
-        &["install", "x"],
-        &["index"],
-    ] {
-        let o = w.run(args);
-        assert_eq!(code(&o), 1, "{args:?}");
-        assert!(
-            err(&o).contains("not available in this version"),
-            "{}",
-            err(&o)
-        );
-    }
-}
-
-#[test]
 fn tch_argv0() {
     let w = W::new();
     w.install_fixtures();

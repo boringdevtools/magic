@@ -178,8 +178,6 @@ pub struct Merged {
 pub enum Source {
     Local,
     /// Installed copy: marketplace name, 40-hex commit, 64-hex sha256 of the file.
-    // Constructed by S2 (installed docs).
-    #[allow(dead_code)]
     Market {
         name: String,
         commit: String,

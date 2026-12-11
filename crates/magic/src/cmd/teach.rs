@@ -18,7 +18,7 @@ mod types;
 
 use std::fmt;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
@@ -98,22 +98,23 @@ fn dispatch(argv: &[String]) -> Result<()> {
             println!("{}", new::from_help(&tool, depth, &paths)?.display());
             Ok(())
         }
-        other => Err(coded(
+        Action::Search(q) => market::search(&q, &paths),
+        Action::MarketAdd {
+            url,
+            name,
+            git_ref,
+            yes,
+        } => market::market_add(&url, name.as_deref(), git_ref.as_deref(), yes, &paths),
+        Action::MarketList => market::market_list(&paths),
+        Action::MarketRemove(n) => market::market_remove(&n, &paths),
+        Action::Install { spec, yes } => market::install(&spec, yes, &paths),
+        Action::Update { tool, yes } => market::update(tool.as_deref(), yes, &paths),
+        Action::Remove(spec) => market::remove(&spec, &paths),
+        Action::Index(dir) => market::write_index(dir.as_deref()),
+        Action::NewFromOpenapi { .. } => Err(coded(
             1,
-            format!("{}: not available in this version", name_of(&other)),
+            "new --from-openapi: not available in this version",
         )),
-    }
-}
-
-fn name_of(a: &Action) -> &'static str {
-    match a {
-        Action::Search(_) => "search",
-        Action::MarketAdd { .. } | Action::MarketList | Action::MarketRemove(_) => "marketplace",
-        Action::Install { .. } => "install",
-        Action::Update { .. } => "update",
-        Action::Remove(_) => "remove",
-        Action::Index(_) => "index",
-        _ => "new",
     }
 }
 
@@ -140,10 +141,18 @@ fn stem(p: &Path) -> String {
 }
 
 fn list(paths: &Paths) -> Result<()> {
-    for (name, path) in store::list(paths) {
+    let mut rows: Vec<(String, String, PathBuf)> = store::list(paths)
+        .into_iter()
+        .map(|(n, p)| (n, "local".to_string(), p))
+        .collect();
+    rows.extend(store::list_installed(paths));
+    rows.sort_by_key(|(n, s, _)| (n.clone(), s != "local"));
+    for (name, source, path) in rows {
         let text = std::fs::read_to_string(&path).unwrap_or_default();
-        let summary = doc::parse(&text).map(|d| d.summary).unwrap_or_default();
-        println!("{name}\tlocal\t{summary}");
+        let summary = doc::parse(&text)
+            .map(|d| store::escape_controls(&d.summary))
+            .unwrap_or_default();
+        println!("{name}\t{source}\t{summary}");
     }
     Ok(())
 }

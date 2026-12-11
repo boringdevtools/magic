@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 
+use super::coded;
 use super::doc::valid_doc_name;
+use super::index::{Lock, lock_key, lock_to_string, parse_config, parse_lock};
 use super::paths::Paths;
 use super::types::Source;
 
@@ -66,17 +68,152 @@ pub fn read_opt(path: &Path) -> Result<Option<String>> {
         .with_context(|| format!("{}: not UTF-8", path.display()))
 }
 
-/// S1: local docs only (`market` other than `local` = not found).
-pub fn resolve(tool: &str, market: Option<&str>, paths: &Paths) -> Result<Option<Resolved>> {
-    if !valid_doc_name(tool) || !matches!(market, None | Some("local")) {
-        return Ok(None);
+fn lock_path(paths: &Paths) -> PathBuf {
+    paths.data.join("teach").join("lock.toml")
+}
+
+/// `<data>/teach/docs/<market>/<tool>.toml`.
+pub fn installed_path(paths: &Paths, market: &str, tool: &str) -> PathBuf {
+    paths
+        .data
+        .join("teach")
+        .join("docs")
+        .join(market)
+        .join(format!("{tool}.toml"))
+}
+
+/// The lock file; empty when absent.
+pub fn read_lock(paths: &Paths) -> Result<Lock> {
+    match read_opt(&lock_path(paths))? {
+        Some(t) => parse_lock(&t),
+        None => Ok(Lock::default()),
     }
+}
+
+pub fn write_lock(paths: &Paths, lock: &Lock) -> Result<()> {
+    write_atomic(&lock_path(paths), lock_to_string(lock)?.as_bytes(), None)
+}
+
+/// Marketplace names from the config, `default` last; used to order installed copies.
+fn market_order(paths: &Paths) -> Vec<String> {
+    let cfg = read_opt(&paths.config.join("teach.toml"))
+        .ok()
+        .flatten()
+        .and_then(|t| parse_config(&t, true).ok())
+        .unwrap_or_default();
+    let mut v: Vec<String> = cfg.marketplaces.into_iter().map(|m| m.name).collect();
+    v.push("default".into());
+    v
+}
+
+/// Markets holding an installed copy of `tool`, in resolution order.
+pub fn installed_markets(paths: &Paths, tool: &str) -> Result<Vec<String>> {
+    let lock = read_lock(paths)?;
+    let order = market_order(paths);
+    let mut v: Vec<String> = lock
+        .doc
+        .keys()
+        .filter_map(|k| k.split_once('@'))
+        .filter(|(t, _)| *t == tool)
+        .map(|(_, m)| m.to_string())
+        .collect();
+    v.sort_by_key(|m| {
+        (
+            order.iter().position(|o| o == m).unwrap_or(usize::MAX),
+            m.clone(),
+        )
+    });
+    Ok(v)
+}
+
+/// `(tool, market, path)` of every installed doc, sorted.
+pub fn list_installed(paths: &Paths) -> Vec<(String, String, PathBuf)> {
+    let Ok(lock) = read_lock(paths) else {
+        return vec![];
+    };
+    lock.doc
+        .keys()
+        .filter_map(|k| k.split_once('@'))
+        .map(|(t, m)| (t.to_string(), m.to_string(), installed_path(paths, m, t)))
+        .collect()
+}
+
+fn local_doc(tool: &str, paths: &Paths) -> Result<Option<Resolved>> {
     let path = paths.local_doc(tool);
     Ok(read_opt(&path)?.map(|text| Resolved {
         path,
         source: Source::Local,
         text,
     }))
+}
+
+/// An installed copy; its sha256 must equal the lock entry (exit 4 otherwise).
+fn installed_doc(tool: &str, market: &str, paths: &Paths) -> Result<Option<Resolved>> {
+    let lock = read_lock(paths)?;
+    let Some(e) = lock.doc.get(&lock_key(tool, market)) else {
+        return Ok(None);
+    };
+    let path = installed_path(paths, market, tool);
+    let Some(bytes) = (match read_capped(&path) {
+        Ok(b) => Some(b),
+        Err(_) if !path.exists() => None,
+        Err(e) => return Err(e),
+    }) else {
+        return Err(coded(
+            4,
+            format!(
+                "{}: installed file is missing (lock entry exists)",
+                path.display()
+            ),
+        ));
+    };
+    if sha256_hex(&bytes) != e.sha256 {
+        return Err(coded(
+            4,
+            format!(
+                "{}: sha256 differs from lock.toml (edited or corrupt); run `magic teach install {tool}@{market}`",
+                path.display()
+            ),
+        ));
+    }
+    let text =
+        String::from_utf8(bytes).map_err(|_| coded(1, format!("{}: not UTF-8", path.display())))?;
+    Ok(Some(Resolved {
+        path,
+        source: Source::Market {
+            name: market.to_string(),
+            commit: e.commit.clone(),
+            sha256: e.sha256.clone(),
+        },
+        text,
+    }))
+}
+
+/// Bare name: `local`, then installed markets in resolution order. `tool@local` and
+/// `tool@<market>` pick one. No network.
+pub fn resolve(tool: &str, market: Option<&str>, paths: &Paths) -> Result<Option<Resolved>> {
+    if !valid_doc_name(tool) {
+        return Ok(None);
+    }
+    match market {
+        Some("local") => local_doc(tool, paths),
+        Some(m) => installed_doc(tool, m, paths),
+        None => {
+            let markets = installed_markets(paths, tool)?;
+            if let Some(r) = local_doc(tool, paths)? {
+                if let Some(m) = markets.first() {
+                    eprintln!("note: {tool} is in local and {m}; showing local (use {tool}@{m})");
+                }
+                return Ok(Some(r));
+            }
+            for m in markets {
+                if let Some(r) = installed_doc(tool, &m, paths)? {
+                    return Ok(Some(r));
+                }
+            }
+            Ok(None)
+        }
+    }
 }
 
 /// `(name, path)` of every `*.toml` in `dir`, sorted by name.

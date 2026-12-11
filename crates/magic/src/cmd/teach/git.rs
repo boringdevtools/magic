@@ -1,6 +1,5 @@
 //! Hardened `git` runner for teach marketplaces (teach-2-eval.md 2.6).
 //! Pure argv/env builders, a timeout runner and clone/refresh/pin/diff helpers.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
