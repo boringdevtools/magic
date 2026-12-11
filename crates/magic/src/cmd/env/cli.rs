@@ -74,7 +74,9 @@ pub enum OpCmd {
         account: Option<String>,
         no_key: bool,
     },
-    Status,
+    Status {
+        remote: bool,
+    },
     Off,
 }
 
@@ -304,9 +306,11 @@ fn parse_op(rest: &[String]) -> Result<Command, Usage> {
                 no_key,
             }
         }
-        "status" if args.is_empty() => OpCmd::Status,
+        "status" if args.is_empty() => OpCmd::Status { remote: false },
+        "status" if args == ["--remote"] => OpCmd::Status { remote: true },
         "off" if args.is_empty() => OpCmd::Off,
-        "status" | "off" => return usage(format!("op {} takes no arguments", rest[0])),
+        "status" => return usage("op status: only --remote is accepted"),
+        "off" => return usage(format!("op {} takes no arguments", rest[0])),
         other => return usage(format!("op: unknown subcommand {other:?}")),
     };
     Ok(Command::Op(o))
@@ -555,7 +559,11 @@ mod tests {
                     no_key: true,
                 }),
             ),
-            (vec!["op", "status"], Op(OpCmd::Status)),
+            (vec!["op", "status"], Op(OpCmd::Status { remote: false })),
+            (
+                vec!["op", "status", "--remote"],
+                Op(OpCmd::Status { remote: true }),
+            ),
             (vec!["op", "off"], Op(OpCmd::Off)),
             (vec!["op"], Use(s("op"))),
         ];

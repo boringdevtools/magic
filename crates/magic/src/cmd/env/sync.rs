@@ -219,6 +219,110 @@ pub fn snapshot(ctx: &Ctx) -> BTreeMap<String, String> {
         .collect()
 }
 
+/// What a sync would do now, by [`decide`] (`ee op status --remote`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RemoteCounts {
+    pub pull: usize,
+    pub push: usize,
+    pub conflicts: usize,
+    pub archive: usize,
+    pub trash: usize,
+    /// Names with several remote items (skipped).
+    pub dups: usize,
+    /// Plain local files (skipped; not synced).
+    pub plain: usize,
+}
+
+impl RemoteCounts {
+    /// `N to pull, M to push, K conflicts` (+ archive/trash when nonzero).
+    pub fn line(&self) -> String {
+        let mut s = format!(
+            "{} to pull, {} to push, {} conflicts",
+            self.pull, self.push, self.conflicts
+        );
+        if self.archive > 0 {
+            s.push_str(&format!(", {} to archive", self.archive));
+        }
+        if self.trash > 0 {
+            s.push_str(&format!(", {} to trash", self.trash));
+        }
+        if self.dups > 0 {
+            s.push_str(&format!(", {} duplicates", self.dups));
+        }
+        if self.plain > 0 {
+            s.push_str(&format!(", {} plain (run ee migrate)", self.plain));
+        }
+        s
+    }
+}
+
+/// Runs [`decide`] over every known name; no network, no decrypting.
+pub fn remote_counts(
+    local_hashes: &BTreeMap<String, String>,
+    state: &State,
+    remotes: &BTreeMap<String, Remote>,
+    skip: &BTreeSet<String>,
+) -> RemoteCounts {
+    let mut names: BTreeSet<&String> = local_hashes.keys().collect();
+    names.extend(state.files.keys());
+    names.extend(remotes.keys());
+    names.extend(state.deleted.iter());
+    let mut c = RemoteCounts::default();
+    for n in names
+        .into_iter()
+        .filter(|n| store::valid_name(n) && !skip.contains(*n))
+    {
+        let a = decide(
+            local_hashes.get(n).map(String::as_str),
+            state.files.get(n),
+            remotes.get(n),
+            state.deleted.contains(n),
+        );
+        match a {
+            Action::Pull => c.pull += 1,
+            Action::Create | Action::Push => c.push += 1,
+            Action::Conflict => c.conflicts += 1,
+            Action::Archive => c.archive += 1,
+            Action::Trash => c.trash += 1,
+            Action::None | Action::Forget => {}
+        }
+    }
+    c
+}
+
+/// One `document list` call, then [`remote_counts`].
+fn remote_status(ctx: &Ctx, client: &OpClient, vault: &str) -> Result<RemoteCounts, EeError> {
+    let items = client.list().map_err(op_err)?;
+    let state = State::load(&ctx.paths.store, vault)?;
+    let (remotes, dups) = remote_index(items, &state);
+    let plain: BTreeSet<String> = ctx
+        .entries
+        .iter()
+        .filter(|e| e.kind == Kind::Plain)
+        .map(|e| e.name.clone())
+        .collect();
+    let skip: BTreeSet<String> = dups.keys().chain(plain.iter()).cloned().collect();
+    let mut c = remote_counts(&snapshot(ctx), &state, &remotes, &skip);
+    c.dups = dups.len();
+    c.plain = plain.len();
+    Ok(c)
+}
+
+/// `ee op status --remote`: prints the line from [`remote_status`].
+pub fn run_remote_status(ctx: &Ctx) -> Result<(), EeError> {
+    let set =
+        OpSettings::from_config(ctx.cfg.op.as_ref()).map_err(|m| EeError::new(Exit::Error, m))?;
+    let runner = RealOp::new(set.bin.clone());
+    let client = OpClient {
+        runner: &runner,
+        vault: set.vault.clone(),
+        account: set.account.clone(),
+    };
+    let c = remote_status(ctx, &client, &set.vault)?;
+    eprintln!("remote: {}", c.line());
+    Ok(())
+}
+
 /// Names added, removed or changed between two snapshots.
 pub fn changed_names(
     before: &BTreeMap<String, String>,
@@ -1821,6 +1925,127 @@ mod tests {
         assert_eq!(out.failed.len(), 1);
         let st = State::load(&f.ctx.paths.store, "V").unwrap();
         assert!(st.deleted.contains("prod") && st.pending.contains("prod"));
+    }
+
+    #[test]
+    fn remote_counts_over_vault() {
+        let mut f = fixture(&[("a", b"1"), ("b", b"2"), ("c", b"3"), ("d", b"4")]);
+        let vault = Vault::default();
+        f.sync(&vault, &|s, d| State::save(s, d));
+        let remote_status_of = |f: &Fixture| {
+            let client = OpClient {
+                runner: &vault,
+                vault: "V".into(),
+                account: None,
+            };
+            remote_status(&f.ctx, &client, "V").unwrap()
+        };
+        assert_eq!(remote_status_of(&f), RemoteCounts::default());
+        // push: local change
+        let sealed = crypt::seal("a", b"new", &f.key).unwrap();
+        fs::write(f.ctx.paths.store.join(age_file("a")), sealed).unwrap();
+        // pull: remote change
+        let id = vault
+            .0
+            .borrow()
+            .iter()
+            .find(|(_, d)| d.0 == "ee/b")
+            .map(|(i, _)| i.clone())
+            .unwrap();
+        vault.0.borrow_mut().get_mut(&id).unwrap().2 += 1;
+        // conflict: both
+        let sealed = crypt::seal("c", b"new", &f.key).unwrap();
+        fs::write(f.ctx.paths.store.join(age_file("c")), sealed).unwrap();
+        let id = vault
+            .0
+            .borrow()
+            .iter()
+            .find(|(_, d)| d.0 == "ee/c")
+            .map(|(i, _)| i.clone())
+            .unwrap();
+        vault.0.borrow_mut().get_mut(&id).unwrap().2 += 1;
+        f.ctx.entries = store::list(&f.ctx.paths.store).unwrap().0;
+        let c = remote_status_of(&f);
+        assert_eq!((c.pull, c.push, c.conflicts), (1, 1, 1));
+        assert_eq!(c.line(), "1 to pull, 1 to push, 1 conflicts");
+    }
+
+    #[test]
+    fn remote_counts_pure_tombstone() {
+        let mut st = State::default();
+        st.files.insert("gone".into(), b("x", 1));
+        st.deleted.insert("gone".into());
+        let mut r = BTreeMap::new();
+        r.insert(
+            "gone".to_string(),
+            Remote {
+                id: "i1".into(),
+                version: 1,
+            },
+        );
+        let c = remote_counts(&BTreeMap::new(), &st, &r, &BTreeSet::new());
+        assert_eq!((c.archive, c.pull), (1, 0));
+        assert!(c.line().ends_with(", 1 to archive"));
+    }
+
+    #[test]
+    fn remote_status_dups_and_plain_skipped() {
+        let mut f = fixture(&[("a", b"1")]);
+        fs::write(f.ctx.paths.store.join("p"), b"X=1\n").unwrap();
+        let vault = Vault::default();
+        {
+            let mut m = vault.0.borrow_mut();
+            m.insert("i1".into(), ("ee/d".into(), vec![1], 1));
+            m.insert("i2".into(), ("ee/d".into(), vec![2], 1));
+            m.insert("i3".into(), ("ee/p".into(), vec![3], 1));
+        }
+        f.ctx.entries = store::list(&f.ctx.paths.store).unwrap().0;
+        let client = OpClient {
+            runner: &vault,
+            vault: "V".into(),
+            account: None,
+        };
+        let c = remote_status(&f.ctx, &client, "V").unwrap();
+        assert_eq!((c.pull, c.push, c.dups, c.plain), (0, 1, 1, 1));
+        assert_eq!(
+            c.line(),
+            "0 to pull, 1 to push, 0 conflicts, 1 duplicates, 1 plain (run ee migrate)"
+        );
+    }
+
+    #[test]
+    fn remote_status_one_list_call() {
+        let f = fixture(&[("a", b"1")]);
+        let vault = Vault::default();
+        let spy = Spy {
+            inner: &vault,
+            gets: RefCell::new(0),
+            fail_get: true,
+        };
+        struct Count<'a>(&'a Spy<'a>, RefCell<Vec<Vec<String>>>);
+        impl OpRunner for Count<'_> {
+            fn run(
+                &self,
+                a: &[String],
+                s: Option<&[u8]>,
+            ) -> Result<zeroize::Zeroizing<Vec<u8>>, OpError> {
+                self.1.borrow_mut().push(a.to_vec());
+                self.0.run(a, s)
+            }
+        }
+        let rec = Count(&spy, RefCell::new(vec![]));
+        let client = OpClient {
+            runner: &rec,
+            vault: "V".into(),
+            account: None,
+        };
+        let mut f = f;
+        f.ctx.entries = store::list(&f.ctx.paths.store).unwrap().0;
+        let c = remote_status(&f.ctx, &client, "V").unwrap();
+        assert_eq!(c.push, 1);
+        let calls = rec.1.borrow();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(&calls[0][..2], ["document", "list"]);
     }
 
     #[test]

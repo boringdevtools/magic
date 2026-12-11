@@ -708,12 +708,15 @@ pub fn run_setup(
 }
 
 /// `ee op status`: config, vault reachability, local counts.
-pub fn run_status(ctx: &Ctx) -> Result<(), EeError> {
+pub fn run_status(ctx: &Ctx, remote: bool) -> Result<(), EeError> {
     if ctx.cfg.op.is_none() {
         return Err(EeError::new(
             Exit::Error,
             "1Password sync is not set up; run `ee op setup`",
         ));
+    }
+    if remote {
+        return super::sync::run_remote_status(ctx);
     }
     let set =
         OpSettings::from_config(ctx.cfg.op.as_ref()).map_err(|m| EeError::new(Exit::Error, m))?;

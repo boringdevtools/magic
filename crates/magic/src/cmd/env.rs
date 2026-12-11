@@ -881,7 +881,7 @@ fn dispatch(cmd: Command) -> Result<Exit, EeError> {
                 let cache = unlock::default_cache(ctx.cfg.cache_ttl_min);
                 op::run_setup(&mut ctx, vault, account, no_key, &prompt, &*cache)?
             }
-            cli::OpCmd::Status => op::run_status(&ctx)?,
+            cli::OpCmd::Status { remote } => op::run_status(&ctx, remote)?,
             cli::OpCmd::Off => op::run_off(&mut ctx)?,
         },
         #[cfg(not(feature = "onepassword"))]
