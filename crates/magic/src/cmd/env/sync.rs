@@ -2333,6 +2333,83 @@ mod tests {
         assert_eq!(vault.0.borrow().len(), 3);
     }
 
+    /// Syncs through a recording runner; returns the calls as "<a0> <a1>".
+    fn counted(f: &mut Fixture, vault: &Vault, only: Option<&[&str]>) -> Vec<String> {
+        f.ctx.entries = store::list(&f.ctx.paths.store).unwrap().0;
+        let log = log_of(vault);
+        let only: Option<BTreeSet<String>> =
+            only.map(|n| n.iter().map(|s| s.to_string()).collect());
+        let unlock = || Ok(vec![MasterKey::from_bytes([7; 32])]);
+        let mut env = Env {
+            client: OpClient {
+                runner: &log,
+                vault: "V".into(),
+                account: None,
+            },
+            unlock: &unlock,
+            keys: None,
+            now: 4000,
+            save: &real,
+        };
+        let out = sync(&f.ctx, &mut env, "V", false, only.as_ref(), &|_| {
+            Choice::Restore
+        })
+        .unwrap_or_else(|e| panic!("{}", e.msg));
+        assert!(out.failed.is_empty());
+        drop(env);
+        log.calls.into_inner()
+    }
+
+    #[test]
+    fn op_call_counts_per_scenario() {
+        let mut f = fixture(&[("a", b"A=1\n"), ("b", b"B=1\n"), ("c", b"C=1\n")]);
+        let vault = Vault::default();
+        assert!(f.sync(&vault, &real).failed.is_empty());
+        let list = "document list";
+
+        // no change: exactly the list; targeted with unchanged remotes too
+        assert_eq!(counted(&mut f, &vault, None), [list]);
+        assert_eq!(counted(&mut f, &vault, Some(&["a"])), [list]);
+
+        // Create: list + create + item get
+        put(&f, "d", b"D=1\n");
+        assert_eq!(
+            counted(&mut f, &vault, None),
+            [list, "document create", "item get"]
+        );
+
+        // Push: list + item get (guard) + edit + item get
+        put(&f, "a", b"A=2\n");
+        assert_eq!(
+            counted(&mut f, &vault, None),
+            [list, "item get", "document edit", "item get"]
+        );
+
+        // Pull: list + get
+        remote_set(&vault, &f, "b", b"B=9\n", 9);
+        assert_eq!(counted(&mut f, &vault, None), [list, "document get"]);
+
+        // Archive: list + item get + delete
+        fs::remove_file(f.ctx.paths.store.join(age_file("c"))).unwrap();
+        let mut st = State::load(&f.ctx.paths.store, "V").unwrap();
+        st.deleted.insert("c".into());
+        st.save(&f.ctx.paths.store).unwrap();
+        assert_eq!(
+            counted(&mut f, &vault, None),
+            [list, "item get", "document delete"]
+        );
+
+        // Trash: remote gone, local unchanged -> list only
+        vault.0.borrow_mut().retain(|_, (t, _, _)| t != "ee/d");
+        assert_eq!(counted(&mut f, &vault, None), [list]);
+        assert!(!f.files().contains(&age_file("d")));
+
+        // Forget: local gone and remote gone -> list only
+        fs::remove_file(f.ctx.paths.store.join(age_file("b"))).unwrap();
+        vault.0.borrow_mut().retain(|_, (t, _, _)| t != "ee/b");
+        assert_eq!(counted(&mut f, &vault, None), [list]);
+    }
+
     #[test]
     fn refresh_conflict_saves_copy_and_keeps_local() {
         let mut f = fixture(&[("a", b"A=1\n")]);
