@@ -18,7 +18,7 @@ struct Cli {
 }
 
 const OVERVIEW: &str = "First time? Run `magic doctor` to check your setup and see what to install.
-Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy).
+Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk).
 Per-tool help: `magic <tool> --help`. Update: `magic update`.";
 
 #[derive(Subcommand)]
@@ -50,6 +50,9 @@ enum Cmd {
     /// sy   one-way continuous sync (rclone/rsync)
     #[command(disable_help_flag = true, visible_alias = "sy")]
     Sync(Raw),
+    /// slk  Slack as your own user: watch threads, reply, react (agent-friendly)
+    #[command(disable_help_flag = true, visible_alias = "slk")]
+    Slack(Raw),
     /// update magic to the latest release
     #[command(disable_help_flag = true)]
     Update(Raw),
@@ -79,6 +82,7 @@ fn alias(name: &str) -> Option<Handler> {
         "ap" => Some(cmd::apps::run),
         "bk" => Some(cmd::backup::run),
         "sy" => Some(cmd::sync::run),
+        "slk" => Some(cmd::slack::run),
         _ => None,
     }
 }
@@ -123,6 +127,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Apps(r) => cmd::apps::run(r.args),
         Cmd::Backup(r) => cmd::backup::run(r.args),
         Cmd::Sync(r) => cmd::sync::run(r.args),
+        Cmd::Slack(r) => cmd::slack::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),
         Cmd::Init { shell } => cmd::init::run(vec![shell]),

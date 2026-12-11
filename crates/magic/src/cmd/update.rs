@@ -8,7 +8,7 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const ALIASES: [&str; 8] = ["ee", "eee", "rr", "bt", "pp", "ap", "bk", "sy"];
+pub const ALIASES: [&str; 9] = ["ee", "eee", "rr", "bt", "pp", "ap", "bk", "sy", "slk"];
 const REPO: &str = "boringdevtools/magic";
 const DAY: u64 = 24 * 3600;
 const MAX_DOWNLOAD: u64 = 200 * 1024 * 1024;
@@ -497,7 +497,7 @@ mod tests {
 
         std::fs::write(d.path().join("ee"), b"real file").unwrap();
         let made = refresh_links(d.path());
-        assert_eq!(made, vec!["eee", "rr", "bt", "pp", "ap", "bk", "sy"]);
+        assert_eq!(made, vec!["eee", "rr", "bt", "pp", "ap", "bk", "sy", "slk"]);
         assert_eq!(std::fs::read(d.path().join("ee")).unwrap(), b"real file");
         assert!(refresh_links(d.path()).is_empty());
     }
