@@ -8,8 +8,8 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const ALIASES: [&str; 10] = [
-    "ee", "eee", "rr", "bt", "pp", "ap", "bk", "sy", "slk", "tch",
+pub const ALIASES: [&str; 11] = [
+    "ee", "eee", "rr", "bt", "pp", "ap", "bk", "sy", "slk", "tch", "dr",
 ];
 const REPO: &str = "boringdevtools/magic";
 const DAY: u64 = 24 * 3600;

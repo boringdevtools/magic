@@ -1,5 +1,6 @@
 //! `sync.toml`: parsing, defaults and validation (pure).
 
+use crate::cmd::common::expand_home;
 use anyhow::{Result, bail};
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -29,23 +30,10 @@ enum Secs {
 }
 
 fn parse_secs(s: &Secs) -> Result<Duration> {
-    let secs = match s {
-        Secs::N(n) => *n,
-        Secs::S(t) => {
-            let t = t.trim();
-            let (num, mul) = match t.chars().last() {
-                Some('s') => (&t[..t.len() - 1], 1),
-                Some('m') => (&t[..t.len() - 1], 60),
-                Some('h') => (&t[..t.len() - 1], 3600),
-                _ => (t, 1),
-            };
-            match num.trim().parse::<u64>() {
-                Ok(n) => n * mul,
-                Err(_) => bail!("bad duration {t:?} (use 5, \"5s\", \"2m\" or \"1h\")"),
-            }
-        }
-    };
-    Ok(Duration::from_secs(secs))
+    match s {
+        Secs::N(n) => Ok(Duration::from_secs(*n)),
+        Secs::S(t) => crate::cmd::common::parse_secs(t),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -98,17 +86,6 @@ pub fn config_path(xdg: Option<&str>, home: &str) -> PathBuf {
     }
     .join("magic")
     .join("sync.toml")
-}
-
-/// Expand a leading `~/` using `home`.
-pub fn expand_home(p: &str, home: &str) -> String {
-    if p == "~" {
-        home.to_string()
-    } else if let Some(r) = p.strip_prefix("~/") {
-        format!("{}/{r}", home.trim_end_matches('/'))
-    } else {
-        p.to_string()
-    }
 }
 
 pub fn parse(text: &str, home: &str) -> Result<Vec<Job>> {
@@ -259,6 +236,5 @@ mod tests {
             config_path(None, "/h"),
             PathBuf::from("/h/.config/magic/sync.toml")
         );
-        assert_eq!(expand_home("~", "/h"), "/h");
     }
 }

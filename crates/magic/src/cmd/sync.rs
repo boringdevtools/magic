@@ -7,6 +7,7 @@
 mod config;
 mod plan;
 
+use crate::cmd::common::{self, have, systemctl, unit_dir};
 use anyhow::{Context, Result, bail};
 use config::Job;
 use plan::Step;
@@ -65,16 +66,9 @@ fn select(all: Vec<Job>, names: &[String]) -> Result<Vec<Job>> {
         .collect()
 }
 
-fn have(bin: &str) -> bool {
-    std::env::var_os("PATH")
-        .is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(bin).is_file()))
-}
-
 fn notify(j: &Job, msg: &str) {
-    if j.notify && have("notify-send") {
-        let _ = Command::new("notify-send")
-            .args(["magic sync", &format!("{}: {msg}", j.name)])
-            .status();
+    if j.notify {
+        common::notify("sync", &format!("{}: {msg}", j.name));
     }
 }
 
@@ -235,22 +229,6 @@ fn cmd_config(args: &[String]) -> Result<()> {
     Ok(())
 }
 
-fn systemctl(args: &[&str]) -> Result<bool> {
-    Ok(Command::new("systemctl")
-        .arg("--user")
-        .args(args)
-        .status()?
-        .success())
-}
-
-fn unit_dir() -> PathBuf {
-    let base = match std::env::var("XDG_CONFIG_HOME") {
-        Ok(x) if !x.is_empty() => PathBuf::from(x),
-        _ => PathBuf::from(home()).join(".config"),
-    };
-    base.join("systemd/user")
-}
-
 fn cmd_install(args: &[String]) -> Result<()> {
     let force = args.iter().any(|a| a == "--force");
     let names: Vec<String> = args.iter().filter(|a| *a != "--force").cloned().collect();
@@ -262,7 +240,7 @@ fn cmd_install(args: &[String]) -> Result<()> {
     let linger = Command::new("loginctl")
         .args(["show-user", &user, "-p", "Linger"])
         .output()
-        .map(|o| plan::linger_enabled(&String::from_utf8_lossy(&o.stdout)))
+        .map(|o| common::linger_enabled(&String::from_utf8_lossy(&o.stdout)))
         .unwrap_or(false);
     if !linger {
         eprintln!(
@@ -270,7 +248,7 @@ fn cmd_install(args: &[String]) -> Result<()> {
         );
     }
     let exe = std::env::current_exe()?;
-    let text = plan::unit_text(&exe.to_string_lossy());
+    let text = common::unit_text(&exe.to_string_lossy(), "sync");
     let path = unit_dir().join("magic-sync@.service");
     match std::fs::read_to_string(&path) {
         Ok(old) if old == text => {}
@@ -287,7 +265,7 @@ fn cmd_install(args: &[String]) -> Result<()> {
     systemctl(&["daemon-reload"])?;
     for j in &jobs {
         check_ready(j)?;
-        let u = plan::unit_name(&j.name);
+        let u = common::unit_name("sync", &j.name);
         if !systemctl(&["enable", "--now", &u])? {
             bail!("systemctl enable --now {u} failed");
         }
@@ -299,7 +277,7 @@ fn cmd_install(args: &[String]) -> Result<()> {
 fn cmd_uninstall(names: &[String]) -> Result<()> {
     let jobs = select(load()?, names)?;
     for j in &jobs {
-        let u = plan::unit_name(&j.name);
+        let u = common::unit_name("sync", &j.name);
         if systemctl(&["disable", "--now", &u])? {
             eprintln!("disabled {u}");
         }
@@ -309,7 +287,7 @@ fn cmd_uninstall(names: &[String]) -> Result<()> {
 
 fn cmd_status() -> Result<()> {
     for j in load()? {
-        let u = plan::unit_name(&j.name);
+        let u = common::unit_name("sync", &j.name);
         let state = Command::new("systemctl")
             .args(["--user", "is-active", &u])
             .output()

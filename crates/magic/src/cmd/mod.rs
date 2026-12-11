@@ -1,6 +1,8 @@
 pub mod apps;
 pub mod backup;
+pub mod common;
 pub mod doctor;
+pub mod drive;
 pub mod env;
 pub mod init;
 pub mod power;
