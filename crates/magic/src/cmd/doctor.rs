@@ -245,6 +245,42 @@ fn pkg_fix(pm: Pm, pkgs: [&str; 4], bin: &str) -> String {
     install_cmd(pm, &pkgs).unwrap_or_else(|| format!("install `{bin}` with your package manager"))
 }
 
+/// Lines for the msh section; empty when `msh` is not on PATH (`path` None).
+/// `check` is the result of `msh --check` (Err = its first stderr line),
+/// `cfg` the text of `msh.toml` when readable.
+pub fn msh_lines(
+    path: Option<&Path>,
+    version: Option<&str>,
+    check: Result<(), String>,
+    cfg: Option<&str>,
+) -> Vec<(Status, String, String)> {
+    let Some(p) = path else { return Vec::new() };
+    let mut v = vec![(
+        Status::Ok,
+        format!("msh {} ({})", version.unwrap_or("?"), p.display()),
+        String::new(),
+    )];
+    if let Err(e) = check {
+        v.push((
+            Status::Warn,
+            format!("msh --check: {e}"),
+            "msh --check".into(),
+        ));
+    }
+    let has_rr = cfg
+        .and_then(|c| c.parse::<toml::Table>().ok())
+        .and_then(|t| t.get("alias")?.as_table()?.get("rr").cloned())
+        .is_some();
+    if !has_rr {
+        v.push((
+            Status::Warn,
+            "msh config has no `rr` alias".into(),
+            "magic init msh >> $XDG_CONFIG_HOME/magic/msh.toml, then merge".into(),
+        ));
+    }
+    v
+}
+
 /// Lines (status, message, fix) for the `share --control` checks on Hyprland/sway.
 pub fn share_control_lines(
     wm: Wm,
@@ -516,6 +552,39 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    if let Some(p) = which("msh") {
+        o.head("msh");
+        let out = |a: &str| std::process::Command::new(&p).arg(a).output().ok();
+        let version = out("--version").map(|o| {
+            String::from_utf8_lossy(&o.stdout)
+                .trim()
+                .trim_start_matches("msh ")
+                .to_string()
+        });
+        let check = match out("--check") {
+            Some(o) if !o.status.success() => Err(String::from_utf8_lossy(&o.stderr)
+                .lines()
+                .next()
+                .unwrap_or("failed")
+                .to_string()),
+            _ => Ok(()),
+        };
+        let cfg_path = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|d| d.join("magic/msh.toml"));
+        let cfg = cfg_path.and_then(|c| std::fs::read_to_string(c).ok());
+        for (st, msg, fix) in msh_lines(Some(&p), version.as_deref(), check, cfg.as_deref()) {
+            match st {
+                Status::Ok => o.ok(&msg),
+                Status::Warn => {
+                    o.optional_missing += 1;
+                    o.warn(&msg, &fix);
+                }
+            }
+        }
+    }
+
     if let Some(paths) = super::env::store::Paths::from_env() {
         use super::env::diag::{Facts, Level, lines};
         o.head("ee secrets");
@@ -587,6 +656,33 @@ mod tests {
         assert!(has_integration("magic init fish | source"));
         assert!(!has_integration("# eval \"$(magic init bash)\"\n"));
         assert!(!has_integration("alias foo=bar"));
+    }
+
+    #[test]
+    fn msh_table() {
+        let p = Path::new("/usr/bin/msh");
+        assert!(msh_lines(None, None, Ok(()), None).is_empty());
+        let ok = msh_lines(
+            Some(p),
+            Some("0.1.0"),
+            Ok(()),
+            Some("[alias]\nrr = \"magic run\"\n"),
+        );
+        assert_eq!(ok.len(), 1);
+        assert_eq!(ok[0].0, Status::Ok);
+        assert!(ok[0].1.contains("msh 0.1.0"));
+        let bad = msh_lines(
+            Some(p),
+            None,
+            Err("line 3: bad".into()),
+            Some("[alias]\nrr = \"x\""),
+        );
+        assert_eq!(bad.len(), 2);
+        assert_eq!(bad[1].0, Status::Warn);
+        assert!(bad[1].1.contains("line 3: bad"));
+        let no_rr = msh_lines(Some(p), None, Ok(()), None);
+        assert_eq!(no_rr[1].0, Status::Warn);
+        assert!(no_rr[1].2.contains("magic init msh"));
     }
 
     fn lines(wm: Wm, bins: &[&str], sock: YdotoolSocket, pm: Pm) -> Vec<(Status, String, String)> {

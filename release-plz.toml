@@ -12,3 +12,10 @@ pr_labels = ["release"]
 [[package]]
 name = "magic"
 changelog_path = "crates/magic/CHANGELOG.md"
+# msh is built from the same tag; its feat/fix commits reach magic's changelog.
+changelog_include = ["msh"]
+
+# msh has no own tag (v{{ version }} would collide with magic's).
+[[package]]
+name = "msh"
+release = false
