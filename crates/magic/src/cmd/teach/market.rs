@@ -127,7 +127,14 @@ fn fetch(paths: &Paths, m: &Marketplace) -> Result<Checkout> {
     if let Some(parent) = dir.parent() {
         fs::create_dir_all(parent)?;
     }
-    let sha = git::sync(&dir, &m.url, m.git_ref.as_deref(), DEFAULT_TIMEOUT).map_err(git_err)?;
+    let sha = git::sync(
+        &dir,
+        &m.url,
+        m.git_ref.as_deref(),
+        DEFAULT_TIMEOUT,
+        allow_file(),
+    )
+    .map_err(git_err)?;
     let index = read_index(&dir)?;
     Ok(Checkout { dir, sha, index })
 }
@@ -339,7 +346,7 @@ pub fn install(spec: &str, yes: bool, paths: &Paths) -> Result<()> {
         return Err(coded(3, ""));
     };
     if let Some(sha) = &spec.sha {
-        co.sha = git::pin(&co.dir, sha, DEFAULT_TIMEOUT).map_err(git_err)?;
+        co.sha = git::pin(&co.dir, sha, DEFAULT_TIMEOUT, allow_file()).map_err(git_err)?;
         co.index = read_index(&co.dir)?;
     }
     let Some(d) = find(&co.index, &spec.tool) else {

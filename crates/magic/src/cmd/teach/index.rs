@@ -86,12 +86,15 @@ pub fn valid_doc_path(p: &str) -> bool {
         && !p.contains('\\')
         && !p.contains(':')
         && string_problem(p).is_none()
-        && p.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
+        && p.split('/')
+            .all(|c| !c.is_empty() && c != "." && c != ".." && !c.eq_ignore_ascii_case(".git"))
 }
 
 fn valid_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
+
+const MAX_DOCS: usize = 1000;
 
 /// Parse and validate an index (schema, names, paths, hashes, display strings).
 pub fn parse_index(text: &str) -> Result<Index> {
@@ -102,7 +105,14 @@ pub fn parse_index(text: &str) -> Result<Index> {
             bail!("teach-index.toml: {what}: {why}");
         }
     }
+    if idx.docs.len() > MAX_DOCS {
+        bail!("teach-index.toml: more than {MAX_DOCS} docs");
+    }
+    let mut seen = std::collections::BTreeSet::new();
     for d in &idx.docs {
+        if !seen.insert(d.name.as_str()) {
+            bail!("teach-index.toml: doc `{}` listed twice", d.name);
+        }
         if !valid_doc_name(&d.name) {
             bail!("teach-index.toml: doc name `{}` is not valid", d.name);
         }
@@ -311,10 +321,17 @@ pub fn normalize_url(input: &str, allow_file: bool) -> Result<String> {
         .strip_prefix("https://")
         .or_else(|| u.strip_prefix("ssh://"))
     {
-        let host = rest.split(['/', ':']).next().unwrap_or("");
-        let host = host.rsplit('@').next().unwrap_or("");
+        let authority = rest.split('/').next().unwrap_or("");
+        let (userinfo, hostport) = authority.rsplit_once('@').unwrap_or(("", authority));
+        let host = hostport.split(':').next().unwrap_or("");
         if host.is_empty() || !rest.contains('/') {
             bail!("url needs a host and a path: `{u}`");
+        }
+        if host.starts_with('-') || userinfo.starts_with('-') {
+            bail!("url host must not start with `-`: `{u}`");
+        }
+        if userinfo.contains(':') {
+            bail!("url must not embed a password");
         }
         return Ok(u.to_string());
     }
@@ -473,6 +490,20 @@ mod tests {
     }
 
     #[test]
+    fn index_rejects_dupes_many_and_dotgit() {
+        assert!(parse_index(&index_with(".git/x.toml")).is_err());
+        assert!(parse_index(&index_with("a/.GIT/x.toml")).is_err());
+        let one = index_with("x.toml");
+        let doc = &one[one.find("[[doc]]").unwrap()..];
+        assert!(parse_index(&format!("{one}{doc}")).is_err());
+        let mut many = String::from("schema = 1\nname = \"a\"\nowner = \"b\"\n");
+        for i in 0..1001 {
+            many.push_str(&doc.replace("\"x\"", &format!("\"d{i}\"")));
+        }
+        assert!(parse_index(&many).unwrap_err().to_string().contains("1000"));
+    }
+
+    #[test]
     fn index_bad_fields() {
         let t = index_with("x.toml").replace(H, "abc");
         assert!(parse_index(&t).is_err());
@@ -588,6 +619,10 @@ mod tests {
             "git@host",
             "a/b/c",
             "https://e.com/a b",
+            "ssh://-oProxyCommand=x/a",
+            "ssh://-x@host/a",
+            "https://-host/a",
+            "https://user:pw@example.com/a.git",
         ] {
             assert!(normalize_url(bad, false).is_err(), "{bad}");
         }
