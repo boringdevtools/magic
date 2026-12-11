@@ -23,6 +23,35 @@ pub struct Resolved {
 /// Docs bigger than this are never read whole (lint caps files at 12 KiB anyway).
 const READ_CAP: u64 = 1 << 20;
 
+/// Reads at most [`READ_CAP`] bytes; a longer file is an error (repo files can be anything).
+pub fn read_capped(path: &Path) -> Result<Vec<u8>> {
+    use std::io::Read;
+    let mut buf = Vec::new();
+    fs::File::open(path)
+        .and_then(|f| f.take(READ_CAP + 1).read_to_end(&mut buf))
+        .with_context(|| path.display().to_string())?;
+    if buf.len() as u64 > READ_CAP {
+        anyhow::bail!("{}: file too large", path.display());
+    }
+    Ok(buf)
+}
+
+/// Text shown to a human or an agent from an untrusted source: control, bidi and zero-width
+/// characters (except `\n`, `\t`) become `\u{..}` escapes.
+pub fn escape_controls(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        let bad = (c.is_control() && c != '\n' && c != '\t')
+            || matches!(c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}'..='\u{200F}' | '\u{2060}' | '\u{FEFF}' | '\u{061C}');
+        if bad {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
 /// Reads a text file; `None` when it does not exist.
 pub fn read_opt(path: &Path) -> Result<Option<String>> {
     match fs::metadata(path) {
@@ -31,9 +60,10 @@ pub fn read_opt(path: &Path) -> Result<Option<String>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(e).with_context(|| path.display().to_string()),
     }
-    fs::read_to_string(path)
+    let bytes = read_capped(path)?;
+    String::from_utf8(bytes)
         .map(Some)
-        .with_context(|| path.display().to_string())
+        .with_context(|| format!("{}: not UTF-8", path.display()))
 }
 
 /// S1: local docs only (`market` other than `local` = not found).

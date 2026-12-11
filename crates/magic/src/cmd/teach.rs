@@ -68,13 +68,11 @@ const AGENT_LINE: &str = "Before using an unfamiliar CLI or API, run \"magic tea
 fn dispatch(argv: &[String]) -> Result<()> {
     let action = match args::parse(argv) {
         Ok(a) => a,
-        Err(m) if argv.is_empty() => {
-            let _ = m;
-            eprint!("{USAGE}");
-            return Err(coded(2, ""));
-        }
         Err(m) => {
-            eprint!("teach: {m}\n{USAGE}");
+            if !argv.is_empty() {
+                eprintln!("teach: {}", store::escape_controls(&m));
+            }
+            eprint!("{USAGE}");
             return Err(coded(2, ""));
         }
     };
@@ -211,6 +209,7 @@ fn show(tool: &str, market: Option<&str>, section: Option<Section>, paths: &Path
         if !near.is_empty() {
             eprintln!("near: {}", near.join(", "));
         }
+        let tool = store::escape_controls(tool);
         eprintln!("no teach doc for {tool}: use {tool} --help");
         return Err(coded(3, ""));
     };

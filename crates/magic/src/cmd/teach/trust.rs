@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use super::paths::Paths;
-use super::store::{sha256_hex, write_atomic};
+use super::store::{escape_controls, read_capped, sha256_hex, write_atomic};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trusted {
@@ -128,7 +128,7 @@ pub fn project_overlay(cwd: &Path, tool: &str, paths: &Paths) -> Result<ProjectO
     };
     let path = teach_dir(&root).join(&file);
     let path = path.canonicalize().unwrap_or(path);
-    let bytes = fs::read(&path).with_context(|| path.display().to_string())?;
+    let bytes = read_capped(&path)?;
     let sha = sha256_hex(&bytes);
     if Store::load(paths)?.is_trusted(&path, &sha) {
         let text =
@@ -152,46 +152,90 @@ pub fn run(revoke: bool, paths: &Paths) -> Result<()> {
         .open("/dev/tty")
         .context("cannot open /dev/tty: a human must run `magic teach trust` in a terminal")?;
     let mut input = BufReader::new(tty.try_clone()?);
-    let mut out = tty;
     let cwd = std::env::current_dir()?;
     let Some(root) = find_root(&cwd, teach_dir, |p| p.exists()) else {
         bail!("no .magic/teach/ directory found from {}", cwd.display());
     };
-    let mut files: Vec<PathBuf> = fs::read_dir(teach_dir(&root))?
+    let mut names: Vec<PathBuf> = fs::read_dir(teach_dir(&root))?
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|x| x == "toml") && p.is_file())
         .collect();
-    files.sort();
-    let mut store = Store::load(paths)?;
-    let mut changed = false;
-    for f in files {
+    names.sort();
+    let mut files = Vec::new();
+    for f in names {
         let path = f.canonicalize().unwrap_or(f);
-        let bytes = fs::read(&path)?;
-        let sha = sha256_hex(&bytes);
-        eprintln!(
-            "{}\nsha256 {sha}\n{}",
-            path.display(),
-            String::from_utf8_lossy(&bytes)
-        );
-        let verb = if revoke { "Revoke trust for" } else { "Trust" };
-        write!(out, "{verb} {}? [y/N] ", path.display())?;
-        out.flush()?;
-        let mut ans = String::new();
-        input.read_line(&mut ans)?;
-        if !matches!(ans.trim(), "y" | "Y" | "yes") {
-            continue;
-        }
-        if revoke {
-            changed |= store.revoke(&path);
-        } else {
-            store.add(&path, &sha);
-            changed = true;
-        }
+        let bytes = read_capped(&path)?;
+        files.push((path, bytes));
     }
-    if changed {
+    let mut store = Store::load(paths)?;
+    if review(
+        &files,
+        revoke,
+        &mut store,
+        &mut input,
+        &mut std::io::stderr(),
+    )? {
         store.save(paths)?;
     }
     Ok(())
+}
+
+/// The prompt loop of `run`, on any reader/writer. Shows each file (escaped), asks `y/N`;
+/// `--revoke` also offers trusted entries whose file is gone or elsewhere. `true` = store changed.
+fn review(
+    files: &[(PathBuf, Vec<u8>)],
+    revoke: bool,
+    store: &mut Store,
+    input: &mut impl BufRead,
+    out: &mut impl Write,
+) -> Result<bool> {
+    let mut changed = false;
+    for (path, bytes) in files {
+        let shown = escape_controls(&path.display().to_string());
+        let sha = sha256_hex(bytes);
+        writeln!(
+            out,
+            "{shown}\nsha256 {sha}\n{}",
+            escape_controls(&String::from_utf8_lossy(bytes))
+        )?;
+        let verb = if revoke { "Revoke trust for" } else { "Trust" };
+        if !ask(input, out, &format!("{verb} {shown}?"))? {
+            continue;
+        }
+        if revoke {
+            changed |= store.revoke(path);
+        } else {
+            store.add(path, &sha);
+            changed = true;
+        }
+    }
+    if revoke {
+        let stale: Vec<PathBuf> = store
+            .trusted
+            .iter()
+            .map(|t| t.path.clone())
+            .filter(|p| files.iter().all(|(f, _)| f != p))
+            .collect();
+        for p in stale {
+            let shown = escape_controls(&p.display().to_string());
+            if ask(
+                input,
+                out,
+                &format!("Revoke trust for {shown} (not in this project)?"),
+            )? {
+                changed |= store.revoke(&p);
+            }
+        }
+    }
+    Ok(changed)
+}
+
+fn ask(input: &mut impl BufRead, out: &mut impl Write, q: &str) -> Result<bool> {
+    write!(out, "{q} [y/N] ")?;
+    out.flush()?;
+    let mut ans = String::new();
+    input.read_line(&mut ans)?;
+    Ok(matches!(ans.trim(), "y" | "Y" | "yes"))
 }
 
 #[cfg(test)]
@@ -306,5 +350,53 @@ mod tests {
         let td = tempfile::tempdir().unwrap();
         let err = run(false, &paths(td.path())).unwrap_err();
         assert!(err.to_string().contains("human"));
+    }
+
+    #[test]
+    fn review_flow() {
+        let a = (
+            PathBuf::from("/p/.magic/teach/a.toml"),
+            b"[vars]\nx = \"1\"\x1b[2J".to_vec(),
+        );
+        let b = (
+            PathBuf::from("/p/.magic/teach/b.toml"),
+            b"[vars]\n".to_vec(),
+        );
+        let files = vec![a.clone(), b.clone()];
+        let mut st = Store::default();
+        let mut out = Vec::new();
+        // accept a, decline b
+        let ch = review(&files, false, &mut st, &mut "y\nn\n".as_bytes(), &mut out).unwrap();
+        assert!(ch);
+        assert!(st.is_trusted(&a.0, &sha256_hex(&a.1)));
+        assert!(!st.is_trusted(&b.0, &sha256_hex(&b.1)));
+        let shown = String::from_utf8(out).unwrap();
+        assert!(!shown.contains('\x1b'), "escape shown raw");
+        assert!(shown.contains("\\u{1b}[2J"));
+        // decline all = unchanged
+        let mut st2 = Store::default();
+        assert!(
+            !review(
+                &files,
+                false,
+                &mut st2,
+                &mut "\n\n".as_bytes(),
+                &mut Vec::new()
+            )
+            .unwrap()
+        );
+        assert!(st2.trusted.is_empty());
+        // revoke: present file + stale entry
+        st.add(Path::new("/gone/x.toml"), "00");
+        let ch = review(
+            &files,
+            true,
+            &mut st,
+            &mut "y\nn\ny\n".as_bytes(),
+            &mut Vec::new(),
+        )
+        .unwrap();
+        assert!(ch);
+        assert!(st.trusted.is_empty(), "{st:?}");
     }
 }
