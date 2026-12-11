@@ -1,9 +1,6 @@
 //! `magic teach` (`tch`): short tool pages for agents (auth, local values, tasks, gotchas).
 //! Plan: docs/plans/teach-3-plan.md (decisions: teach-2-eval.md). `show` starts no process and
 //! uses no network. Exit codes: 0 ok, 1 error, 2 usage, 3 no such doc, 4 integrity.
-// Phase 0 skeleton: stubs are wired by T4; remove this allow then.
-#![allow(dead_code)]
-
 mod args;
 mod doc;
 mod git;
@@ -21,7 +18,14 @@ mod types;
 
 use std::fmt;
 
-use anyhow::{Result, bail};
+use std::path::Path;
+
+use anyhow::Result;
+
+use self::args::{Action, USAGE};
+use self::paths::Paths;
+use self::trust::ProjectOverlay;
+use self::types::{Doc, Issue, Level, Meta, Overlay, Section};
 
 /// An error with its own exit code; `run` prints `teach: <msg>` and exits with `code`.
 #[derive(Debug)]
@@ -58,6 +62,207 @@ pub fn run(args: Vec<String>) -> Result<()> {
     res
 }
 
-fn dispatch(_args: &[String]) -> Result<()> {
-    bail!("todo")
+/// The line `teach agent` prints (teach-2-eval.md section 5).
+const AGENT_LINE: &str = "Before using an unfamiliar CLI or API, run \"magic teach <tool>\" once; exit 3 = no doc, use --help.";
+
+fn dispatch(argv: &[String]) -> Result<()> {
+    let action = match args::parse(argv) {
+        Ok(a) => a,
+        Err(m) if argv.is_empty() => {
+            let _ = m;
+            eprint!("{USAGE}");
+            return Err(coded(2, ""));
+        }
+        Err(m) => {
+            eprint!("teach: {m}\n{USAGE}");
+            return Err(coded(2, ""));
+        }
+    };
+    let paths = Paths::from_env();
+    match action {
+        Action::Help => {
+            print!("{USAGE}");
+            Ok(())
+        }
+        Action::Agent => {
+            println!("{AGENT_LINE}");
+            Ok(())
+        }
+        Action::List => list(&paths),
+        Action::Lint(f) => lint(f.as_deref(), &paths),
+        Action::Trust { revoke } => trust::run(revoke, &paths),
+        Action::Show {
+            tool,
+            market,
+            section,
+        } => show(&tool, market.as_deref(), section, &paths),
+        other => Err(coded(
+            1,
+            format!("{}: not available in this version", name_of(&other)),
+        )),
+    }
+}
+
+fn name_of(a: &Action) -> &'static str {
+    match a {
+        Action::Search(_) => "search",
+        Action::MarketAdd { .. } | Action::MarketList | Action::MarketRemove(_) => "marketplace",
+        Action::Install { .. } => "install",
+        Action::Update { .. } => "update",
+        Action::Remove(_) => "remove",
+        Action::Index(_) => "index",
+        _ => "new",
+    }
+}
+
+/// Prints `<file>: error|warning: <msg>` lines; `true` when one is an error.
+fn report(file: &Path, issues: &[Issue], warnings: bool) -> bool {
+    let mut bad = false;
+    for i in issues {
+        match i.level {
+            Level::Error => {
+                bad = true;
+                eprintln!("{}: error: {}", file.display(), i.msg);
+            }
+            Level::Warning if warnings => eprintln!("{}: warning: {}", file.display(), i.msg),
+            Level::Warning => {}
+        }
+    }
+    bad
+}
+
+fn stem(p: &Path) -> String {
+    p.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn list(paths: &Paths) -> Result<()> {
+    for (name, path) in store::list(paths) {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let summary = doc::parse(&text).map(|d| d.summary).unwrap_or_default();
+        println!("{name}\tlocal\t{summary}");
+    }
+    Ok(())
+}
+
+/// Lints an overlay file against the local doc of the same name.
+fn lint_overlay(file: &Path, text: &str, paths: &Paths) -> Vec<Issue> {
+    let tool = stem(file);
+    let doc = store::read_opt(&paths.local_doc(&tool))
+        .ok()
+        .flatten()
+        .and_then(|t| doc::parse(&t).ok());
+    let Some(doc) = doc else {
+        return vec![Issue::error(format!(
+            "no valid doc `{tool}` to check the overlay against"
+        ))];
+    };
+    match overlay::parse(text, &doc) {
+        Ok((_, w)) => w,
+        Err(e) => vec![Issue::error(e.to_string())],
+    }
+}
+
+fn lint(file: Option<&Path>, paths: &Paths) -> Result<()> {
+    let mut bad = false;
+    let mut one = |f: &Path, is_overlay: bool| match store::read_opt(f) {
+        Ok(Some(text)) => {
+            let issues = if is_overlay {
+                lint_overlay(f, &text, paths)
+            } else {
+                doc::lint(&text, &stem(f))
+            };
+            bad |= report(f, &issues, true);
+        }
+        Ok(None) => {
+            eprintln!("{}: error: no such file", f.display());
+            bad = true;
+        }
+        Err(e) => {
+            eprintln!("{}: error: {e}", f.display());
+            bad = true;
+        }
+    };
+    match file {
+        Some(f) => {
+            let overlay = f
+                .parent()
+                .and_then(Path::file_name)
+                .is_some_and(|d| d == "overlays");
+            one(f, overlay);
+        }
+        None => {
+            for (_, f) in store::list(paths) {
+                one(&f, false);
+            }
+            for (_, f) in store::list_overlays(paths) {
+                one(&f, true);
+            }
+        }
+    }
+    if bad { Err(coded(1, "")) } else { Ok(()) }
+}
+
+fn show(tool: &str, market: Option<&str>, section: Option<Section>, paths: &Paths) -> Result<()> {
+    let Some(res) = store::resolve(tool, market, paths)? else {
+        let names: Vec<String> = store::list(paths).into_iter().map(|(n, _)| n).collect();
+        let near = store::near(tool, &names);
+        if !near.is_empty() {
+            eprintln!("near: {}", near.join(", "));
+        }
+        eprintln!("no teach doc for {tool}: use {tool} --help");
+        return Err(coded(3, ""));
+    };
+    if report(&res.path, &doc::lint(&res.text, tool), false) {
+        return Err(coded(1, ""));
+    }
+    let doc: Doc =
+        doc::parse(&res.text).map_err(|e| coded(1, format!("{}: {e}", res.path.display())))?;
+    if let Some(s) = section
+        && !render::section_allowed(doc.kind, s)
+    {
+        return Err(coded(
+            2,
+            format!("section not available for a {} doc", doc.kind.as_str()),
+        ));
+    }
+
+    let user_path = paths.user_overlay(tool);
+    let user = match store::read_opt(&user_path)? {
+        Some(text) => Some(load_overlay(&user_path, &text, &doc)?),
+        None => None,
+    };
+    let mut untrusted = None;
+    let project = match trust::project_overlay(&std::env::current_dir()?, tool, paths)? {
+        ProjectOverlay::Absent => None,
+        ProjectOverlay::Untrusted(p) => {
+            untrusted = Some(p);
+            None
+        }
+        ProjectOverlay::Trusted(p, text) => Some(load_overlay(&p, &text, &doc)?),
+    };
+
+    let merged = overlay::merge(&doc, user.as_ref(), project.as_ref());
+    let meta = Meta {
+        source: res.source,
+        user_overlay_path: user_path,
+        untrusted,
+    };
+    print!("{}", render::render(&merged, &meta, section));
+    Ok(())
+}
+
+/// Parses an overlay; warnings go to stderr, a rule violation is exit 1.
+fn load_overlay(path: &Path, text: &str, doc: &Doc) -> Result<Overlay> {
+    match overlay::parse(text, doc) {
+        Ok((o, warnings)) => {
+            report(path, &warnings, true);
+            Ok(o)
+        }
+        Err(e) => {
+            eprintln!("{}: error: {e}", path.display());
+            Err(coded(1, ""))
+        }
+    }
 }
