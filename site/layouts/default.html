@@ -6,10 +6,10 @@
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     {{ theme_script(default_light="light", default_dark="dark") }}
     {% block head %}{{ head(
-      title=(page.title ~ " · magic") if page.title else "magic: seven terminal tools, one binary",
-      description=page.description or "magic is one small Rust binary with seven tools: env file picker, repo jumper, per-directory commands, terminal and window sharing, power profiles and a per-app resource monitor.",
+      title=(page.title ~ " · magic") if page.title else "magic: eight terminal tools, one binary",
+      description=page.description or "magic is one small Rust binary with eight tools: env file picker, repo jumper, per-directory commands, terminal and window sharing, power profiles, a per-app resource monitor and tool pages for agents.",
       og_image=site.base_url ~ "/og.png", og_image_width=1200, og_image_height=630,
-      og_image_alt="magic: seven terminal tools, one binary",
+      og_image_alt="magic: eight terminal tools, one binary",
       twitter_card="summary_large_image",
       theme_color={"light": "#ffffff", "dark": "#131418"}
     ) }}{% endblock %}
