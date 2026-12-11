@@ -652,6 +652,21 @@ fn conflict(env: &mut Env, dir: &Path, job: &Job, r: &Remote) -> Result<Option<B
     }))
 }
 
+/// Remote names whose id or version differ from the state entry, or that the
+/// state does not know: another machine changed or added them.
+fn remote_stale(remotes: &BTreeMap<String, Remote>, state: &State) -> Vec<String> {
+    remotes
+        .iter()
+        .filter(|(n, r)| {
+            state
+                .files
+                .get(*n)
+                .is_none_or(|b| b.id != r.id || b.version != r.version)
+        })
+        .map(|(n, _)| n.clone())
+        .collect()
+}
+
 #[derive(Default)]
 struct Outcome {
     failed: Vec<(String, NameError)>,
@@ -684,7 +699,8 @@ fn sync(
     let mut out = Outcome::default();
 
     let mut names: BTreeSet<String> = match only {
-        // Targeted run: the changed names plus everything still pending.
+        // Targeted run: the changed names and everything still pending; the
+        // names another machine changed come last (see `stale` below).
         Some(o) => o.union(&state.pending).cloned().collect(),
         None => {
             let mut names: BTreeSet<String> = ctx
@@ -708,6 +724,17 @@ fn sync(
         }
     };
     names.retain(|n| store::valid_name(n));
+    // Targeted run: names another machine changed (known from the list already
+    // fetched), handled after the run's own names. A locked key skips them.
+    let stale: BTreeSet<String> = if only.is_some() {
+        remote_stale(&remotes, &state)
+            .into_iter()
+            .filter(|n| !names.contains(n) && store::valid_name(n))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    let mut warned_locked = false;
     // Failed names of a targeted run stay pending until a sync gets them through.
     let save = env.save;
     let fail = |out: &mut Outcome, state: &mut State, name: String, e: NameError| {
@@ -718,7 +745,7 @@ fn sync(
         out.failed.push((name, e));
     };
 
-    let names: Vec<String> = names.into_iter().collect();
+    let names: Vec<String> = names.into_iter().chain(stale.iter().cloned()).collect();
     for (i, name) in names.iter().enumerate() {
         let name = name.clone();
         if let Some(m) = dups.get(&name) {
@@ -805,10 +832,21 @@ fn sync(
             }
             // Without a key no other name can sync either.
             Err(NameError(Exit::Locked, m)) => {
-                // Without a key no other name can sync either; the names not
+                // A pull of another machine's change is not the command's job:
+                // skip it quietly, it is not pending.
+                if stale.contains(&name) {
+                    if !warned_locked {
+                        warned_locked = true;
+                        eprintln!("ee: key locked; remote changes not pulled ({m})");
+                    }
+                    continue;
+                }
+                // Without a key no other name can sync either; the own names not
                 // yet synced (this one and the rest) stay pending.
                 if only.is_some() {
-                    state.pending.extend(names[i..].iter().cloned());
+                    state
+                        .pending
+                        .extend(names[i..].iter().filter(|n| !stale.contains(*n)).cloned());
                     let _ = save(&state, dir);
                 }
                 return Err(EeError::new(Exit::Locked, m));
@@ -1659,6 +1697,173 @@ mod tests {
         assert_eq!(out.failed.len(), 1);
         let st = State::load(&f.ctx.paths.store, "V").unwrap();
         assert!(st.deleted.contains("prod") && st.pending.contains("prod"));
+    }
+
+    #[test]
+    fn remote_stale_diff() {
+        let mut st = State::default();
+        st.files.insert("same".into(), b("x", 2));
+        st.files.insert("newer".into(), b("x", 2));
+        st.files.insert("other".into(), b("x", 2));
+        let rem = |id: &str, v: u64| Remote {
+            id: id.into(),
+            version: v,
+        };
+        let mut r = BTreeMap::new();
+        r.insert("same".to_string(), rem("i1", 2));
+        r.insert("newer".to_string(), rem("i1", 3));
+        r.insert("other".to_string(), rem("id2", 2));
+        r.insert("fresh".to_string(), rem("i1", 1));
+        let mut got = remote_stale(&r, &st);
+        got.sort();
+        assert_eq!(got, ["fresh", "newer", "other"]);
+    }
+
+    /// Counts `document get` calls; optionally fails them.
+    struct Spy<'a> {
+        inner: &'a Vault,
+        gets: RefCell<usize>,
+        fail_get: bool,
+    }
+    impl OpRunner for Spy<'_> {
+        fn run(
+            &self,
+            a: &[String],
+            stdin: Option<&[u8]>,
+        ) -> Result<zeroize::Zeroizing<Vec<u8>>, OpError> {
+            if a.get(1).map(String::as_str) == Some("get") && a.first().unwrap() == "document" {
+                *self.gets.borrow_mut() += 1;
+                if self.fail_get {
+                    return Err(OpError::Failed("offline".into()));
+                }
+            }
+            self.inner.run(a, stdin)
+        }
+    }
+
+    /// Targeted sync of `names` through `spy`.
+    fn targeted(f: &Fixture, spy: &Spy, names: &[&str]) -> Outcome {
+        let only: BTreeSet<String> = names.iter().map(|s| s.to_string()).collect();
+        let unlock = || Ok(vec![MasterKey::from_bytes([7; 32])]);
+        let mut env = Env {
+            client: OpClient {
+                runner: spy,
+                vault: "V".into(),
+                account: None,
+            },
+            unlock: &unlock,
+            keys: None,
+            now: 3000,
+            save: &real,
+        };
+        sync(&f.ctx, &mut env, "V", false, Some(&only), &|_| {
+            panic!("never prompts")
+        })
+        .unwrap_or_else(|e| panic!("{}", e.msg))
+    }
+
+    /// Two synced names; another machine pushed `a` as v4.
+    fn pushed_elsewhere() -> (Fixture, Vault) {
+        let mut f = fixture(&[("a", b"A=1\n"), ("b", b"B=1\n")]);
+        let vault = Vault::default();
+        assert!(f.sync(&vault, &real).failed.is_empty());
+        let sealed = crypt::seal("a", b"A=4\n", &f.key).unwrap();
+        for (t, d, v) in vault.0.borrow_mut().values_mut() {
+            if t == "ee/a" {
+                *d = sealed.clone();
+                *v = 4;
+            }
+        }
+        (f, vault)
+    }
+
+    #[test]
+    fn targeted_sync_pulls_other_machines_change() {
+        let (f, vault) = pushed_elsewhere();
+        fs::write(
+            f.ctx.paths.store.join(age_file("b")),
+            crypt::seal("b", b"B=2\n", &f.key).unwrap(),
+        )
+        .unwrap();
+        let spy = Spy {
+            inner: &vault,
+            gets: RefCell::new(0),
+            fail_get: false,
+        };
+        let out = targeted(&f, &spy, &["b"]);
+        assert!(out.failed.is_empty());
+        assert_eq!(f.open("a"), b"A=4\n");
+        assert_eq!(f.open("b"), b"B=2\n");
+        assert_eq!(*spy.gets.borrow(), 1);
+        let st = State::load(&f.ctx.paths.store, "V").unwrap();
+        assert_eq!(st.files["a"].version, 4);
+    }
+
+    #[test]
+    fn targeted_sync_failing_pull_goes_pending() {
+        let (f, vault) = pushed_elsewhere();
+        let spy = Spy {
+            inner: &vault,
+            gets: RefCell::new(0),
+            fail_get: true,
+        };
+        let out = targeted(&f, &spy, &["b"]);
+        assert_eq!(out.failed.len(), 1);
+        assert_eq!(out.failed[0].0, "a");
+        assert_eq!(f.open("a"), b"A=1\n");
+        let st = State::load(&f.ctx.paths.store, "V").unwrap();
+        assert!(st.pending.contains("a"));
+    }
+
+    #[test]
+    fn targeted_sync_unchanged_remotes_make_no_get() {
+        let mut f = fixture(&[("a", b"A=1\n"), ("b", b"B=1\n")]);
+        let vault = Vault::default();
+        assert!(f.sync(&vault, &real).failed.is_empty());
+        let spy = Spy {
+            inner: &vault,
+            gets: RefCell::new(0),
+            fail_get: false,
+        };
+        let out = targeted(&f, &spy, &["b"]);
+        assert!(out.failed.is_empty());
+        assert_eq!(*spy.gets.borrow(), 0);
+    }
+
+    #[test]
+    fn locked_key_stale_pull_skipped_and_rm_still_archives() {
+        let (f, vault) = pushed_elsewhere();
+        // `ee rm b`: tombstone, file gone.
+        let mut st = State::load(&f.ctx.paths.store, "V").unwrap();
+        st.deleted.insert("b".into());
+        st.save(&f.ctx.paths.store).unwrap();
+        fs::remove_file(f.ctx.paths.store.join(age_file("b"))).unwrap();
+        let spy = Spy {
+            inner: &vault,
+            gets: RefCell::new(0),
+            fail_get: false,
+        };
+        let only: BTreeSet<String> = ["b".to_string()].into();
+        let locked = || Err(EeError::new(Exit::Locked, "locked"));
+        let mut env = Env {
+            client: OpClient {
+                runner: &spy,
+                vault: "V".into(),
+                account: None,
+            },
+            unlock: &locked,
+            keys: None,
+            now: 3000,
+            save: &real,
+        };
+        let out = sync(&f.ctx, &mut env, "V", false, Some(&only), &|_| {
+            panic!("never prompts")
+        })
+        .unwrap_or_else(|e| panic!("{}", e.msg));
+        assert!(out.failed.is_empty());
+        assert!(vault.0.borrow().values().all(|(t, _, _)| t != "ee/b"));
+        let st = State::load(&f.ctx.paths.store, "V").unwrap();
+        assert!(st.pending.is_empty() && st.deleted.is_empty());
     }
 
     #[test]
