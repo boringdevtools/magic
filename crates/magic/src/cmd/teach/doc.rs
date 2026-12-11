@@ -81,7 +81,7 @@ pub fn placeholders(s: &str) -> Vec<&str> {
         let after = &rest[a + 2..];
         match after.find("}}") {
             Some(b) => {
-                out.push(after[..b].trim());
+                out.push(&after[..b]);
                 rest = &after[b + 2..];
             }
             None => break,
