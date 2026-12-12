@@ -130,8 +130,7 @@ pub fn run(opts: Options) -> Result<i32> {
 }
 
 fn winit() -> Result<Box<dyn Shell>> {
-    // T1.6 owns the winit shell; until it lands only the layer shell runs.
-    bail!("the winit shell is not available yet; run on a layer-shell compositor (Hyprland, sway)")
+    Ok(Box::new(shell::winit::WinitShell::new(false)?))
 }
 
 /// Socket thread + shell loop; returns what the app measured.
