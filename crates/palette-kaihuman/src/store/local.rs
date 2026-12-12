@@ -61,13 +61,52 @@ impl LocalStore {
         Ok(())
     }
 
+    /// Refuses `rel` when an existing component below the root (folders and the file) is a
+    /// symlink: it could lead out of the root.
+    fn refuse_symlinks(&self, rel: &str) -> Result<(), KhError> {
+        let mut cur = self.root.clone();
+        for part in rel.split('/') {
+            cur.push(part);
+            match std::fs::symlink_metadata(&cur) {
+                Ok(m) if m.file_type().is_symlink() => {
+                    return Err(KhError::Usage(format!(
+                        "{rel}: refusing to follow a symlink ({part})"
+                    )));
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => break,
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Ok(())
+    }
+
     fn write_atomic(&self, path: &Path, bytes: &[u8]) -> Result<(), KhError> {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static N: AtomicU64 = AtomicU64::new(0);
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("f");
-        let tmp = path.with_file_name(format!(".{name}.kh-tmp"));
-        std::fs::write(&tmp, bytes)?;
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let tmp = path.with_file_name(format!(
+            ".{name}.{}-{}-{nanos}.kh-tmp",
+            std::process::id(),
+            N.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+        if let Err(e) = f.write_all(bytes) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(e.into());
+        }
+        drop(f);
         std::fs::rename(&tmp, path).map_err(|e| {
             let _ = std::fs::remove_file(&tmp);
             KhError::from(e)
@@ -97,12 +136,20 @@ impl LocalStore {
             &["status", "--porcelain", "-z", "--untracked-files=all", "--"],
             paths,
         )?;
-        let changed: Vec<String> = status
-            .split('\0')
-            .filter(|e| e.len() > 3)
-            .map(|e| e[3..].to_string())
-            .filter(|p| paths.contains(p))
-            .collect();
+        let mut changed: Vec<String> = Vec::new();
+        let mut entries = status.split('\0');
+        while let Some(e) = entries.next() {
+            // renames/copies are followed by one more entry: the original path
+            if matches!(e.as_bytes().get(..2), Some(x) if x.contains(&b'R') || x.contains(&b'C')) {
+                entries.next();
+            }
+            if let Some(p) = e
+                .get(3..)
+                .filter(|p| !p.is_empty() && paths.iter().any(|q| q == p))
+            {
+                changed.push(p.to_string());
+            }
+        }
         if changed.is_empty() {
             return Ok(None);
         }
@@ -151,6 +198,7 @@ impl Store for LocalStore {
 
     fn read(&self, path: &str) -> Result<Option<File>, KhError> {
         super::check_path(path).map_err(|_| KhError::Usage(format!("bad path {path:?}")))?;
+        self.refuse_symlinks(path)?;
         match std::fs::read(self.root.join(path)) {
             Ok(bytes) => Ok(Some(File {
                 sha: content_sha(&bytes),
@@ -171,6 +219,9 @@ impl Store for LocalStore {
                     c.path
                 )));
             }
+        }
+        for c in changes {
+            self.refuse_symlinks(&c.path)?;
         }
         for c in changes {
             let full = self.root.join(&c.path);
@@ -211,6 +262,58 @@ mod tests {
         s.commit(&[Change::delete("a/b/c.md", Base::Sha(f.sha))], "m")
             .unwrap();
         assert!(!d.path().join("a").exists(), "empty folders go too");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_out_of_the_root_are_refused() {
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("secret.md"), "s").unwrap();
+        let d = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), d.path().join("link")).unwrap();
+        std::os::unix::fs::symlink(outside.path().join("secret.md"), d.path().join("f.md"))
+            .unwrap();
+        let s = LocalStore::new(d.path(), false);
+        for p in ["link/secret.md", "f.md"] {
+            let e = s.read(p).unwrap_err();
+            assert!(e.to_string().contains(p), "{e}");
+            assert!(s.commit(&[Change::put(p, "x", Base::Any)], "m").is_err());
+        }
+        assert_eq!(
+            std::fs::read_to_string(outside.path().join("secret.md")).unwrap(),
+            "s"
+        );
+        assert!(s.read("new.md").unwrap().is_none());
+    }
+
+    #[test]
+    fn porcelain_parsing_survives_renames_and_multibyte() {
+        if Command::new("git").arg("--version").output().is_err() {
+            return;
+        }
+        let d = tempfile::tempdir().unwrap();
+        let run = |args: &[&str]| {
+            Command::new("git")
+                .arg("-C")
+                .arg(d.path())
+                .args(args)
+                .output()
+                .unwrap()
+        };
+        run(&["init", "-q"]);
+        run(&["config", "user.email", "t@example.com"]);
+        run(&["config", "user.name", "t"]);
+        run(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(d.path().join("old.md"), "same content here\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-q", "-m", "i"]);
+        std::fs::rename(d.path().join("old.md"), d.path().join("ü.md")).unwrap();
+        run(&["add", "-A"]);
+        let s = LocalStore::new(d.path(), true);
+        let c = s
+            .commit(&[Change::put("é.md", "1", Base::Absent)], "m")
+            .unwrap();
+        assert!(c.sha.is_some());
     }
 
     #[test]

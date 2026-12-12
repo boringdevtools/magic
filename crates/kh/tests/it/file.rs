@@ -339,3 +339,21 @@ fn enc_files_need_the_passphrase() {
     .ok();
     assert_eq!(kh.run(&["file", "cat", "s.md.enc"]).ok().stdout, "A\nB\n");
 }
+
+#[test]
+fn enc_base_with_raw_and_mv_across_enc_are_usage_errors() {
+    let mut kh = Kh::new();
+    kh.set("KH_PASSPHRASE", "pw");
+    kh.gh.put_file("a.md", "x\n");
+    kh.gh.put_file("d/s.enc", "x\n");
+    std::fs::write(kh.home.path().join("b.txt"), "a\n").unwrap();
+    let r = kh.run_stdin(
+        &[
+            "file", "put", "s.enc", "--stdin", "--raw", "--base", "b.txt",
+        ],
+        Some("a\n"),
+    );
+    assert_eq!(r.code, 2, "{r:?}");
+    assert_eq!(kh.run(&["file", "mv", "a.md", "a.md.enc"]).code, 2);
+    assert!(kh.gh.file("a.md").is_some());
+}

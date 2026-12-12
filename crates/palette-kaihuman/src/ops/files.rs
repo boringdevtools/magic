@@ -291,12 +291,23 @@ pub fn put_merged(
         .with("merged", merged.get()))
 }
 
+/// A move must not turn plaintext into an `.enc` name or the other way round.
+fn enc_same(from: &str, to: &str) -> Result<(), KhError> {
+    if is_enc(from) != is_enc(to) {
+        return Err(KhError::Usage(format!(
+            "{from} -> {to}: moving between .enc and plain names would break the encryption"
+        )));
+    }
+    Ok(())
+}
+
 /// `kh file mv`: one commit with the delete, the new file and the dashboard fix-up.
 pub fn mv(cx: &Ctx, from: &str, to: &str) -> Result<Outcome, KhError> {
     let (from, to) = (clean(from), clean(to));
     if from.is_empty() || to.is_empty() || from == to {
         return Err(KhError::Usage("mv needs two different paths".into()));
     }
+    enc_same(from, to)?;
     let tree = cx.store.tree()?;
     if !tree.iter().any(|e| e.path == from) {
         return Err(KhError::NotFound(format!("{from}: no such file")));
@@ -355,6 +366,7 @@ pub fn mvdir(cx: &Ctx, from: &str, to: &str) -> Result<Outcome, KhError> {
     let target = |p: &str| format!("{to}/{}", &p[prefix.len()..]);
     for s in &sources {
         let t = target(s);
+        enc_same(s, &t)?;
         if guard(&t, &tree).is_err() {
             return Err(KhError::Invalid(format!("{t}: {FROZEN_MESSAGE}")));
         }

@@ -71,6 +71,7 @@ impl Store for GhStore {
     }
 
     fn read(&self, path: &str) -> Result<Option<File>, KhError> {
+        super::check_path(path).map_err(|_| KhError::Usage(format!("bad path {path:?}")))?;
         Ok(self
             .client
             .read_bytes(path)?

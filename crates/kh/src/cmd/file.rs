@@ -152,6 +152,11 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
                 }
                 None => return Err(KhError::Usage("put needs --stdin or --from <file>".into())),
             };
+            if base.is_some() && raw && files::is_enc(&path) {
+                return Err(KhError::Usage(
+                    "--base cannot be combined with --raw on an .enc path".into(),
+                ));
+            }
             let pass = pass_for(cx, &path, raw)?;
             let store = cx.store()?;
             let o = if let Some(b) = base {
@@ -216,9 +221,23 @@ fn edit(cx: &Ctx, path: &str) -> Result<(), KhError> {
         .ok_or_else(|| KhError::Usage("set $EDITOR".into()))?;
     let store = cx.store()?;
     let old = files::cat(&*store, path)?;
+    let pass = pass_for(cx, path, false)?;
+    let plain = match &pass {
+        Some(p) => files::decrypt_file(&old.bytes, p)?.into_bytes(),
+        None => old.bytes.clone(),
+    };
     let name = path.rsplit('/').next().unwrap_or("file");
-    let tmp = std::env::temp_dir().join(format!("kh-{}-{name}", std::process::id()));
-    std::fs::write(&tmp, &old.bytes)?;
+    // private folder (0700, fresh) and a 0600 `create_new` file inside it
+    let dir = PrivateDir::create()?;
+    let tmp = dir.0.join(name);
+    {
+        use std::io::Write;
+        let mut f = std::fs::OpenOptions::new();
+        f.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut f, 0o600);
+        f.open(&tmp)?.write_all(&plain)?;
+    }
     let status = std::process::Command::new("sh")
         .arg("-c")
         .arg(format!("{editor} \"$1\""))
@@ -226,18 +245,58 @@ fn edit(cx: &Ctx, path: &str) -> Result<(), KhError> {
         .arg(&tmp)
         .status();
     let edited = std::fs::read(&tmp);
-    let _ = std::fs::remove_file(&tmp);
+    drop(dir);
     if !status.map(|s| s.success()).unwrap_or(false) {
         return Err(KhError::Other(format!("{editor} did not finish")));
     }
     let bytes = edited?;
-    if bytes == old.bytes {
+    if bytes == plain {
         cx.out.note("unchanged");
         return Ok(());
     }
+    let bytes = match &pass {
+        Some(p) => {
+            let text = String::from_utf8(bytes)
+                .map_err(|_| KhError::Invalid("content is not UTF-8 text".into()))?;
+            palette_kaihuman::formats::enc::encrypt(&text, p).into_bytes()
+        }
+        None => bytes,
+    };
     cx.out
         .outcome(&files::put(&cx.op(&*store)?, path, bytes, Some(&old.sha))?);
     Ok(())
+}
+
+/// A fresh folder under the temp dir, mode 0700, removed on drop.
+struct PrivateDir(std::path::PathBuf);
+
+impl PrivateDir {
+    fn create() -> Result<Self, KhError> {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        for i in 0..100u32 {
+            let p = std::env::temp_dir().join(format!("kh-{}-{nanos}-{i}", std::process::id()));
+            let mut b = std::fs::DirBuilder::new();
+            #[cfg(unix)]
+            std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+            match b.create(&p) {
+                Ok(()) => return Ok(PrivateDir(p)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(e.into()),
+            }
+        }
+        Err(KhError::Other(
+            "could not create a private temp folder".into(),
+        ))
+    }
+}
+
+impl Drop for PrivateDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// The passphrase for an `.enc` path (`KH_PASSPHRASE`; missing = auth error, exit 3); `None`
