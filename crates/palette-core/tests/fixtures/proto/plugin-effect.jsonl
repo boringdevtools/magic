@@ -1,0 +1,12 @@
+{"type":"effect","do":"open_url","url":"https://github.com"}
+{"type":"effect","do":"copy","text":"hello","keep":true}
+{"type":"effect","do":"notify","title":"Synced","body":"3 notes"}
+{"type":"effect","do":"run_terminal","argv":["git","status"]}
+{"type":"effect","rid":"b1","do":"run_background","argv":["git","push"],"notify":true}
+{"type":"effect","rid":"k1","do":"secret_get","name":"github-token"}
+{"type":"effect","rid":"k3","do":"secret_set","name":"github-token","label":"GitHub token"}
+{"type":"effect","rid":"s1","do":"save_as","suggested":"braindump.md","text":"hello"}
+{"type":"effect","do":"hide"}
+{"type":"effect","do":"open_view","view":"kaihuman.braindump"}
+{"type":"effect","do":"set_query","text":">b "}
+{"type":"effect","do":"refresh","mode":"bookmarks"}

@@ -1,0 +1,4 @@
+{"type":"effect_result","rid":"k1","ok":true,"value":"secret-value"}
+{"type":"effect_result","rid":"k2","ok":true}
+{"type":"effect_result","rid":"b1","ok":true,"value":{"code":1,"last_stderr":"fatal: no remote"}}
+{"type":"effect_result","rid":"s1","ok":false,"error":"cancelled"}

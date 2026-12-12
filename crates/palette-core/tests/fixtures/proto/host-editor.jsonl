@@ -1,0 +1,8 @@
+{"type":"editor","view":"braindump","event":"open"}
+{"type":"editor","view":"braindump","event":"changed","text":"hello\nworld"}
+{"type":"editor","view":"braindump","event":"key","key":"ctrl+n"}
+{"type":"editor","view":"braindump","event":"pick","item":"dump:7"}
+{"type":"editor","view":"braindump","event":"hidden","text":"final"}
+{"type":"editor","view":"braindump","event":"save","text":"draft","rev":12,"cursor":{"line":0,"col":5}}
+{"type":"editor","view":"braindump","event":"key","text":"draft","key":"ctrl+n","rev":12}
+{"type":"editor","view":"braindump","event":"changed","text":"draft!","rev":13}

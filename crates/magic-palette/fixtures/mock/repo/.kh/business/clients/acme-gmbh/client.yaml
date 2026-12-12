@@ -1,0 +1,12 @@
+name: Acme Logistik GmbH
+address:
+  street: Speicherstrasse 22
+  postcode: "20457"
+  city: Hamburg
+  country: DE
+vat_id: DE812345678
+contacts:
+  - name: Sven Hartmann
+    email: sven.hartmann@acme-logistik.example
+payment_terms_days: 14
+stage: active

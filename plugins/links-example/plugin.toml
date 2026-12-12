@@ -1,0 +1,41 @@
+schema = 1
+protocol = 1
+name = "links-example"
+version = "0.1.0"
+summary = "Example declarative plugin: GitHub and Crates.io search, a few static items"
+runtime = "declarative"
+
+[permissions]
+net = ["github.com", "crates.io"]
+run = ["xdg-open"]
+
+[[mode]]
+id = "github-search"
+prefix = "gh"
+title = "GitHub search"
+placeholder = "Search GitHub"
+url = "https://github.com/search"
+params = [{ key = "q", value = "{query}" }]
+
+[[mode]]
+id = "crates"
+prefix = "cr"
+title = "Crates.io"
+placeholder = "Search crates"
+url = "https://crates.io/search"
+params = [{ key = "q", value = "{query}" }]
+
+[[mode]]
+id = "handy"
+prefix = "dk"
+title = "Handy links"
+placeholder = "Filter links"
+
+[[mode.item]]
+title = "Rust standard library"
+subtitle = "doc.rust-lang.org/std"
+url = "https://doc.rust-lang.org/std/"
+
+[[mode.item]]
+title = "Copy a greeting"
+copy = "hello from links-example"

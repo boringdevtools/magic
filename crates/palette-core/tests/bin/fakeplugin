@@ -1,0 +1,80 @@
+#!/bin/sh
+# Fake palette plugin for host tests (palette-core/src/host). Pure sh: no jq, no subprocess per line.
+# Every received line is appended to $FAKE_LOG (if set). Behaviour by env and query text:
+#   FAKE_READY=never   never answer hello      FAKE_READY=v2   answer with protocol 2
+#   FAKE_TERM=ignore   ignore SIGTERM and `shutdown` (tests the kill ladder)
+#   text "slow" no answer | "crash" exit 3 | "big" a 1.1 MiB line | "effect" secret_get round trip
+#   text "twice" two terminal messages | "many" 600 items | "bg" effect without a request
+#   anything else: one item titled with the text
+[ "$FAKE_TERM" = ignore ] && trap '' TERM
+log() { [ -n "$FAKE_LOG" ] && printf '%s\n' "$1" >>"$FAKE_LOG"; }
+field_id() { t=${1#*\"id\":}; printf '%s' "${t%%[,\}]*}"; }
+field_text() { t=${1#*\"text\":\"}; printf '%s' "${t%%\"*}"; }
+item() { printf '{"type":"items","id":%s,"items":[{"id":"r","title":"%s"}],"more":false,"replace":true}\n' "$1" "$2"; }
+echo "fakeplugin stderr line" >&2
+while IFS= read -r line; do
+  log "$line"
+  case "$line" in
+  *'"type":"hello"'*)
+    case "$FAKE_READY" in
+    never) ;;
+    v2) echo '{"type":"ready","v":2}' ;;
+    *) echo '{"type":"ready","v":1,"contribute":{"engines":[{"name":"Fake","url":"https://fake.example/?q={query}","params":[]}]}}' ;;
+    esac
+    ;;
+  *'"type":"query"'*)
+    id=$(field_id "$line")
+    text=$(field_text "$line")
+    case "$text" in
+    slow) ;;
+    partial) printf '{"type":"items","id":%s,"items":[{"id":"r","title":"wait"}],"more":true}\n' "$id" ;;
+    crash) exit 3 ;;
+    big)
+      printf '{"type":"items","id":%s,"items":[{"id":"x","title":"' "$id"
+      head -c 1100000 /dev/zero | tr '\0' a
+      printf '"}],"more":false}\n'
+      ;;
+    effect)
+      echo '{"type":"effect","do":"secret_get","name":"tok","rid":"r1"}'
+      IFS= read -r res
+      log "$res"
+      case "$res" in
+      *'"ok":true'*) item "$id" got ;;
+      *) item "$id" failed ;;
+      esac
+      ;;
+    twice)
+      item "$id" first
+      printf '{"type":"done","id":%s}\n' "$id"
+      ;;
+    many)
+      i=0
+      printf '{"type":"items","id":%s,"items":[' "$id"
+      while [ $i -lt 600 ]; do
+        [ $i -gt 0 ] && printf ','
+        printf '{"id":"%s","title":"t%s"}' $i $i
+        i=$((i + 1))
+      done
+      printf '],"more":false}\n'
+      ;;
+    bg)
+      echo '{"type":"effect","do":"notify","title":"t","body":"b"}'
+      item "$id" bg
+      ;;
+    *) item "$id" "$text" ;;
+    esac
+    ;;
+  *'"type":"action"'*)
+    id=$(field_id "$line")
+    printf '{"type":"done","id":%s,"toast":"acted"}\n' "$id"
+    ;;
+  *'"name":"show"'*)
+    echo '{"type":"effect","do":"notify","title":"shown","body":"b"}'
+    ;;
+  *'"type":"shutdown"'*)
+    [ "$FAKE_TERM" = ignore ] || exit 0
+    ;;
+  esac
+done
+# stdin closed: a stubborn plugin keeps running until SIGKILL
+if [ "$FAKE_TERM" = ignore ]; then while :; do sleep 0.05; done; fi

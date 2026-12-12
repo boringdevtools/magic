@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "dashboards": [
+    {
+      "id": "default",
+      "name": "Main"
+    }
+  ],
+  "entries": [],
+  "files": {
+    "quickNotes": [".kh/dump.md", "notes/scratch.md"]
+  }
+}

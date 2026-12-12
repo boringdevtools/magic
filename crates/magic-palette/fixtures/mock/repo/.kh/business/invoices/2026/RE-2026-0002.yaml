@@ -1,0 +1,58 @@
+number: RE-2026-0002
+draft_id: 01M8NTXDM0TX3NT47SEP5ZAPTV
+type_code: 380
+issue_date: 2026-11-30
+due_date: 2026-12-30
+jurisdiction: de
+kind: invoice
+client: nordlicht
+project: catalogue
+currency: EUR
+language: en
+service_period:
+  end: 2026-11-30
+  start: 2026-11-01
+lines:
+  - description: "Spring catalogue: template, ebook export, proofs"
+    quantity: "12"
+    unit: HUR
+    unit_price: 8500
+    vat_category: S
+    vat_rate: "19"
+seller:
+  address:
+    city: Hamburg
+    country: DE
+    postcode: "20359"
+    street: Lindenallee 14
+  contact:
+    email: mira@vogel-studio.example
+    name: Mira Vogel
+  name: Mira Vogel Studio
+  vat_id: DE811234567
+buyer:
+  address:
+    city: Kiel
+    country: DE
+    postcode: "24103"
+    street: Holstenstrasse 9
+  contact:
+    email: ines.albrecht@nordlicht-verlag.example
+    name: Ines Albrecht
+  name: Nordlicht Verlag
+  vat_id: DE823456789
+payment:
+  iban: DE89370400440532013000
+  means_code: "58"
+  reference: RE-2026-0002
+totals:
+  breakdown:
+    - category: S
+      rate: "19"
+      tax: 19380
+      taxable: 102000
+  gross: 121380
+  net: 102000
+  vat: 19380
+legal_notes: []
+retain_until: 2034-12-31

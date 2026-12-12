@@ -1,0 +1,2 @@
+{"type":"cli_out","id":8,"stream":"out","text":"logged in as acme\n"}
+{"type":"cli_out","id":8,"stream":"err","text":"warning: token expires soon\n"}

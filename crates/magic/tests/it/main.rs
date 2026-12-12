@@ -8,6 +8,8 @@ mod key;
 mod migrate;
 #[cfg(feature = "onepassword")]
 mod op;
+mod palette;
+mod palette_market;
 mod rotate;
 mod slack;
 mod source;

@@ -3,6 +3,7 @@ pub mod backup;
 pub mod doctor;
 pub mod env;
 pub mod init;
+pub mod palette;
 pub mod power;
 pub mod repo;
 pub mod run;

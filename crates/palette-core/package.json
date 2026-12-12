@@ -1,0 +1,11 @@
+{
+  "name": "@boringdevtools/palette-core",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "lint": "cargo clippy -p palette-core --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p palette-core --check",
+    "typecheck": "cargo check -p palette-core --all-targets",
+    "test": "cargo nextest run -p palette-core"
+  }
+}

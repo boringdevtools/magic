@@ -1,0 +1,58 @@
+number: RE-2026-0003
+draft_id: 01M9J59AM0P5WS428HFRWQB4FV
+type_code: 380
+issue_date: 2026-12-01
+due_date: 2026-12-15
+jurisdiction: de
+kind: invoice
+client: acme-gmbh
+project: care
+currency: EUR
+language: en
+service_period:
+  end: 2026-12-31
+  start: 2026-12-01
+lines:
+  - description: Care retainer December 2026
+    quantity: "1"
+    unit: C62
+    unit_price: 50000
+    vat_category: S
+    vat_rate: "19"
+seller:
+  address:
+    city: Hamburg
+    country: DE
+    postcode: "20359"
+    street: Lindenallee 14
+  contact:
+    email: mira@vogel-studio.example
+    name: Mira Vogel
+  name: Mira Vogel Studio
+  vat_id: DE811234567
+buyer:
+  address:
+    city: Hamburg
+    country: DE
+    postcode: "20457"
+    street: Speicherstrasse 22
+  contact:
+    email: sven.hartmann@acme-logistik.example
+    name: Sven Hartmann
+  name: Acme Logistik GmbH
+  vat_id: DE812345678
+payment:
+  iban: DE89370400440532013000
+  means_code: "58"
+  reference: RE-2026-0003
+totals:
+  breakdown:
+    - category: S
+      rate: "19"
+      tax: 9500
+      taxable: 50000
+  gross: 59500
+  net: 50000
+  vat: 9500
+legal_notes: []
+retain_until: 2034-12-31

@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -368,12 +368,67 @@ tch new petstore --from-openapi openapi.json [--tag pets]    # file or - for std
 structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, install refused) | 2,usage | 3,no doc for this tool (use --help) | 4,integrity (installed doc or overlay edited, or lock mismatch)
 ```
 
+<a id="palette"></a>
+
+## palette: command palette
+
+A keyboard launcher for the desktop: web search, conversions, symbols, local files, translation, Wi-Fi and Claude Code sessions are built in; more modes come from plugins. The UI is a separate binary, `magic-palette` (Blitz, CPU renderer). It stays resident as a daemon, so a toggle shows a frame in a few milliseconds. `magic` only talks to it over a socket.
+
+```bash
+cargo install --locked --git https://github.com/boringdevtools/magic magic-palette   # until releases ship it
+magic doctor            # palette section: binary, libraries, layer shell, bind lines
+magic palette toggle    # starts the daemon on first use
+```
+
+The build needs `libxkbcommon-dev libfontconfig1-dev` (Fedora: `libxkbcommon-devel fontconfig-devel`). Bind the toggle in your compositor:
+
+```ini
+# Hyprland
+bind = SUPER, SPACE, exec, magic palette toggle
+layerrule = blur, magic-palette
+windowrulev2 = float, title:^(kaihuman-braindump)$
+# sway
+bindsym $mod+space exec magic palette toggle
+for_window [title="^kaihuman-braindump$"] floating enable
+```
+
+On Wayland compositors with the layer-shell protocol (Hyprland, sway, river, KDE) the palette is an overlay with exclusive keyboard focus. Elsewhere (GNOME, X11, macOS) it is a plain undecorated window. `MAGIC_PALETTE_SHELL=layer|winit` forces one.
+
+Type to search. `>` plus a prefix switches the mode (`>k 5 km`, `>s arrow`, `>t fr: hello`); `?` lists every mode. Up/Down move, Tab or Right opens the actions of an item, Enter runs, Backspace on an empty query leaves the mode, Esc hides.
+
+```cv
+structured-list Prefix,Mode | (none),web search + bookmarks + offers | a,ask an assistant | k,convert (colors; numbers; sums; dates; units) | s,symbols; emoji; kaomoji | o,local files (c: content; a: all) | t,DeepL translate | w,Wi-Fi (nmcli; Linux) | c,Claude Code session for a repo | m n i,link tools from palette.toml
+```
+
+Settings are in `~/.config/magic/palette/palette.toml`: engines, assistants, link tools, `terminal`, `[modes] x = false`. The DeepL key comes from `DEEPL_AUTH_KEY`, the `deepl.env` file in `~/.config/envvars/`, or the OS keyring (“Set the DeepL API key…” in `>t`).
+
+```sh
+magic palette query --json "12*7"        # run a query without the UI
+magic palette marketplace add owner/repo # a git repo with a palette-index.toml
+magic palette marketplace list | remove <name>
+magic palette plugin install kaihuman    # shows manifest + permissions, asks y/N (--yes skips)
+magic palette plugin list | update [name] | enable <name> | disable <name> | remove <name>
+magic palette plugin lint [dir]          # check a plugin before you publish it
+magic palette plugin run kaihuman -- login
+magic palette open kaihuman.braindump    # open a plugin view
+magic palette edit notes.md              # a file in the built-in editor, autosaved
+magic palette edit --wait --title Commit "$f"  # blocks until the window closes
+```
+
+- A plugin is a `plugin.toml`, plus a program for `exec` plugins that speaks JSON lines on stdin/stdout (protocol 1). Declarative plugins (links, static lists) need no process. Installed copies are pinned in `lock.toml` by commit and sha256; an edited copy is refused (exit 4).
+- The default marketplace is this repository (`palette-index.toml`). Its `kaihuman` plugin is built into `magic-palette`: bookmarks, prompts, repos, GitHub, repo files, commands, braindumps, capture, ideas, Claude usage.
+- From the kaihuman palette: the GitHub token keyring entry and the `kaihuman` XDG directories are read as before. Change the bind to `magic palette toggle` and run `magic palette plugin install kaihuman`.
+- Braindumps open in the built-in editor: a normal window titled `kaihuman-braindump` (app id `magic-palette`), autosaved 400 ms after you stop typing. Keys: the usual movement and selection keys, Ctrl+Z/Ctrl+Shift+Z, Ctrl+A/C/X/V, Ctrl+F find, Ctrl+S save, Esc close; Ctrl+N new, Ctrl+O switch, Ctrl+Enter copy all, Ctrl+I make an idea; Ctrl+E hands the text to `$VISUAL`/`$EDITOR` in your terminal. `editor = "external"` in `palette.toml` always uses the terminal editor.
+- `magic palette edit <file> [--title T] [--wait]` edits any UTF-8 text file up to 512 KiB in that window (missing = created on the first save; a CRLF file is written back with CRLF; a symlink keeps pointing at its target). A failed save shows in the status line and makes `--wait` exit 1. With `--wait` it works as `EDITOR`, e.g. `EDITOR="magic palette edit --wait" kh file edit notes/todo.md` or `git config core.editor "magic palette edit --wait"`.
+- `marketplace add` takes the name from the URL and follows the default branch. Editing `palette.toml` from the CLI keeps other keys but drops comments.
+- Exit codes: 0 ok, 1 error, 2 usage, 4 integrity (lock or sha256 mismatch).
+
 <a id="storage"></a>
 
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml | palette,palette.toml (settings; marketplaces; enabled plugins),~/.config/magic/palette/ | palette,installed plugins + lock.toml,~/.local/share/magic/palette/ | palette,marketplace clones,~/.cache/magic/palette/src/ | palette,recents + daemon.log,~/.local/state/magic/palette/ | palette,socket,$XDG_RUNTIME_DIR/magic/palette.sock
 ```
 
 Nothing is written outside these directories.

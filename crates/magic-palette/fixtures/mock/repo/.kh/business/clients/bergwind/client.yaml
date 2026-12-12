@@ -1,0 +1,11 @@
+name: Bergwind Outdoor GmbH
+address:
+  street: Marienplatz 3
+  postcode: "82467"
+  city: Garmisch-Partenkirchen
+  country: DE
+contacts:
+  - name: Tobias Lenz
+    email: tobias.lenz@bergwind-outdoor.example
+payment_terms_days: 14
+stage: offer-sent

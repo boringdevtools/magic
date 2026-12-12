@@ -1,0 +1,120 @@
+schema = 1
+protocol = 1
+name = "kaihuman"
+version = "0.1.0"
+summary = "kaihuman notes, bookmarks, ideas and braindumps from GitHub"
+runtime = "bundled"
+background = true
+
+[permissions]
+net = ["api.github.com", "app.kaihuman.com", "api.anthropic.com"]
+run = ["xdg-open"]
+secrets = ["github-token"]
+listen = "127.0.0.1"
+fs = ["$XDG_DATA_HOME/kaihuman", "$XDG_CONFIG_HOME/kaihuman", "$XDG_CACHE_HOME/kaihuman", "$XDG_STATE_HOME/kaihuman"]
+
+[[mode]]
+id = "bookmarks"
+prefix = "b"
+title = "Bookmarks"
+placeholder = "Search bookmarks"
+main = true
+
+[[mode]]
+id = "prompts"
+prefix = "p"
+title = "Prompts"
+placeholder = "Search prompts"
+
+[[mode]]
+id = "repos"
+prefix = "r"
+title = "Repositories"
+placeholder = "Search your repositories"
+
+[[mode]]
+id = "github"
+prefix = "g"
+title = "GitHub search"
+placeholder = "Repository, then issues or pull requests"
+
+[[mode]]
+id = "github-work"
+prefix = "gw"
+title = "GitHub work"
+placeholder = "Review requests, assigned, failing"
+debounce_ms = 0
+
+[[mode]]
+id = "files"
+prefix = "f"
+title = "Repo files"
+placeholder = "Todo, action log, events, prompts, commands"
+
+[[mode]]
+id = "commands"
+prefix = "x"
+title = "Commands"
+placeholder = "Search commands"
+
+[[mode]]
+id = "braindumps"
+prefix = "d"
+title = "Braindumps"
+placeholder = "New braindump or search"
+
+[[mode]]
+id = "capture"
+prefix = "q"
+title = "Capture"
+placeholder = "Text to capture into the knowledge base"
+submit = true
+
+[[mode]]
+id = "business"
+prefix = "j"
+title = "Business"
+placeholder = "todo|log <client>: text, timer <client/project>, stop timer"
+main = true
+
+[[mode]]
+id = "ideas"
+prefix = "id"
+title = "Ideas"
+placeholder = "Search ideas, slug: text logs an entry"
+
+[[mode]]
+id = "usage"
+prefix = "u"
+title = "Claude usage"
+placeholder = "Rate-limit windows per account"
+
+[[action]]
+id = "note"
+title = "Add a note..."
+
+[[action]]
+id = "switch-repo"
+title = "Switch repository..."
+
+[[action]]
+id = "sync-now"
+title = "Sync with GitHub now"
+
+[[action]]
+id = "open-console"
+title = "Open the kaihuman console"
+
+[[action]]
+id = "login"
+title = "Log in with the kaihuman console"
+
+[[view]]
+id = "braindump"
+kind = "editor"
+keys = ["ctrl+n", "ctrl+o", "ctrl+enter", "ctrl+i", "ctrl+shift+s"]
+syntax = "markdown"
+window = { title = "kaihuman-braindump", width = 760, height = 520 }
+
+[cli]
+commands = ["login", "logout", "native-host"]

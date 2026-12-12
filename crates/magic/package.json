@@ -8,5 +8,8 @@
     "format:check": "cargo fmt -p magic --check",
     "typecheck": "cargo check -p magic --all-targets",
     "test": "cargo nextest run -p magic"
+  },
+  "dependencies": {
+    "@boringdevtools/palette-core": "workspace:*"
   }
 }
