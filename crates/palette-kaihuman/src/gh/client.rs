@@ -10,6 +10,8 @@ use base64::engine::general_purpose::STANDARD;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::error::KhError;
+
 use super::paths::{console_file_url, encode_path, with_lines};
 
 /// A file read with `If-None-Match`.
@@ -102,6 +104,26 @@ pub struct TreeEntry {
     /// Blob sha (absent in some fixtures).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sha: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct GitTreeResponse {
+    #[serde(default)]
+    tree: Vec<GitTreeEntry>,
+    #[serde(default)]
+    truncated: bool,
+}
+
+/// One entry of [`Client::tree_at`]: `kind` `blob` or `tree`; blobs carry `size`.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct GitTreeEntry {
+    pub path: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    #[serde(default)]
+    pub sha: String,
+    #[serde(default)]
+    pub size: Option<u64>,
 }
 
 /// A repository from `/user/repos`.
@@ -199,6 +221,54 @@ pub struct Client {
     api: String,
     token: String,
     repo: String,
+    /// Default branch, asked once (`/repos/{r}`).
+    branch: std::sync::OnceLock<String>,
+}
+
+/// One path of a [`Client::commit_files`] batch: `None` deletes it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FileChange {
+    pub path: String,
+    pub bytes: Option<Vec<u8>>,
+}
+
+/// The head of the default branch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Head {
+    pub commit: String,
+    pub tree: String,
+}
+
+#[derive(Deserialize)]
+struct ShaOnly {
+    sha: String,
+}
+
+#[derive(Deserialize)]
+struct WriteResponse {
+    commit: ShaOnly,
+}
+
+#[derive(Deserialize)]
+struct RefResponse {
+    object: ShaOnly,
+}
+
+#[derive(Deserialize)]
+struct CommitResponse {
+    tree: ShaOnly,
+}
+
+#[derive(Deserialize)]
+struct RepoResponse {
+    #[serde(default)]
+    default_branch: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct BlobResponse {
+    #[serde(default)]
+    content: String,
 }
 
 /// Max body read (contents ≤ 1 MB arrive base64; trees of large repos are bigger).
@@ -224,6 +294,7 @@ impl Client {
             api: api.trim_end_matches('/').to_string(),
             token: token.to_string(),
             repo: repo.to_string(),
+            branch: std::sync::OnceLock::new(),
         }
     }
 
@@ -260,6 +331,7 @@ impl Client {
                 let r = match m {
                     "PUT" => self.agent.put(url),
                     "POST" => self.agent.post(url),
+                    "PATCH" => self.agent.patch(url),
                     _ => self.agent.delete(url).force_send_body(),
                 };
                 r.header("Authorization", &auth)
@@ -488,6 +560,182 @@ impl Client {
         }
     }
 
+    fn repo_url(&self, rest: &str) -> String {
+        format!("{}/repos/{}{rest}", self.api, self.repo)
+    }
+
+    fn call(
+        &self,
+        method: &str,
+        url: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<Resp, KhError> {
+        self.send(method, url, None, body).map_err(KhError::Net)
+    }
+
+    fn ok_json<T: DeserializeOwned>(r: &Resp, what: &str) -> Result<T, KhError> {
+        if !(200..300).contains(&r.status) {
+            return Err(KhError::from_status(r.status, what));
+        }
+        Self::json(r).map_err(KhError::Other)
+    }
+
+    /// The default branch (asked once per client).
+    pub fn default_branch(&self) -> Result<String, KhError> {
+        if let Some(b) = self.branch.get() {
+            return Ok(b.clone());
+        }
+        let r = self.call("GET", &self.repo_url(""), None)?;
+        let repo: RepoResponse = Self::ok_json(&r, &self.repo)?;
+        let b = repo.default_branch.unwrap_or_else(|| "main".into());
+        Ok(self.branch.get_or_init(|| b).clone())
+    }
+
+    /// Head commit and its tree on the default branch (no cache: `getRef` is never stale).
+    pub fn head(&self) -> Result<Head, KhError> {
+        let commit = self.head_commit()?;
+        let r = self.call(
+            "GET",
+            &self.repo_url(&format!("/git/commits/{commit}")),
+            None,
+        )?;
+        let tree = Self::ok_json::<CommitResponse>(&r, "head commit")?.tree.sha;
+        Ok(Head { commit, tree })
+    }
+
+    /// The head commit sha of the default branch; an empty repository is `Invalid` (the
+    /// git data API needs a first commit; a single-file write makes it).
+    pub fn head_commit(&self) -> Result<String, KhError> {
+        let branch = self.default_branch()?;
+        let r = self.call(
+            "GET",
+            &self.repo_url(&format!("/git/ref/heads/{}", encode_path(&branch))),
+            None,
+        )?;
+        if matches!(r.status, 404 | 409) {
+            return Err(KhError::Invalid(format!(
+                "{} is empty (no {branch} branch): write one file first",
+                self.repo
+            )));
+        }
+        Ok(Self::ok_json::<RefResponse>(&r, "head ref")?.object.sha)
+    }
+
+    /// Every blob and folder of tree `sha`, recursive (paths, blob shas, sizes).
+    /// A truncated listing (GitHub caps at 100k entries / 7 MB) is an error, not a partial tree.
+    pub fn tree_at(&self, sha: &str) -> Result<Vec<GitTreeEntry>, KhError> {
+        let r = self.call(
+            "GET",
+            &self.repo_url(&format!("/git/trees/{sha}?recursive=1")),
+            None,
+        )?;
+        if r.status == 409 {
+            return Ok(Vec::new()); // empty repository
+        }
+        let t: GitTreeResponse = Self::ok_json(&r, "tree")?;
+        if t.truncated {
+            return Err(KhError::Other(format!(
+                "{}: the tree is too large for one listing (truncated)",
+                self.repo
+            )));
+        }
+        Ok(t.tree)
+    }
+
+    /// The bytes of blob `sha` (`/git/blobs`, any size up to 100 MB).
+    pub fn blob(&self, sha: &str) -> Result<Vec<u8>, KhError> {
+        let r = self.call("GET", &self.repo_url(&format!("/git/blobs/{sha}")), None)?;
+        let b: BlobResponse = Self::ok_json(&r, "blob")?;
+        decode_base64_bytes(&b.content).map_err(KhError::Other)
+    }
+
+    /// Reads `path` as bytes with its blob sha; files over 1 MB come through [`blob`](Self::blob).
+    pub fn read_bytes(&self, path: &str) -> Result<Option<(Vec<u8>, String)>, KhError> {
+        let r = self.call("GET", &self.contents_url(path), None)?;
+        if r.status == 404 {
+            return Ok(None);
+        }
+        let c: ContentsResponse = Self::ok_json(&r, path)?;
+        let bytes = if c.encoding == "base64" {
+            decode_base64_bytes(&c.content).map_err(KhError::Other)?
+        } else {
+            self.blob(&c.sha)?
+        };
+        Ok(Some((bytes, c.sha)))
+    }
+
+    /// Contents PUT of raw bytes over `sha` (none = create); answers the commit sha.
+    /// 409 / 422 = `Conflict`.
+    pub fn put_bytes(
+        &self,
+        path: &str,
+        bytes: &[u8],
+        sha: Option<&str>,
+        message: &str,
+    ) -> Result<String, KhError> {
+        let mut body = serde_json::json!({"message": message, "content": STANDARD.encode(bytes)});
+        if let Some(sha) = sha {
+            body["sha"] = sha.into();
+        }
+        let r = self.call("PUT", &self.contents_url(path), Some(&body))?;
+        Ok(Self::ok_json::<WriteResponse>(&r, path)?.commit.sha)
+    }
+
+    /// Contents DELETE of version `sha`; answers the commit sha. 409 / 422 = `Conflict`,
+    /// 404 = `NotFound`.
+    pub fn delete_file(&self, path: &str, sha: &str, message: &str) -> Result<String, KhError> {
+        let body = serde_json::json!({"message": message, "sha": sha});
+        let r = self.call("DELETE", &self.contents_url(path), Some(&body))?;
+        Ok(Self::ok_json::<WriteResponse>(&r, path)?.commit.sha)
+    }
+
+    /// One commit for many files on top of `expected` (REF `githubService.commitFiles`):
+    /// get ref (moved = `Conflict` before any write), blobs, tree on the head tree, commit,
+    /// ref PATCH without force (409 / 422 = `Conflict`). Answers the new commit sha. No retry
+    /// here: the store decides. Workflow paths are refused by the caller, not skipped.
+    pub fn commit_files(
+        &self,
+        changes: &[FileChange],
+        message: &str,
+        expected: &Head,
+    ) -> Result<String, KhError> {
+        let branch = self.default_branch()?;
+        if self.head_commit()? != expected.commit {
+            return Err(KhError::Conflict(format!(
+                "{branch} moved while writing: try again"
+            )));
+        }
+        let mut tree = Vec::with_capacity(changes.len());
+        for c in changes {
+            let sha = match &c.bytes {
+                Some(bytes) => {
+                    let body = serde_json::json!({"content": STANDARD.encode(bytes), "encoding": "base64"});
+                    let r = self.call("POST", &self.repo_url("/git/blobs"), Some(&body))?;
+                    serde_json::Value::from(Self::ok_json::<ShaOnly>(&r, &c.path)?.sha)
+                }
+                None => serde_json::Value::Null,
+            };
+            tree.push(
+                serde_json::json!({"path": c.path, "mode": "100644", "type": "blob", "sha": sha}),
+            );
+        }
+        let body = serde_json::json!({"base_tree": expected.tree, "tree": tree});
+        let r = self.call("POST", &self.repo_url("/git/trees"), Some(&body))?;
+        let tree = Self::ok_json::<ShaOnly>(&r, "tree")?.sha;
+        let body =
+            serde_json::json!({"message": message, "tree": tree, "parents": [expected.commit]});
+        let r = self.call("POST", &self.repo_url("/git/commits"), Some(&body))?;
+        let commit = Self::ok_json::<ShaOnly>(&r, "commit")?.sha;
+        let body = serde_json::json!({"sha": commit, "force": false});
+        let r = self.call(
+            "PATCH",
+            &self.repo_url(&format!("/git/refs/heads/{}", encode_path(&branch))),
+            Some(&body),
+        )?;
+        Self::ok_json::<serde_json::Value>(&r, "ref update")?;
+        Ok(commit)
+    }
+
     /// The repositories the token can see, most recently pushed first.
     pub fn user_repos(&self) -> Result<Vec<UserRepo>, String> {
         let url = self.query_url("/user/repos", &[("per_page", "100"), ("sort", "pushed")]);
@@ -512,6 +760,14 @@ impl Client {
             s => Err(format!("GitHub answered {s}")),
         }
     }
+}
+
+/// GitHub wraps base64 content at 60 columns; bytes as they are.
+pub fn decode_base64_bytes(value: &str) -> Result<Vec<u8>, String> {
+    let compact: String = value.chars().filter(|c| !c.is_whitespace()).collect();
+    STANDARD
+        .decode(compact)
+        .map_err(|e| format!("GitHub sent bad base64: {e}"))
 }
 
 /// GitHub wraps base64 content at 60 columns.

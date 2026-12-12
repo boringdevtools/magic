@@ -13,4 +13,5 @@ mod files; // T4.7 (files, ideas, capture, business, actions)
 mod login; // T4.9 (auth::login, cli)
 mod native_host; // T4.9
 mod repos; // T4.8 (repos, github, work)
+mod store; // kh T0 (GitHub store)
 mod usage; // T4.11

@@ -1,8 +1,8 @@
 # kh: kaihuman CLI, analysis and implementation plan
 
-Status: plan only, no code. Reference: `docs/plans/kh-ref/` (read-only, deleted in the last task).
+Status: T0 done (seams frozen, see "T0 seams"); waves 1+ open. Reference: `docs/plans/kh-ref/` (read-only, deleted in the last task).
 Sources read: `packages/formats/src` (all modules), `apps/console/src` (routes, lib, business lib), `apps/cli/src` (old TUI), `doc/features.md`, `palette-0-kaihuman-inventory.md`, `crates/palette-kaihuman`.
-Not in the reference (gaps, see 9): `packages/core` (file store, `commitFiles`, `.enc` crypto, offline queue) and `packages/ui` (widgets, SearchModal, New File menu). Facts about them are inferred from callers and tests.
+`packages/core` and `packages/ui` were added to the reference later; T0 resolved the gaps from them (section 9).
 
 ## 1. Decisions
 
@@ -44,15 +44,15 @@ Not touched by this plan: `crates/magic-palette/**`, `crates/palette-core/**`, `
 
 ### Dependencies (one commit in T0: `chore: kh deps`)
 
-| crate           | where            | why                                   | in lock today |
-| --------------- | ---------------- | ------------------------------------- | ------------- |
-| clap 4 (derive) | kh               | args                                  | yes 4.6.10    |
-| regex 1         | palette-kaihuman | `search --regex`                      | yes           |
-| aes-gcm 0.10    | palette-kaihuman | share blobs, later `.enc`             | yes           |
-| pbkdf2 0.12     | palette-kaihuman | `.enc` (P3, only if format confirmed) | yes           |
-| quick-xml 0.41  | palette-kaihuman | RSS feed parse                        | yes           |
-| crc32fast 1     | palette-kaihuman | store-only zip (year export)          | yes           |
-| tempfile (dev)  | kh               | tests                                 | yes           |
+| crate           | where            | why                              | in lock today |
+| --------------- | ---------------- | -------------------------------- | ------------- |
+| clap 4 (derive) | kh               | args                             | yes 4.6.10    |
+| regex 1         | palette-kaihuman | `search --regex`                 | yes           |
+| aes-gcm 0.10    | palette-kaihuman | share blobs, later `.enc`        | yes           |
+| pbkdf2 0.12     | palette-kaihuman | `.enc` (P3; format confirmed, 9) | yes           |
+| quick-xml 0.41  | palette-kaihuman | RSS feed parse                   | yes           |
+| crc32fast 1     | palette-kaihuman | store-only zip (year export)     | yes           |
+| tempfile (dev)  | kh               | tests                            | yes           |
 
 Already used and reused: ureq, serde, serde_json, yaml-rust2, jiff, sha2, base64, getrandom, toml. No new version enters the lock; T0 still commits `Cargo.lock` once (new package `kh`). No `zip`, no `rayon` (std threads), no PDF crate, no async.
 
@@ -91,18 +91,18 @@ Rust status: **P** ported in `palette-kaihuman`, **p** partly, **N** to port. LO
 
 ### 5.1 Files, search, repo (console `/`, `/files`, `/new`, SearchModal)
 
-| UI action                                     | command                                                                                       | format / status                            |
-| --------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| select repo, deep link                        | `kh repo list`, `kh repo use <o/n>`, `kh repo current`, `kh status`                           | config **P**                               |
-| file tree                                     | `kh file list [prefix] [--kind K]`, `kh file kinds`                                           | kind table by suffix **N** (small)         |
-| open file / view source                       | `kh file cat <path>`, `kh file url <path>` (console link)                                     | **P**                                      |
-| new file (each kind, with its empty template) | `kh file new <path> [--kind K]`                                                               | templates **N**                            |
-| edit in editor, save                          | `kh file put <path> [--stdin\|--from f] [--sha S]`, `kh file edit <path>` (`$EDITOR`, tty)    | conflict = exit 4                          |
-| rename, move, rename folder, delete           | `kh file mv <a> <b>`, `kh file mvdir <a> <b>`, `kh file rm <path>`                            | one commit; fixes dashboard config entries |
-| dashboards, tiles, recent files               | `kh dash list\|add\|rename\|rm\|move`, `kh dash tile add\|rm\|move\|mobile`, `kh dash recent` | `.kh/.dashboard.config.json` **N**         |
-| navbar config                                 | `kh navbar show\|set <ids…>`                                                                  | blocked: file location unknown (9)         |
-| global search: filenames + contents           | `kh search <q> [--kind K] [--name] [--regex] [--limit N] [--remote]`                          | section 6 **N**                            |
-| quick note                                    | `kh note add <text>` (prepends `- YYYY-MM-DD text` to `<app>/dump.md`), `kh note list`        | **P** (`with_lines`)                       |
+| UI action                                     | command                                                                                       | format / status                                  |
+| --------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------ |
+| select repo, deep link                        | `kh repo list`, `kh repo use <o/n>`, `kh repo current`, `kh status`                           | config **P**                                     |
+| file tree                                     | `kh file list [prefix] [--kind K]`, `kh file kinds`                                           | kind table by suffix **N** (small)               |
+| open file / view source                       | `kh file cat <path>`, `kh file url <path>` (console link)                                     | **P**                                            |
+| new file (each kind, with its empty template) | `kh file new <path> [--kind K]`                                                               | templates **N**                                  |
+| edit in editor, save                          | `kh file put <path> [--stdin\|--from f] [--sha S]`, `kh file edit <path>` (`$EDITOR`, tty)    | conflict = exit 4                                |
+| rename, move, rename folder, delete           | `kh file mv <a> <b>`, `kh file mvdir <a> <b>`, `kh file rm <path>`                            | one commit; fixes dashboard config entries       |
+| dashboards, tiles, recent files               | `kh dash list\|add\|rename\|rm\|move`, `kh dash tile add\|rm\|move\|mobile`, `kh dash recent` | `.kh/.dashboard.config.json` **N**               |
+| navbar config                                 | `kh navbar show\|set <ids…>`                                                                  | key `navbar` in `.kh/.dashboard.config.json` (9) |
+| global search: filenames + contents           | `kh search <q> [--kind K] [--name] [--regex] [--limit N] [--remote]`                          | section 6 **N**                                  |
+| quick note                                    | `kh note add <text>` (prepends `- YYYY-MM-DD text` to `<app>/dump.md`), `kh note list`        | **P** (`with_lines`)                             |
 
 ### 5.2 Todos (`/board`, `/stream`, `/tasks`, `/quick-todo`, `/analytics`, widget)
 
@@ -160,7 +160,7 @@ Rust status: **P** ported in `palette-kaihuman`, **p** partly, **N** to port. LO
 | travel `YYYY.travel.json`             | `kh travel list`, `show <trip>`, `trip add\|update\|rm`, `step add\|update\|rm\|move`, `next`, `cost`                                   | 322/232 **N**                                                                                         |
 | vacation `*.vacation.json`            | `kh vacation list <file> [--status] [--sort]`, `add\|update\|rm\|move`                                                                  | 189/122 **N**                                                                                         |
 | sheet `*.sheet.csv` (+ `.sheet.json`) | P1: `kh sheet show <file> [--range]` (raw cells), `set <cell> <value>`, `row add\|rm`, `col add\|rm`, `format`. P3: `--eval` (formulas) | sheet ~2.0k/0.95k: csv-io, addr, meta, model in P1 (~580); parse/eval/functions/graph/shift/locale P3 |
-| encrypted `*.enc`                     | P3: `kh file cat\|put` with `KH_PASSPHRASE` or tty prompt                                                                               | blocked (9)                                                                                           |
+| encrypted `*.enc`                     | P3: `kh file cat\|put` with `KH_PASSPHRASE` or tty prompt                                                                               | format known (9), `formats/enc.rs` (E2)                                                               |
 
 ### 5.5 Business (`/business/**`, `/clients/**`), P2 unless marked
 
@@ -223,13 +223,23 @@ Rules for every task: test first. A format port starts by translating the cases 
 - **Deferred P3:** e-invoice XML (E1), share links (E2), sheet formulas and structural merge (E3), `.enc` files, TickTick import, streams write ops, offline spool for capture/ideas, `invoice attach`.
 - **Deferred, no task yet:** browser-extension-only data (`browser.pinnedtabs.json`, `browser.status.json`): readable with `kh file cat` only. Console freshness polling and UNSYNCED queue: not needed (each command reads fresh).
 
-## 9. Open gaps (need the real kaihuman repo; do not guess)
+## 9. Gaps, resolved in T0 from `kh-ref/packages/{core,ui}`
 
-1. `.enc` format (`packages/core`): only "PBKDF2-SHA256 -> AES-256-GCM" is known; header, salt/iv layout, iterations unknown. Blocks `.enc` read/write and `*.sheet.csv.enc`.
-2. `githubService.commitFiles` exact call order and the `skipped` rule: inferred. T0 implements the standard git data flow.
-3. Navbar config file/key; `budget` and `data-collection` widget logic; New File templates per kind; SearchModal limit and grouping (`packages/ui`). C1 uses the serializers' empty output as templates where the menu text is unknown.
-4. Habit suffix: console uses `*.habit.csv`; the format module does not state it. Use `*.habit.csv`.
-5. Unverifiable here, as for the palette: real GitHub (rate limits, git data API on a large tree, `truncated` trees), real keyring, share worker, KoSIT validation of ported XML (golden compare only).
+1. **`.enc` format** (`core/src/utils/crypto.ts`, fixtures `crypto.test.ts`): PBKDF2-HMAC-SHA256, 100 000 iterations, salt 16 bytes, IV 12 bytes, AES-256-GCM, tag 128 bit appended to the ciphertext, no AAD, plaintext UTF-8. File body = base64 of the ASCII text `<saltHex>:<ivHex>:<cipherHex>` (lowercase hex, no header). Decrypt also accepts `kh2:pbkdf2-sha256:<iter>:<saltHex>:<ivHex>:<ctHex>` (iter 100k to 5M, salt ≥ 16 bytes, IV exactly 24 hex) and input with `:` that is not base64-wrapped; nothing writes `kh2`. Passphrase NFC-normalised, retried raw. New File appends `.enc` to the name. Owner: E2 (`formats/enc.rs`, port the fixtures). The "remember password" store (`password.store.ts`) is browser-only: dropped.
+2. **`commitFiles`** (`core/src/services/github.service.ts:395-479`, `commit-files.test.ts`): get ref (moved from `expectedHeadSha` = conflict before any write), get commit, one blob per file (base64), tree with `base_tree` = head tree (mode `100644`; delete = `sha: null`), commit with parent = head, ref PATCH without force; 409/422 on the PATCH = conflict; no retry inside (callers retry: `upsertRepoFile` 3 times on 409/422). "Skipped" = only `.github/workflows/*` paths, dropped and retried once when tree/ref answers 403/404. **T0:** `Client::commit_files` does the same calls; `kh` refuses workflow paths up front (`store::check_path`) instead of skipping; the retry (once) lives in `Store::edit`/`edit_many`.
+3. **Navbar**: in the repo, key `navbar` (array of ids) of `<app>/.dashboard.config.json` (`.kh`, legacy `.lifeos`; `dashboard-config.ts:59-67`). Ids: `dashboard files board tasks shortcuts wiki knowledge actionLog ideas business graph commits` (`models/types.ts:74-86`). Default when absent: `dashboard files board ideas shortcuts`, plus `business` when business is enabled (`navbar-items.ts:40-44`; SettingsView omits `business`: follow `defaultNavbar`). Owner: B2 with `dashboard` (`ops/dashboard.rs`, `cmd/navbar.rs`).
+4. **New File templates** (`ui/.../NewFileWizard.tsx:55-217`; C1 puts them in `formats/kinds.rs`): `.md` empty; `.actionlog.md` `---\n---\n\n# Action Log\n\n`; `.prompts.md` `# Prompts\n`; `.commands.md` `# Commands\n`; `.todos.md` `- [ ] New Task`; `.data-collection.csv` `name::created,type::auto:date;name::Value,type::number,unit::#\n`; `.habit.csv` `id,title,frequency,target,history\n`; `.rss.json` `{"feeds":[],"readItems":[]}` pretty; `.events.csv` `id,title,date,type,description\n`; `.consumption.csv` `created\n`; `.stocks.csv` empty; `.sheet.csv` empty; `.timezones.json` `[]`; `.readitlater.json` `{"items":[]}` pretty; `.bookmarks.json` `{"bookmarks":[],"updatedAt":""}` pretty; `.travel.json` = serialize(parse("")) (name = current year); `.vacation.json` = serialize(emptyVacation("Vacation")); `.settings.json` = serialized default palette settings (folder `.kh`, name `command-palette`); `.board-overview.json` `{}`. "Pretty" = `JSON.stringify(v, null, 2)`: check the wizard for a trailing newline when porting.
+5. **SearchModal**: one list capped at 50, order commands, filename matches (default 10, prefix before substring), content matches (code search `per_page=10`); deduped by path; no group headings. `kh search` keeps its own ranking (section 6) and `--limit` default 50.
+6. Habit suffix: `*.habit.csv` (confirmed by the wizard).
+7. Still unverifiable here: real GitHub (rate limits, git data API on a large tree; a `truncated` tree is an error in `Client::tree_at`), real keyring, share worker, KoSIT validation (golden compare only). `budget` and `data-collection` widget logic beyond the template: not ported (generic `kh csv`).
+
+## T0 seams (frozen)
+
+- `palette_kaihuman::error::KhError` (codes, exits, `from_status`).
+- `store`: `Store` (`kind name tree read commit`, provided `edit`/`edit_many` = re-read + re-apply once, then `Conflict`), `Entry File Base Change Commit Edits EditFn EditManyFn`, `check_path`, `content_sha` (local/mem version id: SHA-256 of the git blob framing, 40 hex; not a git sha), `DryRun`, `Store for Arc<S>`; backends `gh::GhStore`, `local::LocalStore` (`discover`, `--commit` = `git add -A` + `git commit` with hooks off), `mem::MemStore` (`interfere` = foreign write before the next commit). `store/cache.rs` and `search.rs` are empty, owned by C1.
+- `gh/client.rs` adds `default_branch head tree_at blob read_bytes put_bytes delete_file commit_files` (typed `KhError`); fake GitHub serves the git data API (`tests/it/fake_github.rs`, header comment).
+- `ops::{Ctx, Outcome}` and every ops/formats module (business ones too) declared, empty, owner in the first doc line.
+- `crates/kh`: `cli.rs` (all nouns, global flags, dispatch), `ctx.rs` (`backend store op now confirm token secrets`; `KH_NOW`, `KH_TEST_SECRETS` for tests), `out.rs` (`object outcome list note error`), `cmd/<noun>.rs` stubs (exit 1), `tests/it/main.rs` with every noun's test module declared (lanes fill `<noun>.rs`, never edit `main.rs`). Lanes replace only their `cmd/<noun>.rs` (`Args` + `run`). `kh status|auth|repo|help --agent` work.
 
 ## 10. Session split
 
