@@ -8,7 +8,7 @@ use palette_core::model::{DetailView, Input, PromptView, Row, Toast, UiModel, Vi
 use palette_core::proto::{Badge, Choice, DetailFormat, StepKind, Tone};
 
 fn doc() -> PaletteDoc {
-    PaletteDoc::new(Theme::Dark, 1.0).expect("document builds")
+    PaletteDoc::new(&Theme::dark(), 1.0).expect("document builds")
 }
 
 fn row(t: &str) -> Row {

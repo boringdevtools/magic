@@ -7,4 +7,5 @@ pub mod daemon;
 pub mod editor_host;
 pub mod query;
 pub mod shell;
+pub mod theme_live;
 pub mod ui;

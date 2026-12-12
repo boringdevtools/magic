@@ -234,7 +234,7 @@ pub struct EditDoc {
     stats: Stats,
 }
 
-fn skeleton(theme: Theme) -> String {
+fn skeleton(theme: &Theme) -> String {
     let slots = "<span class=\"off\"></span>".repeat(SLOTS);
     let rows = format!("<div class=\"r off\">{slots}</div>").repeat(MAX_EDIT_ROWS);
     let row = "<div class=\"row off\"><div class=\"sec off\"></div><div class=\"main\">\
@@ -256,10 +256,11 @@ fn skeleton(theme: Theme) -> String {
 
 impl EditDoc {
     /// `w` x `h` is the window in CSS px; `scale` the output scale factor.
-    pub fn new(theme: Theme, w: u32, h: u32, scale: f32) -> Result<Self> {
-        let scheme = match theme {
-            Theme::Dark => ColorScheme::Dark,
-            Theme::Light => ColorScheme::Light,
+    pub fn new(theme: &Theme, w: u32, h: u32, scale: f32) -> Result<Self> {
+        let scheme = if theme.dark {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
         };
         let opts = Options {
             color_scheme: scheme,
@@ -311,7 +312,7 @@ impl EditDoc {
                 .ok_or_else(|| anyhow!("editor document: switcher pool"))?,
             rows,
             doc,
-            theme,
+            theme: theme.clone(),
             shown: MAX_EDIT_ROWS,
             size: (0, 0),
             scale,
@@ -329,8 +330,8 @@ impl EditDoc {
         &mut self.doc
     }
 
-    pub fn theme(&self) -> Theme {
-        self.theme
+    pub fn theme(&self) -> &Theme {
+        &self.theme
     }
 
     pub fn stats(&self) -> Stats {
@@ -495,7 +496,7 @@ impl EditDoc {
             } else {
                 dom.text(self.ph)
             },
-            theme: self.theme,
+            theme: self.theme.clone(),
             ..EditSnap::default()
         };
         for node in &self.rows {
@@ -579,7 +580,7 @@ mod tests {
     use crate::shell::buffers::Painter;
 
     fn doc() -> EditDoc {
-        EditDoc::new(Theme::Dark, 760, 520, 1.0).expect("document builds")
+        EditDoc::new(&Theme::dark(), 760, 520, 1.0).expect("document builds")
     }
 
     fn row(spans: &[(SpanKind, &str)], caret: Option<usize>) -> FrameRow {
@@ -855,7 +856,7 @@ mod tests {
     fn edit_doc_cell_px_is_scale_independent() {
         let mut a = doc();
         let (w1, h1) = a.cell_px();
-        let mut b = EditDoc::new(Theme::Dark, 760, 520, 2.0).unwrap();
+        let mut b = EditDoc::new(&Theme::dark(), 760, 520, 2.0).unwrap();
         let (w2, h2) = b.cell_px();
         assert!(w1 > 4.0 && w1 < 14.0, "cell width {w1}");
         assert!((w1 - w2).abs() < 0.3, "{w1} vs {w2}");
@@ -877,7 +878,7 @@ mod tests {
         assert!((w - cw).abs() < 1e-3);
     }
 
-    fn corner(theme: Theme) -> [u8; 4] {
+    fn corner(theme: &Theme) -> [u8; 4] {
         let mut d = EditDoc::new(theme, 200, 120, 1.0).unwrap();
         d.apply(&frame(vec![text("x")]), &Chrome::default());
         let mut p = Painter::default();
@@ -888,7 +889,7 @@ mod tests {
 
     #[test]
     fn edit_doc_closed_find_bar_and_switcher_paint_nothing() {
-        let mut d = EditDoc::new(Theme::Dark, 400, 200, 1.0).unwrap();
+        let mut d = EditDoc::new(&Theme::dark(), 400, 200, 1.0).unwrap();
         let mut f = frame(vec![text("x")]);
         f.find = Some(FindBar {
             query: "q".into(),
@@ -905,19 +906,21 @@ mod tests {
         f.find = None;
         d.apply(&f, &Chrome::default());
         let closed = at(p.paint(d.document(), 400, 200, 1.0));
-        assert_eq!(
-            closed,
-            [0x1b, 0x1d, 0x23],
-            "closed bar leaves the background"
-        );
+        let bg = Theme::dark().color("bg").unwrap();
+        assert_eq!(closed, bg[..3], "closed bar leaves the background");
         assert_ne!(open, closed, "open bar is painted");
     }
 
     #[test]
     fn edit_doc_light_and_dark_paint() {
-        let dark = corner(Theme::Dark);
-        let light = corner(Theme::Light);
-        assert_eq!(dark, [0x1b, 0x1d, 0x23, 0xff], "dark --bg");
-        assert_eq!(light, [0xfb, 0xfb, 0xfd, 0xff], "light --bg");
+        let dark = corner(&Theme::dark());
+        let light = corner(&Theme::light());
+        assert_eq!(Some(dark), Theme::dark().color("bg"), "dark --bg");
+        assert_eq!(Some(light), Theme::light().color("bg"), "light --bg");
+        let (mid, _) = Theme::from_setting(
+            Some(&palette_core::theme::ThemeSetting::Name("midnight".into())),
+            || None,
+        );
+        assert_eq!(Some(corner(&mid)), mid.color("bg"), "named theme --bg");
     }
 }

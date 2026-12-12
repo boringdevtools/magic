@@ -16,7 +16,7 @@ use super::prompt::{MAX_CHOICES, PromptNodes};
 use super::rows::tone_name;
 use super::theme::{self, Theme};
 
-fn skeleton(theme: Theme) -> String {
+fn skeleton(theme: &Theme) -> String {
     let row = "<div class=\"row off\"><div class=\"sec off\"></div><div class=\"main\">\
 <span class=\"ico\"></span><span class=\"col\"><span class=\"t\"></span><span class=\"s off\"></span></span>\
 <span class=\"bdg off\"></span><span class=\"hint off\"></span><span class=\"chev off\">&#8250;</span></div></div>";
@@ -98,10 +98,11 @@ pub struct PaletteDoc {
 
 impl PaletteDoc {
     /// `scale` is the output scale factor; the viewport is the panel in physical pixels.
-    pub fn new(theme: Theme, scale: f32) -> Result<Self> {
-        let scheme = match theme {
-            Theme::Dark => ColorScheme::Dark,
-            Theme::Light => ColorScheme::Light,
+    pub fn new(theme: &Theme, scale: f32) -> Result<Self> {
+        let scheme = if theme.dark {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
         };
         let opts = Options {
             color_scheme: scheme,

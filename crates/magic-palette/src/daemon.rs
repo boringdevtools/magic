@@ -219,6 +219,7 @@ pub fn serve(shell: &mut dyn Shell, listener: UnixListener, cfg: AppConfig) -> R
             }
         });
     }
+    crate::theme_live::watch(cfg.paths.settings_file(), queue.clone(), waker.clone());
     let mut app = App::new(cfg, waker, queue)?;
     app.set_waits(waits);
     let r = shell.run(&mut app);
