@@ -74,6 +74,8 @@ pub struct Stats {
     pub top_frames: u64,
     /// Last editor toplevel paint duration.
     pub top_last_paint: Duration,
+    /// Editor toplevel: key or text event dispatched → the buffer showing it committed.
+    pub top_key_to_paint: Vec<Duration>,
 }
 
 /// User data for the protocol objects SCTK does not wrap (dispatched via `Dispatch2`).
@@ -402,6 +404,7 @@ impl Shell for LayerShell {
     }
 
     fn run(&mut self, handler: &mut dyn Handler) -> Result<()> {
+        let mut key_at: Option<Instant> = None;
         loop {
             // Pending work from the last round (e.g. a paint waiting for a free buffer) must
             // not block: poll, else sleep until an fd fires.
@@ -422,6 +425,13 @@ impl Shell for LayerShell {
                 }
             }
             let events = std::mem::take(&mut self.state.top_pending);
+            if key_at.is_none()
+                && events
+                    .iter()
+                    .any(|e| matches!(e, ShellEvent::Key(_) | ShellEvent::Text(_)))
+            {
+                key_at = Some(Instant::now());
+            }
             for ev in events {
                 if handler.toplevel_event(self, ev) == Flow::Exit {
                     self.hide();
@@ -433,8 +443,16 @@ impl Shell for LayerShell {
             if let Err(e) = self.paint(handler) {
                 eprintln!("magic-palette: paint: {e:#}");
             }
+            let before = self.state.stats.lock().map_or(0, |s| s.top_frames);
             if let Err(e) = self.state.paint_top(&mut self.top_painter, handler) {
                 eprintln!("magic-palette: paint editor: {e:#}");
+            }
+            if let Some(t) = key_at
+                && let Ok(mut s) = self.state.stats.lock()
+                && s.top_frames > before
+            {
+                s.top_key_to_paint.push(t.elapsed());
+                key_at = None;
             }
             self.conn.flush().ok();
         }

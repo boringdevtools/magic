@@ -105,12 +105,17 @@ pub fn run(opts: Options) -> Result<i32> {
     };
     let over = std::env::var(SHELL_ENV).ok();
     let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    #[cfg(target_os = "linux")]
+    let mut layer_stats = None;
     let mut sh: Box<dyn Shell> = match shell::choose(over.as_deref(), wayland, wayland) {
         Err(e) => bail!(e),
         Ok(Kind::Null) => Box::new(NullShell::default()),
         #[cfg(target_os = "linux")]
         Ok(Kind::Layer) => match shell::layer::LayerShell::connect() {
-            Ok(l) => Box::new(l),
+            Ok(l) => {
+                layer_stats = Some(l.stats());
+                Box::new(l)
+            }
             Err(e) if over.is_none() => {
                 // No `zwlr_layer_shell_v1` (GNOME): the winit window.
                 if opts.debug {
@@ -123,6 +128,13 @@ pub fn run(opts: Options) -> Result<i32> {
         Ok(_) => winit()?,
     };
     let result = serve(sh.as_mut(), listener, cfg);
+    #[cfg(target_os = "linux")]
+    if opts.debug
+        && let Some(st) = layer_stats
+        && let Ok(st) = st.lock()
+    {
+        eprintln!("magic-palette: {}", editor_timings(&st));
+    }
     let _ = std::fs::remove_file(paths.socket());
     result.map(|_| 0)
 }
@@ -143,7 +155,12 @@ fn request(req: sock::Request, queue: &Queue, waker: &dyn Wake, waits: &Waits) -
         }
         if *wait {
             let (tx, r) = std::sync::mpsc::channel();
-            waits.lock().unwrap().entry(p).or_default().push(tx);
+            waits
+                .lock()
+                .unwrap()
+                .entry((p, req.sent_at_ms))
+                .or_default()
+                .push(tx);
             rx = Some(r);
         }
     }
@@ -155,6 +172,32 @@ fn request(req: sock::Request, queue: &Queue, waker: &dyn Wake, waits: &Waits) -
             .unwrap_or_else(|_| Reply::Err("the palette daemon quit".into())),
         None => Reply::Ok,
     }
+}
+
+/// `daemon --debug` exit line: editor open → frame and key → paint (p50/p95/max, ms).
+#[cfg(target_os = "linux")]
+fn editor_timings(st: &shell::layer::Stats) -> String {
+    let q = |v: &[std::time::Duration]| {
+        let mut ms: Vec<f64> = v.iter().map(|d| d.as_secs_f64() * 1e3).collect();
+        ms.sort_by(f64::total_cmp);
+        let at = |p: f64| ms[((ms.len() - 1) as f64 * p).round() as usize];
+        if ms.is_empty() {
+            "n=0".to_string()
+        } else {
+            format!(
+                "n={} p50={:.1} p95={:.1} max={:.1}",
+                ms.len(),
+                at(0.5),
+                at(0.95),
+                at(1.0)
+            )
+        }
+    };
+    format!(
+        "editor timings: open→frame {} | key→paint {}",
+        q(&st.top_open_to_frame),
+        q(&st.top_key_to_paint)
+    )
 }
 
 /// Socket thread + shell loop; returns what the app measured.

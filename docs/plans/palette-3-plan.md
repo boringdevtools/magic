@@ -158,6 +158,9 @@ settings go through `ready.contribute`).
 
 ## 3. Protocol (final, version 1)
 
+Built-in editor additions (cap `editor_builtin`, event `save`, `rev`/`base_rev`/`keys`/`syntax`/
+`read_only`/`placeholder`/`cursor`/`close`, socket `edit`): `palette-editor-plan.md` section 4.
+
 Transport: child stdin/stdout, UTF-8 JSON, one object per line, ≤ 1 MiB per line (longer = plugin
 killed, counts as a crash), stderr → daemon log (never parsed). Unknown fields are ignored; unknown
 `type` → `error`. Host ids (`id`) are increasing integers; plugin-side effect ids (`rid`) are strings
