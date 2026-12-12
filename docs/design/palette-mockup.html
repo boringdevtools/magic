@@ -1,0 +1,57 @@
+<!doctype html><meta charset="utf-8"><style>
+:root{--bg:#090a0c;--surface:#101316;--s2:#181b1e;--line:#212324;--edge:#303133;--fg:#f9fafb;--dim:#7f8590;--dim-s:#979ca5;--acc:#0092f9;--acc-s:#25a2f9;--sel:#0c334f;--mark:#0092f9;--ok:#6dba70;--warn:#f5b75b;--bad:#f97676;--hov:#17181a;--back:#16181d}
+body.light{--bg:#ffffff;--surface:#f9fafb;--s2:#f3f4f6;--line:#e5e7eb;--edge:#d2d5da;--fg:#090a0c;--dim:#5f636d;--dim-s:#565a63;--acc:#006bb9;--acc-s:#015c9f;--sel:#bbd6eb;--mark:#006bb9;--ok:#3a7f40;--warn:#8f6724;--bad:#c42b39;--hov:#f0f0f0;--back:#16181d}
+*{box-sizing:border-box}body{margin:0;background:var(--back);font:15px Inter,sans-serif;color:var(--fg);width:800px;height:520px;display:flex;align-items:center;justify-content:center}
+#panel{position:relative;width:720px;height:460px;background:var(--bg);border:1px solid var(--edge);border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+#bar{height:56px;display:flex;align-items:center;padding:0 16px;border-bottom:1px solid var(--line);font-size:18px}
+.chip{height:24px;line-height:24px;padding:0 8px;border-radius:6px;background:var(--s2);color:var(--acc);font-size:12px;font-weight:600;margin-right:10px}
+.caret{width:2px;height:22px;background:var(--acc);margin-left:1px}.grow{flex:1}.cnt{font-size:12px;color:var(--dim)}
+#body{flex:1;display:flex;overflow:hidden}
+#list{flex:1;padding:10px 8px;overflow:hidden}
+.sec{height:24px;line-height:24px;padding:0 10px;font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--dim)}
+.row{position:relative;height:42px;margin:1px 0;padding:0 10px;border-radius:8px;display:flex;align-items:center}
+.row.sel{background:var(--sel)}.row.sel:before{content:"";position:absolute;left:0;top:10px;width:3px;height:22px;border-radius:2px;background:var(--mark)}
+.row.hov{background:var(--hov)}
+.ico{width:24px;height:24px;border-radius:6px;background:var(--s2);color:var(--dim);font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center;margin-right:12px}
+.row.sel .ico{color:var(--acc-s)}
+.col{flex:1;min-width:0}.t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:500}.t b{color:var(--acc);font-weight:600}.row.sel .t b{color:var(--acc-s)}
+.s{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}.row.sel .s{color:var(--dim-s)}
+.bdg{height:18px;line-height:18px;padding:0 7px;border-radius:9px;font-size:11px;font-weight:600;margin-left:8px;background:var(--s2)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+.k{display:inline-block;min-width:18px;height:18px;line-height:16px;padding:0 4px;border-radius:4px;border:1px solid var(--edge);background:var(--s2);font-size:11px;color:var(--dim-s);text-align:center;margin-left:4px}
+.hint{font-size:12px;color:var(--dim-s);margin-left:8px;white-space:nowrap}
+#foot{height:32px;display:flex;align-items:center;padding:0 12px 0 16px;border-top:1px solid var(--line);font-size:12px;color:var(--dim);background:var(--surface)}
+#foot .a{margin-left:14px;color:var(--dim)}#foot .a b{color:var(--fg);font-weight:500}
+.sep{width:1px;height:14px;background:var(--edge);margin-left:14px}
+#act{position:absolute;right:8px;bottom:40px;width:300px;background:var(--surface);border:1px solid var(--edge);border-radius:10px;padding:6px}
+#act .ar{height:32px;border-radius:6px;padding:0 8px;display:flex;align-items:center;font-size:13px}#act .ar.sel{background:var(--sel)}
+#act .ah{font-size:11px;color:var(--dim);padding:4px 8px 6px;font-weight:600}#act .hr{height:1px;background:var(--line);margin:4px 0}
+#act .f{height:30px;border-top:1px solid var(--line);margin:4px -6px -6px;padding:0 14px;display:flex;align-items:center;color:var(--dim);font-size:13px}
+#det{width:392px;border-left:1px solid var(--line);padding:14px 18px;overflow:hidden}
+#det h1{font-size:16px;font-weight:600;margin:0 0 4px}#det .m{font-size:12px;color:var(--dim);margin-bottom:10px}#det p{font-size:14px;line-height:1.5;margin:0 0 8px}
+#det code{font:13px monospace;background:var(--s2);border-radius:4px;padding:1px 4px}#det .kv{display:flex;font-size:12px;height:24px;align-items:center;border-top:1px solid var(--line)}#det .kv span:first-child{width:90px;color:var(--dim)}
+.dim{opacity:.45}
+</style><body>
+<div id="panel"><div id="bar"><span class="chip">p</span><span>meet</span><span class="caret"></span><span class="grow"></span><span class="cnt">2 of 7</span></div>
+<div id="body"><div id="list" class="A">
+<div class="sec">Prompts</div>
+<div class="row sel"><span class="ico">P</span><span class="col"><div class="t">Summarise a <b>meet</b>ing</div><div class="s">#meetings #summary · Summarise the notes below as decisions…</div></span><span class="bdg ok B">synced</span><span class="hint A">Copy<span class="k">↵</span></span></div>
+<div class="row"><span class="ico">P</span><span class="col"><div class="t"><b>Meet</b>ing agenda</div><div class="s">#meetings · Create a 30 minute agenda for: {{topic}}</div></span></div>
+<div class="sec">Business</div>
+<div class="row hov"><span class="ico">J</span><span class="col"><div class="t">Add todo for acme-gmbh</div><div class="s">.kh/business/clients/acme-gmbh/todos.todos.md</div></span><span class="bdg warn A">2 open</span><span class="hint A">›</span></div>
+<div class="row"><span class="ico bad">!</span><span class="col"><div class="t bad">GitHub: rate limit reached</div><div class="s">Retry in 12 min · showing cached results</div></span></div>
+<div class="sec">Search the web</div>
+<div class="row"><span class="ico">G</span><span class="col"><div class="t">Search Google for “<b>meet</b>”</div><div class="s">google.com</div></span></div>
+</div>
+<div id="det" class="B"><h1>Summarise a meeting</h1><div class="m">prompts/summarise-meeting.md · edited 3 d ago</div>
+<p>Summarise the notes below as <code>decisions</code>, open questions and owners. Keep it under 150 words.</p><p>Use plain language. One line per owner.</p>
+<div class="kv"><span>Tags</span><span>#meetings #summary</span></div><div class="kv"><span>Variables</span><span>{{notes}}</span></div><div class="kv"><span>Used</span><span>14 times</span></div></div>
+</div>
+<div id="foot"><span>Prompts</span><span class="grow"></span><span class="a"><b>Copy</b><span class="k">↵</span></span><span class="a B"><b>Preview</b><span class="k">⇥</span></span><span class="sep"></span><span class="a"><b>Actions</b><span class="k">Ctrl</span><span class="k">K</span></span></div>
+<div id="act" class="A"><div class="ah">Summarise a meeting</div>
+<div class="ar sel">Copy to clipboard<span class="grow"></span><span class="k">↵</span></div>
+<div class="ar">Paste into the focused window<span class="grow"></span><span class="k">Ctrl</span><span class="k">↵</span></div>
+<div class="ar">Edit prompt<span class="grow"></span><span class="k">Ctrl</span><span class="k">E</span></div>
+<div class="hr"></div><div class="ar bad">Delete prompt<span class="grow"></span><span class="k">Ctrl</span><span class="k">⌫</span></div>
+<div class="f">Filter actions…</div></div>
+</div>
+<script>const q=new URLSearchParams(location.search);if(q.get('t')=='light')document.body.classList.add('light');const hide=q.get('v')=='B'?'.A':'.B';document.querySelectorAll(hide).forEach(e=>{if(e.id!='list')e.style.display='none'});</script>
