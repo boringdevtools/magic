@@ -195,7 +195,7 @@ tch auth0 --section auth          # one part: vars|auth|tasks|gotchas|output|com
 tch agent                         # the line for AGENTS.md / CLAUDE.md
 ```
 
-`tch agent` prints: `Before using an unfamiliar CLI or API, run "magic teach <tool>" once; exit 3 = no doc, use --help.` `tch list` shows every doc found.
+`tch agent` prints: `Before using an unfamiliar CLI or API, run "magic teach <tool>" once; exit 3 = no doc, use --help. To write a doc: "magic teach guide".` `tch list` shows every doc found. `tch guide` prints a compact authoring page for agents (fields, caps, lint rules, var and secret syntax, list vars, overlays, an example, the workflow), generated from the same constants `tch lint` uses.
 
 ### Writing a doc
 
@@ -299,6 +299,34 @@ text = "Read-only commands only on this tenant from an agent session."
 - User overlay: `~/.config/magic/teach/overlays/<tool>.toml`; lines show as `(user)`.
 - Project overlay: `.magic/teach/<tool>.toml` in the repo (found by walking up, stopping at the `.git` directory); lines show as `(project)`. It is ignored until a human runs `tch trust` in a terminal; a changed file is untrusted again. `tch trust --revoke` removes the trust.
 - Secrets are references only: `{ env = "NAME" }` prints `$NAME`; `{ ee = "<file>", env = "NAME" }` also prints the `ee exec <file> --` prefix. Token-like plain values are rejected.
+- Marketplace overlay: a marketplace may ship `overlays/<tool>.toml` for a doc from any marketplace (or a local one); lines show as `(<market>)`. Order: doc default < marketplace overlays < user < project.
+
+#### List vars
+
+A var with `kind = "list"` holds a table of values, e.g. several tenants. It is never substituted into commands; the page lists it as its own block.
+
+```toml
+# doc
+[[var]]
+name = "tenants"
+kind = "list"
+description = "Auth0 tenants"
+
+# overlay
+[vars]
+tenants = [
+  { name = "acme-prod", value = "acme-prod.eu.auth0.com", note = "read-only", env = "ACME_PROD_SECRET" },
+  { name = "acme-dev", value = "acme-dev.eu.auth0.com" },
+]
+```
+
+```text
+### tenants (user): Auth0 tenants
+- acme-prod = acme-prod.eu.auth0.com | env $ACME_PROD_SECRET | read-only
+- acme-dev = acme-dev.eu.auth0.com
+```
+
+At most 4 list vars per doc and 20 entries per list; `name` and `value` are required, `note` and `env` (a reference) optional. A list var cannot be secret or have a default. A higher scope replaces the whole list; `[]` means none.
 
 ### Marketplaces
 
@@ -320,7 +348,8 @@ tch remove auth0[@acme]
 - Installed copies are pinned in `lock.toml` by commit and sha256. An edited copy makes `tch <tool>` exit 4.
 - URLs: `owner/repo`, `https://`, `ssh://` or `git@host:`. Private repos work through your existing git credentials. Git runs with hooks off and a 60 s timeout; prompts are disabled.
 - Default marketplace: `boringdevtools/teach-docs`. Point it elsewhere with `MAGIC_TEACH_DEFAULT_URL`; `tch marketplace remove default` disables it.
-- Publish your own: put the docs in the repo root or `docs/`, run `tch index [dir]` (lints every doc, writes `teach-index.toml`, refuses on errors), commit and push.
+- Publish your own: put the docs in the repo root or `docs/` (overlays in `overlays/`), run `tch index [dir]` (lints every doc and overlay, writes `teach-index.toml`, refuses on errors), commit and push.
+- Shared values for a team: a private marketplace can hold only `overlays/<tool>.toml` (tenants, env var names, team gotchas). `tch install auth0@acme` installs it with the same consent, lock and sha256 rules; the doc must already be installed or local (else exit 3). If the marketplace has the doc too, both install together. `tch remove auth0@acme` removes both.
 
 ### Bootstrapping a doc
 
@@ -336,7 +365,7 @@ tch new petstore --from-openapi openapi.json [--tag pets]    # file or - for std
 ### Exit codes
 
 ```cv
-structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, install refused) | 2,usage | 3,no doc for this tool (use --help) | 4,integrity (installed doc edited or lock mismatch)
+structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, install refused) | 2,usage | 3,no doc for this tool (use --help) | 4,integrity (installed doc or overlay edited, or lock mismatch)
 ```
 
 <a id="palette"></a>
