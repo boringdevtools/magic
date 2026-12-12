@@ -221,6 +221,7 @@ impl Host {
                     timing: cfg.timing,
                     log: Some(cfg.paths.log_file()),
                     debug: cfg.debug,
+                    input: m.permissions.input,
                 },
                 events.clone(),
             );

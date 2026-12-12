@@ -77,6 +77,14 @@ pub struct Config {
     /// stderr and (with `debug`) redacted traces are appended here; `None` = discarded.
     pub log: Option<PathBuf>,
     pub debug: bool,
+    /// Manifest `[permissions] input`: the plugin may use `type_text`.
+    pub input: bool,
+}
+
+/// `type_text` without `[permissions] input` = the error the plugin gets back.
+pub fn effect_denied(effect: &Effect, input: bool) -> Option<&'static str> {
+    (matches!(effect, Effect::TypeText { .. }) && !input)
+        .then_some("type_text needs permission input")
 }
 
 enum Cmd {
@@ -586,6 +594,17 @@ impl Sup {
         }
         let msg = match msg {
             PluginMsg::Effect { rid, effect } => {
+                if let Some(why) = effect_denied(&effect, self.cfg.input) {
+                    if let Some(rid) = rid {
+                        self.write(&HostMsg::EffectResult {
+                            rid,
+                            ok: false,
+                            value: None,
+                            error: Some(why.into()),
+                        });
+                    }
+                    return;
+                }
                 if let (Some(r), Effect::SecretGet { .. }) = (&rid, &effect) {
                     self.secret_rids.insert(r.clone());
                 }
@@ -844,6 +863,7 @@ mod tests {
             timing: fast(),
             log: Some(dir.path().join("daemon.log")),
             debug: true,
+            input: false,
         };
         f(&mut cfg);
         let (tx, events) = channel();
@@ -1037,6 +1057,20 @@ mod tests {
         thread::sleep(Duration::from_millis(50));
         assert_eq!(recv_log(&t), "", "never spawned");
         t.p.shutdown();
+    }
+
+    #[test]
+    fn plugin_without_input_permission_gets_error() {
+        let t = Effect::TypeText {
+            text: "x".into(),
+            how: Default::default(),
+        };
+        assert_eq!(
+            effect_denied(&t, false),
+            Some("type_text needs permission input")
+        );
+        assert_eq!(effect_denied(&t, true), None);
+        assert_eq!(effect_denied(&Effect::Hide, false), None);
     }
 
     #[test]

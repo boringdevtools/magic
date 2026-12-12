@@ -12,6 +12,7 @@ pub mod open;
 pub mod save;
 pub mod secret;
 pub mod term;
+pub mod type_text;
 
 /// Short error text for a toast or `effect_result.error`.
 pub type FxResult<T> = Result<T, String>;
