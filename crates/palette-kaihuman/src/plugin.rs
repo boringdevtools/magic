@@ -178,6 +178,7 @@ pub struct Cx {
     waiters: Arc<Waiters>,
     rid: Arc<AtomicU64>,
     hello: Arc<RwLock<Hello>>,
+    serial: Arc<Mutex<Option<mpsc::Sender<Serial>>>>,
 }
 
 /// Wall clock in ms since the epoch.
@@ -203,6 +204,7 @@ impl Cx {
             waiters: Arc::default(),
             rid: Arc::default(),
             hello: Arc::default(),
+            serial: Arc::default(),
         }
     }
 
@@ -257,6 +259,35 @@ impl Cx {
         if let Some(tx) = tx {
             let _ = tx.send(r);
         }
+    }
+
+    /// Runs `f` on the serial thread, after the `editor` / `event` messages already queued (state
+    /// those handlers own, e.g. the braindump editor). Without a running loop, or after
+    /// shutdown, `f` runs here.
+    pub fn on_serial(&self, f: impl FnOnce(&Cx) + Send + 'static) {
+        let tx = self.serial.lock().ok().and_then(|s| s.clone());
+        match tx {
+            Some(tx) => {
+                if let Err(mpsc::SendError(Serial::Run(f))) = tx.send(Serial::Run(Box::new(f))) {
+                    f(self);
+                }
+            }
+            None => f(self),
+        }
+    }
+
+    /// [`on_serial`](Self::on_serial) and waits ≤ `timeout` for its answer.
+    pub fn on_serial_wait<T: Send + 'static>(
+        &self,
+        timeout: Duration,
+        f: impl FnOnce(&Cx) -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let (tx, rx) = mpsc::channel();
+        self.on_serial(move |cx| {
+            let _ = tx.send(f(cx));
+        });
+        rx.recv_timeout(timeout)
+            .map_err(|_| "busy: try again in a moment".to_string())
     }
 
     pub fn settings(&self) -> Settings {
@@ -467,7 +498,11 @@ pub fn run() -> i32 {
 enum Serial {
     Editor(EditorMsg),
     Event(EventName),
+    Run(SerialFn),
 }
+
+/// Work queued on the serial thread ([`Cx::on_serial`]).
+pub type SerialFn = Box<dyn FnOnce(&Cx) + Send>;
 
 /// The loop. Returns the exit code (0 after `shutdown` or EOF).
 pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, setup: Setup) -> i32 {
@@ -480,14 +515,22 @@ pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, setup: Se
     let mut workers: Vec<std::thread::JoinHandle<()>> = Vec::new();
 
     let (stx, srx) = mpsc::channel::<Serial>();
+    if let Ok(mut s) = cx.serial.lock() {
+        *s = Some(stx.clone());
+    }
     let serial = {
         let (cx, modes) = (cx.clone(), modes.clone());
         std::thread::spawn(move || {
             for msg in srx {
+                if let Serial::Run(f) = msg {
+                    f(&cx);
+                    continue;
+                }
                 for (_, m) in modes.iter() {
                     match &msg {
                         Serial::Editor(ev) => m.editor(&cx, ev),
                         Serial::Event(name) => m.event(&cx, *name),
+                        Serial::Run(_) => {}
                     }
                 }
             }
@@ -587,6 +630,10 @@ pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, setup: Se
         }
     }
     drop(stx);
+    // The last sender: the serial thread drains its queue, runs the shutdown hooks and ends.
+    if let Ok(mut s) = cx.serial.lock() {
+        s.take();
+    }
     // Shutdown hooks run after every queued editor/event message.
     let _ = serial.join();
     for w in workers {

@@ -247,7 +247,8 @@ impl Sup {
         if let Some(p) = &self.cfg.log
             && let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(p)
         {
-            let _ = writeln!(f, "[{}] {line}", self.cfg.name);
+            // One write per line (O_APPEND): the stderr thread writes to the same file.
+            let _ = f.write_all(format!("[{}] {line}\n", self.cfg.name).as_bytes());
         }
     }
 
@@ -458,7 +459,7 @@ impl Sup {
             thread::spawn(move || {
                 for l in BufReader::new(err).lines().map_while(Result::ok) {
                     if let Ok(mut f) = fs::OpenOptions::new().create(true).append(true).open(&log) {
-                        let _ = writeln!(f, "[{name}] stderr: {l}");
+                        let _ = f.write_all(format!("[{name}] stderr: {l}\n").as_bytes());
                     }
                 }
             });

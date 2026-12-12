@@ -6,7 +6,7 @@
 //! T3.2 (marketplace, plugin).
 mod client;
 mod consent;
-mod doctor;
+pub(crate) mod doctor;
 mod market;
 mod plugin_cli;
 mod query;
@@ -143,11 +143,58 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
     }
 }
 
-pub fn run(args: Vec<String>) -> Result<()> {
+/// `--yes` / `-y` for marketplace and plugin commands: removed before `parse` (only ahead of a `--`).
+fn strip_yes(args: Vec<String>) -> (Vec<String>, bool) {
+    if !matches!(
+        args.first().map(String::as_str),
+        Some("marketplace" | "plugin")
+    ) {
+        return (args, false);
+    }
+    let end = args.iter().position(|a| a == "--").unwrap_or(args.len());
+    let mut yes = false;
+    let out = args
+        .into_iter()
+        .enumerate()
+        .filter(|(i, a)| {
+            let y = *i < end && (a == "--yes" || a == "-y");
+            yes |= y;
+            !y
+        })
+        .map(|(_, a)| a)
+        .collect();
+    (out, yes)
+}
+
+pub fn run(mut args: Vec<String>) -> Result<()> {
+    // `magic palette --debug <cmd>`: latency and auto-start lines on stderr (client commands).
+    let debug = args.first().is_some_and(|a| a == "--debug");
+    if debug {
+        args.remove(0);
+    }
+    let (args, yes) = strip_yes(args);
     match parse(&args) {
         Ok(Action::Help) => {
             println!("{USAGE}");
             Ok(())
+        }
+        Ok(Action::Query { mode, json, text }) => query::run(mode.as_deref(), json, &text),
+        Ok(
+            a @ (Action::MarketAdd(_)
+            | Action::MarketList
+            | Action::MarketRemove(_)
+            | Action::PluginInstall(_)
+            | Action::PluginUpdate(_)
+            | Action::PluginRemove(_)
+            | Action::PluginEnable(_)
+            | Action::PluginDisable(_)
+            | Action::PluginList
+            | Action::PluginLint(_)
+            | Action::PluginRun { .. }),
+        ) => market::finish(market::dispatch(a, yes)),
+        Ok(a) if client::handles(&a) => {
+            let code = client::run(&a, debug)?;
+            std::process::exit(code);
         }
         Ok(a) => {
             eprintln!("palette: {a:?} is not implemented yet");
