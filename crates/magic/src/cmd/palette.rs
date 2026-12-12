@@ -17,6 +17,7 @@ pub const USAGE: &str = "usage: magic palette <command>   (alias: pal)
   toggle | show | hide | quit      control the palette daemon (started on demand)
   daemon                           run magic-palette in the foreground
   open <plugin.view>               open a plugin view (e.g. kaihuman.braindump)
+  edit <file> [--title T] [--wait] edit a file in the built-in editor (--wait: until closed)
   query [--mode m] [--json] <text> run a query without the UI, print the rows
   marketplace add <url> | list | remove <name>
   plugin install <name> | update [name] | remove <name> | enable <name> | disable <name>
@@ -32,6 +33,11 @@ pub enum Action {
     Quit,
     Daemon,
     Open(String),
+    Edit {
+        path: String,
+        title: Option<String>,
+        wait: bool,
+    },
     Query {
         mode: Option<String>,
         json: bool,
@@ -88,6 +94,23 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
         "quit" => none(Action::Quit),
         "daemon" => none(Action::Daemon),
         "open" => one(rest, "view (plugin.view)").map(Action::Open),
+        "edit" => {
+            let (mut path, mut title, mut wait) = (None, None, false);
+            let mut it = rest.iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--wait" | "-w" => wait = true,
+                    "--title" => title = Some(it.next().ok_or("--title needs a value")?.clone()),
+                    f if f.starts_with('-') && f != "-" => {
+                        return Err(format!("unknown flag {f}"));
+                    }
+                    _ if path.is_some() => return Err("edit takes one file".into()),
+                    _ => path = Some(a.clone()),
+                }
+            }
+            let path = path.ok_or("want one file")?;
+            Ok(Action::Edit { path, title, wait })
+        }
         "query" => {
             let (mut mode, mut json, mut words) = (None, false, Vec::new());
             let mut it = rest.iter();
@@ -230,6 +253,22 @@ mod tests {
             ("daemon", Daemon),
             ("open kaihuman.braindump", Open("kaihuman.braindump".into())),
             (
+                "edit notes.md",
+                Edit {
+                    path: "notes.md".into(),
+                    title: None,
+                    wait: false,
+                },
+            ),
+            (
+                "edit --wait /tmp/COMMIT_EDITMSG --title Commit",
+                Edit {
+                    path: "/tmp/COMMIT_EDITMSG".into(),
+                    title: Some("Commit".into()),
+                    wait: true,
+                },
+            ),
+            (
                 "query --mode symbols --json arrow up",
                 Query {
                     mode: Some("symbols".into()),
@@ -277,6 +316,10 @@ mod tests {
         for bad in [
             "toggle now",
             "open",
+            "edit",
+            "edit a b",
+            "edit --title",
+            "edit --nope a",
             "query --mode",
             "query --nope x",
             "marketplace",

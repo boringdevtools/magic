@@ -31,6 +31,14 @@ fn to_cmd(a: &Action) -> Option<Cmd> {
         Action::Hide => Cmd::Hide,
         Action::Quit => Cmd::Quit,
         Action::Open(v) => Cmd::Open(v.clone()),
+        // The daemon wants an absolute path; `-` and other odd names fail there.
+        Action::Edit { path, title, wait } => Cmd::Edit {
+            path: std::path::absolute(path)
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| path.clone()),
+            title: title.clone(),
+            wait: *wait,
+        },
         _ => return None,
     })
 }
@@ -137,6 +145,48 @@ pub fn send_with_start(
     }
 }
 
+/// `edit`: like [`send_with_start`], but the reply may take as long as the editor window stays
+/// open (`--wait`), so the read has no timeout.
+pub fn send_untimed(
+    socket: &Path,
+    cmd: &Cmd,
+    start: &mut dyn FnMut() -> anyhow::Result<()>,
+    wait: Duration,
+) -> anyhow::Result<Reply> {
+    use std::io::{BufRead, BufReader, ErrorKind, Write};
+    use std::os::unix::net::UnixStream;
+    let gone =
+        |e: &std::io::Error| matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused);
+    let mut s = match UnixStream::connect(socket) {
+        Ok(s) => s,
+        Err(e) if gone(&e) => {
+            start()?;
+            let deadline = Instant::now() + wait;
+            loop {
+                match UnixStream::connect(socket) {
+                    Ok(s) => break s,
+                    Err(e) if gone(&e) && Instant::now() < deadline => {
+                        sleep(Duration::from_millis(20))
+                    }
+                    Err(e) if gone(&e) => anyhow::bail!(
+                        "the palette daemon did not come up within {}s",
+                        wait.as_secs()
+                    ),
+                    Err(e) => return Err(e.into()),
+                }
+            }
+        }
+        Err(e) => return Err(e.into()),
+    };
+    s.write_all(cmd.line(palette_core::sock::now_ms()).as_bytes())?;
+    let mut line = String::new();
+    BufReader::new(&s).read_line(&mut line)?;
+    if line.is_empty() {
+        anyhow::bail!("the daemon closed the connection without a reply");
+    }
+    Ok(Reply::parse(&line))
+}
+
 /// Run a daemon-facing action; the return value is the process exit code.
 pub fn run(a: &Action, debug: bool) -> anyhow::Result<i32> {
     if matches!(a, Action::Daemon) {
@@ -165,7 +215,12 @@ pub fn run(a: &Action, debug: bool) -> anyhow::Result<i32> {
     if matches!(cmd, Cmd::Quit) && matches!(send(&socket, &cmd), Err(SendError::NoDaemon)) {
         return Ok(0);
     }
-    let reply = match send_with_start(&socket, &cmd, &mut start, START_WAIT) {
+    let sent = if matches!(cmd, Cmd::Edit { .. }) {
+        send_untimed(&socket, &cmd, &mut start, START_WAIT)
+    } else {
+        send_with_start(&socket, &cmd, &mut start, START_WAIT)
+    };
+    let reply = match sent {
         Ok(r) => r,
         Err(e) => {
             eprintln!("palette: {e}");
@@ -272,6 +327,44 @@ mod tests {
         assert_eq!(r, Reply::Ok);
         assert!(!started.get());
         assert_eq!(h.join().unwrap(), Cmd::Toggle);
+    }
+
+    #[test]
+    fn edit_wait_reply_outlives_the_socket_timeout() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("p.sock");
+        let Bound::Listener(l) = bind(&p).unwrap() else {
+            panic!("bind");
+        };
+        let srv = thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut got = None;
+            handle(s, |r| {
+                got = Some(r.cmd);
+                thread::sleep(Duration::from_millis(2500));
+                Reply::Ok
+            })
+            .unwrap();
+            got.unwrap()
+        });
+        let a = Action::Edit {
+            path: "rel/notes.md".into(),
+            title: None,
+            wait: true,
+        };
+        let cmd = to_cmd(&a).unwrap();
+        let want = env::current_dir().unwrap().join("rel/notes.md");
+        assert_eq!(
+            cmd,
+            Cmd::Edit {
+                path: want.display().to_string(),
+                title: None,
+                wait: true
+            }
+        );
+        let r = send_untimed(&p, &cmd, &mut || panic!("running"), Duration::from_secs(1));
+        assert_eq!(r.unwrap(), Reply::Ok);
+        assert_eq!(srv.join().unwrap(), cmd);
     }
 
     #[test]

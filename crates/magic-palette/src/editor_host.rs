@@ -20,6 +20,8 @@ use crate::shell::ShellEvent;
 
 /// `editor.changed` debounce (protocol section 3).
 pub const DEBOUNCE_MS: u64 = 400;
+/// Presses on the same cell within this many ms count as a double/triple click.
+pub const CLICK_MS: u64 = 400;
 /// Status shown when a plugin text was not applied.
 pub const KEPT_YOURS: &str = "kept yours";
 /// Status shown when text would pass the editor limit.
@@ -155,6 +157,8 @@ pub struct Host<E: Core = Editor> {
     recovery: bool,
     metrics: Option<Metrics>,
     button_down: bool,
+    /// Last press: time, cell, click count (double/triple click detection).
+    last_click: Option<(u64, (usize, usize), u8)>,
     closed: bool,
 }
 
@@ -192,6 +196,7 @@ impl<E: Core> Host<E> {
             recovery: false,
             metrics: None,
             button_down: false,
+            last_click: None,
             closed: false,
         }
     }
@@ -242,6 +247,22 @@ impl<E: Core> Host<E> {
 
     pub fn set_metrics(&mut self, m: Metrics) {
         self.metrics = Some(m);
+    }
+
+    /// The text area is `cols` x `rows` cells (the app measures it from the document; a
+    /// `Resized` event only knows the window size).
+    pub fn resize(&mut self, cols: usize, rows: usize, now_ms: u64) -> Vec<Out> {
+        let o = self.ed.options();
+        if (o.cols, o.rows) == (cols.max(1), rows.max(1)) {
+            return vec![];
+        }
+        self.run(
+            Cmd::Resize {
+                cols: cols.max(1),
+                rows: rows.max(1),
+            },
+            now_ms,
+        )
     }
 
     /// Recovery file path, if configured.
@@ -528,12 +549,21 @@ impl<E: Core> Host<E> {
         match pressed {
             Some(true) => {
                 self.button_down = true;
+                let count = match self.last_click {
+                    Some((t, at, n))
+                        if now_ms.saturating_sub(t) <= CLICK_MS && at == (row, cell) =>
+                    {
+                        n % 3 + 1
+                    }
+                    _ => 1,
+                };
+                self.last_click = Some((now_ms, (row, cell), count));
                 self.run(
                     Cmd::Click {
                         row,
                         cell,
                         extend: false,
-                        count: 1,
+                        count,
                     },
                     now_ms,
                 )
@@ -1084,5 +1114,53 @@ mod tests {
         }
         assert!(h.plugin(&m, 0).is_empty());
         assert_eq!(h.text(), "");
+    }
+
+    #[test]
+    fn pointer_double_triple_click_and_resize_cells() {
+        let mut h = host(&[]);
+        h.set_metrics(Metrics {
+            x0: 0.0,
+            y0: 0.0,
+            cell_w: 10.0,
+            cell_h: 10.0,
+        });
+        let press = |h: &mut Host<Fake>, x: f32, now: u64| {
+            for p in [Some(true), Some(false)] {
+                h.shell(
+                    &ShellEvent::Pointer {
+                        x,
+                        y: 5.0,
+                        pressed: p,
+                    },
+                    now,
+                );
+            }
+        };
+        for (x, now) in [
+            (5.0, 0),
+            (5.0, 100),
+            (5.0, 200),
+            (5.0, 300),
+            (5.0, 1000),
+            (25.0, 1100),
+        ] {
+            press(&mut h, x, now);
+        }
+        let counts: Vec<u8> =
+            h.ed.cmds
+                .iter()
+                .filter_map(|c| match c {
+                    Cmd::Click { count, .. } => Some(*count),
+                    _ => None,
+                })
+                .collect();
+        assert_eq!(counts, vec![1, 2, 3, 1, 1, 1]);
+        h.ed.cmds.clear();
+        h.resize(40, 12, 0);
+        h.ed.opts.cols = 40;
+        h.ed.opts.rows = 12;
+        h.resize(40, 12, 0);
+        assert_eq!(h.ed.cmds, vec![Cmd::Resize { cols: 40, rows: 12 }]);
     }
 }
