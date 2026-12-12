@@ -5,7 +5,9 @@ use serde_json::{Value, json};
 
 use super::{Ctx, Outcome};
 use crate::error::KhError;
-use crate::formats::sheet::addr::{CellAddr, col_to_letters, letters_to_col, parse_a1, to_a1};
+use crate::formats::sheet::addr::{
+    CellAddr, MAX_COLS, MAX_ROWS, col_to_letters, letters_to_col, parse_a1, to_a1,
+};
 use crate::formats::sheet::meta::parse_sheet_meta;
 use crate::formats::sheet::model::Sheet;
 use crate::formats::sheet::types::{CellFormat, CellValue, ColumnFormat, ColumnMeta};
@@ -15,7 +17,7 @@ const SUFFIX: &str = ".sheet.csv";
 
 /// The sidecar of `name.sheet.csv`.
 pub fn meta_path(path: &str) -> String {
-    format!("{}.json", path.trim_end_matches(".csv"))
+    format!("{}.json", path.strip_suffix(".csv").unwrap_or(path))
 }
 
 fn check(path: &str) -> Result<(), KhError> {
@@ -47,10 +49,14 @@ fn cell_arg(s: &str) -> Result<CellAddr, KhError> {
 }
 
 fn col_arg(s: &str) -> Result<usize, KhError> {
-    if s.is_empty() || !s.chars().all(|c| c.is_ascii_alphabetic()) {
+    if s.is_empty() || s.len() > 3 || !s.chars().all(|c| c.is_ascii_alphabetic()) {
         return Err(KhError::Usage(format!("{s}: not a column (A, B, AA)")));
     }
-    Ok(letters_to_col(&s.to_ascii_uppercase()))
+    let c = letters_to_col(&s.to_ascii_uppercase());
+    if c >= MAX_COLS {
+        return Err(KhError::Usage(format!("{s}: past the last column")));
+    }
+    Ok(c)
 }
 
 fn range_arg(s: &str) -> Result<(CellAddr, CellAddr), KhError> {
@@ -105,9 +111,14 @@ pub fn show(
         ),
     };
     let mut out = Vec::new();
-    if size.rows == 0 && range.is_none() {
+    if size.rows == 0 || size.cols == 0 {
         return Ok(out);
     }
+    // Cells outside the used range are empty: never walk them.
+    let to = CellAddr {
+        row: to.row.min(size.rows - 1),
+        col: to.col.min(size.cols - 1),
+    };
     for row in from.row..=to.row {
         for col in from.col..=to.col {
             let a = CellAddr { row, col };
@@ -132,6 +143,7 @@ fn edit_sheet(
     path: &str,
     action: &str,
     msg: String,
+    create: bool,
     f: &dyn Fn(&mut Sheet) -> Result<(), KhError>,
 ) -> Result<Outcome, KhError> {
     check(path)?;
@@ -139,6 +151,9 @@ fn edit_sheet(
     let c = cx
         .store
         .edit_many(&[path, &mp], &cx.message(msg), &|files| {
+            if !create && files[0].is_none() {
+                return Err(KhError::NotFound(format!("{path}: no such file")));
+            }
             let mut sheet = load(files, "en-US")?;
             f(&mut sheet)?;
             let mut edits: Edits = vec![(path.to_string(), Some(sheet.to_csv().into_bytes()))];
@@ -159,6 +174,7 @@ pub fn set(cx: &Ctx, path: &str, cell: &str, value: &str) -> Result<Outcome, KhE
         path,
         "sheet.set",
         format!("kh: sheet set {path} {}", to_a1(a)),
+        true,
         &|s| {
             s.set(a, value);
             Ok(())
@@ -169,16 +185,24 @@ pub fn set(cx: &Ctx, path: &str, cell: &str, value: &str) -> Result<Outcome, KhE
 }
 
 pub fn row_add(cx: &Ctx, path: &str, at: Option<usize>, count: usize) -> Result<Outcome, KhError> {
-    if count == 0 || at == Some(0) {
-        return Err(KhError::Usage("--at starts at 1, --count at 1".into()));
+    if count == 0 || at == Some(0) || count > MAX_ROWS || at.is_some_and(|a| a > MAX_ROWS) {
+        return Err(KhError::Usage(
+            "--at starts at 1, --count at 1, both within the sheet limit".into(),
+        ));
     }
     edit_sheet(
         cx,
         path,
         "sheet.row.add",
         format!("kh: sheet row add {path}"),
+        false,
         &|s| {
             let at = at.map_or_else(|| s.size().rows, |r| r - 1);
+            if at >= s.size().rows || at + count > MAX_ROWS {
+                return Err(KhError::Usage(
+                    "--at must be inside the sheet (rows after the last are already empty)".into(),
+                ));
+            }
             s.insert_rows(at, count);
             Ok(())
         },
@@ -186,14 +210,17 @@ pub fn row_add(cx: &Ctx, path: &str, at: Option<usize>, count: usize) -> Result<
 }
 
 pub fn row_rm(cx: &Ctx, path: &str, row: usize, count: usize) -> Result<Outcome, KhError> {
-    if row == 0 || count == 0 {
-        return Err(KhError::Usage("rows and --count start at 1".into()));
+    if row == 0 || count == 0 || row > MAX_ROWS || count > MAX_ROWS {
+        return Err(KhError::Usage(
+            "rows and --count start at 1, within the sheet limit".into(),
+        ));
     }
     edit_sheet(
         cx,
         path,
         "sheet.row.rm",
         format!("kh: sheet row rm {path} {row}"),
+        false,
         &|s| {
             s.delete_rows(row - 1, count);
             Ok(())
@@ -202,8 +229,10 @@ pub fn row_rm(cx: &Ctx, path: &str, row: usize, count: usize) -> Result<Outcome,
 }
 
 pub fn col_add(cx: &Ctx, path: &str, at: Option<&str>, count: usize) -> Result<Outcome, KhError> {
-    if count == 0 {
-        return Err(KhError::Usage("--count starts at 1".into()));
+    if count == 0 || count > MAX_COLS {
+        return Err(KhError::Usage(
+            "--count starts at 1, within the sheet limit".into(),
+        ));
     }
     let at = at.map(col_arg).transpose()?;
     edit_sheet(
@@ -211,8 +240,15 @@ pub fn col_add(cx: &Ctx, path: &str, at: Option<&str>, count: usize) -> Result<O
         path,
         "sheet.col.add",
         format!("kh: sheet col add {path}"),
+        false,
         &|s| {
             let at = at.unwrap_or_else(|| s.size().cols);
+            if at >= s.size().cols || at + count > MAX_COLS {
+                return Err(KhError::Usage(
+                    "--at must be inside the sheet (columns after the last are already empty)"
+                        .into(),
+                ));
+            }
             s.insert_cols(at, count);
             Ok(())
         },
@@ -220,8 +256,10 @@ pub fn col_add(cx: &Ctx, path: &str, at: Option<&str>, count: usize) -> Result<O
 }
 
 pub fn col_rm(cx: &Ctx, path: &str, col: &str, count: usize) -> Result<Outcome, KhError> {
-    if count == 0 {
-        return Err(KhError::Usage("--count starts at 1".into()));
+    if count == 0 || count > MAX_COLS {
+        return Err(KhError::Usage(
+            "--count starts at 1, within the sheet limit".into(),
+        ));
     }
     let c = col_arg(col)?;
     edit_sheet(
@@ -229,6 +267,7 @@ pub fn col_rm(cx: &Ctx, path: &str, col: &str, count: usize) -> Result<Outcome, 
         path,
         "sheet.col.rm",
         format!("kh: sheet col rm {path} {}", col_to_letters(c)),
+        false,
         &|s| {
             s.delete_cols(c, count);
             Ok(())
@@ -259,6 +298,9 @@ pub fn format(cx: &Ctx, path: &str, target: &str, i: &FormatInput) -> Result<Out
             "nothing to change: pass --as, --currency, --width or --clear".into(),
         ));
     }
+    if i.width.is_some_and(|w| !w.is_finite() || w <= 0.0) {
+        return Err(KhError::Usage("--width must be a positive number".into()));
+    }
     if let Some(c) = &i.currency
         && !(c.len() == 3 && c.chars().all(|c| c.is_ascii_uppercase()))
     {
@@ -279,6 +321,7 @@ pub fn format(cx: &Ctx, path: &str, target: &str, i: &FormatInput) -> Result<Out
         path,
         "sheet.format",
         format!("kh: sheet format {path} {up}"),
+        false,
         &|s| {
             if let Some(a) = cell {
                 let next = if i.clear {

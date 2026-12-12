@@ -34,7 +34,9 @@ pub fn col_to_letters(col: usize) -> String {
 pub fn letters_to_col(letters: &str) -> usize {
     let mut n = 0usize;
     for b in letters.bytes() {
-        n = n * 26 + (b.to_ascii_uppercase().wrapping_sub(64)) as usize;
+        n = n
+            .saturating_mul(26)
+            .saturating_add((b.to_ascii_uppercase().wrapping_sub(64)) as usize);
     }
     n.saturating_sub(1)
 }
