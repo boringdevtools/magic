@@ -104,6 +104,8 @@ pub struct EditorMsg {
     pub text: Option<String>,
     pub key: Option<String>,
     pub item: Option<String>,
+    /// Built-in editor buffer revision of `text` (cap `editor_builtin`); `None` otherwise.
+    pub rev: Option<u64>,
 }
 
 /// A `cli` request.
@@ -603,7 +605,7 @@ pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, setup: Se
                 text,
                 key,
                 item,
-                ..
+                ext,
             } => {
                 let _ = stx.send(Serial::Editor(EditorMsg {
                     view,
@@ -611,6 +613,7 @@ pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, setup: Se
                     text,
                     key,
                     item,
+                    rev: ext.rev,
                 }));
             }
             HostMsg::Event { name } => {

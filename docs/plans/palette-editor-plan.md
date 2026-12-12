@@ -233,7 +233,7 @@ GNOME/X11/macOS/Windows; font fallback rows that are not on the cell grid (CJK i
 fallback: caret stays right because it is inline, wrap column may be off by a cell); strip repaint
 estimate until E5.2; drag selection auto-scroll speed; bidirectional text (rows are LTR only).
 
-## 9. Results (S5: E4.2, E5.1, E7, E8)
+## 9. Results (S5: E4.2, E5.1, E6, E7, E8)
 
 Measured 2026-12-12, release, 4 vCPU, headless sway (pixman), 760x520 @1:
 
