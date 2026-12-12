@@ -2084,7 +2084,10 @@ impl Engine {
                     .clone()
                     .unwrap_or_else(|| "No matches.".into());
                 self.entries.push(Entry {
-                    row: plain_row(t, None),
+                    row: Row {
+                        note: true,
+                        ..plain_row(t, None)
+                    },
                     target: Target::Note,
                 });
             }
@@ -2202,7 +2205,6 @@ impl Engine {
             .enumerate()
             .map(|(i, e)| {
                 let mut r = e.row.clone();
-                r.note = matches!(e.target, Target::Note);
                 if i == 0 && r.section.is_none() {
                     // first visible row names its section even when scrolled
                     r.section = self.entries[..self.offset + 1]

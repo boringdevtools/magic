@@ -94,10 +94,10 @@ fn loading(m: &UiModel) -> bool {
     matches!(m.view, View::List) && m.status.as_deref().is_some_and(|s| s.ends_with("Loading…"))
 }
 
-/// The list shows the empty state: no rows, or only the engine's "No matches" note.
+/// The list shows the empty state: only the engine's "No matches" note. No rows at all (the main
+/// search still waiting for its sources) draws nothing: no flash.
 fn empty_note(m: &UiModel) -> Option<&str> {
     match m.rows.as_slice() {
-        [] => Some("Nothing here"),
         [r] if r.note && r.tone != Some(Tone::Bad) => Some(r.title.as_str()),
         _ => None,
     }
@@ -423,7 +423,7 @@ impl PaletteDoc {
                 dom.set_text(*k, keys.get(j).map_or("", String::as_str));
             }
         }
-        // Separator before the last hint (Esc) when something precedes it.
+        // `#fsep` (before `Actions Ctrl K`) stays hidden until the actions panel exists.
         dom.set_class(self.fsep, "off", true);
     }
 

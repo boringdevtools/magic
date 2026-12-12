@@ -69,8 +69,8 @@ pub struct Row {
     pub tone: Option<Tone>,
     /// Hint for the default action (`↵ open`, `↵ copy`).
     pub hint: Option<String>,
-    /// An engine note (`No matches.`, an error), not an item: front ends may draw it as the
-    /// empty state.
+    /// The engine's "nothing here" note (`No matches.` or the mode's `empty_text`), not an item:
+    /// front ends may draw it as the empty state. `query` output never sets it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub note: bool,
 }

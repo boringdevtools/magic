@@ -48,7 +48,7 @@ pub fn css(theme: &Theme) -> String {
         hex(match_current_bg(theme)),
         r#"
 html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:14px}
-.off,#fb.off,#sw.off,#thumb.off,#ph.off{display:none}
+.off{display:none !important}
 #ed{position:relative;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
 #main{position:relative;flex:1;overflow:hidden}
 #rows{position:absolute;left:16px;top:16px;right:26px;bottom:0;overflow:hidden;font-family:monospace;font-size:14px}

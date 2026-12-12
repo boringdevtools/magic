@@ -298,6 +298,31 @@ fn ui_section_header_is_outside_the_selection() {
     }
 }
 
+/// Regression: hidden parts (`.off`) take no space, so the title/badge column keeps its width as
+/// the selection moves (a `.row .hint{display:flex}` rule used to beat `.off`).
+#[test]
+fn ui_hidden_hint_takes_no_space() {
+    let mut d = doc();
+    let mut m = list(vec![row("a"), row("b")], Some(0));
+    m.rows[1].hint = Some("↵ copy".into());
+    d.apply(&m);
+    let doc = d.document();
+    let hints = doc.query_selector_all(".row .hint").unwrap();
+    let widths: Vec<f32> = hints
+        .iter()
+        .take(2)
+        .map(|n| {
+            let l = doc.get_node(*n).unwrap().final_layout();
+            l.size.width + l.margin.left
+        })
+        .collect();
+    assert_eq!(
+        widths,
+        [0.0, 0.0],
+        "unselected rows: hint hidden, no margin"
+    );
+}
+
 #[test]
 fn ui_icon_tile_monogram_and_keycaps() {
     let mut d = doc();

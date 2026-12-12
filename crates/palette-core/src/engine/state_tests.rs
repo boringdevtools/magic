@@ -478,6 +478,9 @@ fn engine_more_then_terminal_items() {
     sink.items(vec![]);
     t.e.pump();
     assert!(t.titles().is_empty() || t.titles() == ["No matches."]);
+    // The "No matches" note is marked for the empty state.
+    let m = t.e.model();
+    assert!(m.rows.iter().all(|r| r.note == (r.title == "No matches.")));
     assert_eq!(t.e.pending(), 0);
 }
 
@@ -785,6 +788,8 @@ fn engine_help_lists_prefixes_topics_actions() {
     // filters, keeping sections
     t.typ("prompt");
     assert_eq!(t.titles(), [">p  Prompts"]);
+    // A help topic is a row, not the empty-state note.
+    assert!(!t.e.model().rows[0].note);
     // switches to the chosen prefix
     t.key("enter");
     assert_eq!(t.e.model().input.prefix, "p");

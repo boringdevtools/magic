@@ -411,7 +411,7 @@ pub fn css(theme: &Theme) -> String {
         theme.vars(),
         r#"
 html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font-size:var(--fs);color:var(--fg)}
-.off,#empty.off,#skel.off,#fh .off{display:none}
+.off{display:none !important}
 #panel{box-sizing:border-box;width:720px;height:460px;margin:0;background:var(--panel);border:1px solid var(--edge);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column}
 #bar{flex:none;display:flex;flex-direction:row;align-items:center;height:var(--bar-h);padding:0 16px;border-bottom:1px solid var(--line);font-size:var(--t-in);white-space:nowrap;overflow:hidden}
 #chip{flex:none;height:24px;line-height:24px;padding:0 8px;margin-right:10px;border-radius:var(--r-ctl);background:var(--bg2);color:var(--accent-t);font-size:var(--t-sm);font-weight:600}
