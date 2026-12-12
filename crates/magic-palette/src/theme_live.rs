@@ -2,7 +2,7 @@
 //! dark/light probe for `theme = "auto"`, and the watcher that asks for a `reload` when
 //! `palette.toml` changes (or, with `auto`, when the system scheme flips). Owner: L2 theming.
 //!
-//! The watcher polls (mtime + length, 500 ms; the scheme every 5 s and only with `auto`): no
+//! The watcher polls (mtime + length, 1 s; the scheme every 30 s and only with `auto`): no
 //! inotify dependency, and nothing runs on the shell thread, so toggle → frame is unaffected.
 
 use std::path::{Path, PathBuf};
@@ -112,14 +112,14 @@ pub fn watch(path: PathBuf, queue: Queue, waker: Arc<dyn Wake>) {
         let mut scheme = if auto { system_dark() } else { None };
         let mut asked = Instant::now();
         loop {
-            std::thread::sleep(Duration::from_millis(500));
+            std::thread::sleep(Duration::from_secs(1));
             let now = stamp(&path);
             let mut next_scheme = scheme;
             if now != last {
                 auto = is_auto(&path);
                 next_scheme = if auto { system_dark() } else { None };
                 asked = Instant::now();
-            } else if auto && asked.elapsed() >= Duration::from_secs(5) {
+            } else if auto && asked.elapsed() >= Duration::from_secs(30) {
                 next_scheme = system_dark();
                 asked = Instant::now();
             }

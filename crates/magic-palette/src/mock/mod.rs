@@ -30,6 +30,37 @@ use palette_core::sock::{self, Cmd, Reply};
 
 /// Set on the daemon and its plugins in mock mode (`palette_kaihuman::plugin::MOCK_ENV`).
 pub const MOCK_ENV: &str = "MAGIC_PALETTE_MOCK";
+/// Marker in a root kept with `--keep` (the stale-root sweep leaves it alone).
+const KEEP_MARK: &str = ".keep";
+
+/// This daemon runs under `--mock`.
+pub fn active() -> bool {
+    std::env::var_os(MOCK_ENV).is_some_and(|v| !v.is_empty())
+}
+
+/// Append `<what> <argv…>` to `MAGIC_PALETTE_MOCK_LOG` (effects the mock does not run).
+pub fn log_effect(what: &str, argv: &[String]) {
+    use std::io::Write;
+    if let Some(p) = std::env::var_os("MAGIC_PALETTE_MOCK_LOG")
+        && let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(p)
+    {
+        let _ = writeln!(f, "{what} {}", argv.join(" "));
+    }
+}
+
+/// `WAYLAND_DISPLAY` as an absolute socket path: a relative name resolves against
+/// `XDG_RUNTIME_DIR`, which the mock replaces.
+pub fn wayland_display(display: Option<&str>, runtime: Option<&str>) -> Option<String> {
+    let d = display.filter(|d| !d.is_empty())?;
+    if d.starts_with('/') {
+        return Some(d.to_string());
+    }
+    let r = runtime.filter(|r| !r.is_empty())?;
+    Some(format!("{}/{d}", r.trim_end_matches('/')))
+}
 /// Bearer token the fake server accepts.
 pub const TOKEN: &str = "mock-token";
 const PLUGIN_TOML: &str = include_str!("../../../../plugins/kaihuman/plugin.toml");
@@ -155,8 +186,14 @@ fn now_secs() -> i64 {
 impl Mock {
     /// Lay out `root` (must not exist or be empty) and start the fake server.
     pub fn prepare(root: &Path, opts: &Options) -> std::io::Result<Mock> {
-        use std::os::unix::fs::PermissionsExt;
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        // Private and new: a predictable name in a shared /tmp must not be pre-created by others.
+        std::fs::DirBuilder::new().mode(0o700).create(root)?;
+        if opts.keep {
+            std::fs::write(root.join(KEEP_MARK), "")?;
+        }
         for d in [
+            "tmp",
             "config",
             "data",
             "state",
@@ -228,6 +265,14 @@ impl Mock {
         }
         let path = std::env::var("PATH").unwrap_or_else(|_| "/usr/bin:/bin".into());
         set("PATH", format!("{root}/bin:{path}"));
+        set("TMPDIR", format!("{root}/tmp"));
+        let wl = wayland_display(
+            std::env::var("WAYLAND_DISPLAY").ok().as_deref(),
+            std::env::var("XDG_RUNTIME_DIR").ok().as_deref(),
+        );
+        if let Some(wl) = wl {
+            set("WAYLAND_DISPLAY", wl);
+        }
         set(MOCK_ENV, "1".into());
         set("KAIHUMAN_GITHUB_API", api.clone());
         set("KAIHUMAN_GITHUB_TOKEN", TOKEN.into());
@@ -315,7 +360,9 @@ impl Mock {
                     let text = std::fs::read_to_string(&p).unwrap_or_default();
                     let mut t: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
                     t.insert("theme".into(), toml::Value::String(name.clone()));
-                    std::fs::write(&p, toml::to_string(&t).map_err(|e| e.to_string())?)
+                    let tmp = p.with_extension("toml.tmp");
+                    std::fs::write(&tmp, toml::to_string(&t).map_err(|e| e.to_string())?)
+                        .and_then(|_| std::fs::rename(&tmp, &p))
                         .map_err(|e| e.to_string())?;
                     self.send(&Cmd::Reload)?;
                 }
@@ -373,9 +420,19 @@ fn fresh_root() -> PathBuf {
                 .strip_prefix("magic-palette-mock-")
                 .and_then(|r| r.split('-').next())
                 .and_then(|p| p.parse::<u32>().ok());
+            // Dead pid (Linux), no `--keep` marker, untouched for an hour (another PID
+            // namespace sharing /tmp may still use a younger one).
+            let old = e
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.elapsed().ok())
+                .is_some_and(|age| age > Duration::from_secs(3600));
             if let Some(pid) = pid
                 && cfg!(target_os = "linux")
+                && old
                 && !Path::new(&format!("/proc/{pid}")).exists()
+                && !e.path().join(KEEP_MARK).exists()
             {
                 let _ = std::fs::remove_dir_all(e.path());
             }
@@ -600,7 +657,24 @@ mod tests {
         let (first, text) = fixture_repo::REPO[0];
         assert_eq!(m.server.file(first).as_deref(), Some(text));
         drop(m);
-        assert!(root.exists(), "--keep");
+        assert!(root.join(KEEP_MARK).exists(), "--keep marker");
+    }
+
+    #[test]
+    fn wayland_display_made_absolute() {
+        assert_eq!(
+            wayland_display(Some("wayland-1"), Some("/run/user/1000/")),
+            Some("/run/user/1000/wayland-1".into())
+        );
+        assert_eq!(wayland_display(Some("/tmp/w"), None), Some("/tmp/w".into()));
+        assert_eq!(wayland_display(Some("wayland-1"), None), None);
+        assert_eq!(wayland_display(None, Some("/run")), None);
+    }
+
+    #[test]
+    fn prepare_refuses_an_existing_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(Mock::prepare(tmp.path(), &Options::default()).is_err());
     }
 
     #[test]

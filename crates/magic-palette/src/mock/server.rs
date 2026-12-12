@@ -193,7 +193,11 @@ fn read_request(s: &mut TcpStream) -> Option<Seen> {
             break (p + 4, len);
         }
     };
-    while buf.len() < head_end + len {
+    // Bodies here are small JSON/forms; a huge Content-Length is refused, never buffered.
+    if len > 16 << 20 {
+        return None;
+    }
+    while buf.len() < head_end.saturating_add(len) {
         let n = s.read(&mut b).ok()?;
         if n == 0 {
             break;
