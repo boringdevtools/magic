@@ -15,5 +15,5 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
 
 ## palette-kaihuman
 
-- Plan: `docs/plans/palette-3-plan.md` M4; port source `docs/plans/palette-ref/kaihuman/` (TypeScript). Runs as `magic-palette --plugin kaihuman`, protocol from `palette_core::proto`.
+- Plan: `docs/plans/palette-3-plan.md` M4; port source was the kaihuman TypeScript (`docs/plans/palette-ref/`, removed after M5; see git history). Runs as `magic-palette --plugin kaihuman`, protocol from `palette_core::proto`.
 - Module lists frozen after M0; `tests/it/main.rs` mod lines belong to T4.1. `test` uses `--no-tests=pass` until T4.1 adds tests.

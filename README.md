@@ -13,6 +13,10 @@ magic update    # replace the binary with the latest release
 
 Installs `magic` to `~/.local/bin`, symlinks the short aliases and adds `eval "$(magic init <shell>)"`
 to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `MAGIC_VERSION=v0.1.0`.
+Desktop command palette (companion binary, Wayland layer shell or a plain window; plugins from
+marketplaces, kaihuman bundled): `cargo install --locked --git https://github.com/boringdevtools/magic magic-palette`,
+then bind `magic palette toggle` in your compositor (Hyprland: `bind = SUPER, SPACE, exec, magic palette toggle`).
+See [Docs › palette](https://magic.boringdevtools.com/docs/#palette).
 Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).
 
 ## Repo template notes
