@@ -247,6 +247,31 @@ fn records(kind: &str, path: &str, text: &str) -> Vec<Rec> {
                 body: vec![e.timestamp],
             })
             .collect(),
+        "bookmarks" => crate::formats::bookmarks::parse_bookmarks(text)
+            .bookmarks
+            .into_iter()
+            .map(|b| Rec {
+                line: None,
+                id: Some(b.id),
+                title: b.title,
+                tags: b.tags,
+                body: vec![b.url],
+            })
+            .collect(),
+        "wiki" => {
+            let meta = crate::formats::wiki_links::parse_frontmatter(text);
+            let slug = path
+                .rsplit('/')
+                .next()
+                .map(|n| n.strip_suffix(".md").unwrap_or(n).to_string());
+            vec![Rec {
+                line: None,
+                id: slug.clone(),
+                title: meta.title.or(slug).unwrap_or_default(),
+                tags: meta.tags,
+                body: vec![],
+            }]
+        }
         _ => vec![],
     }
 }
@@ -458,6 +483,34 @@ mod tests {
             (by_id[0].score, by_id[0].id.as_deref()),
             (EXACT, Some("abcd1234"))
         );
+    }
+
+    #[test]
+    fn bookmark_and_wiki_records_rank_title_tag_url() {
+        let s = MemStore::with(&[
+            (
+                "my.bookmarks.json",
+                r#"{"bookmarks":[{"id":"b1","title":"Rust book","url":"https://doc.rust-lang.org","tags":["lang"],"createdAt":"","updatedAt":"","useCount":0}]}"#,
+            ),
+            (
+                ".kh/wiki/alpha.md",
+                "---\ntitle: Alpha Plan\ntags: [roadmap]\n---\nbody\n",
+            ),
+        ]);
+        let b = scan(&s, "rust book", &f()).unwrap();
+        assert_eq!(
+            (b[0].kind.as_str(), b[0].id.as_deref()),
+            ("bookmarks", Some("b1"))
+        );
+        assert!(b.iter().any(|h| h.title.as_deref() == Some("Rust book")));
+        let u = scan(&s, "rust-lang", &f()).unwrap();
+        assert!(u.iter().any(|h| h.id.as_deref() == Some("b1")));
+        let w = scan(&s, "alpha plan", &f()).unwrap();
+        let hit = w
+            .iter()
+            .find(|h| h.kind == "wiki" && h.matched == "content" && h.title.is_some())
+            .expect("wiki record");
+        assert_eq!(hit.title.as_deref(), Some("Alpha Plan"));
     }
 
     #[test]

@@ -424,8 +424,8 @@ pub fn merge_lines(base: &str, local: &str, remote: &str) -> Option<String> {
 }
 
 /// 3-way merge by file kind: the structural merger for the path's suffix, else a line merge.
-/// `Err(())` = conflict.
-pub fn merge_for_path(path: &str, base: &str, local: &str, remote: &str) -> Result<String, ()> {
+/// `None` = conflict.
+pub fn merge_for_path(path: &str, base: &str, local: &str, remote: &str) -> Option<String> {
     let lower = path.to_lowercase();
     let structural = STRUCTURAL_SUFFIXES
         .iter()
@@ -433,9 +433,9 @@ pub fn merge_for_path(path: &str, base: &str, local: &str, remote: &str) -> Resu
         .and_then(|s| structural_merger(s))
         .and_then(|f| f(base, local, remote));
     match structural {
-        Some(StructuralMergeResult::Clean(t)) => Ok(t),
-        Some(StructuralMergeResult::Conflict) => Err(()),
-        None => merge_lines(base, local, remote).ok_or(()),
+        Some(StructuralMergeResult::Clean(t)) => Some(t),
+        Some(StructuralMergeResult::Conflict) => None,
+        None => merge_lines(base, local, remote),
     }
 }
 
@@ -510,7 +510,7 @@ mod tests {
                 "{\"items\": []}",
                 "{ \"items\": [] }",
             );
-            assert_eq!(r, Err(()), "declined structural, clashing lines");
+            assert_eq!(r, None, "declined structural, clashing lines");
             assert_eq!(
                 merge_for_path("n.md", "a\n", "a\nb\n", "z\na\n").unwrap(),
                 "z\na\nb\n"

@@ -283,7 +283,7 @@ pub fn put_merged(
         merged.set(true);
         merge_for_path(path, &base, &local, &remote)
             .map(|t| seal(&t))
-            .map_err(|()| KhError::Conflict(format!("{path}: changes clash with the stored file")))
+            .ok_or_else(|| KhError::Conflict(format!("{path}: changes clash with the stored file")))
     })?;
     Ok(Outcome::new("file.put")
         .committed(&c)

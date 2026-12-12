@@ -325,7 +325,7 @@ fn enc_files_need_the_passphrase() {
     bad.gh.put_file("s.md.enc", &stored);
     bad.set("KH_PASSPHRASE", "nope");
     assert_eq!(bad.run(&["file", "cat", "s.md.enc"]).code, 3);
-    let mut none = Kh::new();
+    let none = Kh::new();
     none.gh.put_file("s.md.enc", &stored);
     assert_eq!(none.run(&["file", "cat", "s.md.enc"]).code, 3);
     // merge on plaintext

@@ -3,7 +3,7 @@
 //! Port of REF `formats/action-log.ts` (parse, serialize, append: all reached through
 //! `addActionLogEntry`). Timestamps are local time, as the widget writes them.
 
-use jiff::{Timestamp, tz::TimeZone};
+use jiff::Timestamp;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActionLogEntry {
@@ -202,6 +202,7 @@ fn append_with_stamp(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use jiff::tz::TimeZone;
 
     /// Unix ms of a local date-time in the system zone, like `new Date(y, m - 1, d, h, mi, s)`.
     fn local_ms(y: i16, mo: i8, d: i8, h: i8, mi: i8, s: i8) -> i64 {
