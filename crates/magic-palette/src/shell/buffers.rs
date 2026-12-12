@@ -116,7 +116,12 @@ pub fn composite(canvas: &mut [u8], stride: usize, at: Rect, rgba: &[u8], under:
         let src = &rgba[y * w as usize * 4..][..cols * 4];
         let off = (at_y as usize + y) * stride + at_x as usize * 4;
         let dst = &mut canvas[off..off + cols * 4];
-        for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+        for (d, s) in dst
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(src.as_chunks::<4>().0)
+        {
             let a = s[3];
             if a == 255 {
                 d.copy_from_slice(&[s[2], s[1], s[0], 255]);
