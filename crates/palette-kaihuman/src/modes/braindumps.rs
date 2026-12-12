@@ -62,16 +62,6 @@ fn store(cx: &Cx) -> Result<Store, String> {
     Store::new(&cx.env.braindumps_dir(), &cx.repo()?)
 }
 
-/// Buffer revision of the built-in editor's last event (`u64::MAX` = none / external editor):
-/// text the plugin pushes carries it as `base_rev`, so the host never overwrites typing it has
-/// not reported yet. One editor view per plugin process.
-static HOST_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
-
-fn base_rev() -> Option<u64> {
-    let r = HOST_REV.load(std::sync::atomic::Ordering::SeqCst);
-    (r != u64::MAX).then_some(r)
-}
-
 /// The world around the editor: local store, GitHub, host effects.
 pub struct LivePort<'a> {
     pub cx: &'a Cx,
@@ -136,7 +126,7 @@ impl Port for LivePort<'_> {
             title: s.title,
             list: s.list,
             ext: palette_core::proto::EditorExt {
-                base_rev: has_text.then(base_rev).flatten(),
+                base_rev: has_text.then(|| self.cx.editor_rev()).flatten(),
                 ..Default::default()
             },
         });
@@ -425,8 +415,7 @@ impl KMode for Braindumps {
         }
         let now = cx.now_ms();
         if cx.has_cap(palette_core::proto::CAP_EDITOR_BUILTIN) {
-            let r = ev.rev.unwrap_or(u64::MAX);
-            HOST_REV.store(r, std::sync::atomic::Ordering::SeqCst);
+            cx.set_editor_rev(ev.rev);
         }
         let mut port = LivePort { cx };
         let mut sh = lock(&self.0);

@@ -181,6 +181,9 @@ pub struct Cx {
     rid: Arc<AtomicU64>,
     hello: Arc<RwLock<Hello>>,
     serial: Arc<Mutex<Option<mpsc::Sender<Serial>>>>,
+    /// Built-in editor buffer revision of the last editor event (`u64::MAX` = none): per plugin
+    /// instance, never process-wide (in-process tests run several plugins at once).
+    editor_rev: Arc<AtomicU64>,
 }
 
 /// Wall clock in ms since the epoch.
@@ -207,7 +210,20 @@ impl Cx {
             rid: Arc::default(),
             hello: Arc::default(),
             serial: Arc::default(),
+            editor_rev: Arc::new(AtomicU64::new(u64::MAX)),
         }
+    }
+
+    /// Records the built-in editor's `rev` (`None` = forget it).
+    pub fn set_editor_rev(&self, rev: Option<u64>) {
+        self.editor_rev
+            .store(rev.unwrap_or(u64::MAX), Ordering::SeqCst);
+    }
+
+    /// Revision the host last reported, while cap `editor_builtin` is on.
+    pub fn editor_rev(&self) -> Option<u64> {
+        let r = self.editor_rev.load(Ordering::SeqCst);
+        (r != u64::MAX && self.has_cap(palette_core::proto::CAP_EDITOR_BUILTIN)).then_some(r)
     }
 
     pub fn now_ms(&self) -> u64 {

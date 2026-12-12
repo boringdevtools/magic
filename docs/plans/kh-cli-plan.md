@@ -1,6 +1,6 @@
 # kh: kaihuman CLI, analysis and implementation plan
 
-Status: T0 done (seams frozen, see "T0 seams"); waves 1+ open. Reference: `docs/plans/kh-ref/` (read-only, deleted in the last task).
+Status: done (all waves shipped; see `docs/agents/project.md` for deviations).
 Sources read: `packages/formats/src` (all modules), `apps/console/src` (routes, lib, business lib), `apps/cli/src` (old TUI), `doc/features.md`, `palette-0-kaihuman-inventory.md`, `crates/palette-kaihuman`.
 `packages/core` and `packages/ui` were added to the reference later; T0 resolved the gaps from them (section 9).
 

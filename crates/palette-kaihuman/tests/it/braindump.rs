@@ -398,3 +398,27 @@ fn braindump_view_manifest_keys_and_syntax() {
     assert_eq!(v.syntax, palette_core::proto::Syntax::Markdown);
     assert_eq!(v.window.title, "kaihuman-braindump");
 }
+
+/// Regression: the built-in editor revision is per plugin instance, so a builtin-cap plugin in
+/// the same process never leaks its `rev` into another plugin's messages.
+#[test]
+fn editor_rev_does_not_leak_between_plugins_in_one_process() {
+    let kit_a = Kit::new();
+    let a = Plugin::start(kit_a.setup());
+    a.hello(&["editor", "save_as", "editor_builtin"]);
+    editor_rev(&a, "open", Some(""), 9);
+    let m = wait_for(&a, "editor text a", |m| {
+        matches!(m, PluginMsg::Editor { text: Some(_), .. })
+    });
+    assert_eq!(base_rev(&m), Some(9), "{m:?}");
+
+    let kit_b = Kit::new();
+    let b = start(&kit_b);
+    editor_rev(&b, "open", None, 5);
+    let m = wait_for(&b, "editor text b", |m| {
+        matches!(m, PluginMsg::Editor { text: Some(_), .. })
+    });
+    assert_eq!(base_rev(&m), None, "{m:?}");
+    assert_eq!(b.shutdown(), 0);
+    assert_eq!(a.shutdown(), 0);
+}
