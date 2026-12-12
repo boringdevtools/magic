@@ -1,3 +1,286 @@
-//! magic-palette integration tests: ui.
+//! magic-palette integration tests: ui (headless `InteractiveDocument`, no window).
 //!
-//! Owner: T1.4 (docs/plans/palette-3-plan.md). Stub from M0.
+//! Owner: T1.4 (docs/plans/palette-3-plan.md).
+
+use magic_palette::ui::doc::PaletteDoc;
+use magic_palette::ui::theme::Theme;
+use palette_core::model::{DetailView, Input, PromptView, Row, Toast, UiModel, View};
+use palette_core::proto::{Badge, Choice, DetailFormat, StepKind, Tone};
+
+fn doc() -> PaletteDoc {
+    PaletteDoc::new(Theme::Dark, 1.0).expect("document builds")
+}
+
+fn row(t: &str) -> Row {
+    Row {
+        title: t.into(),
+        ..Row::default()
+    }
+}
+
+fn list(rows: Vec<Row>, selected: Option<usize>) -> UiModel {
+    UiModel {
+        rows,
+        selected,
+        ..UiModel::default()
+    }
+}
+
+#[test]
+fn ui_rows_text_and_selection() {
+    let mut d = doc();
+    let mut m = list(vec![row("Alpha"), row("Beta"), row("Gamma")], Some(1));
+    m.rows[0].subtitle = Some("first".into());
+    m.rows[0].section = Some("Recent".into());
+    m.rows[2].children = true;
+    m.rows[1].hint = Some("↵ open".into());
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(s.view, "list");
+    let titles: Vec<_> = s.rows.iter().map(|r| r.title.as_str()).collect();
+    assert_eq!(titles, ["Alpha", "Beta", "Gamma"]);
+    let sel: Vec<_> = s.rows.iter().map(|r| r.selected).collect();
+    assert_eq!(sel, [false, true, false]);
+    assert_eq!(s.rows[0].subtitle, "first");
+    assert_eq!(s.rows[0].section, "Recent");
+    assert_eq!(s.rows[1].section, "");
+    assert!(s.rows[2].children && !s.rows[0].children);
+    assert_eq!(s.rows[1].hint, "↵ open");
+    assert_eq!(s.rows[0].hint, "", "hint only on the selected row");
+}
+
+#[test]
+fn ui_rows_shrink_and_move() {
+    let mut d = doc();
+    d.apply(&list(
+        (0..5).map(|i| row(&format!("r{i}"))).collect(),
+        Some(0),
+    ));
+    assert_eq!(d.snapshot().rows.len(), 5);
+    d.apply(&list(vec![row("only")], Some(0)));
+    let s = d.snapshot();
+    assert_eq!(s.rows.len(), 1);
+    assert_eq!(s.rows[0].title, "only");
+    d.apply(&list(vec![], None));
+    assert!(d.snapshot().rows.is_empty());
+}
+
+#[test]
+fn ui_badge_tone_and_bad_row() {
+    let mut d = doc();
+    let mut m = list(vec![row("a"), row("b")], Some(0));
+    m.rows[0].badge = Some(Badge {
+        text: "3 d".into(),
+        tone: Tone::Warn,
+    });
+    m.rows[1].tone = Some(Tone::Bad);
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(s.rows[0].badge, Some(("3 d".into(), "warn".into())));
+    assert!(s.rows[1].bad && s.rows[1].badge.is_none());
+    // Reused node: the badge goes away again.
+    m.rows[0].badge = None;
+    d.apply(&m);
+    assert_eq!(d.snapshot().rows[0].badge, None);
+}
+
+#[test]
+fn ui_highlight_keeps_text() {
+    let mut d = doc();
+    let mut m = list(vec![row("日本 <b>x")], Some(0));
+    m.rows[0].matched = vec![0, 4];
+    d.apply(&m);
+    assert_eq!(d.snapshot().rows[0].title, "日本 <b>x");
+}
+
+#[test]
+fn ui_input_chip_cursor_placeholder() {
+    let mut d = doc();
+    let mut m = UiModel::default();
+    m.input = Input {
+        text: String::new(),
+        cursor: 0,
+        placeholder: "Search bookmarks".into(),
+        masked: false,
+        prefix: "b".into(),
+    };
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(
+        (s.prefix.as_str(), s.placeholder.as_str()),
+        ("b", "Search bookmarks")
+    );
+    m.input.text = "日本語x".into();
+    m.input.cursor = 2;
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(
+        (s.input_before.as_str(), s.input_after.as_str()),
+        ("日本", "語x")
+    );
+    assert_eq!(s.placeholder, "");
+    m.input.prefix.clear();
+    d.apply(&m);
+    assert_eq!(d.snapshot().prefix, "");
+}
+
+#[test]
+fn ui_masked_input_shows_dots_only() {
+    let mut d = doc();
+    let mut m = UiModel::default();
+    m.input.text = "hunter2".into();
+    m.input.cursor = 7;
+    m.input.masked = true;
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(s.input_before, "\u{2022}".repeat(7));
+    assert!(!s.input_before.contains("hunter2") && s.input_after.is_empty());
+}
+
+#[test]
+fn ui_prompt_step_and_choices() {
+    let mut d = doc();
+    let m = UiModel {
+        view: View::Prompt(PromptView {
+            title: "Connect".into(),
+            label: "Pick a network".into(),
+            kind: StepKind::Choice,
+            step: 1,
+            steps: 3,
+            choices: vec![
+                Choice {
+                    id: "a".into(),
+                    title: "Home".into(),
+                },
+                Choice {
+                    id: "b".into(),
+                    title: "Cafe".into(),
+                },
+            ],
+            error: Some("wrong word".into()),
+        }),
+        selected: Some(1),
+        ..UiModel::default()
+    };
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(s.view, "prompt");
+    assert_eq!(s.prompt_title, "Connect");
+    assert_eq!(s.prompt_label, "Pick a network");
+    assert_eq!(s.prompt_step, "Step 2 of 3");
+    assert_eq!(s.prompt_error, "wrong word");
+    assert_eq!(s.choices, [("Home".into(), false), ("Cafe".into(), true)]);
+    // Back to the list: rows are intact.
+    d.apply(&list(vec![row("x")], Some(0)));
+    let s = d.snapshot();
+    assert_eq!((s.view.as_str(), s.rows.len()), ("list", 1));
+}
+
+#[test]
+fn ui_detail_plain_and_md() {
+    let mut d = doc();
+    let mk = |text: &str, format| UiModel {
+        view: View::Detail(DetailView {
+            title: "Notes".into(),
+            text: text.into(),
+            format,
+        }),
+        ..UiModel::default()
+    };
+    d.apply(&mk(
+        "# Head\n- one\n- two\n\nsee `code` <i>",
+        DetailFormat::Md,
+    ));
+    let s = d.snapshot();
+    assert_eq!(
+        (s.view.as_str(), s.detail_title.as_str()),
+        ("detail", "Notes")
+    );
+    assert!(
+        s.detail_text.contains("Head") && s.detail_text.contains("one"),
+        "{s:?}"
+    );
+    assert!(
+        s.detail_text.contains("<i>"),
+        "html is escaped, shown as text"
+    );
+    assert!(!s.detail_text.contains('#') && !s.detail_text.contains('`'));
+    d.apply(&mk("# raw", DetailFormat::Plain));
+    assert_eq!(d.snapshot().detail_text, "# raw");
+}
+
+#[test]
+fn ui_status_and_toast() {
+    let mut d = doc();
+    let mut m = UiModel::default();
+    m.status = Some("3 of 120".into());
+    m.toast = Some(Toast {
+        text: "Copied".into(),
+        tone: Tone::Ok,
+    });
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(s.status, "3 of 120");
+    assert_eq!(s.toast, Some(("Copied".into(), "ok".into())));
+    m.toast = None;
+    d.apply(&m);
+    assert_eq!(d.snapshot().toast, None);
+}
+
+#[test]
+fn ui_window_follows_selection() {
+    let mut d = doc();
+    let rows: Vec<_> = (0..50).map(|i| row(&format!("r{i}"))).collect();
+    d.apply(&list(rows.clone(), Some(0)));
+    assert_eq!(d.visible(), (0, 8));
+    d.apply(&list(rows.clone(), Some(20)));
+    let (a, b) = d.visible();
+    assert!(a <= 20 && 20 < b);
+    let s = d.snapshot();
+    assert_eq!(s.rows.len(), b - a);
+    assert_eq!(s.rows.iter().position(|r| r.selected), Some(20 - a));
+    d.apply(&list(rows, Some(49)));
+    assert_eq!(d.visible().1, 50);
+}
+
+#[test]
+fn ui_layout_resolves_to_panel_size() {
+    let mut d = doc();
+    d.apply(&list(vec![row("a"), row("b")], Some(0)));
+    let panel = d.document().query_selector("#panel").unwrap().unwrap();
+    let l = d.document().get_node(panel).unwrap().final_layout().size;
+    assert_eq!((l.width, l.height), (720.0, 460.0));
+}
+
+/// `cargo test --release -p magic-palette --test ui -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn ui_perf_apply_50_rows() {
+    let mut d = doc();
+    let mk = |off: usize| {
+        let rows: Vec<_> = (0..50)
+            .map(|i| {
+                let mut r = row(&format!("Row title number {}", i + off));
+                r.subtitle = Some(format!("subtitle {i}"));
+                r
+            })
+            .collect();
+        list(rows, Some(off % 8))
+    };
+    let (m1, m2) = (mk(0), mk(1));
+    for i in 0..20 {
+        d.apply(if i % 2 == 0 { &m1 } else { &m2 });
+    }
+    let n = 200;
+    let t = std::time::Instant::now();
+    for i in 0..n {
+        d.apply(if i % 2 == 0 { &m1 } else { &m2 });
+    }
+    let per = t.elapsed().as_secs_f64() * 1000.0 / n as f64;
+    println!("apply 50 rows + resolve: {per:.3} ms");
+    let factor: f64 = std::env::var("MAGIC_PALETTE_PERF_FACTOR")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.0);
+    assert!(per <= 0.5 * factor, "{per} ms");
+}
