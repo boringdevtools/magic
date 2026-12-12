@@ -43,6 +43,16 @@ pub fn filter_words<'a>(
     items: impl Iterator<Item = (&'a str, &'a str)>,
     query: &str,
 ) -> Vec<usize> {
+    let (mut in_title, elsewhere) = word_tiers(items, query);
+    in_title.extend(elsewhere);
+    in_title
+}
+
+/// The two word tiers of [`filter_words`]: every word in the title, else somewhere.
+fn word_tiers<'a>(
+    items: impl Iterator<Item = (&'a str, &'a str)>,
+    query: &str,
+) -> (Vec<usize>, Vec<usize>) {
     let words = words(query);
     let mut in_title = Vec::new();
     let mut elsewhere = Vec::new();
@@ -61,8 +71,22 @@ pub fn filter_words<'a>(
             elsewhere.push(i);
         }
     }
-    in_title.extend(elsewhere);
-    in_title
+    (in_title, elsewhere)
+}
+
+/// Largest usage bonus: just under one tier (plan palette-7 U3: `min(tier − ε, k·log2(1+s))`).
+pub const BONUS_MAX: f32 = 0.999;
+/// `k` of the bonus.
+pub const BONUS_K: f64 = 0.25;
+/// Fuzzy-score points one bonus unit is worth inside the fuzzy tier (about one matched char).
+const FUZZY_SPAN: f32 = 16.0;
+
+/// Bonus for a decayed usage score (0 = none).
+pub fn bonus(score: f64) -> f32 {
+    if score <= 0.0 {
+        return 0.0;
+    }
+    ((BONUS_K * (1.0 + score).log2()) as f32).min(BONUS_MAX)
 }
 
 impl Ranker {
@@ -88,6 +112,16 @@ impl Ranker {
         hits.into_iter().map(|(_, i)| i).collect()
     }
 
+    /// Fuzzy score of each candidate against `query` (`None` = no match); one pattern parse.
+    pub fn fuzzy_each<'a>(
+        &mut self,
+        candidates: impl Iterator<Item = &'a str>,
+        query: &str,
+    ) -> Vec<Option<u32>> {
+        let p = Self::pattern(query);
+        candidates.map(|c| self.score(&p, c)).collect()
+    }
+
     /// Title chars to highlight: fuzzy indices of the query in `title` (sorted, unique).
     pub fn highlight(&mut self, title: &str, query: &str) -> Vec<u32> {
         if query.trim().is_empty() {
@@ -105,54 +139,86 @@ impl Ranker {
     }
 
     /// [`Ranker::rank`] plus a usage bonus per item (`bonus[i]` for `items[i]`, all 0 = none),
-    /// applied inside a tier by lane A (plan palette-7 U3). Until then the bonus is ignored.
+    /// applied inside a tier (plan palette-7 U3): it reorders the title-word tier, the
+    /// elsewhere tier and the fuzzy tier (there: fuzzy score + bonus × one char), never across
+    /// them. Rows with plugin `score` are one tier (the caller passes 0 unless the mode opted in).
     pub fn rank_bonus(&mut self, items: &[Item], query: &str, bonus: &[f32]) -> Vec<Ranked> {
-        let _ = bonus;
-        self.rank(items, query)
-    }
-
-    /// Rank a mode's items for `query`: plugin order when any item carries `score`, else the word
-    /// tiers, then the fuzzy tier. Empty query = all items in order.
-    pub fn rank(&mut self, items: &[Item], query: &str) -> Vec<Ranked> {
-        let q = query.trim();
-        let order: Vec<usize> = if q.is_empty() || items.iter().any(|i| i.score.is_some()) {
-            (0..items.len()).collect()
-        } else {
-            let mut order = filter_words(
-                items
-                    .iter()
-                    .map(|i| (i.title.as_str(), i.subtitle.as_deref().unwrap_or(""))),
-                q,
-            );
-            let mut seen = vec![false; items.len()];
-            for &i in &order {
-                seen[i] = true;
+        let b = |i: usize| bonus.get(i).copied().unwrap_or(0.0);
+        if !bonus.iter().any(|x| *x > 0.0) {
+            return self.rank(items, query);
+        }
+        let tiers = self.tiers(items, query);
+        let mut out: Vec<usize> = Vec::with_capacity(items.len());
+        for (fuzzy, mut tier) in tiers {
+            if fuzzy {
+                tier.sort_by(|x, y| {
+                    let kx = x.0 as f32 + b(x.1) * FUZZY_SPAN;
+                    let ky = y.0 as f32 + b(y.1) * FUZZY_SPAN;
+                    ky.total_cmp(&kx).then(x.1.cmp(&y.1))
+                });
+            } else {
+                // stable: equal bonus keeps the list's own order
+                tier.sort_by(|x, y| b(y.1).total_cmp(&b(x.1)));
             }
-            let p = Self::pattern(q);
-            let mut fuzzy: Vec<(u32, usize)> = Vec::new();
-            for (i, it) in items.iter().enumerate() {
-                if seen[i] {
-                    continue;
-                }
-                let text = match &it.subtitle {
-                    Some(s) => format!("{} {s}", it.title),
-                    None => it.title.clone(),
-                };
-                if let Some(s) = self.score(&p, &text) {
-                    fuzzy.push((s, i));
-                }
-            }
-            fuzzy.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
-            order.extend(fuzzy.into_iter().map(|(_, i)| i));
-            order
-        };
-        order
-            .into_iter()
+            out.extend(tier.into_iter().map(|(_, i)| i));
+        }
+        out.into_iter()
             .map(|index| Ranked {
                 index,
                 matched: Vec::new(),
             })
             .collect()
+    }
+
+    /// Rank a mode's items for `query`: plugin order when any item carries `score`, else the word
+    /// tiers, then the fuzzy tier. Empty query = all items in order.
+    pub fn rank(&mut self, items: &[Item], query: &str) -> Vec<Ranked> {
+        self.tiers(items, query)
+            .into_iter()
+            .flat_map(|(_, t)| t.into_iter().map(|(_, i)| i))
+            .map(|index| Ranked {
+                index,
+                matched: Vec::new(),
+            })
+            .collect()
+    }
+
+    /// Tiers in order, each `(is_fuzzy, [(fuzzy score, index)])`, already in rank order.
+    fn tiers(&mut self, items: &[Item], query: &str) -> Vec<(bool, Vec<(u32, usize)>)> {
+        let q = query.trim();
+        if q.is_empty() || items.iter().any(|i| i.score.is_some()) {
+            return vec![(false, (0..items.len()).map(|i| (0, i)).collect())];
+        }
+        let (title, elsewhere) = word_tiers(
+            items
+                .iter()
+                .map(|i| (i.title.as_str(), i.subtitle.as_deref().unwrap_or(""))),
+            q,
+        );
+        let mut seen = vec![false; items.len()];
+        for &i in title.iter().chain(&elsewhere) {
+            seen[i] = true;
+        }
+        let p = Self::pattern(q);
+        let mut fuzzy: Vec<(u32, usize)> = Vec::new();
+        for (i, it) in items.iter().enumerate() {
+            if seen[i] {
+                continue;
+            }
+            let text = match &it.subtitle {
+                Some(s) => format!("{} {s}", it.title),
+                None => it.title.clone(),
+            };
+            if let Some(s) = self.score(&p, &text) {
+                fuzzy.push((s, i));
+            }
+        }
+        fuzzy.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        vec![
+            (false, title.into_iter().map(|i| (0, i)).collect()),
+            (false, elsewhere.into_iter().map(|i| (0, i)).collect()),
+            (true, fuzzy),
+        ]
     }
 }
 
@@ -208,5 +274,35 @@ mod tests {
         assert!(r.highlight("Commit", "").is_empty());
         assert!(r.highlight("Commit", "zz").is_empty());
         assert_eq!(r.fuzzy(&["abc", "xbc", "ab"], "ab"), vec![0, 2]);
+    }
+
+    #[test]
+    fn bonus_never_crosses_a_tier() {
+        assert_eq!(bonus(0.0), 0.0);
+        assert!(bonus(1.0) > 0.0 && bonus(3.0) > bonus(1.0));
+        assert_eq!(bonus(1e12), BONUS_MAX);
+        let items = vec![
+            item("t1", "Firefox", None),
+            item("t2", "Firefox nightly", None),
+            item("e", "Browser", Some("firefox")),
+            item("f", "Fire fox", None),
+        ];
+        let mut r = Ranker::default();
+        let huge = [0.0, 0.0, BONUS_MAX, BONUS_MAX];
+        assert_eq!(
+            ids(&items, &r.rank_bonus(&items, "firefox", &huge)),
+            ["t1", "t2", "e", "f"]
+        );
+        // inside the title tier the bonus reorders
+        let b = [0.0, 0.5, 0.0, 0.0];
+        assert_eq!(
+            ids(&items, &r.rank_bonus(&items, "firefox", &b)),
+            ["t2", "t1", "e", "f"]
+        );
+        // all zero = plain rank
+        assert_eq!(
+            r.rank_bonus(&items, "firefox", &[0.0; 4]),
+            r.rank(&items, "firefox")
+        );
     }
 }

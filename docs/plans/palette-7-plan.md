@@ -282,6 +282,51 @@ Acceptance: section 1 block; `perf_root_2k_rows`; list perf unchanged. Docs: `pr
 (storage table, keys), `crates/palette-core/AGENTS.md`, help rows. Unverified: ranking feel on a
 real history (owner checklist entry).
 
+**Lane A result (tasks 1-7 done; stretch 8 not started).**
+
+- Code: pure parts in `engine/{frecency,root,alias,fallback,pins}.rs` and `rank.rs`
+  (`rank_bonus`, `bonus`, `fuzzy_each`); glue in `seam_a.rs`, tests in `seam_a_tests.rs` (child
+  of `seam_a`). `state.rs` / `state_tests.rs` untouched and green.
+- Engine API (for the daemon and lane B): `set_usage_file`, `configure(&Settings,
+  plugins_loaded) -> Vec<alias::Problem>` (re-run after plugin modes are added; `Problem.plugin`
+  = names a plugin id, checked only once plugins are loaded), `set_frecency_modes`, `usage()`,
+  `toggle_pin()`, `reset_ranking()` (`pins::RESET_RANKING` = `host.reset_ranking`). `app.rs`
+  calls them (usage file `<state>/usage.json`) and announces cap `confirm`.
+- Root rows (section `Commands`, after Recent): mode, link-tool and global-action rows are
+  synthetic `Target::Item`s (id starts with `\x1f`), run by `a_confirm`: a mode row types
+  `>p ` (prefix-less modes are entered directly). Modes/tools only for strong matches (title
+  starts with / word prefix, ≤ 6), actions down to substring (the old Actions rule); while
+  typing, `a_root_rows` holds `Engine.actions` back so the frozen Actions section stays empty
+  (`a_fallback`, always called later, and `a_flush` put them back). Usage keys of root rows:
+  `root\x1fmode:<id>`, `root\x1ftool:<p>`, `root\x1faction:<mode>\0<id>` (also bumped by
+  Recent replays of actions).
+- Bonus: `min(0.999, 0.25·log2(1+s))`; word tiers sort by bonus (stable), fuzzy tier by
+  score + 16·bonus; pinned items get the max bonus inside their mode; scored rows only with
+  `frecency = true`. `perf_root_2k_rows` 0.23 ms (4 vCPU, loaded); `a_bonus` reads a per-mode
+  table rebuilt only when the store, mode or day changes; new
+  `perf_key_to_model_with_usage_le_0_45ms` (2000 keys, 20 pins) 0.29-0.31 ms vs 0.25 ms empty
+  (own bound; the 0.3 ms budget of the empty case is unchanged).
+- Review fixes: `usage.json` gains `asks` (key → `confirm` text, written when an item that asks
+  is chosen or pinned) so pins, Recent replays and item aliases still ask; an item alias to an
+  item never chosen and not in a main slot opens its mode instead of running blind; ephemeral
+  and synthetic rows are taken out of Recent again (`a_chosen`); lane C's reboot / power off /
+  log out / window close go through the y/N step (`palette-base/tests/confirm.rs`).
+- Aliases: item = exact text at the root → first `Commands` row (title from the mode's main
+  slot when listed, else the id); URL = `gh` / `gh text` → row opening the filled URL (mode
+  `search`; not recorded); mode = `>cb` rewritten to the mode's prefix, or the mode's own prefix
+  when it had none. Deviations: item ids are not validated (only the mode part of
+  `apps:nope.desktop`); an alias that a shorter prefix enters first gets the problem line
+  `alias "sx" cannot be typed: prefix "s" of mode "symbols" enters first` (prefix parsing is
+  frozen); `[prefix]` values must be `[a-z0-9_]`.
+- Fallback: entries `search`, `search:<engine>`, mode ids, `run` = `runner`; a `main` mode
+  entry is an offer row like the others (its slot is already listed above); prefix-less modes
+  get an offer that enters the mode with the text.
+- Confirm: `StepKind::Confirm`, word `y` (`y` + Enter runs, Esc = no), title = item or action
+  title; works for Enter, action keys and Alt+digit. Pins: `Alt+P` (`pins::PIN_KEY`) on the
+  selected item; pins lead the empty root (section `Pinned`); `Alt+1..9` = click on visible row
+  n; a plain digit in a choice step picks that choice. `magic palette query` loads no usage and
+  no aliases.
+
 ## 6. Lane B: UI (actions panel, split preview, ellipsis, pointer)
 
 ### B1 (engine half; may start right after lane 0)

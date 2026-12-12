@@ -9,9 +9,11 @@ pub mod claude;
 pub mod clipboard;
 pub mod emoji;
 pub mod files;
+pub mod network;
 pub mod system;
 pub mod tools;
 pub mod translate;
+pub mod web;
 pub mod wifi;
 pub mod windows;
 
@@ -33,6 +35,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("windows", "h"),
     ("system", "z"),
     ("clipboard", "v"),
+    ("network", "y"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -148,6 +151,26 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         ),
         clipboard::new,
     );
+    // Lane E (plan palette-7): network `y` (VPN up/down, Linux), web quicklinks (no prefix).
+    if cfg!(target_os = "linux") {
+        add(
+            meta("network", "y", "Network", "Connect or disconnect a VPN"),
+            network::new,
+        );
+    }
+    add(
+        ModeMeta {
+            main: true,
+            recents: false,
+            ..meta("web", "", "Web quicklinks", "Quicklink alias and query")
+        },
+        web::new,
+    );
+}
+
+/// `palette.toml: quicklink ...` lines for the invalid `[[quicklink]]` urls.
+pub fn quicklink_problems(links: &[palette_core::settings::Quicklink]) -> Vec<String> {
+    web::problems(links)
 }
 
 /// `palette.toml: base.disable: unknown mode "x"` for each id that is not a base mode.
@@ -199,10 +222,12 @@ mod tests {
             "windows",
             "system",
             "clipboard",
+            "web",
             "runner",
         ];
         if cfg!(target_os = "linux") {
             want.insert(7, "wifi");
+            want.insert(want.len() - 2, "network");
         }
         assert_eq!(ids, want);
         let paths = Paths::from(&Env::default());
