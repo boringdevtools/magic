@@ -1,10 +1,10 @@
 #!/bin/sh
-# Install magic (ee/eee/rr/bt/share/pp/ap) — https://github.com/boringdevtools/magic
+# Install magic (ee/eee/rr/bt/share/pp/ap/tch) — https://github.com/boringdevtools/magic
 #
 #   curl -fsSL https://magic.boringdevtools.com/install.sh | sh
 #
 # Downloads a release archive from GitHub, verifies its checksum, installs
-# `magic`, symlinks ee/eee/rr/bt/pp/ap to it, and (unless --no-shell) adds
+# `magic`, symlinks ee/eee/rr/bt/pp/ap/tch to it, and (unless --no-shell) adds
 # `eval "$(magic init <shell>)"` to your shell rc file. Linux and macOS only.
 #
 # Env vars:
@@ -23,7 +23,7 @@
 set -eu
 
 REPO="boringdevtools/magic"
-LINKS="ee eee rr bt pp ap"
+LINKS="ee eee rr bt pp ap tch"
 MARKER_BEGIN="# >>> magic shell integration >>>"
 MARKER_END="# <<< magic shell integration <<<"
 
@@ -43,7 +43,7 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [--no-shell] [--bin-dir DIR] [--uninstall]
 
-Installs the magic binary, symlinks ee/eee/rr/bt/pp/ap to it, and wires up shell
+Installs the magic binary, symlinks ee/eee/rr/bt/pp/ap/tch to it, and wires up shell
 integration via `magic init`.
 
 Env vars:
