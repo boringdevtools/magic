@@ -154,6 +154,8 @@ fn the_main_search_offers_a_code_search_that_runs_only_on_tab() {
     // No text, main: nothing to rank, no requests.
     assert!(items(&query(&p, 1, "bookmarks", "", true)).is_empty());
 
+    // `b` fills the cache; the main search answers from it.
+    query(&p, 20, "bookmarks", "", false);
     let v = items(&query(&p, 2, "bookmarks", "vit", true));
     assert_eq!(v[0].id, "bookmarks:search:vit");
     assert!(v[0].children && v[0].score.is_none());
@@ -402,4 +404,35 @@ fn contribute_uses_the_cache_at_once_and_fetches_behind_it() {
             .collect::<Vec<_>>(),
         ["k2"]
     );
+}
+
+#[test]
+fn the_main_search_never_shows_errors_and_never_waits_on_github() {
+    let mut kit = Kit::new();
+    kit.env.token = None;
+    let p = start(&kit);
+    // Not logged in: the unprefixed search stays quiet.
+    let m = query(&p, 1, "bookmarks", "vit", true);
+    assert!(
+        matches!(&m[..], [PluginMsg::Items { items, .. }] if items.is_empty()),
+        "{m:?}"
+    );
+    p.close();
+
+    // Logged in, nothing cached yet: answers at once (offer only), the fetch runs behind.
+    let kit = Kit::new();
+    kit.gh.put_file(BM, &file(&["vitest"]));
+    let p = start(&kit);
+    let v = items(&query(&p, 2, "bookmarks", "vit", true));
+    assert_eq!(v.len(), 1, "{v:?}");
+    assert_eq!(v[0].id, "bookmarks:search:vit");
+    let cache = kit.env.cache_file("bookmarks.json");
+    let mut tries = 0;
+    while !cache.is_file() && tries < 200 {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        tries += 1;
+    }
+    let v = items(&query(&p, 3, "bookmarks", "vit", true));
+    assert!(v.len() >= 2, "bookmarks after the background fetch: {v:?}");
+    p.close();
 }

@@ -12,7 +12,7 @@
 //! Item ids (after `braindumps:`): `new`, `b:<id>`, `open|delete|copy|saveas|idea:<id>`,
 //! `dump:<id>`, `dump-copy|dump-saveas|dump-delete:<id>`.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use palette_core::proto::{Effect, EventName, Item, PluginMsg, PromptStep, StepKind};
@@ -45,8 +45,18 @@ struct Shared {
     open: bool,
 }
 
+/// The editor state lives behind this lock and is only touched on the serial thread (editor
+/// events, `tick`, and `Cx::on_serial` work queued by `d` actions), so actions never wait behind
+/// a sync or a save-as dialog.
 #[derive(Default)]
-pub struct Braindumps(Mutex<Shared>);
+pub struct Braindumps(Arc<Mutex<Shared>>);
+
+fn lock(sh: &Mutex<Shared>) -> std::sync::MutexGuard<'_, Shared> {
+    sh.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// How long a `d` action waits for the serial thread (a sync in progress).
+const SERIAL_WAIT: Duration = Duration::from_secs(60);
 
 fn store(cx: &Cx) -> Result<Store, String> {
     Store::new(&cx.env.braindumps_dir(), &cx.repo()?)
@@ -215,27 +225,56 @@ fn confirm_step(title: &str) -> Vec<PromptStep> {
     }]
 }
 
+/// The editor's save-as, off the serial thread; the status line follows the answer.
+fn export(cx: &Cx, text: &str) {
+    let saved = LivePort { cx }.save_file(&suggested_filename(text), text);
+    let status = match saved {
+        Ok(Some(path)) => format!("saved to {}", saved_name(&path)),
+        Ok(None) => return,
+        Err(e) => format!("not saved to file — {e}"),
+    };
+    LivePort { cx }.show(Shown {
+        status: Some(status),
+        ..Shown::default()
+    });
+}
+
 fn saved_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
 impl Braindumps {
-    fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
-        self.0.lock().unwrap_or_else(|p| p.into_inner())
+    /// Opens a braindump (or a new one) in the editor view: queued on the serial thread before
+    /// `open_view`, so the host's `editor.open` finds it.
+    fn open(&self, cx: &Cx, id: Option<String>) {
+        let shared = self.0.clone();
+        cx.on_serial(move |cx| {
+            let mut sh = lock(&shared);
+            if sh.open {
+                let now = cx.now_ms();
+                let w = sh.win.get_or_insert_with(Window::new);
+                w.open(&mut LivePort { cx }, id.as_deref(), now);
+            } else {
+                sh.pending = Some(id);
+            }
+        });
+        cx.effect(Effect::OpenView { view: VIEW.into() });
     }
 
-    /// Opens a braindump (or a new one) in the editor view.
-    fn open(&self, cx: &Cx, id: Option<String>) {
-        let mut sh = self.lock();
-        if sh.open {
-            let now = cx.now_ms();
-            let w = sh.win.get_or_insert_with(Window::new);
-            w.open(&mut LivePort { cx }, id.as_deref(), now);
-        } else {
-            sh.pending = Some(id);
-        }
-        drop(sh);
-        cx.effect(Effect::OpenView { view: VIEW.into() });
+    /// Empties `id` here on the serial thread (so an autosave of the open editor cannot bring
+    /// it back), the editor starting over if it showed it.
+    fn remove_here(&self, cx: &Cx, id: &str) -> Result<Store, String> {
+        let shared = self.0.clone();
+        let id = id.to_string();
+        cx.on_serial_wait(SERIAL_WAIT, move |cx| {
+            let mut sh = lock(&shared);
+            if let Some(w) = sh.win.as_mut() {
+                w.forget(&id);
+            }
+            let s = store(cx)?;
+            s.save(Some(&id), "", cx.now_ms())?;
+            Ok(s)
+        })?
     }
 
     fn text_of(cx: &Cx, id: &str) -> Result<String, String> {
@@ -264,13 +303,8 @@ impl Braindumps {
     /// Deleted here, then synced so the repo follows at once (only the version last seen).
     fn delete(&self, cx: &Cx, req: &Req, id: &str) -> Result<(), String> {
         let title = braindump_title(&Self::text_of(cx, id)?);
-        let now = cx.now_ms();
-        let s = store(cx)?;
-        s.save(Some(id), "", now)?;
-        if let Some(w) = self.lock().win.as_mut() {
-            w.forget(id);
-        }
-        let synced = cx.gh().and_then(|gh| sync(&s, &gh, now));
+        let s = self.remove_here(cx, id)?;
+        let synced = cx.gh().and_then(|gh| sync(&s, &gh, cx.now_ms()));
         req.done(Some(match synced {
             Ok(()) => format!("Deleted {title}"),
             Err(e) => format!("Deleted {title} here; the repo follows on the next sync ({e})"),
@@ -287,12 +321,8 @@ impl Braindumps {
         let now = cx.now_ms();
         let slug = make_idea(&mut LivePort { cx }, &text, title, now)
             .map_err(|e| format!("not made an idea — {e}; the braindump is kept"))?;
-        let s = store(cx)?;
-        s.save(Some(id), "", now)?;
-        if let Some(w) = self.lock().win.as_mut() {
-            w.forget(id);
-        }
-        let synced = cx.gh().and_then(|gh| sync(&s, &gh, now));
+        let s = self.remove_here(cx, id)?;
+        let synced = cx.gh().and_then(|gh| sync(&s, &gh, cx.now_ms()));
         req.done(Some(match synced {
             Ok(()) => format!("idea {slug} made, braindump deleted"),
             Err(e) => format!("idea {slug} made, braindump deleted here ({e})"),
@@ -380,7 +410,7 @@ impl KMode for Braindumps {
         }
         let now = cx.now_ms();
         let mut port = LivePort { cx };
-        let mut sh = self.lock();
+        let mut sh = lock(&self.0);
         let pending = if matches!(ev.event, palette_core::proto::EditorEvent::Open) {
             sh.open = true;
             sh.pending.take()
@@ -392,13 +422,27 @@ impl KMode for Braindumps {
         };
         let w = sh.win.get_or_insert_with(Window::new);
         use palette_core::proto::EditorEvent as E;
+        // Keys and picks carry the text as it is now; the last `changed` is up to 400 ms old.
+        if matches!(ev.event, E::Key | E::Pick)
+            && let Some(t) = ev.text.as_deref()
+            && t != w.text
+        {
+            w.changed(&mut port, t, now);
+        }
         match ev.event {
             E::Open => match pending {
                 Some(id) => w.open(&mut port, id.as_deref(), now),
                 None => w.show(&mut port, now),
             },
             E::Changed => w.changed(&mut port, ev.text.as_deref().unwrap_or(""), now),
-            E::Key => w.key(&mut port, ev.key.as_deref().unwrap_or(""), now),
+            E::Key => match ev.key.as_deref().unwrap_or("") {
+                // The save-as dialog can take minutes: never on the serial thread.
+                "ctrl+s" | "ctrl+shift+s" if !w.text.trim().is_empty() => {
+                    let (cx, text) = (cx.clone(), w.text.clone());
+                    std::thread::spawn(move || export(&cx, &text));
+                }
+                k => w.key(&mut port, k, now),
+            },
             E::Pick => {
                 if let Some(id) = ev.item.as_deref() {
                     w.pick(&mut port, id, now);
@@ -411,7 +455,7 @@ impl KMode for Braindumps {
     fn event(&self, cx: &Cx, name: EventName) {
         if matches!(name, EventName::Tick | EventName::Show) {
             let now = cx.now_ms();
-            let mut sh = self.lock();
+            let mut sh = lock(&self.0);
             // No repo chosen: nothing to sync, no error rows every 30 s.
             if cx.repo().is_err() {
                 return;
@@ -424,7 +468,7 @@ impl KMode for Braindumps {
 
     fn shutdown(&self, cx: &Cx) {
         let now = cx.now_ms();
-        let mut sh = self.lock();
+        let mut sh = lock(&self.0);
         if let Some(w) = sh.win.as_mut() {
             w.hidden(&mut LivePort { cx }, None, now);
         }

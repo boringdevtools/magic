@@ -262,3 +262,59 @@ fn editor_keys_switcher_and_pick() {
     );
     p.close();
 }
+
+#[test]
+fn keys_use_their_text_and_save_as_never_blocks_the_editor() {
+    let kit = Kit::new();
+    let p = start(&kit);
+    editor(&p, "open", None);
+    wait_for(&p, "text", |m| {
+        matches!(m, PluginMsg::Editor { text: Some(_), .. })
+    });
+    // Ctrl+S with text not yet seen in a `changed`: the dialog gets that text.
+    p.send(json!({"type":"editor","view":"braindump","event":"key","key":"ctrl+s","text":"# Fresh\nnew"}));
+    let m = wait_for(&p, "save_as", |m| {
+        matches!(
+            m,
+            PluginMsg::Effect {
+                effect: Effect::SaveAs { .. },
+                ..
+            }
+        )
+    });
+    let PluginMsg::Effect {
+        rid,
+        effect: Effect::SaveAs { suggested, text },
+    } = m
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        (suggested.as_str(), text.as_str()),
+        ("fresh.md", "# Fresh\nnew")
+    );
+    // The dialog is still open: typing is saved meanwhile.
+    editor(&p, "changed", Some("# Fresh\nnew\nmore"));
+    wait_for(&p, "saved here", |m| editor_status(m) == Some("saved here"));
+    p.send(
+        json!({"type":"effect_result","rid":rid.unwrap(),"ok":true,"value":"/home/me/fresh.md"}),
+    );
+    wait_for(&p, "saved to", |m| {
+        editor_status(m) == Some("saved to fresh.md")
+    });
+    // Ctrl+Enter copies the text the key carries.
+    p.send(json!({"type":"editor","view":"braindump","event":"key","key":"ctrl+enter","text":"latest"}));
+    let m = wait_for(&p, "copy", |m| {
+        matches!(
+            m,
+            PluginMsg::Effect {
+                effect: Effect::Copy { .. },
+                ..
+            }
+        )
+    });
+    assert!(
+        matches!(m, PluginMsg::Effect { effect: Effect::Copy { ref text, .. }, .. } if text == "latest")
+    );
+    p.close();
+}

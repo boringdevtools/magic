@@ -11,13 +11,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 
-use palette_core::proto::Effect;
+use palette_core::proto::{Effect, Item};
 
 use crate::auth::token;
 use crate::config::{Settings, is_repo_name};
 use crate::gh::client::Client;
 use crate::gh::paths::CONSOLE_URL;
-use crate::plugin::Cx;
+use crate::plugin::{Cx, Req};
 
 /// How long the browser has to come back before `login` gives up.
 pub const TIMEOUT: Duration = Duration::from_secs(300);
@@ -301,8 +301,21 @@ pub fn login(
 }
 
 /// The palette action "Log in with the kaihuman console": returns the success message.
+/// Prefer [`console_login_req`] inside a request (cancel, no silent wait).
 pub fn console_login(cx: &Cx) -> Result<String, String> {
     login(cx, None, &|| false, &|_| {})
+}
+
+/// [`console_login`] answering `req`: first a non-terminal row with the URL (so the host never
+/// shows "not answering" and the person can open it by hand), then gives up on host `cancel`.
+/// The caller sends the terminal message (`done` with the returned toast).
+pub fn console_login_req(cx: &Cx, req: &Req) -> Result<String, String> {
+    login(cx, None, &|| req.is_cancelled(), &|url| {
+        let mut row = Item::new("login:url", "Waiting for the kaihuman console…");
+        row.subtitle = Some(url.to_string());
+        row.url = Some(url.to_string());
+        req.items(vec![row], true);
+    })
 }
 
 #[cfg(test)]

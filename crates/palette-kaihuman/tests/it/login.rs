@@ -268,3 +268,63 @@ fn console_login_for_the_palette_action() {
     assert!(msg.contains(REPO));
     assert_eq!(stored(&kit).as_deref(), Some(TOKEN));
 }
+
+/// A mode whose `default` action runs the console login inside the request.
+struct LoginAction;
+
+impl palette_kaihuman::plugin::KMode for LoginAction {
+    fn query(
+        &self,
+        _: &palette_kaihuman::plugin::Cx,
+        _: &palette_kaihuman::plugin::Req,
+        _: &palette_kaihuman::plugin::Query,
+    ) -> Result<(), String> {
+        Ok(())
+    }
+    fn action(
+        &self,
+        cx: &palette_kaihuman::plugin::Cx,
+        req: &palette_kaihuman::plugin::Req,
+        _: &palette_kaihuman::plugin::Act,
+    ) -> Result<(), String> {
+        let toast = palette_kaihuman::auth::login::console_login_req(cx, req)?;
+        req.done(Some(toast));
+        Ok(())
+    }
+}
+
+#[test]
+fn console_login_in_a_request_shows_the_url_and_stops_on_cancel() {
+    let mut kit = Kit::new();
+    kit.env.token = None;
+    let p = Plugin::start(kit.setup_with(vec![("actions", Box::new(LoginAction))]));
+    p.hello(&[]);
+    p.send(json!({"type":"action","id":1,"action":"login"}));
+    let mut url = None;
+    for _ in 0..4 {
+        if let PluginMsg::Items {
+            id: 1,
+            items,
+            more: true,
+            ..
+        } = p.next()
+        {
+            url = items[0].url.clone();
+            break;
+        }
+    }
+    let url = url.expect("a non-terminal row with the URL");
+    assert!(
+        url.starts_with("https://app.kaihuman.com/auth/cli?port="),
+        "{url}"
+    );
+    p.send(json!({"type":"cancel","id":1}));
+    // Cancelled: nothing more for id 1 reaches the host, and the loop goes on.
+    let m = p.ask(json!({"type":"query","id":2,"mode":"actions","text":""}));
+    assert!(matches!(&m[..], [PluginMsg::Done { id: 2, .. }]), "{m:?}");
+    assert_eq!(
+        p.close(),
+        0,
+        "the login thread gave up (cancel), so the loop exits"
+    );
+}
