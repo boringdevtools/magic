@@ -6,7 +6,7 @@
 //! T3.2 (marketplace, plugin).
 mod client;
 mod consent;
-mod doctor;
+pub(crate) mod doctor;
 mod market;
 mod plugin_cli;
 mod query;
@@ -149,6 +149,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
+        Ok(Action::Query { mode, json, text }) => query::run(mode.as_deref(), json, &text),
         Ok(a) => {
             eprintln!("palette: {a:?} is not implemented yet");
             std::process::exit(1);
