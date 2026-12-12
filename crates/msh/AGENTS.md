@@ -21,3 +21,17 @@ Interactive shell crate (`msh` binary). Plan: `docs/plans/shell-3-plan.md`; deci
   `CookedReader` reads fd 0 byte by byte (no read-ahead for scripts). Prompt in cooked mode: `msh❯ ` on stderr.
   Loc over the plan table (exec ~590, jobs ~310, builtins ~230, main ~250 after rustfmt): T10 trims or notes.
   Tests: `tests/it/script.rs` (piped stdin, `-c`, stub git/tmux), `tests/it/jobs.rs` (pty, spike list).
+- T6 editor: `editor::Editor` (`LineReader`) when stdin+stderr are ttys, else `CookedReader`. Raw mode +
+  bracketed paste only inside `read_line` (`term::RawGuard`), so jobs get the shell's cooked termios.
+  Hooks for T7/T9: `ReadCx.prompt(width)` is called at start, on resize and after `on_msg` returns true;
+  `Editor.on_msg` gets `Msg::Commands` and `Msg::Git` of the current generation (stale ones dropped);
+  `Editor.git_wait` (default 200 ms, 0 = nothing pending) bounds the `poll(10 ms)` phase (D8). T8/T9: Tab
+  calls `ReadCx.complete` and applies `menu::Completion` (`start..end` ← `insert`, `list` > 1 opens the
+  menu); `impl From<Candidates> for Completion` in `editor/menu.rs` and `NoComplete` in `main.rs` are
+  placeholders to replace. Render: diff paint relative to the first prompt row; resize assumes a reflowing
+  terminal (`render::rows_above`), then clears with ED and repaints. Each prompt starts with the zsh
+  PROMPT_SP trick (`%` marks a partial last output line). Ctrl-C prints `^C` and a new prompt. Ctrl-R
+  (own search): Enter puts the match in the buffer, Esc/Ctrl-G restore it. History file
+  `$XDG_STATE_HOME/magic/msh/history` (loaded in a thread, appended after each editor line); pty tests set
+  `XDG_STATE_HOME` to a tempdir. Exit-rule check (2.3): wrap/width/resize pty tests green 3/3 runs → own
+  editor stays. Loc: editor + history ≈ 1,020 vs 930 planned (mod.rs event loop after rustfmt); T10 trims or notes.
