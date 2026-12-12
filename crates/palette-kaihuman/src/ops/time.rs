@@ -1,14 +1,14 @@
 //! Use cases `time`: show, start, stop, pause and status of `*.timetracking.csv`.
 
 use jiff::Zoned;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::dates::local_date;
 use crate::formats::time_tracking::{
-    add_pause, calculate_duration_minutes, format_duration, hm, is_running, parse_time_tracking,
-    serialize_time_tracking, toggle_start_stop, DayEntry, TimeTrackingData,
+    DayEntry, TimeTrackingData, add_pause, calculate_duration_minutes, format_duration, hm,
+    is_running, parse_time_tracking, serialize_time_tracking, toggle_start_stop,
 };
 
 pub const SUFFIX: &str = ".timetracking.csv";

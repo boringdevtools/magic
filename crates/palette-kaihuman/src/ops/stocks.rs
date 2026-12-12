@@ -1,13 +1,13 @@
 //! Use cases `stocks`: show, stats, add and forecast on `*.stocks.csv`.
 
 use jiff::civil::DateTime;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::stocks::{
-    add_entry, aggregate_by_period, build_period_forecast, get_stats, parse_stocks,
-    project_year_end, StockEntry, StockPeriod,
+    StockEntry, StockPeriod, add_entry, aggregate_by_period, build_period_forecast, get_stats,
+    parse_stocks, project_year_end,
 };
 
 pub const SUFFIX: &str = ".stocks.csv";

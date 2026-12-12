@@ -1,13 +1,13 @@
 //! Use cases `events`: list, upcoming, add and remove rows of `*.events.csv`.
 
 use jiff::civil::Date;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::dates::local_date;
 use crate::formats::events::{
-    get_upcoming_events, parse_events, serialize_events, EventEntry, EventsData,
+    EventEntry, EventsData, get_upcoming_events, parse_events, serialize_events,
 };
 
 pub const SUFFIX: &str = ".events.csv";

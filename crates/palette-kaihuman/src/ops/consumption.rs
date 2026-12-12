@@ -6,13 +6,13 @@
 use std::collections::HashMap;
 
 use jiff::civil::Date;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::consumption::{
-    add_column, add_consumption_entry, get_monthly_stats, get_yearly_stats, parse_consumption,
-    remove_column, serialize_consumption, ColumnSpec, ConsumptionData,
+    ColumnSpec, ConsumptionData, add_column, add_consumption_entry, get_monthly_stats,
+    get_yearly_stats, parse_consumption, remove_column, serialize_consumption,
 };
 
 pub const SUFFIX: &str = ".consumption.csv";
@@ -289,9 +289,11 @@ mod tests {
         );
         let m = show(&cx(&s), "g.consumption.csv", Some(2025)).unwrap();
         assert_eq!(m[0]["id"], "2025-01");
-        assert!(show(&cx(&s), "g.consumption.csv", Some(2030))
-            .unwrap()
-            .is_empty());
+        assert!(
+            show(&cx(&s), "g.consumption.csv", Some(2030))
+                .unwrap()
+                .is_empty()
+        );
         assert!(matches!(
             show(&cx(&s), "none.consumption.csv", None),
             Err(KhError::NotFound(_))

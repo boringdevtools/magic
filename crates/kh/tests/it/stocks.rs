@@ -1,6 +1,6 @@
 //! `kh stocks` tests. Owner: B1.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const FILE: &str = "timestamp,current value,invest\n10.01.2026 00:00:00,1000,1000\n10.02.2026 00:00:00,1100,\n10.03.2026 00:00:00,1300,200\n";
 const NOW: &str = "2026-04-01T12:30:45+00:00[UTC]";

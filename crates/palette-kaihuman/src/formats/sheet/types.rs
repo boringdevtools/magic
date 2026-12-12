@@ -165,7 +165,7 @@ pub trait SheetModel {
     fn delete_rows(&mut self, at: usize, count: usize);
     fn insert_cols(&mut self, at: usize, count: usize);
     fn delete_cols(&mut self, at: usize, count: usize);
-    fn meta(&self) -> SheetMeta;
+    fn meta(&self) -> &SheetMeta;
     fn set_column_meta(&mut self, col: usize, meta: Option<ColumnMeta>);
     /// Sets or (with `None`) clears the cell's own format.
     fn set_cell_format(&mut self, addr: CellAddr, f: Option<CellFormat>);
