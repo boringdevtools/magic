@@ -168,30 +168,26 @@ pub fn env_file_value(text: &str, names: &[&str]) -> Option<String> {
     })
 }
 
-/// The keyring slot behind "Set the DeepL API key…" (service `magic-palette`, user `deepl-api-key`;
-/// kaihuman's entry is read through the same name by the real store).
+/// The keyring slot behind "Set the DeepL API key…": written by the `secret_set` effect (service
+/// `magic-palette/translate`, user `deepl-api-key`); kaihuman's entry is read through the same name.
 pub trait KeyStore: Send + Sync {
     /// `Ok(None)` = no entry.
     fn get(&self) -> Result<Option<String>, String>;
-    /// Empty forgets.
-    fn set(&self, key: &str) -> Result<(), String>;
+    /// Drop a cached lookup (the key was just written by the `secret_set` effect).
+    fn invalidate(&self) {}
 }
 
-/// No keyring wired (headless, tests): reads nothing, refuses to store.
+/// No keyring wired (headless, tests): reads nothing.
 pub struct NoKeyring;
 
 impl KeyStore for NoKeyring {
     fn get(&self) -> Result<Option<String>, String> {
         Ok(None)
     }
-
-    fn set(&self, _key: &str) -> Result<(), String> {
-        Err("no keyring available — put DEEPL_AUTH_KEY=… in the env file instead".into())
-    }
 }
 
 /// The OS keyring through [`palette_core::fx::secret`] (feature `keyring`; `magic` builds without it).
-/// Reads `magic-palette`/`deepl-api-key`, then kaihuman's `kaihuman-palette` / `lifosy-palette`
+/// Reads `magic-palette/translate`/`deepl-api-key`, then kaihuman's `kaihuman-palette` / `lifosy-palette`
 /// entries only while ours is absent; writes only ours, so an empty value ("forget") also hides
 /// the old entries. A keyring that cannot be reached (no Secret Service) counts as no key, so the
 /// mode shows the setup hint. One lookup per daemon run; `set` updates the cached value.
@@ -201,7 +197,11 @@ pub struct OsKeys {
 }
 
 const KEY_USER: &str = "deepl-api-key";
-const KEY_SERVICES: &[&str] = &["magic-palette", "kaihuman-palette", "lifosy-palette"];
+const KEY_SERVICES: &[&str] = &[
+    "magic-palette/translate",
+    "kaihuman-palette",
+    "lifosy-palette",
+];
 
 impl OsKeys {
     pub fn new(store: fn() -> Option<Box<dyn palette_core::fx::secret::SecretStore>>) -> OsKeys {
@@ -237,14 +237,8 @@ impl KeyStore for OsKeys {
         Ok(c.clone().flatten())
     }
 
-    fn set(&self, key: &str) -> Result<(), String> {
-        let Some(store) = (self.store)() else {
-            return NoKeyring.set(key);
-        };
-        store.set(KEY_SERVICES[0], KEY_USER, key.trim())?;
-        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some(Some(key.trim().to_string()).filter(|k| !k.is_empty()));
-        Ok(())
+    fn invalidate(&self) {
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 }
 
@@ -447,17 +441,21 @@ impl Mode for Translate {
         match (a.action.as_str(), item) {
             (SET_KEY_SAVE, _) => {
                 let key = a.inputs.get("key").map_or("", |k| k.trim());
-                match self.cfg.keys.set(key) {
-                    Ok(()) => sink.done(Some(
-                        if key.is_empty() {
-                            "Forgot the DeepL API key"
-                        } else {
-                            "Saved the DeepL API key"
-                        }
-                        .into(),
-                    )),
-                    Err(e) => sink.error(e),
-                }
+                self.cfg.keys.invalidate();
+                // The host stores it (keyring `magic-palette/translate`, user `deepl-api-key`).
+                sink.effect(Effect::SecretSet {
+                    name: KEY_USER.into(),
+                    label: "DeepL API key".into(),
+                    value: Some(key.to_string()),
+                });
+                sink.done(Some(
+                    if key.is_empty() {
+                        "Forgot the DeepL API key"
+                    } else {
+                        "Saved the DeepL API key"
+                    }
+                    .into(),
+                ));
             }
             (_, SET_KEY) => sink.prompt(
                 "Set the DeepL API key",
@@ -546,14 +544,22 @@ mod tests {
             .insert("kaihuman-palette".into(), "old".into());
         assert_eq!(OsKeys::new(mem).get(), Ok(Some("old".into())));
         let k = OsKeys::new(mem);
-        k.set("").unwrap();
+        mem()
+            .unwrap()
+            .set("magic-palette/translate", KEY_USER, "")
+            .unwrap();
+        k.invalidate();
         assert_eq!(k.get(), Ok(None));
         assert_eq!(
             OsKeys::new(mem).get(),
             Ok(None),
             "forgotten for a new run too"
         );
-        k.set(" new ").unwrap();
+        mem()
+            .unwrap()
+            .set("magic-palette/translate", KEY_USER, " new ")
+            .unwrap();
+        k.invalidate();
         assert_eq!(k.get(), Ok(Some("new".into())));
         *FAIL.lock().unwrap() = true;
         assert_eq!(OsKeys::new(mem).get(), Ok(None));
@@ -807,7 +813,7 @@ mod tests {
     }
 
     #[test]
-    fn set_key_prompt_and_history_reask() {
+    fn translate_asks_key_via_secret_set() {
         let dir = tempfile::tempdir().unwrap();
         let mut m = mode(dir.path(), None, None);
         let (s, rx) = Sink::pair(2, "translate");
@@ -842,7 +848,7 @@ mod tests {
             matches!(&a[0].msg, PluginMsg::Effect { effect: Effect::SetQuery { text }, .. } if text == "fr: hi")
         );
         assert!(a[1].msg.is_terminal());
-        // No keyring: saving errors out, one terminal message.
+        // Saving asks the host to store it (`secret_set`), then one terminal message.
         let (s, rx) = Sink::pair(4, "translate");
         let mut inputs = std::collections::BTreeMap::new();
         inputs.insert("key".to_string(), "abc".to_string());
@@ -855,6 +861,12 @@ mod tests {
             },
             s,
         );
-        assert!(matches!(rx.recv().unwrap().msg, PluginMsg::Error { .. }));
+        let a: Vec<Answer> = rx.try_iter().collect();
+        assert!(matches!(
+            &a[0].msg,
+            PluginMsg::Effect { effect: Effect::SecretSet { name, value: Some(v), .. }, .. }
+                if name == "deepl-api-key" && v == "abc"
+        ));
+        assert!(a[1].msg.is_terminal());
     }
 }

@@ -19,8 +19,10 @@ pub const USAGE: &str = "usage: magic palette <command>   (alias: pal)
   daemon                           run magic-palette in the foreground
   open <plugin.view>               open a plugin view (e.g. kaihuman.braindump)
   edit <file> [--title T] [--wait] edit a file in the built-in editor (--wait: until closed)
-  query [--mode m] [--json] <text> run a query without the UI, print the rows
-  marketplace add <url> | list | remove <name>
+  query [--mode m] [--json] [--plugins[=all]] <text>
+                                   run a query without the UI, print the rows
+                                   (--plugins: + declarative plugins; =all also runs exec ones)
+  marketplace add <url> [--name N] [--ref R] | list | remove <name>
   plugin install <name> | update [name] | remove <name> | enable <name> | disable <name>
   plugin list | lint [dir] | run <name> -- <argv…>
   theme list | set <name>          cascivo themes (or auto); a running palette follows
@@ -44,9 +46,15 @@ pub enum Action {
     Query {
         mode: Option<String>,
         json: bool,
+        /// `--plugins` (declarative) or `--plugins=all`.
+        plugins: Option<String>,
         text: String,
     },
-    MarketAdd(String),
+    MarketAdd {
+        url: String,
+        name: Option<String>,
+        git_ref: Option<String>,
+    },
     MarketList,
     MarketRemove(String),
     PluginInstall(String),
@@ -120,10 +128,16 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
         }
         "query" => {
             let (mut mode, mut json, mut words) = (None, false, Vec::new());
+            let mut plugins = None;
             let mut it = rest.iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
                     "--json" => json = true,
+                    "--plugins" => plugins = Some(String::new()),
+                    "--plugins=all" => plugins = Some("all".into()),
+                    p if p.starts_with("--plugins=") => {
+                        return Err(format!("{p}: want --plugins or --plugins=all"));
+                    }
                     "--mode" => mode = Some(it.next().ok_or("--mode needs a value")?.clone()),
                     "--" => words.extend(it.by_ref().cloned()),
                     f if f.starts_with("--") => return Err(format!("unknown flag {f}")),
@@ -133,14 +147,29 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
             Ok(Action::Query {
                 mode,
                 json,
+                plugins,
                 text: words.join(" "),
             })
         }
         "marketplace" => match rest.split_first() {
-            Some((s, r)) if s == "add" => one(r, "url").map(Action::MarketAdd),
+            Some((s, r)) if s == "add" => {
+                let (mut url, mut name, mut git_ref) = (None, None, None);
+                let mut it = r.iter();
+                while let Some(a) = it.next() {
+                    match a.as_str() {
+                        "--name" => name = Some(it.next().ok_or("--name needs a value")?.clone()),
+                        "--ref" => git_ref = Some(it.next().ok_or("--ref needs a value")?.clone()),
+                        f if f.starts_with('-') => return Err(format!("unknown flag {f}")),
+                        _ if url.is_some() => return Err("marketplace add takes one url".into()),
+                        _ => url = Some(a.clone()),
+                    }
+                }
+                let url = url.ok_or("want one url")?;
+                Ok(Action::MarketAdd { url, name, git_ref })
+            }
             Some((s, r)) if s == "list" && r.is_empty() => Ok(Action::MarketList),
             Some((s, r)) if s == "remove" => one(r, "name").map(Action::MarketRemove),
-            _ => Err("marketplace add <url> | list | remove <name>".into()),
+            _ => Err("marketplace add <url> [--name N] [--ref R] | list | remove <name>".into()),
         },
         "plugin" => {
             let Some((s, r)) = rest.split_first() else {
@@ -213,11 +242,19 @@ pub fn run(mut args: Vec<String>) -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
-        Ok(Action::Query { mode, json, text }) => {
-            std::process::exit(client::query(mode.as_deref(), json, &text))
-        }
+        Ok(Action::Query {
+            mode,
+            json,
+            plugins,
+            text,
+        }) => std::process::exit(client::query(
+            mode.as_deref(),
+            json,
+            plugins.as_deref(),
+            &text,
+        )),
         Ok(
-            a @ (Action::MarketAdd(_)
+            a @ (Action::MarketAdd { .. }
             | Action::MarketList
             | Action::MarketRemove(_)
             | Action::PluginInstall(_)
@@ -289,6 +326,7 @@ mod tests {
                 Query {
                     mode: Some("symbols".into()),
                     json: true,
+                    plugins: None,
                     text: "arrow up".into(),
                 },
             ),
@@ -297,12 +335,25 @@ mod tests {
                 Query {
                     mode: None,
                     json: false,
+                    plugins: None,
                     text: "--json".into(),
                 },
             ),
             (
                 "marketplace add acme/plugins",
-                MarketAdd("acme/plugins".into()),
+                MarketAdd {
+                    url: "acme/plugins".into(),
+                    name: None,
+                    git_ref: None,
+                },
+            ),
+            (
+                "marketplace add acme/plugins --name x --ref v1",
+                MarketAdd {
+                    url: "acme/plugins".into(),
+                    name: Some("x".into()),
+                    git_ref: Some("v1".into()),
+                },
             ),
             ("marketplace list", MarketList),
             ("marketplace remove acme", MarketRemove("acme".into())),

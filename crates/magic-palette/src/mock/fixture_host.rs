@@ -20,6 +20,16 @@ pub const BIN: &[(&str, &str)] = &[
         "powerprofilesctl",
         include_str!("../../fixtures/mock/bin/powerprofilesctl"),
     ),
+    ("hyprctl", include_str!("../../fixtures/mock/bin/hyprctl")),
+    ("loginctl", include_str!("../../fixtures/mock/bin/loginctl")),
+    ("swaymsg", include_str!("../../fixtures/mock/bin/swaymsg")),
+    (
+        "systemctl",
+        include_str!("../../fixtures/mock/bin/systemctl"),
+    ),
+    ("uwsm", include_str!("../../fixtures/mock/bin/uwsm")),
+    ("wtype", include_str!("../../fixtures/mock/bin/wtype")),
+    ("ydotool", include_str!("../../fixtures/mock/bin/ydotool")),
     ("wl-copy", include_str!("../../fixtures/mock/bin/wl-copy")),
     ("wl-paste", include_str!("../../fixtures/mock/bin/wl-paste")),
     ("xclip", include_str!("../../fixtures/mock/bin/xclip")),
@@ -55,7 +65,7 @@ pub const ENV: &[(&str, &str)] = &[
         "OMARCHY_CLAUDE_USAGE_CONF",
         "{root}/home/.config/kaihuman/claude-usage.conf",
     ),
-    ("KAIHUMAN_CLAUDE_API", "{api}/claude"),
+    ("MAGIC_PALETTE_CLAUDE_API", "{api}/claude"),
     ("MAGIC_PALETTE_DEEPL_URL", "{api}/deepl/v2/translate"),
     ("DEEPL_AUTH_KEY", "mock-key"),
     ("MAGIC_PALETTE_MOCK_LOG", "{root}/mock.log"),
@@ -170,9 +180,9 @@ mod tests {
     #[test]
     fn seeded_files_parse() {
         let get = |p: &str| HOME.iter().find(|(n, _)| *n == p).unwrap().1;
-        let repos = palette_base::claude_code::parse_history(get("home/.config/eee/history"));
+        let repos = palette_base::claude::code::parse_history(get("home/.config/eee/history"));
         assert_eq!(repos.len(), 4);
-        assert!(palette_base::claude_code::is_repo_name(&repos[0]));
+        assert!(palette_base::claude::code::is_repo_name(&repos[0]));
         serde_json::from_str::<serde_json::Value>(get("home/.claude/.credentials.json")).unwrap();
     }
 }

@@ -17,6 +17,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::engine::state::GlobalAction;
 use crate::manifest::{self, Manifest};
 use crate::paths::Paths;
 use crate::proto::{Badge, Item, Tone};
@@ -37,6 +38,18 @@ pub struct Lock {
     pub schema: u32,
     #[serde(default)]
     pub plugin: BTreeMap<String, LockEntry>,
+    /// Added marketplaces by name: url, ref and the commit they were added at (O7).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub market: BTreeMap<String, MarketLock>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MarketLock {
+    pub url: String,
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
+    pub commit: String,
 }
 
 impl Default for Lock {
@@ -44,6 +57,7 @@ impl Default for Lock {
         Lock {
             schema: LOCK_SCHEMA,
             plugin: BTreeMap::new(),
+            market: BTreeMap::new(),
         }
     }
 }
@@ -85,6 +99,14 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
             return Err(format!("lock.toml: {k}: sha256 is not 64 hex"));
         }
     }
+    for (k, e) in &l.market {
+        if !safe_name(k) {
+            return Err(format!("lock.toml: bad market name {k:?}"));
+        }
+        if !hex(&e.commit, 40) {
+            return Err(format!("lock.toml: market {k}: commit is not 40 hex"));
+        }
+    }
     Ok(l)
 }
 
@@ -99,6 +121,27 @@ pub fn read_lock(paths: &Paths) -> Result<Lock, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Lock::default()),
         Err(e) => Err(format!("{}: {e}", paths.lock_file().display())),
     }
+}
+
+/// The global actions of a manifest (`[[action]]`): each targets its `mode` (O10) or else the
+/// plugin's first mode, as `<plugin>.<mode>`. An action naming an unknown mode is skipped (lint
+/// reports it).
+pub fn global_actions(m: &Manifest) -> Vec<GlobalAction> {
+    m.actions
+        .iter()
+        .filter_map(|a| {
+            let md = match &a.mode {
+                Some(id) => m.modes.iter().find(|x| &x.id == id)?,
+                None => m.modes.first()?,
+            };
+            Some(GlobalAction {
+                mode: format!("{}.{}", m.name, md.id),
+                id: a.id.clone(),
+                title: a.title.clone(),
+                subtitle: None,
+            })
+        })
+        .collect()
 }
 
 /// One installed plugin found through the lock.
@@ -282,6 +325,30 @@ mod tests {
              runtime = \"declarative\"\n[[mode]]\nid = \"x\"\nprefix = \"zq\"\ntitle = \"X\"\n\
              [[mode.item]]\ntitle = \"t\"\ncopy = \"c\"\n"
         )
+    }
+
+    #[test]
+    fn global_action_targets_named_mode() {
+        let text = "schema = 1\nprotocol = 1\nname = \"p\"\nversion = \"1\"\nsummary = \"s\"\n\
+            runtime = \"bundled\"\n\
+            [[mode]]\nid = \"a\"\nprefix = \"pa\"\ntitle = \"A\"\n\
+            [[mode]]\nid = \"b\"\nprefix = \"pb\"\ntitle = \"B\"\n\
+            [[action]]\nid = \"x\"\ntitle = \"X\"\n\
+            [[action]]\nid = \"y\"\ntitle = \"Y\"\nmode = \"b\"\n";
+        let (m, _) = crate::manifest::load(text).unwrap();
+        let g = global_actions(&m);
+        assert_eq!(
+            g.iter()
+                .map(|a| (a.id.as_str(), a.mode.as_str()))
+                .collect::<Vec<_>>(),
+            [("x", "p.a"), ("y", "p.b")]
+        );
+        let bad = text.replace("mode = \"b\"", "mode = \"zz\"");
+        let err = crate::manifest::load(&bad).expect_err("lint error");
+        assert!(
+            err.iter().any(|i| i.to_string().contains("action[1].mode")),
+            "{err:?}"
+        );
     }
 
     #[test]

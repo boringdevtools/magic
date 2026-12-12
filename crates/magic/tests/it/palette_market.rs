@@ -401,7 +401,7 @@ fn install_without_tty_or_yes_writes_nothing() {
     assert_eq!(code(&o), 1, "{}", err(&o));
     assert!(err(&o).contains("--yes"), "{}", err(&o));
     assert!(err(&o).contains("linky@bare"), "consent text still shown");
-    assert_eq!(m.lock(), "");
+    assert!(!m.lock().contains("[plugin."), "{}", m.lock());
     assert!(!m.installed("bare", "linky").exists());
     let o = m.run(&["plugin", "install", "nope@bare", "--yes"]);
     assert_eq!(code(&o), 3, "{}", err(&o));
@@ -420,7 +420,7 @@ fn install_refuses_sha_mismatch_and_bad_manifests() {
     git(&w, &["push", "-q", "origin", "HEAD:refs/heads/main"]);
     let o = m.run(&["plugin", "install", "linky@bare", "--yes"]);
     assert_eq!(code(&o), 4, "{}", err(&o));
-    assert_eq!(m.lock(), "");
+    assert!(!m.lock().contains("[plugin."), "{}", m.lock());
     // a manifest that does not lint, correct sha
     m.plugin(
         "linky",
@@ -670,4 +670,54 @@ fn repo_index_is_current_and_lints() {
         .output()
         .unwrap();
     assert_eq!(code(&o), 0, "{}", err(&o));
+}
+
+#[test]
+fn market_add_name_ref_lock() {
+    let m = M::new();
+    m.publish();
+    let url = m.url();
+    // bad ref / bad name: usage-level refusal, nothing written
+    let o = m.run(&["marketplace", "add", &url, "--ref", "--x", "--yes"]);
+    assert_ne!(code(&o), 0);
+    let o = m.run(&["marketplace", "add", &url, "--name", "Bad Name", "--yes"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(m.settings().is_empty());
+    let o = m.run(&[
+        "marketplace",
+        "add",
+        &url,
+        "--name",
+        "acme",
+        "--ref",
+        "nope",
+        "--yes",
+    ]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(m.settings().is_empty(), "{}", m.settings());
+    m.ok(&[
+        "marketplace",
+        "add",
+        &url,
+        "--name",
+        "acme",
+        "--ref",
+        "main",
+        "--yes",
+    ]);
+    let s = m.settings();
+    assert!(
+        s.contains("name = \"acme\"") && s.contains("ref = \"main\""),
+        "{s}"
+    );
+    let l = m.lock();
+    assert!(
+        l.contains("[market.acme]") && l.contains("ref = \"main\""),
+        "{l}"
+    );
+    let o = m.ok(&["marketplace", "list"]);
+    assert!(out(&o).starts_with("acme\t"), "{}", out(&o));
+    // the plugin installs from the named market; its lock entry survives
+    m.ok(&["plugin", "install", "linky@acme", "--yes"]);
+    assert!(m.lock().contains("[market.acme]"), "{}", m.lock());
 }

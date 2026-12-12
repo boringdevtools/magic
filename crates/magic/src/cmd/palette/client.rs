@@ -69,13 +69,23 @@ fn locate() -> Option<PathBuf> {
 }
 
 /// argv after the binary for `magic-palette query` (the text after `--`, so it is never a flag).
-pub fn query_argv(mode: Option<&str>, json: bool, text: &str) -> Vec<String> {
+pub fn query_argv(
+    mode: Option<&str>,
+    json: bool,
+    plugins: Option<&str>,
+    text: &str,
+) -> Vec<String> {
     let mut v = vec!["query".to_string()];
     if let Some(m) = mode {
         v.extend(["--mode".to_string(), m.to_string()]);
     }
     if json {
         v.push("--json".into());
+    }
+    match plugins {
+        Some("all") => v.push("--plugins=all".into()),
+        Some(_) => v.push("--plugins".into()),
+        None => {}
     }
     v.extend(["--".to_string(), text.to_string()]);
     v
@@ -102,7 +112,7 @@ pub fn demo(rest: &[String]) -> i32 {
 
 /// `magic palette query`: runs `magic-palette query` (the built-in modes live there, not in
 /// `magic`); its exit code. No binary = exit 1 with the install line.
-pub fn query(mode: Option<&str>, json: bool, text: &str) -> i32 {
+pub fn query(mode: Option<&str>, json: bool, plugins: Option<&str>, text: &str) -> i32 {
     let Some(bin) = locate() else {
         eprintln!(
             "palette: query needs magic-palette (beside magic or on PATH): \
@@ -111,7 +121,7 @@ pub fn query(mode: Option<&str>, json: bool, text: &str) -> i32 {
         return 1;
     };
     match Command::new(&bin)
-        .args(query_argv(mode, json, text))
+        .args(query_argv(mode, json, plugins, text))
         .status()
     {
         Ok(st) => st.code().unwrap_or(1),
@@ -292,10 +302,18 @@ mod tests {
     #[test]
     fn query_argv_puts_the_text_after_dashes() {
         assert_eq!(
-            query_argv(Some("k"), true, "--x 5"),
+            query_argv(Some("k"), true, None, "--x 5"),
             ["query", "--mode", "k", "--json", "--", "--x 5"]
         );
-        assert_eq!(query_argv(None, false, "hi"), ["query", "--", "hi"]);
+        assert_eq!(query_argv(None, false, None, "hi"), ["query", "--", "hi"]);
+        assert_eq!(
+            query_argv(None, false, Some(""), "hi"),
+            ["query", "--plugins", "--", "hi"]
+        );
+        assert_eq!(
+            query_argv(None, false, Some("all"), "hi"),
+            ["query", "--plugins=all", "--", "hi"]
+        );
     }
 
     #[test]

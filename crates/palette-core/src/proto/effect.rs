@@ -44,9 +44,13 @@ pub enum Effect {
         name: String,
     },
     /// The value is typed into a host masked prompt, never sent by the plugin. Result: bool.
+    /// `value` is host-internal (a built-in mode that already ran its own masked prompt step);
+    /// the daemon ignores it for plugin modes.
     SecretSet {
         name: String,
         label: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        value: Option<String>,
     },
     /// Never overwrites. Result: saved path or null.
     SaveAs {

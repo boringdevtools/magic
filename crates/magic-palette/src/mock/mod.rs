@@ -717,7 +717,7 @@ mod tests {
         assert!(get("PATH").starts_with(&format!("{r}/bin:")));
         assert!(get("KAIHUMAN_GITHUB_API").starts_with("http://127.0.0.1:"));
         assert!(get("MAGIC_PALETTE_DEEPL_URL").starts_with("http://127.0.0.1:"));
-        assert!(get("KAIHUMAN_CLAUDE_API").starts_with("http://127.0.0.1:"));
+        assert!(get("MAGIC_PALETTE_CLAUDE_API").starts_with("http://127.0.0.1:"));
         assert_eq!(get("HTTPS_PROXY"), DEAD_PROXY);
         assert_eq!(get(MOCK_ENV), "1");
         // No session bus = no Secret Service; tokens from the real environment are removed.

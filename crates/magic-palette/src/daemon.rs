@@ -17,11 +17,29 @@ use crate::shell::{self, Kind, NullShell, SHELL_ENV, Shell, Wake};
 
 /// Effects through `palette_core::fx`. `run_background` runs on its own thread (the shell thread
 /// never waits on a command); with a `rid` the app answers `{code, last_stderr}` from that thread.
-/// `secret_set` needs a host masked prompt (not wired yet): error.
+/// `secret_set`: built-in modes bring the value from their own masked prompt step; plugins need
+/// `permissions.secrets` and the host masked prompt (not wired yet).
 pub struct CoreFx {
     /// `palette.toml` `terminal`.
     pub terminal: Option<String>,
+    /// `[input] paste_key`.
+    pub paste_key: palette_core::fx::type_text::PasteKey,
     pub secrets: Option<Box<dyn palette_core::fx::secret::SecretStore>>,
+    /// Installed plugin name -> its `permissions.secrets`.
+    pub grants: std::collections::HashMap<String, Vec<String>>,
+}
+
+/// `permissions.secrets` of every installed plugin that loads.
+fn secret_grants(paths: &Paths) -> std::collections::HashMap<String, Vec<String>> {
+    use palette_core::host::registry;
+    registry::installed(paths)
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|i| {
+            let m = registry::load_manifest(&i.dir).ok()?;
+            Some((i.name, m.permissions.secrets))
+        })
+        .collect()
 }
 
 impl Fx for CoreFx {
@@ -62,8 +80,17 @@ impl Fx for CoreFx {
                 let store = self.secrets.as_deref().ok_or("no OS keyring")?;
                 secret::secret_get(store, plugin, name).map(|v| v.map(serde_json::Value::String))
             }
+            E::SecretSet { name, value, .. } => {
+                let store = self.secrets.as_deref().ok_or("no OS keyring")?;
+                let granted = self.grants.get(plugin).map_or(&[][..], Vec::as_slice);
+                secret::secret_set_for(store, mode, name, value.as_deref(), granted)
+                    .map(|_| Some(serde_json::Value::Bool(true)))
+            }
             E::SaveAs { suggested, text } => save::save_as(suggested, text)
                 .map(|p| Some(serde_json::Value::String(p.display().to_string()))),
+            E::TypeText { text, how } => {
+                palette_core::fx::type_text::run(*how, text, self.paste_key).map(Some)
+            }
             other => Err(format!("{} is not available yet", other.name())),
         }
     }
@@ -99,12 +126,17 @@ pub fn run(opts: Options) -> Result<i32> {
     let settings = settings(&paths);
     let fx = CoreFx {
         terminal: settings.terminal.clone(),
-        // `--mock`: never the OS keyring.
+        paste_key: palette_core::fx::type_text::PasteKey::parse(
+            settings.input.paste_key.as_deref(),
+        )
+        .unwrap_or_default(),
+        // `--mock`: never the OS keyring (in-memory store).
         secrets: if crate::mock::active() {
-            None
+            Some(Box::new(palette_core::fx::secret::MemStore::default()))
         } else {
             palette_core::fx::secret::os_store()
         },
+        grants: secret_grants(&paths),
     };
     let cfg = AppConfig {
         settings,
