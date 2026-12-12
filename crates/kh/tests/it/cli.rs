@@ -89,12 +89,12 @@ fn usage_errors_exit_2() {
 
 #[test]
 fn stubs_exit_1_with_a_json_error() {
-    let r = Kh::new().run(&["todo", "list", "--view", "today"]);
+    let r = Kh::new().run(&["sheet", "show", "a.sheet.csv"]);
     assert_eq!(r.code, 1);
     assert_eq!(r.error()["error"]["code"], "error");
     assert_eq!(
         r.error()["error"]["message"],
-        "kh todo: not implemented yet"
+        "kh sheet: not implemented yet"
     );
     assert!(r.stdout.is_empty());
 }
