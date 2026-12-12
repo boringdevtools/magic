@@ -20,6 +20,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use super::help;
+use super::idmap;
 use super::keys::{self, Command};
 use super::prefix::{self, HELP_PREFIX, MODE_MARK, Parsed};
 use super::rank::{Ranker, filter_words};
@@ -462,6 +463,19 @@ impl Engine {
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// `open <mode id>` (a moved id such as `kaihuman.usage` is first mapped by
+    /// [`idmap::canonical`]): shows the palette inside that mode. `false` when no such mode.
+    pub fn open_mode(&mut self, id: &str) -> bool {
+        let Some(mode) = self.mode_index(idmap::canonical(id)) else {
+            return false;
+        };
+        if !self.open {
+            self.show();
+        }
+        self.enter_mode(mode, None, "");
+        true
     }
 
     /// Opens on the main search, empty (REF `show`: starts outside any mode each time).

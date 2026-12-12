@@ -44,7 +44,6 @@ pub const MODE_IDS: &[&str] = &[
     "github",
     "github-work",
     "braindumps",
-    "usage",
     "actions",
 ];
 
@@ -62,7 +61,6 @@ pub fn modes_table() -> Vec<(&'static str, Box<dyn KMode>)> {
         ("github", modes::github::new()),
         ("github-work", modes::work::new()),
         ("braindumps", modes::braindumps::new()),
-        ("usage", modes::usage::new()),
         ("actions", modes::actions::new()),
     ]
 }

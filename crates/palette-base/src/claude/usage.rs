@@ -1,23 +1,54 @@
-//! Mode: Claude usage (`u`, opt-in).
+//! Mode: Claude usage (`u`, opt-in; group `claude`).
 //!
-//! Owner: T4.11 (docs/plans/palette-3-plan.md). Port of REF `claude-usage.ts` (rows, pace, reset
-//! text, money, age tone) and the fetching half of REF `claude.rs` (credentials, token refresh,
-//! usage endpoint). The mode answers only when the accounts file
-//! (`$XDG_CONFIG_HOME/kaihuman/claude-usage.conf`, or `$OMARCHY_CLAUDE_USAGE_CONF`) exists. The
-//! last good answer is cached; a cache older than 5 min is synced behind (`replace` items) and by
-//! the `tick` event. `$KAIHUMAN_CLAUDE_API` replaces both endpoints' origin (tests).
+//! Moved from palette-kaihuman (plan palette-7 F18). Rows, pace, reset text, money and age tone
+//! are pure; the mode fetches every account in a thread. It answers only when an accounts file
+//! exists: `$XDG_CONFIG_HOME/magic/palette/claude-usage.conf`, then the read-only fallbacks
+//! `$XDG_CONFIG_HOME/kaihuman/claude-usage.conf` and `$OMARCHY_CLAUDE_USAGE_CONF`
+//! ([`conf_candidates`]). The last good answer is cached (`<cache>/claude-usage.json`); a cache
+//! older than 5 min is shown first and synced behind it (`more`, then the final list).
+//! `$MAGIC_PALETTE_CLAUDE_API` (alias `$KAIHUMAN_CLAUDE_API`) replaces both endpoints' origin.
+//! There is no background tick any more: the sync runs when the mode is queried.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
-use palette_core::proto::{Badge, EventName, Item, Tone};
-use serde::{Deserialize, Serialize};
+use palette_core::modes::{Ctx, Mode, ModeMeta, Query, Sink};
+use palette_core::proto::{Badge, Item, Tone};
 use serde_json::{Value, json};
 
-use crate::cache::{read_json, write_json};
-use crate::plugin::{Cx, KMode, Query, Req, item_id};
+fn item_id(mode: &str, rest: &str) -> String {
+    format!("{mode}:{rest}")
+}
+
+/// A missing or unreadable file is `None`.
+fn read_json(path: &Path) -> Option<Value> {
+    serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()
+}
+
+/// Write then rename (temp name unique per process and call); creates the parent directory.
+fn write_json(path: &Path, value: &Value) -> Result<(), String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)
+            .map_err(|e| format!("could not create {}: {e}", dir.display()))?;
+    }
+    let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let n = SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()));
+    std::fs::write(&tmp, text)
+        .and_then(|()| std::fs::rename(&tmp, path))
+        .map_err(|e| {
+            let _ = std::fs::remove_file(&tmp);
+            format!("could not write {}: {e}", path.display())
+        })
+}
 
 /// Where Enter on a usage row goes.
 pub const CLAUDE_USAGE_URL: &str = "https://claude.ai/settings/usage";
@@ -25,7 +56,7 @@ const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 const TOKEN_ORIGIN: &str = "https://platform.claude.com";
 const USAGE_ORIGIN: &str = "https://api.anthropic.com";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
-const USER_AGENT: &str = "kaihuman-palette";
+const USER_AGENT: &str = "magic-palette";
 /// A token this close to expiring is refreshed first, as omarchy's script does.
 const REFRESH_MARGIN_MS: u64 = 60_000;
 /// A cached answer younger than this is shown as it is; an older one is synced behind it.
@@ -454,11 +485,23 @@ fn write_credentials(path: &Path, doc: &Value) -> Result<(), String> {
 }
 
 /// The last usage fetched with any usage in it.
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub struct UsageCache {
     pub accounts: Value,
     pub fetched_at: u64,
+}
+
+impl UsageCache {
+    fn to_value(&self) -> Value {
+        json!({"accounts": self.accounts, "fetchedAt": self.fetched_at})
+    }
+
+    fn from_value(v: &Value) -> Option<UsageCache> {
+        Some(UsageCache {
+            accounts: v.get("accounts")?.clone(),
+            fetched_at: v.get("fetchedAt")?.as_u64()?,
+        })
+    }
 }
 
 /// Whether a fetch is worth caching: one where every account failed would only hide the last
@@ -473,37 +516,86 @@ fn net(e: impl std::fmt::Display) -> String {
     format!("Could not reach Claude: {e}")
 }
 
-/// The Claude mode. `conf` / `base` override the accounts file and the endpoints' origin.
-pub struct Usage {
-    conf: Option<PathBuf>,
+const CONF_NAME: &str = "claude-usage.conf";
+
+/// Where the accounts file is looked for, first match wins: the magic palette config, then the
+/// kaihuman and omarchy files as read-only fallbacks. `config` = `Paths::config`
+/// (`<xdg config>/magic/palette`).
+pub fn conf_candidates(config: &Path, omarchy: Option<&Path>) -> Vec<PathBuf> {
+    let mut v = vec![config.join(CONF_NAME)];
+    if let Some(xdg) = config.parent().and_then(Path::parent) {
+        v.push(xdg.join("kaihuman").join(CONF_NAME));
+    }
+    v.extend(omarchy.map(Path::to_path_buf));
+    v
+}
+
+/// The first candidate that reads, with its text.
+pub fn find_conf(candidates: &[PathBuf]) -> Option<(PathBuf, String)> {
+    candidates
+        .iter()
+        .find_map(|p| Some((p.clone(), std::fs::read_to_string(p).ok()?)))
+}
+
+fn system_now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// What a query thread needs; shared with the mode.
+struct Shared {
+    conf: Vec<PathBuf>,
     base: Option<String>,
+    cache: PathBuf,
+    home: PathBuf,
+    now: Box<dyn Fn() -> u64 + Send + Sync>,
+}
+
+/// The Claude usage mode.
+pub struct Usage {
+    meta: ModeMeta,
+    shared: std::sync::Arc<Shared>,
 }
 
 impl Usage {
-    /// `$OMARCHY_CLAUDE_USAGE_CONF` and `$KAIHUMAN_CLAUDE_API` when set.
-    pub fn from_os() -> Self {
+    /// Production wiring: env for the omarchy file and the API origin, `ctx.paths` for the rest.
+    pub fn from_ctx(ctx: Ctx) -> Self {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let omarchy = var("OMARCHY_CLAUDE_USAGE_CONF").map(PathBuf::from);
         Usage::with(
-            var("OMARCHY_CLAUDE_USAGE_CONF").map(PathBuf::from),
-            var("KAIHUMAN_CLAUDE_API"),
+            ctx.meta,
+            conf_candidates(&ctx.paths.config, omarchy.as_deref()),
+            var("MAGIC_PALETTE_CLAUDE_API").or_else(|| var("KAIHUMAN_CLAUDE_API")),
+            ctx.paths.cache.join("claude-usage.json"),
+            var("HOME").map_or_else(|| PathBuf::from("."), PathBuf::from),
+            Box::new(system_now_ms),
         )
     }
 
-    pub fn with(conf: Option<PathBuf>, base: Option<String>) -> Self {
+    /// Everything injected (tests): conf candidates, API origin, cache file, home, clock (ms).
+    pub fn with(
+        meta: ModeMeta,
+        conf: Vec<PathBuf>,
+        base: Option<String>,
+        cache: PathBuf,
+        home: PathBuf,
+        now: Box<dyn Fn() -> u64 + Send + Sync>,
+    ) -> Self {
         Usage {
-            conf,
-            base: base.map(|b| b.trim_end_matches('/').to_string()),
+            meta,
+            shared: std::sync::Arc::new(Shared {
+                conf,
+                base: base.map(|b| b.trim_end_matches('/').to_string()),
+                cache,
+                home,
+                now,
+            }),
         }
     }
+}
 
-    fn conf_text(&self, cx: &Cx) -> Option<String> {
-        let path = self
-            .conf
-            .clone()
-            .unwrap_or_else(|| cx.env.config_dir().join("claude-usage.conf"));
-        std::fs::read_to_string(path).ok()
-    }
-
+impl Shared {
     fn token_url(&self) -> String {
         format!(
             "{}/v1/oauth/token",
@@ -557,7 +649,7 @@ impl Usage {
         // The rotated refresh token is only in `doc`: keep going with it even when the
         // write-back fails (the file stays as it was).
         if let Err(e) = write_credentials(&path, &doc) {
-            eprintln!("kaihuman: {e}");
+            eprintln!("magic-palette: {e}");
         }
         Ok(doc["claudeAiOauth"]["accessToken"]
             .as_str()
@@ -589,17 +681,17 @@ impl Usage {
     }
 
     /// Every account's usage, or why there is none: one failing never hides the others.
-    fn fetch(&self, cx: &Cx, conf: &str) -> UsageCache {
+    fn fetch(&self, conf: &str) -> UsageCache {
         let http: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(20)))
             .build()
             .into();
-        let now = cx.now_ms();
+        let now = (self.now)();
         let accounts: Vec<Value> = parse_accounts(conf)
             .into_iter()
             .map(|(name, dir)| {
-                match self.account_usage(&http, &expand_home(&dir, &cx.env.home), now) {
+                match self.account_usage(&http, &expand_home(&dir, &self.home), now) {
                     Ok(usage) => json!({"name": name, "usage": usage}),
                     Err(error) => json!({"name": name, "error": error}),
                 }
@@ -612,13 +704,17 @@ impl Usage {
     }
 
     /// Fetches and, when any account answered, stores the cache.
-    fn sync(&self, cx: &Cx, conf: &str) -> (UsageCache, bool) {
-        let fresh = self.fetch(cx, conf);
+    fn sync(&self, conf: &str) -> (UsageCache, bool) {
+        let fresh = self.fetch(conf);
         let good = has_usage(&json!({"accounts": fresh.accounts}));
         if good {
-            let _ = write_json(&cx.env.cache_file("claude-usage.json"), &fresh);
+            let _ = write_json(&self.cache, &fresh.to_value());
         }
         (fresh, good)
+    }
+
+    fn cached(&self) -> Option<UsageCache> {
+        UsageCache::from_value(&read_json(&self.cache)?)
     }
 }
 
@@ -656,76 +752,51 @@ fn first_error(accounts: &Value) -> String {
         .to_string()
 }
 
-impl KMode for Usage {
-    fn query(&self, cx: &Cx, req: &Req, _q: &Query) -> Result<(), String> {
-        let Some(conf) = self.conf_text(cx) else {
-            req.items_full(
-                vec![],
-                false,
-                true,
-                Some(format!(
-                    "Claude usage is off: create {} (name = ~/.claude, one account per line)",
-                    cx.env.config_dir().join("claude-usage.conf").display()
-                )),
-            );
-            return Ok(());
-        };
-        let now = cx.now_ms();
-        let cached: Option<UsageCache> = read_json(&cx.env.cache_file("claude-usage.json"));
-        let Some(cached) = cached else {
-            let (fresh, good) = self.sync(cx, &conf);
-            let items = if good {
-                with_status(&fresh, now, &SyncState::Synced)
-            } else {
-                rows_of(&fresh.accounts, now)
-            };
-            req.items_full(items, false, true, None);
-            return Ok(());
-        };
-        if !usage_needs_sync(cached.fetched_at, now) {
-            req.items_full(
-                with_status(&cached, now, &SyncState::Cached),
-                false,
-                true,
-                None,
-            );
-            return Ok(());
-        }
-        req.items_full(
-            with_status(&cached, now, &SyncState::Syncing),
-            true,
-            true,
-            None,
-        );
-        let (fresh, good) = self.sync(cx, &conf);
-        let items = if good {
-            with_status(&fresh, now, &SyncState::Synced)
-        } else {
-            let why = SyncState::Failed(first_error(&fresh.accounts));
-            with_status(&cached, now, &why)
-        };
-        req.items_full(items, false, true, None);
-        Ok(())
+impl Mode for Usage {
+    fn meta(&self) -> &ModeMeta {
+        &self.meta
     }
 
-    /// Every 30 s while the host runs in the background: sync a cache that is 5 min old.
-    fn event(&self, cx: &Cx, name: EventName) {
-        if name != EventName::Tick {
-            return;
-        }
-        let Some(conf) = self.conf_text(cx) else {
+    fn query(&mut self, _q: &Query, sink: Sink) {
+        let sh = &self.shared;
+        let Some((_, conf)) = find_conf(&sh.conf) else {
+            sink.empty(format!(
+                "Claude usage is off: create {} (name = ~/.claude, one account per line)",
+                sh.conf[0].display()
+            ));
             return;
         };
-        let cached: Option<UsageCache> = read_json(&cx.env.cache_file("claude-usage.json"));
-        if cached.is_none_or(|c| usage_needs_sync(c.fetched_at, cx.now_ms())) {
-            self.sync(cx, &conf);
+        let now = (sh.now)();
+        let cached = sh.cached();
+        if let Some(c) = cached
+            .as_ref()
+            .filter(|c| !usage_needs_sync(c.fetched_at, now))
+        {
+            sink.items(with_status(c, now, &SyncState::Cached));
+            return;
         }
+        if let Some(c) = &cached {
+            sink.more(with_status(c, now, &SyncState::Syncing), true);
+        }
+        let sh = self.shared.clone();
+        std::thread::spawn(move || {
+            let (fresh, good) = sh.sync(&conf);
+            let items = match (good, &cached) {
+                (true, _) => with_status(&fresh, now, &SyncState::Synced),
+                (false, Some(c)) => {
+                    let why = SyncState::Failed(first_error(&fresh.accounts));
+                    with_status(c, now, &why)
+                }
+                (false, None) => rows_of(&fresh.accounts, now),
+            };
+            sink.items(items);
+        });
     }
 }
 
-/// Dispatch entry (`plugin::modes_table`).
-pub fn new() -> Box<dyn KMode> {
-    Box::new(Usage::from_os())
+/// Registry constructor.
+pub fn new(ctx: Ctx) -> Box<dyn Mode> {
+    Box::new(Usage::from_ctx(ctx))
 }
 
 #[cfg(test)]
@@ -1008,5 +1079,32 @@ mod tests {
             std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[test]
+    fn usage_conf_lookup_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let xdg = dir.path().join("cfg");
+        let config = xdg.join("magic/palette");
+        let kai = xdg.join("kaihuman/claude-usage.conf");
+        let omarchy = dir.path().join("omarchy.conf");
+        let c = conf_candidates(&config, Some(&omarchy));
+        assert_eq!(
+            c,
+            vec![
+                config.join("claude-usage.conf"),
+                kai.clone(),
+                omarchy.clone()
+            ]
+        );
+        assert!(find_conf(&c).is_none());
+        std::fs::write(&omarchy, "o = ~/o").unwrap();
+        assert_eq!(find_conf(&c).unwrap().1, "o = ~/o");
+        std::fs::create_dir_all(kai.parent().unwrap()).unwrap();
+        std::fs::write(&kai, "k = ~/k").unwrap();
+        assert_eq!(find_conf(&c).unwrap().0, kai);
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join("claude-usage.conf"), "m = ~/m").unwrap();
+        assert_eq!(find_conf(&c).unwrap().1, "m = ~/m");
     }
 }

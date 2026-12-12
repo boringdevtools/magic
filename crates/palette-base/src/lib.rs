@@ -3,7 +3,7 @@
 //! only; `magic` and `palette-kaihuman` never depend on this crate.
 
 pub mod ask;
-pub mod claude_code;
+pub mod claude;
 pub mod convert;
 pub mod files;
 pub mod symbols;
@@ -25,6 +25,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("translate", "t"),
     ("wifi", "w"),
     ("claude_code", "c"),
+    ("usage", "u"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -97,7 +98,16 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
             "Claude Code",
             "Repository for a Claude Code session",
         ),
-        claude_code::new,
+        claude::code::new,
+    );
+    add(
+        meta(
+            "usage",
+            "u",
+            "Claude usage",
+            "Rate-limit windows per account",
+        ),
+        claude::usage::new,
     );
 }
 
@@ -145,6 +155,7 @@ mod tests {
             "files",
             "translate",
             "claude_code",
+            "usage",
             "runner",
         ];
         if cfg!(target_os = "linux") {
