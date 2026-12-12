@@ -363,6 +363,13 @@ impl App {
             .collect();
         let mut engine = Engine::new(modes, Some(cfg.paths.recents_file()));
         engine.set_links(&links);
+        // Plan palette-7 lane A: usage (frecency, pins), [alias] [prefix] [fallback].
+        engine.set_usage_file(Some(
+            cfg.paths.state.join(palette_core::engine::frecency::FILE),
+        ));
+        for p in engine.configure(&cfg.settings, false) {
+            eprintln!("{}", p.text);
+        }
         let (tx, rx) = channel();
         let (relay_tx, relay_rx) = channel();
         relay(relay_rx, tx, waker.clone());
@@ -514,6 +521,16 @@ impl App {
     }
 
     fn load_plugins(&mut self) {
+        self.load_plugin_modes();
+        // Plugin modes are in: apply [alias] [prefix] [fallback] to them too (lane A).
+        for p in self.engine.configure(&self.settings, true) {
+            if p.plugin {
+                eprintln!("{}", p.text);
+            }
+        }
+    }
+
+    fn load_plugin_modes(&mut self) {
         self.plugins_loaded = true;
         if !self.want_plugins || self.settings.plugins.enabled.is_empty() {
             return;
@@ -523,8 +540,15 @@ impl App {
             eprintln!("magic-palette: {}", e.message());
         }
         let mut actions = Vec::new();
+        let mut frecency = Vec::new();
         for e in &enabled {
             let m = &e.manifest;
+            frecency.extend(
+                m.modes
+                    .iter()
+                    .filter(|d| d.frecency)
+                    .map(|d| format!("{}.{}", m.name, d.id)),
+            );
             for v in &m.views {
                 self.views.insert(format!("{}.{}", m.name, v.id), v.clone());
             }
@@ -539,6 +563,7 @@ impl App {
                 }
             }
         }
+        self.engine.set_frecency_modes(frecency);
         let mut cfg = HostConfig::new(self.paths.clone());
         cfg.bundled_exe = self.exe.clone();
         cfg.debug = self.debug;
@@ -1420,8 +1445,10 @@ impl Handler for App {
 
 /// `hello.caps`: `editor_builtin` only when the built-in editor is the setting.
 fn host_caps(settings: &Settings) -> Vec<String> {
+    // Optional caps the host can use now: `confirm` (engine y/N step, lane A).
     palette_core::proto::CAPS
         .iter()
+        .chain(&[palette_core::proto::CAP_CONFIRM])
         .filter(|c| {
             settings.editor == EditorChoice::Builtin
                 || **c != palette_core::proto::CAP_EDITOR_BUILTIN
@@ -1681,7 +1708,9 @@ mod tests {
         s.editor = EditorChoice::External;
         let caps = host_caps(&s);
         assert!(!caps.iter().any(|c| c == "editor_builtin"));
-        assert_eq!(caps.len(), palette_core::proto::CAPS.len() - 1);
+        // - editor_builtin + confirm
+        assert_eq!(caps.len(), palette_core::proto::CAPS.len());
+        assert!(caps.iter().any(|c| c == "confirm"));
     }
 
     #[test]
