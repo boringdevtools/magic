@@ -218,6 +218,21 @@ pub fn put(cx: &Ctx, path: &str, bytes: Vec<u8>, base: Option<&str>) -> Result<O
         .with("size", size))
 }
 
+/// Adds `lines` to the top or the bottom of a text file, a blank line away from what is there
+/// (the palette's note widgets); a missing file is created.
+pub fn append_lines(cx: &Ctx, path: &str, lines: &str, at_top: bool) -> Result<Outcome, KhError> {
+    if is_frozen(path) {
+        return Err(KhError::Invalid(format!("{path}: {FROZEN_MESSAGE}")));
+    }
+    let message = cx.message(format!("kh: file append {path}"));
+    let c = cx.store.edit(path, &message, &|old| {
+        let old = std::str::from_utf8(old.unwrap_or_default())
+            .map_err(|_| KhError::Invalid(format!("{path} is not UTF-8 text")))?;
+        Ok(crate::gh::paths::with_lines(old, lines, at_top).into_bytes())
+    })?;
+    Ok(Outcome::new("file.append").committed(&c).path(path))
+}
+
 /// Whether `path` is an `.enc` file (the body is ciphertext).
 pub fn is_enc(path: &str) -> bool {
     path.to_lowercase().ends_with(".enc")
@@ -551,5 +566,15 @@ mod tests {
                 .unwrap()
                 .contains("[]")
         );
+    }
+
+    #[test]
+    fn append_lines_go_a_blank_line_from_the_old_text() {
+        let m = MemStore::with(&[("n.md", "- old")]);
+        let c = Ctx::new(&m, "2026-03-04T10:00:00+00:00[UTC]".parse().unwrap());
+        append_lines(&c, "n.md", "- new", true).unwrap();
+        assert_eq!(m.text("n.md").unwrap(), "- new\n\n- old");
+        append_lines(&c, "fresh.md", "- a", true).unwrap();
+        assert_eq!(m.text("fresh.md").unwrap(), "- a");
     }
 }

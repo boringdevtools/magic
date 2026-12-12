@@ -5,16 +5,17 @@
 //! `read_business_context` / `read_business_file` / `write_business_file`. Parsing and the file
 //! change are `formats::business`' (the console's own actions). The clients are read once and kept
 //! for [`TTL_MS`]; nothing is read unless the text starts with `todo`, `log`, `timer` or `stop`.
-//! Offers have the id `business:do:<line>`; Enter (action `default`) reads the target file fresh,
-//! builds the change and writes it over the version read.
+//! Offers have the id `business:do:<line>`; Enter (action `default`) writes it through the `kh`
+//! ops (`ops::business_base`), over the version they read.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use palette_core::proto::Item;
 
+use crate::error::KhError;
 use crate::formats::business::actions::capture::{
-    Capture, build_capture, capture_path, parse_capture,
+    Capture, WritingCapture, capture_path, parse_capture,
 };
 use crate::formats::business::paths::{
     PROFILE_PATH, is_capture_context_path, is_capture_write_path,
@@ -22,6 +23,7 @@ use crate::formats::business::paths::{
 use crate::formats::business::repo::{BusinessRepo, load_business_repo};
 use crate::gh::client::Read;
 use crate::gh::paths::CONSOLE_URL;
+use crate::ops::{Ctx as OpCtx, Outcome, business_base};
 use crate::plugin::{Act, Cx, KMode, Query, Req, item_id};
 
 const MODE: &str = "business";
@@ -74,6 +76,17 @@ fn done_text(c: &Capture) -> String {
         Capture::Log { client, .. } => format!("Logged for {client}"),
         Capture::StartTimer { client, .. } => format!("Timer started for {client}"),
         Capture::StopTimer => String::new(),
+    }
+}
+
+/// The capture as `kh client todo|log` / `kh btime timer start` write it.
+fn write_capture(o: &OpCtx, w: &WritingCapture) -> Result<Outcome, KhError> {
+    match w {
+        WritingCapture::Todo { client, text } => business_base::client_todo(o, client, text),
+        WritingCapture::Log { client, text } => business_base::client_log(o, client, text),
+        WritingCapture::StartTimer { client, project } => {
+            business_base::timer_start(o, client, project.as_deref(), None)
+        }
     }
 }
 
@@ -170,7 +183,7 @@ impl KMode for Business {
             .and_then(|i| i.strip_prefix("do:"))
             .ok_or_else(|| format!("unknown action {}", act.action))?;
         let loaded = self.load(cx)?;
-        let (repo, clients) = loaded
+        let (_, clients) = loaded
             .business
             .as_ref()
             .ok_or("Business is not set up in this repository")?;
@@ -182,19 +195,7 @@ impl KMode for Business {
         if !is_capture_write_path(&path) {
             return Err(format!("Refusing to write {path}"));
         }
-        let gh = cx.gh()?;
-        let (existing, sha) = match gh.read(&path, None)? {
-            Read::Found { content, sha, .. } => (Some(content), Some(sha)),
-            Read::Missing | Read::NotModified => (None, None),
-        };
-        let built = build_capture(repo, &writing, existing.as_deref(), cx.now_ms() as i64)
-            .map_err(|issues| {
-                issues
-                    .first()
-                    .map(|i| i.message.clone())
-                    .unwrap_or_else(|| "Nothing was saved.".into())
-            })?;
-        gh.write(&built.path, &built.content, sha.as_deref(), &built.message)?;
+        super::run_op(cx, |o| write_capture(o, &writing))?;
         self.forget();
         req.done(Some(done_text(&capture)));
         Ok(())
@@ -204,6 +205,47 @@ impl KMode for Business {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formats::business::actions::capture::build_capture;
+    use crate::formats::business::repo::fixture::fixture_repo;
+    use crate::store::mem::MemStore;
+
+    fn mem() -> MemStore {
+        let m = MemStore::new();
+        for (p, c) in fixture_repo() {
+            m.set(&p, c.as_bytes());
+        }
+        m
+    }
+
+    /// `kh` and the palette write the same file for a capture (the ops are the truth).
+    #[test]
+    fn captures_write_what_the_old_builder_built() {
+        let now = "2026-11-02T10:00:00+00:00[UTC]"
+            .parse::<jiff::Zoned>()
+            .unwrap();
+        let ms = now.timestamp().as_millisecond();
+        let clients = vec!["acme-gmbh".to_string()];
+        for line in ["todo acme-gmbh: send draft", "log acme-gmbh: called"] {
+            let w = parse_capture(line, &clients).unwrap().writing().unwrap();
+            let path = capture_path(&w);
+            let s = mem();
+            let before = s.text(&path);
+            let repo = load_business_repo(
+                &fixture_repo().into_iter().collect(),
+                &fixture_repo().into_keys().collect::<Vec<_>>(),
+            );
+            let want = build_capture(&repo, &w, before.as_deref(), ms).unwrap();
+            let out = write_capture(&OpCtx::new(&s, now.clone()), &w).unwrap();
+            assert_eq!(out.path.as_deref(), Some(path.as_str()), "{line}");
+            let got = s.text(&path).unwrap();
+            let strip = |t: &str| {
+                t.lines()
+                    .map(|l| l.split("::id::").next().unwrap().to_string())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(strip(&got), strip(&want.content), "{line}");
+        }
+    }
 
     #[test]
     fn only_capture_words_read_the_repository() {
