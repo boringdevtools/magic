@@ -43,6 +43,7 @@ pub fn decide_offer(
     decision: &str,
     now_ms: i64,
     id: &str,
+    tz: &jiff::tz::TimeZone,
 ) -> Action {
     let Some(doc) = find_offer(repo, offer) else {
         return refuse_offer(format!("unknown offer \"{offer}\""));
@@ -50,7 +51,7 @@ pub fn decide_offer(
     let today = local_date(
         jiff::Timestamp::from_millisecond(now_ms)
             .unwrap_or_default()
-            .to_zoned(jiff::tz::TimeZone::system())
+            .to_zoned(tz.clone())
             .date(),
     );
     let all: Vec<Issued> = repo.issued.iter().map(|i| i.doc.clone()).collect();
@@ -223,7 +224,15 @@ mod tests {
     }
 
     fn decide(repo: &BusinessRepo, text: Option<&str>, decision: &str) -> Action {
-        decide_offer(repo, text, "AN-2026-001", decision, now(), ID)
+        decide_offer(
+            repo,
+            text,
+            "AN-2026-001",
+            decision,
+            now(),
+            ID,
+            &jiff::tz::TimeZone::system(),
+        )
     }
 
     fn add_issued(repo: &mut BusinessRepo, doc: Issued) {
@@ -321,7 +330,18 @@ mod tests {
     fn refuses_an_unknown_number_and_an_invoice() {
         let repo = with_stage("lead");
         for n in ["AN-2026-099", "RE-2026-0001"] {
-            assert!(decide_offer(&repo, None, n, "accepted", now(), ID).is_err());
+            assert!(
+                decide_offer(
+                    &repo,
+                    None,
+                    n,
+                    "accepted",
+                    now(),
+                    ID,
+                    &jiff::tz::TimeZone::system()
+                )
+                .is_err()
+            );
         }
     }
 

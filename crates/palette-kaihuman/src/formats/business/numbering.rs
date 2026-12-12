@@ -168,9 +168,32 @@ pub fn next_number(pattern: &str, year: u32, existing: &[&str]) -> String {
 
 /// Sequence numbers missing between 1 and the highest one of that year.
 pub fn find_gaps(pattern: &str, year: u32, existing: &[&str]) -> Vec<u64> {
+    find_gaps_limited(pattern, year, existing, usize::MAX).0
+}
+
+/// The first `limit` gaps and the total number of gaps, without materialising the range.
+pub fn find_gaps_limited(
+    pattern: &str,
+    year: u32,
+    existing: &[&str],
+    limit: usize,
+) -> (Vec<u64>, u64) {
     let seqs: BTreeSet<u64> = sequences_of(pattern, year, existing).into_iter().collect();
-    let max = seqs.last().copied().unwrap_or(0);
-    (1..=max).filter(|s| !seqs.contains(s)).collect()
+    let mut out = Vec::new();
+    let mut total = 0u64;
+    let mut next = 1u64;
+    for &s in seqs.range(1..) {
+        if s > next {
+            total += s - next;
+            let mut g = next;
+            while g < s && out.len() < limit {
+                out.push(g);
+                g += 1;
+            }
+        }
+        next = s + 1;
+    }
+    (out, total)
 }
 
 #[cfg(test)]
@@ -205,6 +228,14 @@ mod tests {
             [1, 2]
         );
         assert!(find_gaps(RE, 2026, &[]).is_empty());
+    }
+
+    #[test]
+    fn huge_numbers_do_not_build_the_whole_range() {
+        let (first, total) = find_gaps_limited(RE, 2026, &["RE-2026-0001", "RE-2026-20260001"], 20);
+        assert_eq!(first.len(), 20);
+        assert_eq!(first[0], 2);
+        assert_eq!(total, 20_259_999);
     }
 
     #[test]

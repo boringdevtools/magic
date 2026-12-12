@@ -40,8 +40,7 @@ use super::totals::compute_totals;
 use super::validate::{validate_draft, validate_project, validate_time_entry};
 use super::validate_kit::{Issue, Res, date, is_date};
 use super::yaml::{YamlEdit, edit_yaml, parse_yaml, stringify_yaml};
-use crate::formats::action_log::{append_action, parse_action_log, serialize_action_log};
-use crate::formats::todos::local_date_string;
+use crate::formats::action_log::{append_action_zoned, parse_action_log, serialize_action_log};
 
 /// Files to write by repo-relative path; `None` deletes the file.
 pub type TextChanges = BTreeMap<String, Option<String>>;
@@ -87,6 +86,8 @@ pub struct IssueContext {
     pub client_log: Option<String>,
     /// Unix ms; the action-log line is stamped with its local time.
     pub now_ms: i64,
+    /// The zone of the run: the action-log stamp is its wall clock.
+    pub tz: jiff::tz::TimeZone,
     pub project: Option<ProjectSource>,
 }
 
@@ -96,6 +97,15 @@ pub struct Issuance {
     pub document: Issued,
     pub changes: TextChanges,
     pub commit_message: String,
+}
+
+fn today_in(now_ms: i64, tz: &jiff::tz::TimeZone) -> String {
+    crate::formats::dates::local_date(
+        jiff::Timestamp::from_millisecond(now_ms)
+            .unwrap_or_default()
+            .to_zoned(tz.clone())
+            .date(),
+    )
 }
 
 /// What issuing would produce, for display (`IssuePreview` in TS).
@@ -440,11 +450,14 @@ pub fn issue(ctx: &IssueContext) -> Res<Issuance> {
     };
 
     let log_path = format!("{}/log.actionlog.md", client_dir(&client.slug));
-    let added = append_action(
+    let now = jiff::Timestamp::from_millisecond(ctx.now_ms)
+        .unwrap_or_default()
+        .to_zoned(ctx.tz.clone());
+    let added = append_action_zoned(
         &parse_action_log(""),
         &log_text(draft, &number, document.totals.gross, &currency),
         &["business".to_string()],
-        ctx.now_ms,
+        &now,
     );
     let line = added
         .entries
@@ -544,6 +557,7 @@ pub fn build_issue_context(
     draft_id: &str,
     issue_date: &str,
     now_ms: i64,
+    tz: &jiff::tz::TimeZone,
 ) -> Res<IssueContext> {
     let repo = &source.repo;
     let Some(draft) = repo.drafts.iter().find(|d| d.id == draft_id) else {
@@ -616,6 +630,7 @@ pub fn build_issue_context(
         time_files,
         client_log,
         now_ms,
+        tz: tz.clone(),
         project,
     })
 }
@@ -626,10 +641,11 @@ pub fn preview_issue(
     draft_id: &str,
     issue_date: &str,
     now_ms: i64,
+    tz: &jiff::tz::TimeZone,
 ) -> Res<IssuePreview> {
-    let ctx = build_issue_context(source, draft_id, issue_date, now_ms)?;
+    let ctx = build_issue_context(source, draft_id, issue_date, now_ms, tz)?;
     let d = issue(&ctx)?.document;
-    let warnings = issue_warnings(&source.repo, &d, &local_date_string(now_ms));
+    let warnings = issue_warnings(&source.repo, &d, &today_in(now_ms, tz));
     Ok(IssuePreview {
         number: d.number,
         kind: d.kind,
@@ -738,8 +754,9 @@ pub fn issue_from_fresh(
     draft_id: &str,
     issue_date: &str,
     now_ms: i64,
+    tz: &jiff::tz::TimeZone,
 ) -> Res<IssueCommit> {
-    let ctx = build_issue_context(fresh, draft_id, issue_date, now_ms)?;
+    let ctx = build_issue_context(fresh, draft_id, issue_date, now_ms, tz)?;
     let r = issue(&ctx)?;
     let clashes = frozen_clashes(&fresh.tree, &r.changes);
     if !clashes.is_empty() {
@@ -847,6 +864,7 @@ mod tests {
             time_files: BTreeMap::from([(TIME_FILE.into(), format!("{}\n", entry()))]),
             client_log: None,
             now_ms: local_ms(2027, 1, 2, 9, 5, 7),
+            tz: TimeZone::system(),
             project: None,
         }
     }
@@ -1327,8 +1345,14 @@ mod tests {
     }
 
     fn context_of(files: &BTreeMap<String, String>) -> IssueContext {
-        build_issue_context(&source_of(files), DRAFT_ID, "2026-11-02", flow_now())
-            .unwrap_or_else(|e| panic!("{e:?}"))
+        build_issue_context(
+            &source_of(files),
+            DRAFT_ID,
+            "2026-11-02",
+            flow_now(),
+            &TimeZone::system(),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"))
     }
 
     /// Applies a change set the way a commit would.
@@ -1342,7 +1366,13 @@ mod tests {
     }
 
     fn commit(files: &BTreeMap<String, String>) -> Res<IssueCommit> {
-        issue_from_fresh(&source_of(files), DRAFT_ID, "2026-11-02", flow_now())
+        issue_from_fresh(
+            &source_of(files),
+            DRAFT_ID,
+            "2026-11-02",
+            flow_now(),
+            &TimeZone::system(),
+        )
     }
 
     #[test]
@@ -1386,7 +1416,8 @@ mod tests {
     fn context_refuses_an_unknown_draft_an_issued_draft_and_an_impossible_date() {
         let other = "01M5KA3Q00W16BGNTZ49EKRX28";
         let err = |f: &BTreeMap<String, String>, id: &str, date: &str| {
-            build_issue_context(&source_of(f), id, date, flow_now()).unwrap_err()
+            build_issue_context(&source_of(f), id, date, flow_now(), &TimeZone::system())
+                .unwrap_err()
         };
         assert_eq!(
             err(&base_files(), other, "2026-11-02"),
@@ -1415,6 +1446,7 @@ mod tests {
             DRAFT_ID,
             "2026-11-02",
             flow_now(),
+            &TimeZone::system(),
         )
         .unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(p.number, "RE-2026-0043");
@@ -1440,6 +1472,7 @@ mod tests {
             DRAFT_ID,
             "2027-01-04",
             flow_now(),
+            &TimeZone::system(),
         );
         assert_eq!(p.unwrap().number, "RE-2027-0001");
     }
@@ -1449,7 +1482,13 @@ mod tests {
         let mut f = base_files();
         let d = f[&draft_file()].replace("vat_category: S", "vat_category: Z");
         f.insert(draft_file(), d);
-        let p = preview_issue(&source_of(&f), DRAFT_ID, "2026-11-02", flow_now());
+        let p = preview_issue(
+            &source_of(&f),
+            DRAFT_ID,
+            "2026-11-02",
+            flow_now(),
+            &TimeZone::system(),
+        );
         let paths = paths_of(p);
         assert!(paths.iter().any(|p| p.starts_with("lines")), "{paths:?}");
     }
@@ -1462,7 +1501,14 @@ mod tests {
             "\"invoice\":\"RE-2026-0042\",\"note\":\"Fixes\"",
         );
         f.insert(FLOW_TIME.into(), t);
-        let e = preview_issue(&source_of(&f), DRAFT_ID, "2026-11-02", flow_now()).unwrap_err();
+        let e = preview_issue(
+            &source_of(&f),
+            DRAFT_ID,
+            "2026-11-02",
+            flow_now(),
+            &TimeZone::system(),
+        )
+        .unwrap_err();
         assert_eq!(
             e[0].message,
             format!("time_entries[0]: time entry {FLOW_ENTRY} is already billed on RE-2026-0042")
@@ -1470,9 +1516,15 @@ mod tests {
     }
 
     fn warnings_for(f: &BTreeMap<String, String>, date: &str) -> Vec<String> {
-        preview_issue(&source_of(f), DRAFT_ID, date, flow_now())
-            .unwrap_or_else(|e| panic!("{e:?}"))
-            .warnings
+        preview_issue(
+            &source_of(f),
+            DRAFT_ID,
+            date,
+            flow_now(),
+            &TimeZone::system(),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"))
+        .warnings
     }
 
     #[test]
@@ -1604,8 +1656,14 @@ mod tests {
                 fixture_repo()[&draft_file()].replace(DRAFT_ID, second)
             ),
         );
-        let again = issue_from_fresh(&source_of(&files), second, "2026-11-02", flow_now())
-            .unwrap_or_else(|e| panic!("{e:?}"));
+        let again = issue_from_fresh(
+            &source_of(&files),
+            second,
+            "2026-11-02",
+            flow_now(),
+            &TimeZone::system(),
+        )
+        .unwrap_or_else(|e| panic!("{e:?}"));
         assert_eq!(again.number, "RE-2026-0044");
         assert!(!again.changes.contains_key(PROJECT_PATH));
     }
@@ -1613,7 +1671,13 @@ mod tests {
     #[test]
     fn from_fresh_takes_the_next_number_never_an_overwrite() {
         let mut files = base_files();
-        let preview = preview_issue(&source_of(&files), DRAFT_ID, "2026-11-02", flow_now());
+        let preview = preview_issue(
+            &source_of(&files),
+            DRAFT_ID,
+            "2026-11-02",
+            flow_now(),
+            &TimeZone::system(),
+        );
         assert_eq!(preview.unwrap().number, "RE-2026-0043");
         let theirs = other_invoice(&files[&issued_at("RE-2026-0001")], "RE-2026-0043");
         files.insert(issued_at("RE-2026-0043"), theirs);
@@ -1669,7 +1733,14 @@ mod tests {
         let files = base_files();
         let failed = [issued_at("RE-2026-0043")];
         let source = loaded_source(load_business_repo(&files, &[]), files, &failed);
-        let c = issue_from_fresh(&source, DRAFT_ID, "2026-11-02", flow_now()).unwrap();
+        let c = issue_from_fresh(
+            &source,
+            DRAFT_ID,
+            "2026-11-02",
+            flow_now(),
+            &TimeZone::system(),
+        )
+        .unwrap();
         assert_eq!(c.number, "RE-2026-0044");
     }
 
