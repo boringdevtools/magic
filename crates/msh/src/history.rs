@@ -1,6 +1,7 @@
 //! Command history: in-memory lines, loaded from a file in a thread.
 use std::cell::{Ref, RefCell};
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 
@@ -81,6 +82,7 @@ fn append(p: &Path, line: &str) -> std::io::Result<()> {
     let mut f = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
+        .mode(0o600)
         .open(p)?;
     f.write_all(format!("{}\n", escape(line)).as_bytes())
 }
@@ -132,7 +134,8 @@ pub fn unescape(s: &str) -> String {
 
 /// Read the last `size` lines; a file over `2*size` lines is rewritten to `size` lines.
 pub fn load_file(path: &Path, size: usize) -> std::io::Result<Vec<String>> {
-    let text = std::fs::read_to_string(path)?;
+    let bytes = std::fs::read(path)?;
+    let text = String::from_utf8_lossy(&bytes);
     let all: Vec<&str> = text.lines().collect();
     let start = all.len().saturating_sub(size);
     if all.len() > 2 * size {
@@ -148,6 +151,15 @@ pub fn load_file(path: &Path, size: usize) -> std::io::Result<Vec<String>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn load_invalid_utf8_is_lossy() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("h");
+        std::fs::write(&p, b"ok\nbad \xff\n").unwrap();
+        let v = load_file(&p, 10).unwrap();
+        assert_eq!(v, ["ok", "bad \u{fffd}"]);
+    }
+
     use super::*;
 
     fn v(s: &[&str]) -> Vec<String> {

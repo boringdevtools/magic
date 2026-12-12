@@ -33,5 +33,6 @@ Interactive shell crate (`msh` binary). Plan: `docs/plans/shell-3-plan.md`; deci
   PROMPT_SP trick (`%` marks a partial last output line). Ctrl-C prints `^C` and a new prompt. Ctrl-R
   (own search): Enter puts the match in the buffer, Esc/Ctrl-G restore it. History file
   `$XDG_STATE_HOME/magic/msh/history` (loaded in a thread, appended after each editor line); pty tests set
-  `XDG_STATE_HOME` to a tempdir. Exit-rule check (2.3): wrap/width/resize pty tests green 3/3 runs → own
+  `XDG_STATE_HOME` to a tempdir; file mode 0600, invalid UTF-8 read lossily; the trim rewrite (> 2×size) can drop
+  lines a concurrent msh appends meanwhile (T9). Exit-rule check (2.3): wrap/width/resize pty tests green 3/3 runs → own
   editor stays. Loc: editor + history ≈ 1,020 vs 930 planned (mod.rs event loop after rustfmt); T10 trims or notes.

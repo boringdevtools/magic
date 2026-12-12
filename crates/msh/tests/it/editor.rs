@@ -210,5 +210,22 @@ fn editor_exit_at_prompt() {
         return;
     };
     assert!(p.wait().success());
-    assert!(p.output().contains("msh❯ "));
+    p.expect("msh❯ ", T).unwrap(); // the reader thread may lag behind the exit
+}
+
+#[test]
+fn editor_full_row_submit_has_no_blank_row() {
+    let Some(mut e) = Ed::start() else { return };
+    // `msh❯ ` (5) + 35 chars = one full 40-column row
+    let line = format!("echo {}", "w".repeat(30));
+    e.line(
+        format!("{line}\r").as_bytes(),
+        &format!("{}\r\n", "w".repeat(30)),
+    );
+    let rows = e.p.screen().rows();
+    let i = rows
+        .iter()
+        .position(|r| *r == format!("msh❯ {line}"))
+        .unwrap();
+    assert_eq!(rows[i + 1], "w".repeat(30), "{rows:#?}");
 }

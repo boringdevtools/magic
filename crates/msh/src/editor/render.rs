@@ -17,6 +17,7 @@ pub struct Row {
     pub prefix: String, // raw text, may hold SGR (prompt)
     pub prefix_w: u16,
     pub cells: Vec<(char, Style)>,
+    pub soft: bool, // continues the row above (soft wrap)
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -36,6 +37,7 @@ impl Row {
             prefix: prefix.into(),
             prefix_w,
             cells: Vec::new(),
+            soft: false,
         }
     }
 
@@ -100,6 +102,7 @@ pub fn layout(
         };
         if row.width() + char_w(c) > w {
             rows.push(std::mem::take(&mut row));
+            row.soft = true;
         }
         if i == cursor {
             cur = Some((rows.len(), row.width()));
@@ -109,6 +112,7 @@ pub fn layout(
     if cursor >= text.len() {
         if row.width() >= w {
             rows.push(std::mem::take(&mut row));
+            row.soft = true;
         }
         cur = Some((rows.len(), row.width()));
         for c in hint.chars().take_while(|c| !c.is_control()) {
@@ -138,15 +142,25 @@ pub fn layout(
 }
 
 /// Rows between the first frame row and the cursor after a reflowing terminal re-wrapped the
-/// frame `f` (drawn at its own width) at `width` columns.
+/// frame `f` (drawn at its own width) at `width` columns: soft-wrapped rows join their line.
 pub fn rows_above(f: &Frame, width: u16) -> u16 {
     let w = width.max(1);
-    let (r, c) = f.cursor;
-    let above: u16 = f.rows[..(r as usize).min(f.rows.len())]
-        .iter()
-        .map(|row| row.width().div_ceil(w).max(1))
-        .sum();
-    above + c / w
+    let r = (f.cursor.0 as usize).min(f.rows.len());
+    let start = (0..=r)
+        .rev()
+        .find(|&i| f.rows.get(i).is_none_or(|row| !row.soft))
+        .unwrap_or(0);
+    let mut above = 0;
+    let mut line = 0;
+    for (i, row) in f.rows[..start].iter().enumerate() {
+        line += row.width();
+        if f.rows.get(i + 1).is_none_or(|n| !n.soft) {
+            above += line.div_ceil(w).max(1);
+            line = 0;
+        }
+    }
+    let before: u16 = f.rows[start..r].iter().map(Row::width).sum();
+    above + (before + f.cursor.1) / w
 }
 
 struct Pen {
@@ -397,5 +411,11 @@ mod tests {
         assert_eq!(rows_above(&f, 20), 1); // cursor at col 35 → second row at width 20
         let g = layout(&pr("❯ "), "a\nb", 3, "", &[], 40);
         assert_eq!(rows_above(&g, 20), 1);
+        // soft-wrapped rows join when the terminal gets wider
+        let h = layout(&pr("❯ "), &text, 30, "", &[], 20);
+        assert_eq!(h.cursor, (1, 12));
+        assert_eq!(rows_above(&h, 40), 0);
+        assert_eq!(rows_above(&h, 20), 1);
+        assert_eq!(rows_above(&h, 10), 3);
     }
 }

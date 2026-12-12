@@ -240,6 +240,8 @@ impl LineReader for Editor {
                 Some(ref e) if !wants_paint(e) => None,
                 Some(Event::Paste(p)) => {
                     s.menu = None;
+                    s.search = None;
+                    s.nav = None;
                     s.buf.paste(&p);
                     None
                 }
@@ -263,10 +265,17 @@ impl LineReader for Editor {
                     s.search = None;
                     s.menu = None;
                     s.paint(&mut out, true);
+                    // a full last row already moved the cursor to a fresh row
+                    let fresh = s
+                        .frame
+                        .rows
+                        .last()
+                        .is_some_and(|r| r.soft && r.cells.is_empty());
                     if matches!(r, Read::Interrupted) {
-                        out.push_str("^C");
+                        out.push_str("^C\r\n");
+                    } else if !fresh {
+                        out.push_str("\r\n");
                     }
-                    out.push_str("\r\n");
                     err.write_all(out.as_bytes())?;
                     err.flush()?;
                     break r;
@@ -287,7 +296,11 @@ impl LineReader for Editor {
 /// One key; `Some` ends the read.
 fn key(s: &mut Session<'_>, k: KeyEvent, out: &mut String, co: &mut dyn Complete) -> Option<Read> {
     if let Some(se) = s.search.as_mut() {
-        match se.key(k, s.lines) {
+        let step = se.key(k, s.lines);
+        if !matches!(step, Step::Continue) {
+            s.nav = None;
+        }
+        match step {
             Step::Continue => return None,
             Step::Cancel => {
                 let (t, c) = std::mem::take(&mut se.saved);
