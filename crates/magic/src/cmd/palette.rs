@@ -143,11 +143,20 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
     }
 }
 
-pub fn run(args: Vec<String>) -> Result<()> {
+pub fn run(mut args: Vec<String>) -> Result<()> {
+    // `magic palette --debug <cmd>`: latency and auto-start lines on stderr (client commands).
+    let debug = args.first().is_some_and(|a| a == "--debug");
+    if debug {
+        args.remove(0);
+    }
     match parse(&args) {
         Ok(Action::Help) => {
             println!("{USAGE}");
             Ok(())
+        }
+        Ok(a) if client::handles(&a) => {
+            let code = client::run(&a, debug)?;
+            std::process::exit(code);
         }
         Ok(a) => {
             eprintln!("palette: {a:?} is not implemented yet");
