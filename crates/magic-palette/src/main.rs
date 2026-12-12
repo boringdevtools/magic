@@ -1,5 +1,5 @@
 //! `magic-palette`: `daemon` | `--plugin <name>` | `chrome-extension://…` (native host).
-//! Owner: T1.7 (argv dispatch bodies), T4.9 (native host). Stub from M0.
+//! Owner: T1.7 (argv dispatch bodies), T4.9 (native host).
 
 use std::process::ExitCode;
 
@@ -40,6 +40,15 @@ fn main() -> ExitCode {
         Ok(Run::Help) => {
             println!("{USAGE}");
             ExitCode::SUCCESS
+        }
+        Ok(Run::Daemon { debug }) => {
+            match magic_palette::daemon::run(magic_palette::daemon::Options { debug }) {
+                Ok(code) => ExitCode::from(code as u8),
+                Err(e) => {
+                    eprintln!("magic-palette: {e:#}");
+                    ExitCode::FAILURE
+                }
+            }
         }
         Ok(run) => {
             eprintln!("magic-palette: {run:?} is not implemented yet");

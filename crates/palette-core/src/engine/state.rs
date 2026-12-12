@@ -219,6 +219,8 @@ pub struct Engine {
     recents: Recents,
     recents_path: Option<PathBuf>,
     tx: Sender<Answer>,
+    /// Where new sinks send (default `tx`); the daemon relays to wake its shell.
+    sink_tx: Sender<Answer>,
     rx: Receiver<Answer>,
     next_id: u64,
     reqs: HashMap<u64, Req>,
@@ -295,6 +297,7 @@ impl Engine {
             engines: Vec::new(),
             recents,
             recents_path,
+            sink_tx: tx.clone(),
             tx,
             rx,
             next_id: 0,
@@ -836,7 +839,7 @@ impl Engine {
             submit: false,
             main: true,
         };
-        let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.tx.clone());
+        let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.sink_tx.clone());
         self.modes[mode].query(&q, sink);
     }
 
@@ -880,7 +883,7 @@ impl Engine {
             submit,
             main: false,
         };
-        let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.tx.clone());
+        let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.sink_tx.clone());
         self.modes[mode].query(&q, sink);
         self.pump_quiet();
     }
@@ -895,7 +898,7 @@ impl Engine {
         if let Level::Mode(l) = &mut self.level {
             l.slot = Slot::waiting(id);
         }
-        let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.tx.clone());
+        let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.sink_tx.clone());
         self.modes[mode].children(&item, sink);
         self.pump_quiet();
     }
@@ -909,7 +912,7 @@ impl Engine {
         );
         let req = ActionReq { id, ..a };
         self.note = Some(format!("{}…", ellipsis_free(&title)));
-        let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.tx.clone());
+        let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.sink_tx.clone());
         self.modes[mode].action(&req, sink);
         self.pump_quiet();
     }
@@ -997,6 +1000,12 @@ impl Engine {
     pub fn answer(&mut self, a: Answer) {
         self.apply(a);
         self.rebuild();
+    }
+
+    /// Send new requests' answers to `tx` instead of the engine's own channel; the owner then
+    /// feeds them back with [`Engine::answer`] (the daemon relays to wake its event loop).
+    pub fn set_sink_sender(&mut self, tx: Sender<Answer>) {
+        self.sink_tx = tx;
     }
 
     /// A sender for answers, for the plugin host.
