@@ -513,7 +513,7 @@ mod list {
 
     impl Stage {
         fn new(scale: f64) -> Stage {
-            let mut doc = PaletteDoc::new(Theme::Dark, scale as f32).expect("document");
+            let mut doc = PaletteDoc::new(&Theme::dark(), scale as f32).expect("document");
             let (w, h) = Self::px(scale);
             buffers::set_viewport(doc.document(), w, h, scale);
             Stage {
