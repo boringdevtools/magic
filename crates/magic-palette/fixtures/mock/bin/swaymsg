@@ -1,0 +1,10 @@
+#!/bin/sh
+# Mock stub: never touches the real program. Logs "<program> <args>" to $MAGIC_PALETTE_MOCK_LOG.
+if [ -n "$MAGIC_PALETTE_MOCK_LOG" ]; then
+  { printf "%s" "${0##*/}"; for a in "$@"; do printf " %s" "$a"; done; printf "\n"; } >> "$MAGIC_PALETTE_MOCK_LOG"
+fi
+case "${0##*/} $1" in
+  "hyprctl clients"|"hyprctl monitors") echo "[]" ;;
+  "swaymsg -t") echo "{}" ;;
+esac
+exit 0

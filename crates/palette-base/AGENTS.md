@@ -24,3 +24,4 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
   also goes into `palette_core::modes::RESERVED_PREFIXES` (`reserved_prefixes_match_base`).
 - Linked by `magic-palette` only, never by `magic` (size budget) nor by `palette-kaihuman`.
 - Each mode file keeps `pub fn new(ctx: Ctx) -> Box<dyn Mode>`; mode ids never change (recents).
+- Lane C modes (plan palette-7): `apps/` (`desktop.rs` pure parse + `Exec` field codes; `mod.rs` scan cache keyed on directory mtimes, `session`/`spawn_argv`, `launch`), `windows/` (`h`; `magic_sys::wm`; focus/close argv), `system/` (`z`; rows hidden when the tool is missing; reboot/poweroff/logout carry `confirm`). Perf: `tests/perf.rs` (`perf_apps_cold_300` ≤ 30 ms, `perf_apps_warm_query` ≤ 0.3 ms, `--ignored`).

@@ -356,6 +356,11 @@ impl App {
         for p in palette_base::problems(&cfg.settings.base) {
             eprintln!("{p}");
         }
+        if let Err(p) =
+            palette_core::fx::type_text::PasteKey::parse(cfg.settings.input.paste_key.as_deref())
+        {
+            eprintln!("{p}");
+        }
         let modes: Vec<Box<dyn Mode>> = reg
             .build(&cfg.paths, &links)
             .into_iter()
@@ -1427,6 +1432,11 @@ fn host_caps(settings: &Settings) -> Vec<String> {
                 || **c != palette_core::proto::CAP_EDITOR_BUILTIN
         })
         .map(|c| c.to_string())
+        .chain(
+            palette_core::fx::type_text::detect()
+                .any()
+                .then(|| palette_core::proto::CAP_TYPE_TEXT.to_string()),
+        )
         .collect()
 }
 
@@ -1679,7 +1689,10 @@ mod tests {
         let mut s = Settings::new();
         assert!(host_caps(&s).iter().any(|c| c == "editor_builtin"));
         s.editor = EditorChoice::External;
-        let caps = host_caps(&s);
+        let caps: Vec<String> = host_caps(&s)
+            .into_iter()
+            .filter(|c| c != "type_text")
+            .collect();
         assert!(!caps.iter().any(|c| c == "editor_builtin"));
         assert_eq!(caps.len(), palette_core::proto::CAPS.len() - 1);
     }
