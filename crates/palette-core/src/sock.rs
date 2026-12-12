@@ -105,7 +105,7 @@ pub fn parse_line(line: &str) -> Result<Request, String> {
         "edit" => {
             let (flags, path, title) = match args {
                 [f, p] => (*f, *p, None),
-                [f, p, t] => (*f, *p, Some(unescape(t)?)),
+                [f, p, t] => (*f, *p, Some(unescape(t)?).filter(|t| !t.is_empty())),
                 _ => return Err("edit wants flags, a path and an optional title".into()),
             };
             let wait = match flags {
@@ -128,7 +128,8 @@ pub fn parse_line(line: &str) -> Result<Request, String> {
     })
 }
 
-/// `%XX` for `%`, space and control bytes, so a field never contains a separator.
+/// `%XX` for `%`, space and ASCII control bytes, so a field never contains a separator.
+/// Decoding takes exactly two hex digits (either case).
 fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
@@ -149,6 +150,7 @@ fn unescape(s: &str) -> Result<String, String> {
         if b[i] == b'%' {
             let hex = s
                 .get(i + 1..i + 3)
+                .filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()))
                 .and_then(|h| u8::from_str_radix(h, 16).ok())
                 .ok_or_else(|| format!("bad escape in {s:?}"))?;
             out.push(hex);
@@ -382,6 +384,8 @@ mod tests {
             wait: false,
         };
         assert_eq!(empty.line(1), "edit - /a 1\n", "empty title = none");
+        let double = parse_line("edit - /a  1").unwrap();
+        assert!(matches!(double.cmd, Cmd::Edit { title: None, .. }));
     }
 
     #[test]
@@ -404,6 +408,7 @@ mod tests {
             ("edit - rel/a 1", "absolute"),
             ("edit - /a%2 1", "bad escape"),
             ("edit - /a%zz 1", "bad escape"),
+            ("edit - /a%+f 1", "bad escape"),
             ("edit - /a%ff 1", "not UTF-8"),
             ("edit - /a t u 1", "edit wants"),
         ];
