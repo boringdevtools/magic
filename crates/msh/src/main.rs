@@ -246,14 +246,6 @@ impl editor::LineReader for CookedReader {
     }
 }
 
-/// No completer until T8/T9 wire one.
-struct NoComplete;
-impl complete::Complete for NoComplete {
-    fn complete(&mut self, _: &str, _: usize) -> complete::Candidates {
-        complete::Candidates
-    }
-}
-
 /// Read-eval loop. Lines are joined while `parse::incomplete` (D7; the editor joins them itself).
 /// Returns the exit status.
 fn repl(
@@ -265,6 +257,10 @@ fn repl(
     let exit_at_prompt = std::env::var_os("MSH_EXIT_AT_PROMPT").is_some_and(|v| v == "1");
     let (_tx, rx) = std::sync::mpsc::channel();
     let mut generation = 0;
+    let mut completer = complete::Completer::new(config::CompleteCfg::default());
+    let dirs: Vec<std::path::PathBuf> =
+        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
+    completer.path_cmds = std::sync::Arc::new(complete::sources::scan_path(&dirs));
     let mut buf = String::new();
     loop {
         if sh.jobs.hup.load(Ordering::Relaxed) {
@@ -286,7 +282,7 @@ fn repl(
         let r = rd.read_line(&mut editor::ReadCx {
             prompt: &prompt,
             history: hist,
-            complete: &mut NoComplete,
+            complete: &mut completer,
             rx: &rx,
             generation,
         });

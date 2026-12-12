@@ -20,6 +20,8 @@ pub struct Cand {
 pub struct Candidates {
     /// Byte offset where the replaced word starts.
     pub start: usize,
+    /// Cursor offset (end of the replaced range).
+    pub end: usize,
     pub items: Vec<Cand>,
     /// Quote the user opened and has not closed.
     pub quote: Option<u8>,
