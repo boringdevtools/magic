@@ -305,7 +305,12 @@ mod editor {
             // The shm B/R swap of the layer shell, as a pass over the buffer.
             let mut sink = 0u8;
             let mut out = vec![0u8; rgba.len()];
-            for (o, s) in out.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+            for (o, s) in out
+                .as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .zip(rgba.as_chunks::<4>().0)
+            {
                 o.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
             }
             sink ^= out[out.len() / 2];
