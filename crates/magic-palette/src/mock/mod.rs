@@ -653,7 +653,15 @@ mod tests {
                 Step::Send(Cmd::Quit),
             ]
         );
-        for bad in ["wait soon", "key", "frob", "shot", "grim", "latency x", "edit"] {
+        for bad in [
+            "wait soon",
+            "key",
+            "frob",
+            "shot",
+            "grim",
+            "latency x",
+            "edit",
+        ] {
             assert!(parse_script(bad, Path::new("/")).is_err(), "{bad}");
         }
     }

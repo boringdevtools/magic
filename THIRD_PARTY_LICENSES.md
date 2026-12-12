@@ -425,7 +425,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | pin-project-lite | 0.2.18 | Apache-2.0 OR MIT | no | no | https://github.com/taiki-e/pin-project-lite |
 | cargo | pkg-config | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/pkg-config-rs |
 | cargo | plain | 0.2.3 | MIT/Apache-2.0 | no | no | https://github.com/randomites/plain |
-| cargo | png | 0.18.1 | MIT OR Apache-2.0 | no | no | https://github.com/image-rs/image-png |
+| cargo | png | 0.18.1 | MIT OR Apache-2.0 | yes | no | https://github.com/image-rs/image-png |
 | cargo | polling | 3.12.0 | Apache-2.0 OR MIT | no | no | https://github.com/smol-rs/polling |
 | cargo | poly1305 | 0.8.0 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/universal-hashes |
 | cargo | polycool | 0.4.0 | MIT OR Apache-2.0 | no | no | https://github.com/linebender/kurbo |
