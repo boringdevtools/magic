@@ -1,6 +1,6 @@
 //! winit shell (X11, GNOME, macOS, Windows): the palette as an undecorated window.
 //!
-//! kaihuman fallback parity (`build_palette` without layer shell): a 620x420 undecorated,
+//! kaihuman fallback parity (`build_palette` without layer shell): a panel-sized undecorated,
 //! transparent, non-resizable window, here also always-on-top and centred on the current
 //! monitor. Hide = `set_visible(false)` (X11 / macOS / Windows) or drop the window (Wayland: an
 //! unmapped toplevel cannot be re-mapped reliably). Focus lost = [`ShellEvent::Outside`].
@@ -32,9 +32,8 @@ use winit::window::{
 
 use super::{Flow, Handler, NAMESPACE, Shell, ShellEvent, Surface, Toplevel, Wake};
 
-/// Window size in logical px (kaihuman `inner_size(620.0, 420.0)`).
-pub const WIDTH: u32 = 620;
-pub const HEIGHT: u32 = 420;
+/// Window size in logical px = the UI document (`ui::theme`, 720 x 460; kaihuman used 620 x 420).
+pub use crate::ui::theme::{PANEL_H as HEIGHT, PANEL_W as WIDTH};
 
 /// What one key press means to the app (same contract as the layer keymap).
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -365,7 +365,7 @@ mod smoke {
                     _ => None,
                 })
                 .expect("resized");
-            assert_eq!(resized, (620, 420, 1.0));
+            assert_eq!(resized, (720, 460, 1.0));
 
             // keys via the virtual keyboard
             // One wtype run: its virtual keyboard appears as a new seat capability; the leading
@@ -419,7 +419,7 @@ mod smoke {
                 } => Some((*x, *y)),
                 _ => None,
             });
-            assert_eq!(at, Some((310.0, 210.0)), "panel-relative position");
+            assert_eq!(at, Some((360.0, 230.0)), "panel-relative position");
 
             // repaint after a redraw: panel rect damage only (frames counted)
             let frames = stats.lock().unwrap().frames;
@@ -476,13 +476,13 @@ mod smoke {
                 } => Some((*width, *height, *scale)),
                 _ => None,
             });
-            // 1920x1080 px at 1.5 = 1280x720 logical; panel 620 x min(420, 70% of 720).
-            assert_eq!(scale, Some((620, 420, 1.5)));
+            // 1920x1080 px at 1.5 = 1280x720 logical; panel 720 x min(460, 70% of 720).
+            assert_eq!(scale, Some((720, 460, 1.5)));
             let img = sway.grab(&sway.runtime.path().join("shot.ppm"));
             let centre = ppm_pixel(&img, 960, 540);
             assert!(centre[0] > 200 && centre[1] < 40, "panel pixel {centre:?}");
-            // panel edge in buffer px: x = (1280 - 620) / 2 * 1.5 = 495
-            assert!(ppm_pixel(&img, 497, 540)[0] > 200 && ppm_pixel(&img, 492, 540)[0] < 60);
+            // panel edge in buffer px: x = (1280 - 720) / 2 * 1.5 = 420
+            assert!(ppm_pixel(&img, 424, 540)[0] > 200 && ppm_pixel(&img, 416, 540)[0] < 60);
             cmds.lock().unwrap().push_back(Cmd::Quit);
             waker.wake();
             thread.join().unwrap();
@@ -620,15 +620,15 @@ mod smoke {
                     });
                     let info = wininfo(&id);
                     assert!(
-                        info.contains("Width: 620") && info.contains("Height: 420"),
+                        info.contains("Width: 720") && info.contains("Height: 460"),
                         "{info}"
                     );
                     assert!(
-                        info.contains("Absolute upper-left X:  650"),
+                        info.contains("Absolute upper-left X:  600"),
                         "centred: {info}"
                     );
                     assert!(
-                        info.contains("Absolute upper-left Y:  330"),
+                        info.contains("Absolute upper-left Y:  310"),
                         "centred: {info}"
                     );
                     std::thread::sleep(Duration::from_millis(300));
@@ -650,8 +650,8 @@ mod smoke {
                         "esc",
                         "ctrl+s",
                         "shift+enter",
-                        "pointer:true@310,210",
-                        "pointer:false@310,210",
+                        "pointer:true@360,230",
+                        "pointer:false@360,230",
                     ];
                     if have("xclip") {
                         let mut c = Command::new("xclip")

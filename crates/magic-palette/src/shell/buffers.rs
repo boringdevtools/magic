@@ -4,17 +4,16 @@
 //! the panel (blitz-paint cannot paint a sub-rectangle of a larger document, spike T0.4). The
 //! shell fills the backdrop with a constant dim colour itself and composites the panel at its
 //! place: never a full-output vello paint. Geometry follows kaihuman's desktop palette
-//! (`placement: 'center'`: panel `min(620px, 92vw)` x `min(420px, 70vh)`, centred,
-//! backdrop `rgba(0, 0, 0, 0.55)`).
+//! (`placement: 'center'`: panel centred, `min(W, 92vw)` x `min(H, 70vh)`, backdrop
+//! `rgba(0, 0, 0, 0.55)`); W x H = the UI document size (720 x 460, `ui::theme`).
 //! Owner: T1.5 (docs/plans/palette-3-plan.md).
 
 use anyrender::ImageRenderer;
 use anyrender_vello_cpu::VelloCpuImageRenderer;
 
-/// Panel width in logical px (kaihuman `min(620px, 92vw)`).
-pub const PANEL_W: u32 = 620;
-/// Panel height in logical px (kaihuman `min(420px, 70vh)`).
-pub const PANEL_H: u32 = 420;
+/// Panel size in logical px: the UI document's fixed size (`ui::theme`, T1.4), clamped like
+/// kaihuman's `min(620px, 92vw)` x `min(420px, 70vh)` on small outputs.
+pub use crate::ui::theme::{PANEL_H, PANEL_W};
 /// Backdrop, premultiplied ARGB8888: black at alpha 0.55 (0x8c).
 pub const DIM: u32 = 0x8c00_0000;
 
@@ -189,19 +188,19 @@ mod tests {
             (
                 (1920, 1080),
                 Rect {
-                    x: 650,
-                    y: 330,
-                    w: 620,
-                    h: 420,
+                    x: 600,
+                    y: 310,
+                    w: 720,
+                    h: 460,
                 },
             ),
             (
                 (3840, 2160),
                 Rect {
-                    x: 1610,
-                    y: 870,
-                    w: 620,
-                    h: 420,
+                    x: 1560,
+                    y: 850,
+                    w: 720,
+                    h: 460,
                 },
             ),
             (
