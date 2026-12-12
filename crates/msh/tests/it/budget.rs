@@ -118,7 +118,7 @@ fn budget_prompt_lag_and_enter_exec() {
         std::process::Command::new("/bin/true").status().unwrap();
         base.push(ms(t.elapsed()));
         let n = s.p.output().matches(s.sym).count();
-        exec.push(round(&mut s, "printf x\r", "2004lx", 1));
+        exec.push(round(&mut s, "printf x\r", "x\u{1b}", 1));
         // wait for the prompt after the output so rounds do not overlap
         while s.p.output().matches(s.sym).count() <= n {
             std::thread::sleep(Duration::from_micros(50));

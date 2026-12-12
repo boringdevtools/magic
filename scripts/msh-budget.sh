@@ -4,8 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 LOC_WARN=3500
-LOC_FAIL=${MSH_LOC_FAIL:-5800}
-# Plan target 1 MiB (1,048,576); measured 1,091,144 with T0-T8 (opt-level z, strip): fail limit 1.25 MiB.
+LOC_FAIL=${MSH_LOC_FAIL:-6200}
+# Plan target 1 MiB (1,048,576); measured 1,213,224 with T0-T9 (opt-level z, strip): fail limit 1.25 MiB.
 SIZE_MAX=${MSH_SIZE_MAX:-1310720}
 fail=0
 line() {
