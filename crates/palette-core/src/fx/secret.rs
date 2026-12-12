@@ -45,6 +45,47 @@ pub fn secret_set(store: &dyn SecretStore, plugin: &str, name: &str, value: &str
     store.set(&service(plugin), name, value)
 }
 
+/// In-memory store (`--mock`, tests): never touches the real keyring.
+#[derive(Default)]
+pub struct MemStore(std::sync::Mutex<std::collections::HashMap<(String, String), String>>);
+
+impl SecretStore for MemStore {
+    fn get(&self, service: &str, user: &str) -> Result<Option<String>, String> {
+        let m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        Ok(m.get(&(service.into(), user.into())).cloned())
+    }
+
+    fn set(&self, service: &str, user: &str, value: &str) -> Result<(), String> {
+        let mut m = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        m.insert((service.into(), user.into()), value.into());
+        Ok(())
+    }
+}
+
+/// The `secret_set` effect for a mode id. Built-in modes (no `.` in the id) are trusted and
+/// bring the value from their own masked prompt step; a plugin mode (`plugin.mode`) needs
+/// `name` in its granted `permissions.secrets` and, as the host masked prompt is not wired,
+/// cannot supply a value yet.
+pub fn secret_set_for(
+    store: &dyn SecretStore,
+    mode: &str,
+    name: &str,
+    value: Option<&str>,
+    granted: &[String],
+) -> FxResult<()> {
+    let (plugin, is_plugin) = match mode.split_once('.') {
+        Some((p, _)) => (p, true),
+        None => (mode, false),
+    };
+    if is_plugin && !granted.iter().any(|g| g == name) {
+        return Err("secret_set needs permission secrets".into());
+    }
+    match value {
+        Some(v) if !is_plugin => secret_set(store, plugin, name, v),
+        _ => Err("secret_set needs the host masked prompt (not available yet)".into()),
+    }
+}
+
 /// The platform store; `None` without the `keyring` feature or on other systems.
 pub fn os_store() -> Option<Box<dyn SecretStore>> {
     #[cfg(all(feature = "keyring", target_os = "linux"))]
@@ -207,6 +248,33 @@ mod tests {
             f.0.borrow()
                 .contains_key(&("magic-palette/acme".into(), "k".into()))
         );
+    }
+
+    #[test]
+    fn secret_set_roundtrip_mock() {
+        let m = MemStore::default();
+        secret_set_for(&m, "translate", "deepl-api-key", Some("k"), &[]).unwrap();
+        assert_eq!(
+            m.get("magic-palette/translate", "deepl-api-key").unwrap(),
+            Some("k".into())
+        );
+        assert_eq!(
+            secret_get(&m, "translate", "deepl-api-key")
+                .unwrap()
+                .as_deref(),
+            Some("k")
+        );
+    }
+
+    #[test]
+    fn secret_set_needs_permission() {
+        let m = MemStore::default();
+        let e = secret_set_for(&m, "acme.view", "tok", Some("v"), &[]).unwrap_err();
+        assert_eq!(e, "secret_set needs permission secrets");
+        let g = ["tok".to_string()];
+        let e = secret_set_for(&m, "acme.view", "tok", Some("v"), &g).unwrap_err();
+        assert!(e.contains("host masked prompt"), "{e}");
+        assert_eq!(m.get("magic-palette/acme", "tok").unwrap(), None);
     }
 
     #[test]
