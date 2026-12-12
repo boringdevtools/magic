@@ -186,6 +186,54 @@ mod tests {
         ]
     }
 
+    /// The built-in modes as `run` builds them (lane 0 moved most of them to `palette-base`).
+    fn built(paths: &Paths, links: &Links) -> Vec<Box<dyn Mode>> {
+        builtins(paths, links)
+    }
+
+    /// Golden of `query --json` for fixed queries, recorded before the palette-base move
+    /// (plan palette-7 lane 0 task 2). `UPDATE_GOLDEN=1` rewrites it.
+    #[test]
+    fn query_json_unchanged() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = |d: &str| {
+            let p = tmp.path().join(d);
+            std::fs::create_dir_all(&p).unwrap();
+            Some(p.to_string_lossy().into_owned())
+        };
+        let env = palette_core::paths::Env {
+            home: dir("home"),
+            config: dir("config"),
+            data: dir("data"),
+            state: dir("state"),
+            cache: dir("cache"),
+            runtime: dir("run"),
+            uid: 0,
+        };
+        let paths = Paths::from(&env);
+        let links = Settings::new().links(&[]);
+        let mut got = String::new();
+        for q in [
+            "hello world",
+            "5 km",
+            "#ff8800",
+            ">s arrow",
+            ">k 2+3*4",
+            ">a why is the sky blue",
+        ] {
+            let (rows, ok) = rows(built(&paths, &links), q, &links);
+            assert!(ok, "{q}");
+            got.push_str(&serde_json::to_string(&(q, rows)).unwrap());
+            got.push('\n');
+        }
+        let file =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/query-golden.jsonl");
+        if std::env::var_os("UPDATE_GOLDEN").is_some() {
+            std::fs::write(&file, &got).unwrap();
+        }
+        assert_eq!(got, std::fs::read_to_string(&file).unwrap());
+    }
+
     #[test]
     fn palette_query_plan() {
         let (_, t, s) = plan(modes(), Some("symbols"), "arrow").unwrap();
