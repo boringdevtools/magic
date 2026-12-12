@@ -63,8 +63,27 @@ impl Fx for RecordFx {
 /// Socket commands waiting for the shell thread.
 pub type Queue = Arc<Mutex<VecDeque<Request>>>;
 
-/// `edit --wait` clients by file path: answered when that file's editor window closes.
-pub type Waits = Arc<Mutex<HashMap<PathBuf, Vec<Sender<Reply>>>>>;
+/// `edit --wait` clients by (file path, request `sent_at_ms`): the request's window takes
+/// them over and answers them when it closes.
+pub type Waits = Arc<Mutex<HashMap<(PathBuf, u64), Vec<Sender<Reply>>>>>;
+
+fn answer(waiters: Vec<Sender<Reply>>, reply: Reply) {
+    for w in waiters {
+        let _ = w.send(reply.clone());
+    }
+}
+
+/// A status line for a file editor (the host takes it like a plugin `status`).
+fn file_status(path: &Path, status: &str) -> PluginMsg {
+    PluginMsg::Editor {
+        view: path.display().to_string(),
+        text: None,
+        status: Some(status.to_string()),
+        title: None,
+        list: None,
+        ext: Default::default(),
+    }
+}
 
 /// Largest file `magic palette edit` loads (the editor's own text limit).
 pub const EDIT_MAX: usize = palette_edit::MAX_TEXT;
@@ -91,14 +110,35 @@ pub fn load_edit_file(path: &Path) -> Result<String, String> {
 }
 
 /// Write `text` next to `path` and rename it over (keeps the file's permissions).
+/// A symlink is followed (the link stays, its target gets the text); the temp name is unique.
 fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-    let tmp = path.with_file_name(format!(".{}.magic-edit", name.unwrap_or_default()));
-    std::fs::write(&tmp, text)?;
-    if let Ok(m) = std::fs::metadata(path) {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let tmp = path.with_file_name(format!(
+        ".{}.{}-{nanos}.magic-edit",
+        name.unwrap_or_default(),
+        std::process::id()
+    ));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp)?;
+    let done = f.write_all(text.as_bytes()).and_then(|_| f.sync_all());
+    drop(f);
+    if let Err(e) = done {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e);
+    }
+    if let Ok(m) = std::fs::metadata(&path) {
         let _ = std::fs::set_permissions(&tmp, m.permissions());
     }
-    std::fs::rename(&tmp, path)
+    std::fs::rename(&tmp, &path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 /// The editor's `\n` text with the file's own line ends.
@@ -250,6 +290,10 @@ enum Owner {
         saved: String,
         /// The file had CRLF line ends: written back with them.
         crlf: bool,
+        /// `--wait` clients of the request that opened this window.
+        waiters: Vec<Sender<Reply>>,
+        /// The last save failed (status line; `--wait` gets it).
+        error: Option<String>,
     },
 }
 
@@ -374,6 +418,9 @@ impl App {
 
     /// Stop plugin children (daemon exit).
     pub fn shutdown(&mut self) {
+        // Final text to the plugin / file, `--wait` clients answered (the shell is going away:
+        // nothing left to draw).
+        self.close_editors(&mut crate::shell::NullShell::default());
         if let Some(h) = &self.host {
             h.shutdown();
         }
@@ -497,7 +544,9 @@ impl App {
             Cmd::Hide => self.hide(shell),
             Cmd::Quit => return Flow::Exit,
             Cmd::Open(view) => self.open_view(&view),
-            Cmd::Edit { path, title, .. } => self.edit_file(shell, Path::new(&path), title),
+            Cmd::Edit { path, title, .. } => {
+                self.edit_file(shell, Path::new(&path), title, r.sent_at_ms)
+            }
         }
         Flow::Continue
     }
@@ -613,7 +662,10 @@ impl App {
             // send on its `ready`.
             Some((plugin, v)) if let Some(p) = h.plugin(plugin) => {
                 p.start();
-                self.pending_opens.push((plugin.to_string(), v.to_string()));
+                let want = (plugin.to_string(), v.to_string());
+                if !self.pending_opens.contains(&want) {
+                    self.pending_opens.push(want);
+                }
             }
             _ => h.broadcast(&msg(view)),
         }
@@ -755,7 +807,7 @@ impl App {
             _ => Theme::Dark,
         };
         let doc = match &mut self.edit_doc {
-            Some(d) => d,
+            Some(d) if d.theme() == theme => d,
             slot => slot.insert(EditDoc::new(theme, spec.width, spec.height, 1.0)?),
         };
         doc.resize(spec.width, spec.height, 1.0);
@@ -779,12 +831,26 @@ impl App {
     }
 
     /// `magic palette edit <file>`: the built-in editor on a file, autosaved.
-    fn edit_file(&mut self, shell: &mut dyn Shell, path: &Path, title: Option<String>) {
+    /// `sent_at_ms` with `path` names the `--wait` clients of this request (a second `edit`
+    /// of the same file must not answer them when it replaces this window).
+    fn edit_file(
+        &mut self,
+        shell: &mut dyn Shell,
+        path: &Path,
+        title: Option<String>,
+        sent_at_ms: u64,
+    ) {
+        let waiters = self
+            .waits
+            .lock()
+            .unwrap()
+            .remove(&(path.to_path_buf(), sent_at_ms))
+            .unwrap_or_default();
         let text = match load_edit_file(path) {
             Ok(t) => t,
             Err(e) => {
                 eprintln!("magic-palette: edit: {e}");
-                self.answer_waits(path, Reply::Err(e));
+                answer(waiters, Reply::Err(e));
                 return;
             }
         };
@@ -809,22 +875,23 @@ impl App {
             path: path.to_path_buf(),
             saved: text.replace("\r\n", "\n"),
             crlf: text.contains("\r\n"),
+            waiters: Vec::new(),
+            error: None,
         };
         if let Err(e) = self.open_builtin(shell, &spec, cfg, owner, &text) {
             let e = format!("cannot open the editor window: {e:#}");
             eprintln!("magic-palette: edit: {e}");
-            self.answer_waits(path, Reply::Err(e));
+            answer(waiters, Reply::Err(e));
             return;
         }
-        self.render_editor(shell);
-    }
-
-    fn answer_waits(&self, path: &Path, reply: Reply) {
-        if let Some(ws) = self.waits.lock().unwrap().remove(path) {
-            for w in ws {
-                let _ = w.send(reply.clone());
-            }
+        if let Some(Builtin {
+            owner: Owner::File { waiters: w, .. },
+            ..
+        }) = &mut self.builtin
+        {
+            *w = waiters;
         }
+        self.render_editor(shell);
     }
 
     /// Carry out what the editor host asked for.
@@ -840,7 +907,13 @@ impl App {
                             h.send(plugin, m);
                         }
                     }
-                    Owner::File { path, saved, crlf } => {
+                    Owner::File {
+                        path,
+                        saved,
+                        crlf,
+                        error,
+                        ..
+                    } => {
                         if let HostMsg::Editor {
                             text: Some(t),
                             event,
@@ -852,11 +925,20 @@ impl App {
                             match write_atomic(path, &line_ends(t, *crlf)) {
                                 Ok(()) => {
                                     *saved = t.clone();
+                                    if error.take().is_some() {
+                                        b.host.plugin(&file_status(path, ""), 0);
+                                    }
                                     if self.debug {
                                         eprintln!("magic-palette: saved {}", path.display());
                                     }
                                 }
-                                Err(e) => eprintln!("magic-palette: save {}: {e}", path.display()),
+                                Err(e) => {
+                                    let e = format!("not saved: {e}");
+                                    eprintln!("magic-palette: {}: {e}", path.display());
+                                    // Shown in the status line; `--wait` gets it as the error.
+                                    b.host.plugin(&file_status(path, &e), 0);
+                                    *error = Some(e);
+                                }
                             }
                         }
                     }
@@ -873,8 +955,18 @@ impl App {
                 HostOut::Close => {
                     let b = self.builtin.take().expect("open");
                     shell.close_toplevel();
-                    if let Owner::File { path, .. } = &b.owner {
-                        self.answer_waits(path, Reply::Ok);
+                    if let Owner::File {
+                        path,
+                        waiters,
+                        error,
+                        ..
+                    } = b.owner
+                    {
+                        let reply = match error {
+                            Some(e) => Reply::Err(format!("{}: {e}", path.display())),
+                            None => Reply::Ok,
+                        };
+                        answer(waiters, reply);
                     }
                 }
                 HostOut::External(text) => {
@@ -894,14 +986,23 @@ impl App {
                             };
                             self.open_external(shell, plugin, view, spec, &text);
                         }
-                        Owner::File { path, saved, crlf } => {
+                        Owner::File {
+                            path,
+                            saved,
+                            crlf,
+                            waiters,
+                            ..
+                        } => {
                             // Save, then the file itself in `$EDITOR`.
                             if text != saved
                                 && let Err(e) = write_atomic(&path, &line_ends(&text, crlf))
                             {
-                                eprintln!("magic-palette: save {}: {e}", path.display());
+                                let e = format!("{}: not saved: {e}", path.display());
+                                eprintln!("magic-palette: {e}");
+                                answer(waiters, Reply::Err(e));
+                                continue;
                             }
-                            self.external_file(&path);
+                            self.external_file(&path, waiters);
                         }
                     }
                 }
@@ -909,8 +1010,9 @@ impl App {
         }
     }
 
-    /// `Ctrl+E` on a file: `$EDITOR <file>` in a terminal; `--wait` clients are answered now.
-    fn external_file(&mut self, path: &Path) {
+    /// `Ctrl+E` on a file: `$EDITOR <file>` in a terminal; `--wait` clients are answered when
+    /// that process exits (a terminal that forks and returns at once answers early).
+    fn external_file(&mut self, path: &Path, waiters: Vec<Sender<Reply>>) {
         let env = |k: &str| std::env::var(k).ok();
         let term = palette_core::fx::term::terminal_argv(
             self.settings.terminal.as_deref(),
@@ -926,12 +1028,26 @@ impl App {
             min: (0, 0),
         };
         let argv = editor_argv(&term, &spec, &editor, path);
-        if let Some((cmd, args)) = argv.split_first()
-            && let Err(e) = std::process::Command::new(cmd).args(args).spawn()
-        {
-            eprintln!("magic-palette: {cmd}: {e}");
+        let Some((cmd, args)) = argv.split_first() else {
+            answer(waiters, Reply::Err("no terminal for $EDITOR".into()));
+            return;
+        };
+        match std::process::Command::new(cmd).args(args).spawn() {
+            Ok(mut child) => {
+                std::thread::spawn(move || {
+                    let reply = match child.wait() {
+                        Ok(st) if st.success() => Reply::Ok,
+                        Ok(st) => Reply::Err(format!("$EDITOR exited with {st}")),
+                        Err(e) => Reply::Err(e.to_string()),
+                    };
+                    answer(waiters, reply);
+                });
+            }
+            Err(e) => {
+                eprintln!("magic-palette: {cmd}: {e}");
+                answer(waiters, Reply::Err(format!("{cmd}: {e}")));
+            }
         }
-        self.answer_waits(path, Reply::Ok);
     }
 
     /// Patch the editor document from the host, retitle, place the IME rect, request a frame.
@@ -1041,6 +1157,13 @@ impl App {
                 let links = self.links();
                 self.engine.set_links(&links);
                 continue;
+            }
+            // The host's crash/stop notice: `editor` sends are dropped until the next `ready`.
+            if let PluginMsg::Error { message, .. } = &a.msg {
+                let plugin = a.mode.split('.').next().unwrap_or(&a.mode);
+                if message.starts_with(&format!("plugin {plugin} ")) {
+                    self.ready.remove(plugin);
+                }
             }
             self.engine.answer(a);
         }
@@ -1476,8 +1599,8 @@ mod tests {
         let f = dir.path().join("notes.md");
         std::fs::write(&f, "one\r\ntwo\r\n").unwrap();
         let (tx, rx) = channel();
-        t.a.waits.lock().unwrap().insert(f.clone(), vec![tx]);
-        t.a.edit_file(&mut t.sh, &f, None);
+        t.a.waits.lock().unwrap().insert((f.clone(), 7), vec![tx]);
+        t.a.edit_file(&mut t.sh, &f, None, 7);
         assert_eq!(t.sh.toplevel().unwrap().title, "notes.md");
         assert_eq!(t.row0(), "one");
         t.top(key("ctrl+end"));
@@ -1494,7 +1617,7 @@ mod tests {
         assert!(t.sh.toplevel().is_none());
         // Missing file: empty, created on save; title from the request.
         let g = dir.path().join("new.txt");
-        t.a.edit_file(&mut t.sh, &g, Some("Commit message".into()));
+        t.a.edit_file(&mut t.sh, &g, Some("Commit message".into()), 0);
         assert_eq!(t.sh.toplevel().unwrap().title, "Commit message");
         assert!(!g.exists());
         t.top(ShellEvent::Text("x".into()));
@@ -1507,8 +1630,8 @@ mod tests {
         std::fs::write(&bin, [0xff, 0xfe, 0x00]).unwrap();
         for (p, want) in [(&big, "too large"), (&bin, "not UTF-8")] {
             let (tx, rx) = channel();
-            t.a.waits.lock().unwrap().insert(p.clone(), vec![tx]);
-            t.a.edit_file(&mut t.sh, p, None);
+            t.a.waits.lock().unwrap().insert((p.clone(), 1), vec![tx]);
+            t.a.edit_file(&mut t.sh, p, None, 1);
             assert!(t.sh.toplevel().is_none());
             match rx.try_recv() {
                 Ok(Reply::Err(e)) => assert!(e.contains(want), "{e}"),
@@ -1532,5 +1655,74 @@ mod tests {
         t.at(0);
         assert_eq!(t.sent(), vec![ev(EditorEvent::Hidden, "kept")]);
         assert_eq!(t.sh.toplevel().unwrap().title, "a.txt");
+    }
+
+    /// Review findings: a second `edit --wait` of an open file keeps waiting; a failed save
+    /// is shown and reported; shutdown saves and answers; a symlink stays a symlink.
+    #[test]
+    fn edit_file_reopen_save_error_shutdown_symlink() {
+        let mut t = app(EditorChoice::Builtin);
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("COMMIT_EDITMSG");
+        let wait = |t: &mut T, key: u64| {
+            let (tx, rx) = channel();
+            t.a.waits.lock().unwrap().insert((f.clone(), key), vec![tx]);
+            rx
+        };
+        let first = wait(&mut t, 1);
+        t.a.edit_file(&mut t.sh, &f, None, 1);
+        let second = wait(&mut t, 2);
+        t.a.edit_file(&mut t.sh, &f, None, 2);
+        assert_eq!(first.try_recv(), Ok(Reply::Ok), "replaced window answered");
+        assert!(
+            second.try_recv().is_err(),
+            "the new window's client keeps waiting"
+        );
+        t.top(ShellEvent::Text("msg".into()));
+        t.top(key("esc"));
+        assert_eq!(second.try_recv(), Ok(Reply::Ok));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "msg");
+
+        // Save into a directory that is gone: status line + error for --wait.
+        let sub = dir.path().join("sub");
+        std::fs::create_dir(&sub).unwrap();
+        let g = sub.join("x.txt");
+        let (tx, rx) = channel();
+        t.a.waits.lock().unwrap().insert((g.clone(), 3), vec![tx]);
+        t.a.edit_file(&mut t.sh, &g, None, 3);
+        std::fs::remove_dir(&sub).unwrap();
+        t.top(ShellEvent::Text("y".into()));
+        t.at(1000);
+        let status = t.a.editor_snapshot().unwrap().status;
+        assert!(status.starts_with("not saved"), "{status}");
+        t.top(key("esc"));
+        match rx.try_recv() {
+            Ok(Reply::Err(e)) => assert!(e.contains("not saved"), "{e}"),
+            other => panic!("{other:?}"),
+        }
+
+        // Shutdown with an open file editor: the last keys are saved, --wait answered.
+        let real = dir.path().join("real.txt");
+        std::fs::write(&real, "a").unwrap();
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        let (tx, rx) = channel();
+        t.a.waits
+            .lock()
+            .unwrap()
+            .insert((link.clone(), 4), vec![tx]);
+        t.a.edit_file(&mut t.sh, &link, None, 4);
+        t.top(key("ctrl+end"));
+        t.top(ShellEvent::Text("b".into()));
+        t.a.shutdown();
+        assert_eq!(rx.try_recv(), Ok(Reply::Ok));
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "ab");
+        assert!(link.symlink_metadata().unwrap().file_type().is_symlink());
+        let stray: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".magic-edit"))
+            .collect();
+        assert!(stray.is_empty(), "{stray:?}");
     }
 }

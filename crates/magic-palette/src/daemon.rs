@@ -155,7 +155,12 @@ fn request(req: sock::Request, queue: &Queue, waker: &dyn Wake, waits: &Waits) -
         }
         if *wait {
             let (tx, r) = std::sync::mpsc::channel();
-            waits.lock().unwrap().entry(p).or_default().push(tx);
+            waits
+                .lock()
+                .unwrap()
+                .entry((p, req.sent_at_ms))
+                .or_default()
+                .push(tx);
             rx = Some(r);
         }
     }
