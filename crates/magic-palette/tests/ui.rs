@@ -96,13 +96,15 @@ fn ui_highlight_keeps_text() {
 #[test]
 fn ui_input_chip_cursor_placeholder() {
     let mut d = doc();
-    let mut m = UiModel::default();
-    m.input = Input {
-        text: String::new(),
-        cursor: 0,
-        placeholder: "Search bookmarks".into(),
-        masked: false,
-        prefix: "b".into(),
+    let mut m = UiModel {
+        input: Input {
+            text: String::new(),
+            cursor: 0,
+            placeholder: "Search bookmarks".into(),
+            masked: false,
+            prefix: "b".into(),
+        },
+        ..UiModel::default()
     };
     d.apply(&m);
     let s = d.snapshot();
@@ -212,12 +214,14 @@ fn ui_detail_plain_and_md() {
 #[test]
 fn ui_status_and_toast() {
     let mut d = doc();
-    let mut m = UiModel::default();
-    m.status = Some("3 of 120".into());
-    m.toast = Some(Toast {
-        text: "Copied".into(),
-        tone: Tone::Ok,
-    });
+    let mut m = UiModel {
+        status: Some("3 of 120".into()),
+        toast: Some(Toast {
+            text: "Copied".into(),
+            tone: Tone::Ok,
+        }),
+        ..UiModel::default()
+    };
     d.apply(&m);
     let s = d.snapshot();
     assert_eq!(s.status, "3 of 120");

@@ -130,7 +130,6 @@ impl PaletteDoc {
             PromptNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: prompt"))?;
         let detail =
             DetailNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: detail"))?;
-        drop(dom);
         let mut me = Self {
             doc,
             chip,
