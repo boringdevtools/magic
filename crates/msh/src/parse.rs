@@ -287,11 +287,13 @@ fn parts(s: &str, at: usize, ctx: Ctx) -> R<Vec<Part>> {
                     .get(from..)
                     .and_then(|r| r.iter().position(|&c| c == b']'))
                 {
-                    Some(p) => {
+                    // `$`, quotes, `\` inside: not a plain bracket glob; `[` stays literal and the
+                    // rest is parsed (and expanded) normally.
+                    Some(p) if !b[i + 1..from + p].iter().any(|c| b"$'\"\\`".contains(c)) => {
                         out.push(Part::Glob(s[i..from + p + 1].to_string()));
                         i = from + p + 1;
                     }
-                    None => {
+                    _ => {
                         push_lit(&mut out, "[");
                         i += 1;
                     }
@@ -583,6 +585,15 @@ mod tests {
                 ]),
                 Word(vec![Glob("[ab]".into()), Glob("*".into())])
             ]
+        );
+        // `$` inside `[…]` is expanded first: no bracket glob swallows it.
+        assert_eq!(
+            words("echo [$FOO]")[1..],
+            [Word(vec![
+                Lit("[".into()),
+                Var("FOO".into()),
+                Lit("]".into())
+            ])]
         );
         assert_eq!(
             words(r"echo \* '*' [x")[1..],
