@@ -48,7 +48,7 @@ fn ui_rows_text_and_selection() {
     assert_eq!(s.rows[0].section, "Recent");
     assert_eq!(s.rows[1].section, "");
     assert!(s.rows[2].children && !s.rows[0].children);
-    assert_eq!(s.rows[1].hint, "↵ open");
+    assert_eq!(s.rows[1].hint, "Open ↵", "label + keycap");
     assert_eq!(s.rows[0].hint, "", "hint only on the selected row");
 }
 
@@ -172,7 +172,9 @@ fn ui_prompt_step_and_choices() {
     assert_eq!(s.view, "prompt");
     assert_eq!(s.prompt_title, "Connect");
     assert_eq!(s.prompt_label, "Pick a network");
-    assert_eq!(s.prompt_step, "Step 2 of 3");
+    assert_eq!(s.prompt_step, "2 / 3");
+    assert_eq!(s.count, "2 / 3", "step counter in the bar's right slot");
+    assert_eq!(s.foot_hints, ["Next ↵", "Back Esc"]);
     assert_eq!(s.prompt_error, "wrong word");
     assert_eq!(s.choices, [("Home".into(), false), ("Cafe".into(), true)]);
     // Back to the list: rows are intact.
@@ -227,11 +229,17 @@ fn ui_status_and_toast() {
     };
     d.apply(&m);
     let s = d.snapshot();
-    assert_eq!(s.status, "3 of 120");
-    assert_eq!(s.toast, Some(("Copied".into(), "ok".into())));
+    assert_eq!(
+        s.toast,
+        Some(("✓ Copied".into(), "ok".into())),
+        "tone glyph"
+    );
+    assert!(s.status.is_empty(), "a toast replaces the status");
     m.toast = None;
     d.apply(&m);
-    assert_eq!(d.snapshot().toast, None);
+    let s = d.snapshot();
+    assert_eq!(s.toast, None);
+    assert_eq!(s.status, "3 of 120");
 }
 
 #[test]
@@ -257,6 +265,169 @@ fn ui_layout_resolves_to_panel_size() {
     let panel = d.document().query_selector("#panel").unwrap().unwrap();
     let l = d.document().get_node(panel).unwrap().final_layout().size;
     assert_eq!((l.width, l.height), (720.0, 460.0));
+}
+
+/// Regression (design plan F1): the section header of the selected first-of-section row is not
+/// painted with the selection; the selected rect starts below it.
+#[test]
+fn ui_section_header_is_outside_the_selection() {
+    use magic_palette::shell::buffers::Painter;
+    for name in Theme::names() {
+        let theme = Theme::named(name).unwrap();
+        let mut d = PaletteDoc::new(&theme, 1.0).unwrap();
+        let mut m = list(vec![row("Alpha"), row("Beta")], Some(0));
+        m.rows[0].section = Some("Recent".into());
+        d.apply(&m);
+        let s = d.snapshot();
+        assert!(s.rows[0].selected && !s.rows[0].section_selected, "{name}");
+        let mut p = Painter::default();
+        let px = p.paint(d.document(), 720, 460, 1.0).to_vec();
+        let at = |x: u32, y: u32| {
+            let i = ((y * 720 + x) * 4) as usize;
+            [px[i], px[i + 1], px[i + 2]]
+        };
+        let mt = theme.metrics();
+        let sel = theme.color("selection").unwrap();
+        let sel = [sel[0], sel[1], sel[2]];
+        // Bar + hairline + list padding; x right of the text, inside the panel.
+        let top = (mt.bar_h + 1.0 + mt.list_pad) as u32;
+        let header_y = top + (mt.sec_h / 2.0) as u32;
+        let row_y = top + (mt.sec_h + mt.row_h / 2.0) as u32;
+        assert_ne!(at(600, header_y), sel, "{name}: header painted as selected");
+        assert_eq!(at(600, row_y), sel, "{name}: row not painted as selected");
+    }
+}
+
+#[test]
+fn ui_icon_tile_monogram_and_keycaps() {
+    let mut d = doc();
+    let mut m = list(vec![row("alpha"), row("beta")], Some(0));
+    m.rows[0].section = Some("bookmarks".into());
+    m.rows[1].icon = Some("★".into());
+    m.rows[0].hint = Some("↵ copy".into());
+    d.apply(&m);
+    let s = d.snapshot();
+    let icons: Vec<_> = s.rows.iter().map(|r| r.icon.as_str()).collect();
+    assert_eq!(icons, ["B", "★"]);
+    assert_eq!(s.rows[0].hint, "Copy ↵");
+    m.input.prefix = "gw".into();
+    m.rows[1].icon = None;
+    d.apply(&m);
+    let icons: Vec<_> = d.snapshot().rows.iter().map(|r| r.icon.clone()).collect();
+    assert_eq!(icons, ["G", "G"]);
+}
+
+#[test]
+fn ui_footer_hints_per_view() {
+    let mut d = doc();
+    let mut m = list(vec![row("a"), row("b")], Some(0));
+    m.rows[0].hint = Some("↵ copy".into());
+    m.rows[0].children = true;
+    d.apply(&m);
+    assert_eq!(d.snapshot().foot_hints, ["Copy ↵", "More ⇥", "Close Esc"]);
+    m.input.prefix = "b".into();
+    m.selected = Some(1);
+    d.apply(&m);
+    assert_eq!(d.snapshot().foot_hints, ["Back Esc"]);
+    d.apply(&UiModel {
+        view: View::Detail(DetailView {
+            title: "t".into(),
+            text: "x".into(),
+            format: DetailFormat::Plain,
+        }),
+        ..UiModel::default()
+    });
+    assert_eq!(d.snapshot().foot_hints, ["Back Esc"]);
+}
+
+#[test]
+fn ui_count_only_when_the_list_is_longer_than_the_window() {
+    let mut d = doc();
+    let rows: Vec<_> = (0..5).map(|i| row(&format!("r{i}"))).collect();
+    d.apply(&UiModel {
+        total: 5,
+        ..list(rows, Some(1))
+    });
+    assert_eq!(d.snapshot().count, "");
+    let rows: Vec<_> = (0..50).map(|i| row(&format!("r{i}"))).collect();
+    d.apply(&UiModel {
+        first: 100,
+        total: 120,
+        ..list(rows, Some(1))
+    });
+    assert_eq!(d.snapshot().count, "102 of 120");
+}
+
+#[test]
+fn ui_empty_state_replaces_the_note_row() {
+    let mut d = doc();
+    let mut m = list(vec![row("No matches.")], Some(0));
+    m.rows[0].note = true;
+    m.input.text = "zzz".into();
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(
+        (s.body.as_str(), s.empty_title.as_str()),
+        ("empty", "No matches.")
+    );
+    assert!(s.rows.is_empty());
+    // An error note stays a row (tone bad).
+    m.rows[0].tone = Some(Tone::Bad);
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!((s.body.as_str(), s.rows.len()), ("rows", 1));
+    assert!(s.rows[0].bad && s.rows[0].icon == "!");
+}
+
+#[test]
+fn ui_loading_skeleton_only_after_the_delay() {
+    use magic_palette::ui::doc::LOADING_DELAY;
+    use std::time::{Duration, Instant};
+    let mut d = doc();
+    let t0 = Instant::now();
+    let m = UiModel {
+        status: Some("Ideas · Loading…".into()),
+        ..UiModel::default()
+    };
+    d.apply_at(&m, t0);
+    let s = d.snapshot();
+    assert_eq!(
+        (s.body.as_str(), s.count.as_str()),
+        ("rows", ""),
+        "no flash"
+    );
+    assert_eq!(d.deadline(t0), Some(t0 + LOADING_DELAY));
+    assert!(
+        !d.due(t0) && d.due(t0 + LOADING_DELAY),
+        "the app re-applies at the deadline"
+    );
+    d.apply_at(&m, t0 + LOADING_DELAY);
+    assert!(!d.due(t0 + LOADING_DELAY));
+    let s = d.snapshot();
+    assert_eq!((s.body.as_str(), s.count.as_str()), ("loading", "…"));
+    assert_eq!(d.deadline(t0 + LOADING_DELAY), None);
+    // Stale rows stay while loading; only the `…` shows.
+    d.apply_at(
+        &UiModel {
+            rows: vec![row("old")],
+            selected: Some(0),
+            ..m.clone()
+        },
+        t0 + Duration::from_millis(400),
+    );
+    let s = d.snapshot();
+    assert_eq!(
+        (s.body.as_str(), s.count.as_str(), s.rows.len()),
+        ("rows", "…", 1)
+    );
+    // Done: back to rows, no deadline.
+    d.apply_at(
+        &list(vec![row("new")], Some(0)),
+        t0 + Duration::from_millis(500),
+    );
+    let s = d.snapshot();
+    assert_eq!((s.body.as_str(), s.count.as_str()), ("rows", ""));
+    assert_eq!(d.deadline(t0), None);
 }
 
 /// `cargo test --release -p magic-palette --test ui -- --ignored --nocapture`

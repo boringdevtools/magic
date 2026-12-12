@@ -21,7 +21,7 @@ pub const THUMB_W: f32 = 6.0;
 pub fn css(theme: &Theme) -> String {
     let vars = theme.vars();
     format!(
-        ":root{{{vars}}}\n{}",
+        ":root{{{vars}}}\n{}{}",
         r#"
 html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:14px}
 .off,#fb.off,#sw.off,#thumb.off,#ph.off{display:none}
@@ -48,23 +48,10 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:va
 #fb{position:absolute;right:16px;top:6px;display:flex;flex-direction:row;align-items:center;padding:3px 10px;background:var(--bg2);border:1px solid var(--line);border-radius:6px;font-size:13px}
 #fq{min-width:120px;color:var(--fg)}
 #fn{margin-left:10px;color:var(--dim)}
-#sw{position:absolute;left:10%;right:10%;top:24px;height:352px;overflow:hidden;background:var(--bg);border:1px solid var(--line);border-radius:10px}
+#sw{position:absolute;left:10%;right:10%;top:24px;height:var(--list-h);overflow:hidden;background:var(--foot-bg);border:1px solid var(--edge);border-radius:min(var(--radius),10px);padding:6px}
 #foot{box-sizing:border-box;display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:26px;padding:0 14px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
 #ro{color:var(--warn)}
-.row{box-sizing:border-box;padding:0 10px}
-.row.sel{background:var(--sel)}
-.row .sec{height:22px;line-height:22px;padding:0 8px;font-size:12px;color:var(--dim);text-transform:uppercase}
-.row .main{display:flex;flex-direction:row;align-items:center;height:44px;padding:0 8px}
-.row .ico{width:26px;color:var(--dim)}
-.row .col{flex:1;display:flex;flex-direction:column;overflow:hidden}
-.row .t{white-space:nowrap;overflow:hidden}
-.row .t b{color:var(--accent);font-weight:700}
-.row .s{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden}
-.row.bad .t{color:var(--bad)}
-.row .bdg{font-size:12px;border-radius:4px;padding:1px 6px;margin-left:8px;background:var(--bg2)}
-.bdg.ok{color:var(--ok)}.bdg.warn{color:var(--warn)}.bdg.bad{color:var(--bad)}.bdg.info{color:var(--info)}
-.row .hint{font-size:12px;color:var(--dim);margin-left:8px}
-.row .chev{color:var(--dim);margin-left:8px}
-"#
+"#,
+        super::theme::row_css(theme)
     )
 }

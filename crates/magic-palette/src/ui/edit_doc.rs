@@ -237,10 +237,7 @@ pub struct EditDoc {
 fn skeleton(theme: &Theme) -> String {
     let slots = "<span class=\"off\"></span>".repeat(SLOTS);
     let rows = format!("<div class=\"r off\">{slots}</div>").repeat(MAX_EDIT_ROWS);
-    let row = "<div class=\"row off\"><div class=\"sec off\"></div><div class=\"main\">\
-<span class=\"ico\"></span><span class=\"col\"><span class=\"t\"></span><span class=\"s off\"></span></span>\
-<span class=\"bdg off\"></span><span class=\"hint off\"></span><span class=\"chev off\">&#8250;</span></div></div>";
-    let sw_rows = row.repeat(SWITCHER_ROWS);
+    let sw_rows = super::rows::ROW_HTML.repeat(SWITCHER_ROWS);
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>{css}</style></head><body>\
 <div id=\"ed\"><div id=\"main\"><div id=\"rows\">{rows}</div><div id=\"ph\" class=\"off\"></div>\
@@ -308,7 +305,7 @@ impl EditDoc {
             status: q("#status")?,
             ro: q("#ro")?,
             probe: q("#probe")?,
-            switcher: ListNodes::lookup(&dom)
+            switcher: ListNodes::lookup(&dom, theme.metrics())
                 .ok_or_else(|| anyhow!("editor document: switcher pool"))?,
             rows,
             doc,
@@ -477,7 +474,7 @@ impl EditDoc {
         match &chrome.switcher {
             Some(s) => {
                 dom.set_class(self.sw, "off", false);
-                self.switcher.set(&mut dom, &s.rows, s.selected);
+                self.switcher.set(&mut dom, &s.rows, s.selected, "");
             }
             None => dom.set_class(self.sw, "off", true),
         }
@@ -556,7 +553,7 @@ impl EditDoc {
                         .map(|t| dom.text(t))
                         .unwrap_or_default(),
                 );
-                if dom.has_class(n, "sel") {
+                if dom.query_in(n, ".main.sel").is_some() {
                     sn.selected = Some(sn.titles.len() - 1);
                 }
             }

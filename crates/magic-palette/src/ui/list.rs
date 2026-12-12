@@ -7,16 +7,18 @@ use cascivo_blitz::Dom;
 use palette_core::model::{MAX_ROWS, Row};
 
 use super::rows::{RowNodes, window};
+use super::theme::Metrics;
 
 pub struct ListNodes {
     pub root: NodeId,
     pool: Vec<RowNodes>,
     first: usize,
     shown: usize,
+    metrics: Metrics,
 }
 
 impl ListNodes {
-    pub fn lookup(dom: &Dom) -> Option<Self> {
+    pub fn lookup(dom: &Dom, metrics: Metrics) -> Option<Self> {
         let root = dom.query("#v-list")?;
         let ids = dom.query_all_in(root, ".row");
         let pool: Vec<RowNodes> = ids
@@ -28,6 +30,7 @@ impl ListNodes {
             pool,
             first: 0,
             shown: 0,
+            metrics,
         })
     }
 
@@ -51,19 +54,36 @@ impl ListNodes {
         None
     }
 
-    pub fn set(&mut self, dom: &mut Dom, rows: &[Row], selected: Option<usize>) {
+    /// `prefix`: the mode chip (icon tile fallback).
+    pub fn set(&mut self, dom: &mut Dom, rows: &[Row], selected: Option<usize>, prefix: &str) {
         let rows = &rows[..rows.len().min(MAX_ROWS)];
-        let (first, last) = window(rows, selected, self.first);
+        let (first, last) = window(rows, selected, self.first, &self.metrics);
+        // The section the first shown row is in (the engine names it on the first model row).
+        let mut section = rows[..first.min(rows.len())]
+            .iter()
+            .rev()
+            .find_map(|r| r.section.as_deref());
         // Pool slot i shows rows[first + i]; slots past the window are hidden.
         for (i, slot) in self.pool.iter_mut().enumerate() {
             let idx = first + i;
             if idx < last {
-                slot.set(dom, &rows[idx], selected == Some(idx));
+                let r = &rows[idx];
+                section = r.section.as_deref().or(section);
+                slot.set(dom, r, selected == Some(idx), prefix, section);
             } else if i < self.shown.max(last - first) {
                 slot.hide(dom);
             }
         }
         self.first = first;
         self.shown = last - first;
+    }
+
+    /// Hide every shown row (empty state, skeleton).
+    pub fn clear(&mut self, dom: &mut Dom) {
+        for slot in self.pool.iter_mut().take(self.shown) {
+            slot.hide(dom);
+        }
+        self.first = 0;
+        self.shown = 0;
     }
 }
