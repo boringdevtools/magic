@@ -17,7 +17,10 @@ pub use effect::{Effect, Perm};
 pub use item::{
     Badge, Choice, Contribute, Item, ItemAction, LinkEntry, LinkParam, PromptStep, StepKind, Tone,
 };
-pub use msg::{DetailFormat, Dirs, EditorEvent, EventName, HostMsg, PluginMsg, Stream};
+pub use msg::{
+    Cursor, DetailFormat, Dirs, EditorEvent, EditorExt, EventName, HostEditorExt, HostMsg,
+    PluginMsg, Stream, Syntax,
+};
 
 /// The protocol version in `hello.v` / `ready.v` and the manifest's `protocol`.
 pub const VERSION: u32 = 1;
@@ -37,6 +40,8 @@ pub const CAP_TERMINAL: &str = "terminal";
 pub const CAP_NOTIFY: &str = "notify";
 pub const CAP_CLIPBOARD: &str = "clipboard";
 pub const CAP_TTY: &str = "tty";
+/// The host edits text itself (`editor` fields `rev`, `base_rev`, `keys`, …; event `save`).
+pub const CAP_EDITOR_BUILTIN: &str = "editor_builtin";
 /// Every capability a host may announce.
 pub const CAPS: &[&str] = &[
     CAP_EDITOR,
@@ -46,6 +51,7 @@ pub const CAPS: &[&str] = &[
     CAP_NOTIFY,
     CAP_CLIPBOARD,
     CAP_TTY,
+    CAP_EDITOR_BUILTIN,
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]

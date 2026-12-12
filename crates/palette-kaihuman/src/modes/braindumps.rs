@@ -124,6 +124,7 @@ impl Port for LivePort<'_> {
             status: s.status,
             title: s.title,
             list: s.list,
+            ext: Default::default(),
         });
     }
 }
@@ -434,7 +435,8 @@ impl KMode for Braindumps {
                 Some(id) => w.open(&mut port, id.as_deref(), now),
                 None => w.show(&mut port, now),
             },
-            E::Changed => w.changed(&mut port, ev.text.as_deref().unwrap_or(""), now),
+            // Built-in editor `save`: E6 (palette-editor-plan) adds save + sync now.
+            E::Changed | E::Save => w.changed(&mut port, ev.text.as_deref().unwrap_or(""), now),
             E::Key => match ev.key.as_deref().unwrap_or("") {
                 // The save-as dialog can take minutes: never on the serial thread.
                 "ctrl+s" | "ctrl+shift+s" if !w.text.trim().is_empty() => {
