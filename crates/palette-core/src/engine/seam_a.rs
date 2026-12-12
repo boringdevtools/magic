@@ -62,6 +62,12 @@ pub(super) struct AState {
     plan: alias::Plan,
     /// Each mode's own prefix (before any override).
     own: HashMap<String, String>,
+    /// The prefix each mode had after the last `configure` (tells our wrapper from a new mode).
+    applied: HashMap<String, String>,
+    /// Bumped on every usage change (invalidates `table`).
+    generation: u64,
+    /// Bonus per item id of one mode, for `a_bonus`.
+    table: std::cell::RefCell<Table>,
     fallback: Option<Vec<Fb>>,
     frecency: HashSet<String>,
     pending: Option<Pending>,
@@ -69,6 +75,14 @@ pub(super) struct AState {
     confirmed: bool,
     /// Global actions held back while the root rows rank them (restored in `a_fallback`).
     stash: Option<Vec<super::GlobalAction>>,
+}
+
+#[derive(Debug, Default)]
+struct Table {
+    mode: String,
+    generation: u64,
+    day: u32,
+    bonus: HashMap<String, f32>,
 }
 
 /// Replaces the typed text before prefix parsing at the root (alias expansion, `=`). The cursor
@@ -96,6 +110,7 @@ impl Engine {
     pub fn set_usage_file(&mut self, path: Option<PathBuf>) {
         self.a.usage = path.as_deref().map(Usage::load).unwrap_or_default();
         self.a.usage_path = path;
+        self.sync_pins();
         self.a.dirty = false;
     }
 
@@ -115,13 +130,12 @@ impl Engine {
             .iter()
             .map(|m| {
                 let id = m.meta().id.clone();
-                let own = self
-                    .a
-                    .own
-                    .entry(id.clone())
-                    .or_insert_with(|| m.meta().prefix.clone())
-                    .clone();
-                (id, own)
+                let now = &m.meta().prefix;
+                // a prefix we did not set = the mode's own (new, or replaced by add_mode)
+                if self.a.applied.get(&id) != Some(now) {
+                    self.a.own.insert(id.clone(), now.clone());
+                }
+                (id.clone(), self.a.own[&id].clone())
             })
             .collect();
         let (plan, mut problems) =
@@ -138,6 +152,11 @@ impl Engine {
                     alias::Prefixed::wrap(m, want)
                 }
             })
+            .collect();
+        self.a.applied = self
+            .modes
+            .iter()
+            .map(|m| (m.meta().id.clone(), m.meta().prefix.clone()))
             .collect();
         self.a.plan = plan;
         self.a.fallback = self.a.order.clone().map(|o| {
@@ -165,6 +184,7 @@ impl Engine {
     pub fn reset_ranking(&mut self) {
         self.a.usage.reset();
         self.a.dirty = true;
+        self.a.generation += 1;
         self.rebuild();
     }
 
@@ -186,13 +206,24 @@ impl Engine {
             title: item.title.clone(),
             url: item.url.clone(),
         };
+        if let Some(c) = item.confirm.clone().filter(|c| !c.trim().is_empty()) {
+            // a pin is replayed from stored data: keep what it asks
+            let key = frecency::key(&pin.mode, &pin.item);
+            self.a.usage.asks.insert(key, c);
+        }
         let on = self.a.usage.toggle_pin(pin);
+        self.sync_pins();
         self.a.dirty = true;
         self.toast = Some(Toast {
             text: if on { "Pinned" } else { "Unpinned" }.into(),
             tone: Tone::Ok,
         });
         Some(on)
+    }
+
+    /// The usage store changed: cached bonus tables are stale.
+    fn sync_pins(&mut self) {
+        self.a.generation += 1;
     }
 
     fn day(&self) -> u32 {
@@ -205,6 +236,7 @@ impl Engine {
             .usage
             .bump(&frecency::key(canonical(mode), item), day);
         self.a.dirty = true;
+        self.a.generation += 1;
     }
 
     fn score_of(&self, mode: &str, item: &str) -> f32 {
@@ -251,10 +283,44 @@ impl Engine {
         if item.score.is_some() && !self.a.frecency.contains(id) {
             return 0.0;
         }
-        if !u.pins.is_empty() && u.pinned(canonical(id), &item.id) {
-            return BONUS_MAX;
+        let id = canonical(id);
+        let day = self.day();
+        let mut c = self.a.table.borrow_mut();
+        if c.mode != id || c.generation != self.a.generation || c.day != day {
+            // rebuilt only when the mode, the store or the day changes: one probe per row
+            let head = format!("{id}{}", frecency::SEP);
+            c.bonus = u
+                .items
+                .iter()
+                .filter_map(|(k, &(s, d))| {
+                    k.strip_prefix(&head)
+                        .map(|item| (item.to_string(), bonus(frecency::decay(s, d, day))))
+                })
+                .collect();
+            for p in &u.pins {
+                if canonical(&p.mode) == id {
+                    c.bonus.insert(p.item.clone(), BONUS_MAX);
+                }
+            }
+            c.mode = id.to_string();
+            c.generation = self.a.generation;
+            c.day = day;
         }
-        self.score_of(id, &item.id)
+        c.bonus.get(item.id.as_str()).copied().unwrap_or(0.0)
+    }
+
+    /// An item rebuilt from stored data (pin, Recent, alias): `confirm` from what it asked
+    /// when it was chosen.
+    fn stored_item(&self, mode: &str, id: &str, title: &str, url: Option<String>) -> Item {
+        Item {
+            url,
+            confirm: self
+                .a
+                .usage
+                .ask(&frecency::key(canonical(mode), id))
+                .map(String::from),
+            ..Item::new(id, title)
+        }
     }
 
     /// Pins lead the root while nothing is typed.
@@ -263,10 +329,7 @@ impl Engine {
             let Some(mode) = self.mode_index(canonical(&p.mode)) else {
                 continue;
             };
-            let item = Item {
-                url: p.url.clone(),
-                ..Item::new(p.item.clone(), p.title.clone())
-            };
+            let item = self.stored_item(&p.mode, &p.item, &p.title, p.url.clone());
             let mut row = row_of(&item);
             row.section = rows.is_empty().then(|| PINNED.to_string());
             rows.push(Entry {
@@ -378,11 +441,30 @@ impl Engine {
                     let Some(m) = self.mode_index(mode) else {
                         continue;
                     };
-                    let found = self
+                    let listed = self
                         .main_slots
                         .get(&m)
-                        .and_then(|s| s.items.iter().find(|x| &x.id == item).cloned())
-                        .unwrap_or_else(|| Item::new(item.clone(), item.clone()));
+                        .and_then(|s| s.items.iter().find(|x| &x.id == item).cloned());
+                    let found = match listed {
+                        Some(i) => i,
+                        None => {
+                            let key = frecency::key(canonical(mode), item);
+                            let pin =
+                                self.a.usage.pins.iter().find(|p| {
+                                    canonical(&p.mode) == canonical(mode) && &p.item == item
+                                });
+                            if pin.is_none() && !self.a.usage.items.contains_key(&key) {
+                                // never chosen here: its `confirm` is unknown, so open the
+                                // mode instead of running the item blind
+                                let t = self.modes[m].meta().title.clone();
+                                synth("open", mode, &t, Some(format!("alias {a} → {item}")))
+                            } else {
+                                let title = pin.map_or(item.as_str(), |p| p.title.as_str());
+                                let url = pin.and_then(|p| p.url.clone());
+                                self.stored_item(mode, item, title, url)
+                            }
+                        }
+                    };
                     let mut row = row_of(&found);
                     row.badge = None;
                     row.subtitle = Some(format!("alias {a}"));
@@ -395,14 +477,12 @@ impl Engine {
                     });
                 }
                 alias::Target::Url(url) => {
-                    let rest = if q == a.as_str() {
-                        ""
-                    } else if let Some(r) = q.strip_prefix(a.as_str())
-                        && r.starts_with(' ')
-                    {
-                        typed[a.len()..].trim()
-                    } else {
-                        continue;
+                    // aliases are ASCII: match on `typed` itself (no lowercase byte offsets)
+                    let head = typed.get(..a.len()).filter(|h| h.eq_ignore_ascii_case(a));
+                    let rest = match (head, typed.get(a.len()..)) {
+                        (Some(_), Some("")) => "",
+                        (Some(_), Some(r)) if r.starts_with(' ') => r.trim(),
+                        _ => continue,
                     };
                     let link = crate::link::build_link_url(url, &[], rest);
                     let mode = self.mode_index(SEARCH).unwrap_or(0);
@@ -585,9 +665,18 @@ impl Engine {
                     self.run_global(&a);
                 }
             }
-            "enter" => {
-                let text = self.text.trim().to_string();
-                self.enter_mode(mode, None, &text);
+            "enter" | "open" => {
+                let text = if kind == "enter" {
+                    self.text.trim().to_string()
+                } else {
+                    String::new()
+                };
+                let prefix = self.modes[mode].meta().prefix.clone();
+                if prefix.is_empty() {
+                    self.enter_mode(mode, None, &text);
+                } else {
+                    self.set_text(&format!("{MODE_MARK}{prefix} {text}"));
+                }
             }
             // url aliases are opened by the host (`url` set); nothing else is synthetic
             _ => return false,
@@ -597,10 +686,37 @@ impl Engine {
 
     /// `item` of `mode` was chosen (recorded unless `item.ephemeral`).
     pub(super) fn a_chosen(&mut self, mode: usize, item: &Item) {
+        let id = self.modes[mode].meta().id.clone();
+        if item.ephemeral || item.id.starts_with(MARK) {
+            // `choose_item` may have put it into Recent already (url / `recent` items)
+            let before = self.recents.global.len();
+            self.recents
+                .global
+                .retain(|r| !(r.mode == id && r.item.as_deref() == Some(item.id.as_str())));
+            if self.recents.global.len() != before {
+                self.save_recents();
+            }
+        }
+        let key = frecency::key(canonical(&id), &item.id);
+        match &item.confirm {
+            Some(c) if !c.trim().is_empty() => {
+                if self.a.usage.ask(&key) != Some(c.as_str()) {
+                    self.a.usage.asks.insert(key.clone(), c.clone());
+                    while self.a.usage.asks.len() > frecency::CAP {
+                        self.a.usage.asks.pop_first();
+                    }
+                    self.a.dirty = true;
+                }
+            }
+            _ => {
+                if self.a.usage.asks.remove(&key).is_some() {
+                    self.a.dirty = true;
+                }
+            }
+        }
         if item.ephemeral || item.id.starts_with(MARK) {
             return;
         }
-        let id = self.modes[mode].meta().id.clone();
         self.bump(&id, &item.id);
     }
 
@@ -663,7 +779,19 @@ impl Engine {
     /// Enter on a global Recent row: record usage. Never opens a confirm.
     pub(super) fn a_recent(&mut self, r: &Recent) -> bool {
         match &r.item {
-            Some(item) => self.bump(&r.mode, item),
+            Some(item) if item.starts_with(MARK) => {}
+            Some(item) => {
+                let key = frecency::key(canonical(&r.mode), item);
+                if r.action == "default"
+                    && self.a.usage.ask(&key).is_some()
+                    && let Some(m) = self.mode_index(canonical(&r.mode))
+                {
+                    let it = self.stored_item(&r.mode, item, &r.title, r.url.clone());
+                    // confirmed: replayed as a choice of the item (records usage then)
+                    return self.a_confirm(m, &it, "default");
+                }
+                self.bump(&r.mode, item);
+            }
             None => self.bump(ROOT, &format!("action:{}\0{}", r.mode, r.action)),
         }
         false
@@ -674,6 +802,7 @@ impl Engine {
         if let Some(a) = self.a.stash.take() {
             self.actions = a;
         }
+        self.a.pending = None;
         if !self.a.dirty {
             return;
         }

@@ -4,7 +4,7 @@
 //! at most [`CAP`] keys (the lowest decayed score is evicted). Written atomically (0600) on hide,
 //! only when something changed.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::Path;
 
@@ -37,6 +37,10 @@ pub struct Usage {
     pub items: HashMap<String, (f64, u32)>,
     #[serde(default)]
     pub pins: Vec<Pin>,
+    /// Key → `confirm` text of items that asked first when chosen, so a pin, a Recent or an
+    /// item alias rebuilt from stored data still asks.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub asks: BTreeMap<String, String>,
 }
 
 impl Default for Usage {
@@ -45,6 +49,7 @@ impl Default for Usage {
             v: 1,
             items: HashMap::new(),
             pins: Vec::new(),
+            asks: BTreeMap::new(),
         }
     }
 }
@@ -99,6 +104,11 @@ impl Usage {
         }
     }
 
+    /// The `confirm` text remembered for `key`.
+    pub fn ask(&self, key: &str) -> Option<&str> {
+        self.asks.get(key).map(String::as_str)
+    }
+
     /// "Reset ranking": forget every score, keep the pins.
     pub fn reset(&mut self) {
         self.items.clear();
@@ -139,14 +149,23 @@ impl Usage {
         let mut name = path.file_name().unwrap_or_default().to_os_string();
         name.push(format!(".{}.tmp", std::process::id()));
         let tmp = path.with_file_name(name);
-        let mut o = std::fs::OpenOptions::new();
-        o.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
-        let mut f = o.open(&tmp)?;
-        f.write_all(serde_json::to_string(self)?.as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)
+        // a stale tmp file would keep its mode: start from none
+        let _ = std::fs::remove_file(&tmp);
+        let write = || -> std::io::Result<()> {
+            let mut o = std::fs::OpenOptions::new();
+            o.write(true).create_new(true);
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+            let mut f = o.open(&tmp)?;
+            f.write_all(serde_json::to_string(self)?.as_bytes())?;
+            f.sync_all()?;
+            std::fs::rename(&tmp, path)
+        };
+        let r = write();
+        if r.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        r
     }
 }
 

@@ -296,6 +296,7 @@ fn empty_query_orders_pins_frecency_mode() {
         title: "Check".into(),
         url: None,
     });
+    t.e.sync_pins();
     t.typ(">s ");
     assert_eq!(t.titles(), ["Check", "Bullet", "Arrow"]);
     // and a query keeps the tiers: "ar" only matches Arrow
@@ -623,4 +624,115 @@ fn prompt_choice_digit_1_to_9() {
         "{:?}",
         t.log()
     );
+}
+
+// ----- review: stored rows keep `confirm`, ephemeral / synthetic never in Recent ----------
+
+#[test]
+fn pinned_and_recent_rows_still_confirm() {
+    let mut t = confirm_modes();
+    // pinned before it was ever chosen
+    t.key("alt+p");
+    t.e.show();
+    assert_eq!(t.titles()[0], "Power off");
+    t.key("enter");
+    assert!(matches!(t.e.model().view, View::Prompt(_)), "pin asks");
+    t.key("esc");
+    assert!(t.log().is_empty());
+    // a Recent replay asks too
+    let mut t = T::new(vec![(
+        meta("m", "m", "M", false),
+        vec![Item {
+            confirm: Some("Sure?".into()),
+            recent: true,
+            ..it("x", "Wipe")
+        }],
+    )]);
+    t.typ(">m ").key("enter").typ("y").key("enter");
+    assert_eq!(t.log().len(), 1);
+    t.e.show();
+    assert_eq!(t.rows()[0].section.as_deref(), Some("Recent"));
+    t.key("enter");
+    assert!(matches!(t.e.model().view, View::Prompt(_)), "recent asks");
+    t.typ("y").key("enter");
+    assert_eq!(t.log().len(), 2);
+}
+
+#[test]
+fn ephemeral_and_synthetic_rows_not_in_recent() {
+    let mut t = T::new(vec![
+        (meta("search", "", "Search the web", true), vec![]),
+        (
+            meta("m", "m", "M", false),
+            vec![Item {
+                ephemeral: true,
+                url: Some("https://e.example".into()),
+                ..it("e", "Eph")
+            }],
+        ),
+    ]);
+    t.configure(|s| {
+        s.alias
+            .insert("gh".into(), "https://x.example/?q={query}".into());
+    });
+    t.typ(">m ").key("enter");
+    t.e.show();
+    t.typ("gh a").key("enter");
+    assert!(
+        t.e.recents().global.is_empty(),
+        "{:?}",
+        t.e.recents().global
+    );
+    assert!(t.e.usage().items.is_empty());
+}
+
+#[test]
+fn alias_to_unseen_item_opens_the_mode() {
+    let mut t = confirm_modes();
+    t.configure(|s| {
+        s.alias.insert("po".into(), "system:off".into());
+    });
+    t.e.show();
+    t.typ("po").key("enter");
+    assert_eq!(t.chip(), "z", "opened the mode, ran nothing");
+    assert!(t.log().is_empty());
+    // once chosen (and confirmed) the alias runs it, still asking
+    t.typ("").key("enter").typ("y").key("enter");
+    assert_eq!(t.log().len(), 1);
+    t.e.show();
+    t.typ("po").key("enter");
+    assert!(matches!(t.e.model().view, View::Prompt(_)));
+}
+
+#[test]
+fn url_alias_with_non_ascii_text_does_not_panic() {
+    let mut t = T::std();
+    t.configure(|s| {
+        s.alias
+            .insert("gh".into(), "https://x.example/?q={query}".into());
+    });
+    t.typ("ẞh x");
+    t.e.show();
+    t.typ("GH ẞ");
+    assert_eq!(t.titles()[0], "gh “ẞ”");
+}
+
+#[test]
+fn replaced_mode_gets_its_new_own_prefix() {
+    let mut t = T::std();
+    t.configure(|s| {
+        s.prefix.insert("wifi".into(), "wf".into());
+    });
+    t.e.add_mode(Box::new(Fake {
+        meta: meta("symbols", "y", "Symbols", false),
+        items: vec![it("z", "Zed")],
+        log: t.log.clone(),
+        toast: true,
+    }));
+    t.configure(|s| {
+        s.prefix.insert("wifi".into(), "wf".into());
+    });
+    t.e.show();
+    t.typ(">y ");
+    assert_eq!(t.titles(), ["Zed"]);
 }

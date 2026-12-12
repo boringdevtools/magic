@@ -302,7 +302,15 @@ real history (owner checklist entry).
   Recent replays of actions).
 - Bonus: `min(0.999, 0.25·log2(1+s))`; word tiers sort by bonus (stable), fuzzy tier by
   score + 16·bonus; pinned items get the max bonus inside their mode; scored rows only with
-  `frecency = true`. `perf_root_2k_rows` 0.23 ms (4 vCPU, loaded).
+  `frecency = true`. `perf_root_2k_rows` 0.23 ms (4 vCPU, loaded); `a_bonus` reads a per-mode
+  table rebuilt only when the store, mode or day changes; new
+  `perf_key_to_model_with_usage_le_0_45ms` (2000 keys, 20 pins) 0.29-0.31 ms vs 0.25 ms empty
+  (own bound; the 0.3 ms budget of the empty case is unchanged).
+- Review fixes: `usage.json` gains `asks` (key → `confirm` text, written when an item that asks
+  is chosen or pinned) so pins, Recent replays and item aliases still ask; an item alias to an
+  item never chosen and not in a main slot opens its mode instead of running blind; ephemeral
+  and synthetic rows are taken out of Recent again (`a_chosen`); lane C's reboot / power off /
+  log out / window close go through the y/N step (`palette-base/tests/confirm.rs`).
 - Aliases: item = exact text at the root → first `Commands` row (title from the mode's main
   slot when listed, else the id); URL = `gh` / `gh text` → row opening the filled URL (mode
   `search`; not recorded); mode = `>cb` rewritten to the mode's prefix, or the mode's own prefix
