@@ -1,0 +1,11 @@
+{
+  "name": "@boringdevtools/magic-sys",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "lint": "cargo clippy -p magic-sys --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p magic-sys --check",
+    "typecheck": "cargo check -p magic-sys --all-targets",
+    "test": "cargo nextest run -p magic-sys"
+  }
+}
