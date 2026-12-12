@@ -183,7 +183,7 @@ impl LayerShell {
     /// Connect to `$WAYLAND_DISPLAY`; fails when the compositor has no `zwlr_layer_shell_v1`.
     pub fn connect() -> Result<Self> {
         let conn = Connection::connect_to_env().context("connect to the Wayland display")?;
-        Self::with_connection(conn)
+        Self::with_connection(conn).inspect(|_| super::clip_watch::spawn())
     }
 
     /// Connect to the compositor socket at `path` (tests: a private headless sway).
