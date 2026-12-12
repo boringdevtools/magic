@@ -2,7 +2,7 @@
 
 Goal: `magic-palette` feels like the kaihuman desktop palette (Tauri webview) and is much faster.
 Original = `kaihuman-hq/kaihuman` `packages/palette/src/command-palette.ts` (UI, CSS in
-`STYLES`) + `apps/desktop-palette` (Tauri shell; temporary copy in `docs/plans/kh-ref/`). Line
+`STYLES`) + `apps/desktop-palette` (Tauri shell; a temporary copy lived in `docs/plans/`, since removed). Line
 numbers below are `command-palette.ts` unless a file is named.
 
 ## 1. Behaviour: original vs magic
