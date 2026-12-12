@@ -1,0 +1,92 @@
+{
+  "number": "RE-2026-0002",
+  "draft_id": "01M5KA3Q00W16BGNTZ49EKRX00",
+  "type_code": 381,
+  "issue_date": "2026-11-02",
+  "jurisdiction": "de",
+  "kind": "credit-note",
+  "client": "acme-gmbh",
+  "project": "website",
+  "currency": "EUR",
+  "language": "de",
+  "service_period": {
+    "start": "2026-10-01",
+    "end": "2026-10-25"
+  },
+  "lines": [
+    {
+      "description": "Dev",
+      "quantity": "7.5",
+      "unit": "HUR",
+      "unit_price": 9500,
+      "vat_category": "S",
+      "vat_rate": "19"
+    },
+    {
+      "description": "Setup",
+      "quantity": "1",
+      "unit": "C62",
+      "unit_price": 12000,
+      "vat_category": "S",
+      "vat_rate": "19"
+    },
+    {
+      "description": "Book",
+      "quantity": "1",
+      "unit": "C62",
+      "unit_price": 1000,
+      "vat_category": "S",
+      "vat_rate": "7"
+    }
+  ],
+  "seller": {
+    "name": "Kai Mustermann",
+    "address": {
+      "street": "Musterstrasse 1",
+      "postcode": "10115",
+      "city": "Berlin",
+      "country": "DE"
+    },
+    "vat_id": "DE123456789",
+    "contact": {
+      "name": "Kai Mustermann",
+      "email": "kai@example.com",
+      "phone": "+49 30 1234567"
+    },
+    "electronic_address": "kai@example.com"
+  },
+  "buyer": {
+    "name": "Acme GmbH",
+    "address": {
+      "street": "Hauptstrasse 5",
+      "postcode": "80331",
+      "city": "Muenchen",
+      "country": "DE"
+    },
+    "vat_id": "DE987654321",
+    "electronic_address": "rechnung@acme.example"
+  },
+  "totals": {
+    "net": 84250,
+    "vat": 15888,
+    "gross": 100138,
+    "breakdown": [
+      {
+        "category": "S",
+        "rate": "19",
+        "taxable": 83250,
+        "tax": 15818
+      },
+      {
+        "category": "S",
+        "rate": "7",
+        "taxable": 1000,
+        "tax": 70
+      }
+    ]
+  },
+  "legal_notes": [],
+  "retain_until": "2034-12-31",
+  "buyer_reference": "04011000-12345-34",
+  "corrects": "RE-2026-0001"
+}
