@@ -250,6 +250,17 @@ changes (those belong to the round 4 plan); after the task run
 | T10  | Actions panel + split preview **visuals** behind the engine features of the round 4 plan (pooled nodes: 8 action rows, detail pane reused).                                                                            | `ui/doc.rs`, new `ui/actions.rs`, `ui/theme.rs`                                                                      | blocked on the round 4 plan for model fields; ui tests with a hand-built `UiModel`; list perf re-run with the panel open; screenshots `actions.png`, `split.png` match the mockups.                                          |
 | T11  | Docs: `crates/magic-palette/AGENTS.md` (tokens, metrics), README screenshots, project notes; mark this plan done per task.                                                                                             | docs only                                                                                                            | `pnpm format:check`.                                                                                                                                                                                                         |
 
+Status: T0 - T9 and T11 done (branch `claude/vibrant-archimedes-759v36`); T10 open (waits for the
+round 4 plan). Deviations: footer shows no `Actions Ctrl K` until the actions panel exists
+(`#actions`, `#fsep` hooks stay hidden) and ends with `Close`/`Back Esc`; prompt choices have no
+number keycaps (no key behaviour yet); page keys still move 50 rows (engine-owned, not
+`metrics.page`); empty state comes from the engine's no-matches note (`Row.note`) and the bar count
+from `UiModel.first/total` (both added before the palette-7 field freeze); no `error.png` (the mock
+has no failure switch); editor find bar has no keycaps, code/quote fills span the 84-column text,
+"unsaved" = text not yet sent to the plugin. Perf after T2 - T9: list @2 p95 4.75 ms; presented
+key → commit p95 5.3 - 7.4 ms (baseline 4.6 - 5.8; one run in nine had a 15.8 ms outlier over the
+8 ms budget).
+
 Order: T0 → T1 → T2 → T3 → T4 → T5 → T6 → T7; T8, T9 in parallel after T3 (different files); T10
 after the round 4 plan. Each task is one PR-sized commit set; T2 and T6 change `doc.rs` skeleton:
 do not run them in parallel.

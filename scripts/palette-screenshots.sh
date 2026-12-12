@@ -178,7 +178,7 @@ sleep 2
 grim "$out/theme-list.png"
 
 if command -v pngquant >/dev/null; then
-  pngquant --force --skip-if-larger --quality 70-95 --ext .png "$out"/*.png || true
+  pngquant --force --skip-if-larger --quality 60-90 --ext .png "$out"/*.png || true
 fi
 if command -v optipng >/dev/null; then
   optipng -quiet -o2 "$out"/*.png
