@@ -197,6 +197,7 @@ pub fn cancel_timer(_repo: &BusinessRepo) -> Action {
 
 #[cfg(test)]
 mod tests {
+    use crate::formats::business::check::{CheckInput, Level, check_business_repo};
     use crate::formats::business::paths::TIMER_PATH;
     use crate::formats::business::repo::{fixture::fixture_repo, load_business_repo};
 
@@ -449,10 +450,32 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs check/issue port"]
     fn check_unknown_client_or_project_is_an_error_at_the_timer_file() {
-        // TS: checkBusinessRepo({ files: withTimer(text), changes: null, today: '2026-11-02' })
-        // errors: none for a known client; { file: TIMER_PATH, path: 'client' } for `nobody`;
-        // { file: TIMER_PATH, path: 'project' } for project `nope`.
+        let run = |text: &str| {
+            let mut files = fixture_repo();
+            files.insert(TIMER_PATH.into(), text.into());
+            check_business_repo(&CheckInput {
+                files: &files,
+                changes: None,
+                symlinks: &[],
+                today: "2026-11-02",
+            })
+            .into_iter()
+            .filter(|f| f.level == Level::Error)
+            .map(|f| (f.file, f.path))
+            .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            run("client: acme-gmbh\nstarted_at: 2026-11-02T09:00:00Z\n"),
+            []
+        );
+        assert_eq!(
+            run("client: nobody\nstarted_at: 2026-11-02T09:00:00Z\n"),
+            [(TIMER_PATH.to_string(), "client".to_string())]
+        );
+        assert_eq!(
+            run("client: acme-gmbh\nproject: nope\nstarted_at: 2026-11-02T09:00:00Z\n"),
+            [(TIMER_PATH.to_string(), "project".to_string())]
+        );
     }
 }

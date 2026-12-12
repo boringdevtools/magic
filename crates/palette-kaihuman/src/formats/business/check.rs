@@ -839,16 +839,171 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs issue port"]
+    #[ignore = "needs the SKILL.md and business-templates of the TS package, which are not in this repo"]
     fn scaffold_layout_passes_the_check_with_no_errors_and_no_warnings() {
-        // check.test.ts / check-seam.test.ts: needs the SKILL.md and workflow templates of the TS package.
+        // check-seam.test.ts: the scaffold files (SKILL.md, business-check.yml,
+        // VERFAHRENSDOKUMENTATION.md, .gitkeep files) checked with no findings at all.
         unimplemented!("scaffold templates are not part of the port");
     }
 
-    #[test]
-    #[ignore = "needs issue port"]
-    fn issue_output_passes_the_repo_check() {
-        // check-seam.test.ts: runs `issue()` for an invoice, a credit note and an offer.
-        unimplemented!("issue() is not ported yet");
+    mod issue_seam {
+        use serde_json::to_value;
+
+        use crate::formats::business::issue::{IssueContext, TextChanges, issue};
+        use crate::formats::business::paths::draft_path;
+        use crate::formats::business::records::{Draft, RecordKind, key_order};
+        use crate::formats::business::repo::{fixture::fixture_repo, load_business_repo};
+
+        use super::*;
+
+        const ROOT: &str = ".kh/business";
+        const TODAY: &str = "2026-10-27";
+        const FIXTURE_DRAFT: &str = "01M5KA3Q00W16BGNTZ49EKRX27";
+        const ENTRY: &str = "01M5KA3Q00W16BGNTZ49EKRX30";
+        const TIME: &str = ".kh/business/time/2026-10.jsonl";
+
+        fn check(files: &BTreeMap<String, String>, changes: Option<&[Change]>) -> Vec<Finding> {
+            check_business_repo(&CheckInput {
+                files,
+                changes,
+                symlinks: &[],
+                today: TODAY,
+            })
+        }
+
+        /// Applies the change set the way a commit would and lists it as git name-status.
+        fn commit(
+            files: &BTreeMap<String, String>,
+            changes: &TextChanges,
+        ) -> (BTreeMap<String, String>, Vec<Change>) {
+            let mut next = files.clone();
+            let mut list = Vec::new();
+            for (path, content) in changes {
+                let status = match content {
+                    None => {
+                        next.remove(path);
+                        ChangeStatus::Deleted
+                    }
+                    Some(c) => {
+                        let s = if files.contains_key(path) {
+                            ChangeStatus::Modified
+                        } else {
+                            ChangeStatus::Added
+                        };
+                        next.insert(path.clone(), c.clone());
+                        s
+                    }
+                };
+                list.push(Change {
+                    status,
+                    path: path.clone(),
+                });
+            }
+            (next, list)
+        }
+
+        fn numbers_in(files: &BTreeMap<String, String>, folder: &str) -> Vec<String> {
+            let prefix = format!("{ROOT}/{folder}/");
+            files
+                .keys()
+                .filter(|p| p.starts_with(&prefix) && p.ends_with(".yaml"))
+                .map(|p| p[p.rfind('/').unwrap() + 1..p.len() - ".yaml".len()].to_string())
+                .collect()
+        }
+
+        /// Writes the draft into the repo, issues it, commits the result and checks the commit.
+        fn issue_and_check(
+            mut files: BTreeMap<String, String>,
+            draft: Draft,
+        ) -> (String, BTreeMap<String, String>) {
+            files.insert(
+                draft_path(&draft.id),
+                stringify_yaml(&to_value(&draft).unwrap(), &key_order(RecordKind::Draft)),
+            );
+            assert_eq!(check(&files, None), []);
+            let repo = load_business_repo(&fixture_repo(), &[]);
+            let folder = if draft.kind == "offer" {
+                "offers"
+            } else {
+                "invoices"
+            };
+            let ctx = IssueContext {
+                existing_numbers: numbers_in(&files, folder),
+                profile: repo.profile.clone().unwrap(),
+                client: repo.clients[0].clone(),
+                credit_note_numbers: vec![],
+                issue_date: TODAY.into(),
+                time_files: files
+                    .iter()
+                    .filter(|(p, _)| p.starts_with(&format!("{ROOT}/time/")))
+                    .map(|(p, t)| (p.clone(), t.clone()))
+                    .collect(),
+                client_log: files
+                    .get(&format!("{ROOT}/clients/acme-gmbh/log.actionlog.md"))
+                    .cloned(),
+                now_ms: jiff::civil::date(2026, 10, 27)
+                    .at(10, 0, 0, 0)
+                    .to_zoned(jiff::tz::TimeZone::system())
+                    .unwrap()
+                    .timestamp()
+                    .as_millisecond(),
+                project: None,
+                draft,
+            };
+            let r = issue(&ctx).unwrap_or_else(|e| panic!("{e:?}"));
+            let (next, list) = commit(&files, &r.changes);
+            assert_eq!(check(&next, Some(&list)), []);
+            (r.document.number, next)
+        }
+
+        fn fixture_draft() -> Draft {
+            load_business_repo(&fixture_repo(), &[])
+                .drafts
+                .into_iter()
+                .find(|d| d.id == FIXTURE_DRAFT)
+                .unwrap()
+        }
+
+        fn start() -> BTreeMap<String, String> {
+            let mut files = fixture_repo();
+            files.remove(&draft_path(FIXTURE_DRAFT));
+            files.get_mut(TIME).unwrap().push_str(&format!(
+                "{{\"id\":\"{ENTRY}\",\"date\":\"2026-10-26\",\"minutes\":120,\"client\":\"acme-gmbh\",\"project\":\"website\",\"note\":\"Review\"}}\n"
+            ));
+            files
+        }
+
+        #[test]
+        fn issue_output_passes_the_repo_check_for_an_invoice_then_its_credit_note() {
+            let invoice = Draft {
+                id: "01M5KA3Q00W16BGNTZ49EKRX31".into(),
+                time_entries: Some(vec![ENTRY.into()]),
+                ..fixture_draft()
+            };
+            let (number, files) = issue_and_check(start(), invoice.clone());
+            assert_eq!(number, "RE-2026-0002");
+            assert!(files[TIME].contains("\"invoice\":\"RE-2026-0002\""));
+            let credit = Draft {
+                id: "01M5KA3Q00W16BGNTZ49EKRX32".into(),
+                kind: "credit-note".into(),
+                corrects: Some(number),
+                time_entries: None,
+                ..invoice
+            };
+            assert_eq!(issue_and_check(files, credit).0, "RE-2026-0003");
+        }
+
+        #[test]
+        fn issue_output_passes_the_repo_check_for_an_offer() {
+            let offer = Draft {
+                id: "01M5KA3Q00W16BGNTZ49EKRX33".into(),
+                kind: "offer".into(),
+                valid_until: Some("2026-11-30".into()),
+                time_entries: None,
+                service_period: None,
+                ..fixture_draft()
+            };
+            assert_eq!(issue_and_check(start(), offer).0, "AN-2026-002");
+        }
     }
 }
