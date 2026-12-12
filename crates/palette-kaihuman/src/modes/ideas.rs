@@ -18,13 +18,16 @@ use palette_core::proto::Item;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{read_json, write_json};
+use crate::error::KhError;
 use crate::formats::ideas::{
     IDEAS_FOLDER, Idea, IdeaEdit, IdeaRef, IdeaSlug, NewIdea, OPEN_IDEA_STATUSES, find_ideas,
-    idea_activity, idea_slug_of, log_idea, new_idea, parse_idea,
+    idea_activity, idea_slug_of, new_idea, parse_idea,
 };
-use crate::gh::client::{Client, Put, Read};
+use crate::gh::client::{Client, Read};
 use crate::gh::paths::console_file_url;
+use crate::ops::{Ctx as OpCtx, ideas as ops_ideas};
 use crate::plugin::{Act, Cx, KMode, Query, Req, item_id};
+use crate::store::gh::GhStore;
 
 const MODE: &str = "ideas";
 
@@ -275,6 +278,8 @@ impl KMode for Ideas {
             now: now_zoned(cx),
             author: IDEA_AUTHOR.into(),
         };
+        let store = GhStore::new(cx.gh()?);
+        let mut octx = OpCtx::new(&store, edit.now.clone());
         match (act.action.as_str(), item.split_once(':')) {
             ("default", Some(("new", title))) => {
                 let ideas = listed(&gh, fetch(cx, &gh)?);
@@ -296,11 +301,21 @@ impl KMode for Ideas {
                 if idea_slug_of(&made.path).is_none() {
                     return Err(format!("Refusing to write {}", made.path));
                 }
-                let message = format!("kaihuman: idea {slug} — new via the desktop palette");
-                match gh.put(&made.path, &made.content, None, &message)? {
-                    Put::Written { .. } => {}
-                    Put::Rejected => return Err(rejected(slug, false)),
-                }
+                octx.message = Some(format!(
+                    "kaihuman: idea {slug} — new via the desktop palette"
+                ));
+                ops_ideas::new(
+                    &octx,
+                    &ops_ideas::New {
+                        text: title.into(),
+                        by: IDEA_AUTHOR.into(),
+                        ..Default::default()
+                    },
+                )
+                .map_err(|e| match e {
+                    KhError::Conflict(_) => rejected(slug, false),
+                    e => e.to_string(),
+                })?;
                 req.done(Some(format!("New idea {slug}")));
                 Ok(())
             }
@@ -313,12 +328,15 @@ impl KMode for Ideas {
                     .iter()
                     .find(|l| l.slug.as_str() == slug)
                     .ok_or_else(|| format!("There is no idea {slug}"))?;
-                let content = log_idea(&found.file.text, text, &edit).map_err(|e| e.to_string())?;
-                let message = format!("kaihuman: idea {slug} — update via the desktop palette");
-                match gh.put(&found.file.path, &content, Some(&found.file.sha), &message)? {
-                    Put::Written { .. } => {}
-                    Put::Rejected => return Err(rejected(slug, true)),
-                }
+                octx.message = Some(format!(
+                    "kaihuman: idea {slug} — update via the desktop palette"
+                ));
+                ops_ideas::log(&octx, found.slug.as_str(), text, IDEA_AUTHOR).map_err(
+                    |e| match e {
+                        KhError::Conflict(_) => rejected(slug, true),
+                        e => e.to_string(),
+                    },
+                )?;
                 req.done(Some(format!("Logged on {slug}")));
                 Ok(())
             }
@@ -330,7 +348,7 @@ impl KMode for Ideas {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::formats::ideas::{NewIdea, new_idea};
+    use crate::formats::ideas::{NewIdea, log_idea, new_idea};
 
     fn known(slugs: &[&str]) -> HashSet<String> {
         slugs.iter().map(|s| s.to_string()).collect()

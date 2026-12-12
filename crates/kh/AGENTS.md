@@ -21,3 +21,12 @@ noun (`src/cmd/<noun>.rs`). All logic lives in `crates/palette-kaihuman` (`store
 - `--dry-run`: `cx.store()` returns one `DryRun` per run; its reads do not see its own held-back
   writes, so ops that write then re-read preview from the old content. Verbs that write outside
   the store (config, keyring) must skip the write or refuse `--dry-run`.
+
+## Use cases shared with the palette
+
+`palette-kaihuman/src/ops/<noun>.rs` holds the use cases; a `cmd/<noun>.rs` only parses args and
+prints. Palette modes that write call the same ops over `GhStore::new(cx.gh()?)` (ideas mode:
+`ops::ideas::{new,log}`, `OpCtx.message` = the palette's commit message). Business nouns: `business
+client project btime payment offer draft invoice expense contract vat doc` (ops `business_base`,
+`business_docs`; pure rules in `formats/business/`). Gaps and deviations: `docs/agents/project.md`
+(bullet `kh`).
