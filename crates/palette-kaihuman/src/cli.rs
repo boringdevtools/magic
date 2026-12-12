@@ -11,3 +11,8 @@ pub fn run(_cx: &Cx, _req: &Req, cli: &CliReq) -> Result<(), String> {
         cli.argv.first().map(String::as_str).unwrap_or("")
     ))
 }
+
+/// Follow-up `action` named `cli-…` (a prompt sent while answering a `cli` request).
+pub fn action(_cx: &Cx, _req: &Req, act: &crate::plugin::Act) -> Result<(), String> {
+    Err(format!("kaihuman: unknown action {}", act.action))
+}

@@ -10,7 +10,8 @@
 //!
 //! Item ids are `"<mode>:<rest>"` ([`item_id`]): `children` and `action` are routed by that
 //! prefix, the mode gets `<rest>`. An `action` without a mode prefix (global `[[action]]`s,
-//! `default` on a non-mode item) goes to the `actions` mode with the full item id.
+//! `default` on a non-mode item) goes to the `actions` mode with the full item id; an action
+//! named `cli-…` (the answer to a prompt a `cli` request sent) goes to `cli::action`.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
@@ -645,6 +646,15 @@ fn dispatch(
             inputs,
             ..
         } => {
+            // Follow-ups of prompts sent while answering a `cli` request (e.g. `login --paste`).
+            if action.starts_with("cli-") {
+                let act = Act {
+                    action,
+                    item,
+                    inputs,
+                };
+                return crate::cli::action(cx, req, &act);
+            }
             let routed = item.as_deref().and_then(|i| split_item(i, ids));
             let (mode, item) = match routed {
                 Some((m, rest)) => (m, Some(rest.to_string())),
