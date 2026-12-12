@@ -344,12 +344,13 @@ fn atuin(
     if up > 0 {
         out.push_str(&format!("\x1b[{up}A"));
     }
-    out.push_str("\x1b[J");
+    out.push_str("\x1b[J\x1b[?2004l");
     err.write_all(std::mem::take(out).as_bytes())?;
     err.flush()?;
     let _ = crossterm::terminal::disable_raw_mode();
     let pick = f(&s.buf.text);
     crossterm::terminal::enable_raw_mode()?;
+    out.push_str("\x1b[?2004h");
     s.frame = Frame::default();
     s.menu = None;
     s.nav = None;

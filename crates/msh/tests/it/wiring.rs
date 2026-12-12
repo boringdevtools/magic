@@ -130,6 +130,7 @@ fn atuin_records_start_and_end() {
     let Some(mut w) = W::start("", &[("atuin", ATUIN)], &[]) else {
         return;
     };
+    w.line("\r", "\n"); // empty Enter: no atuin call
     w.line("echo hi\r", "hi");
     let log = w.log_until("history end");
     let lines: Vec<&str> = log.lines().collect();

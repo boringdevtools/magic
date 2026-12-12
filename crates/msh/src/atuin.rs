@@ -42,6 +42,7 @@ pub struct Atuin {
     prog: PathBuf,
     tx: Sender<Ev>,
     session: Arc<Mutex<Option<String>>>,
+    thread: std::thread::JoinHandle<()>,
 }
 
 fn run(prog: &Path, env: &[(String, String)], args: &[&str]) -> Result<String, String> {
@@ -66,7 +67,7 @@ impl Atuin {
         let (tx, rx) = channel::<Ev>();
         let session = Arc::new(Mutex::new(None));
         let (p, sess) = (prog.clone(), session.clone());
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             let fail = |what: &str, e: String| {
                 eprintln!("\r\nmsh: atuin {what}: {e}; atuin disabled for this session\r");
             };
@@ -97,7 +98,12 @@ impl Atuin {
                 }
             }
         });
-        Atuin { prog, tx, session }
+        Atuin {
+            prog,
+            tx,
+            session,
+            thread,
+        }
     }
 
     /// Queue `history start` (never blocks).
@@ -107,6 +113,15 @@ impl Atuin {
 
     pub fn end(&self, status: i32, d: Duration) {
         let _ = self.tx.send(Ev::End(status, d));
+    }
+
+    /// At exit: let the queued `history end` run, waiting at most `max`.
+    pub fn finish(self, max: Duration) {
+        drop(self.tx);
+        let t0 = std::time::Instant::now();
+        while !self.thread.is_finished() && t0.elapsed() < max {
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     /// The `ATUIN_SESSION` id once `atuin uuid` answered.
@@ -132,8 +147,9 @@ impl Atuin {
         }
         let mut ch = c.spawn().ok()?;
         let mut out = String::new();
-        ch.stderr.take()?.read_to_string(&mut out).ok()?;
-        ch.wait().ok()?;
+        let read = ch.stderr.take().map(|mut e| e.read_to_string(&mut out));
+        let _ = ch.wait();
+        read?.ok()?;
         parse_pick(&out)
     }
 }

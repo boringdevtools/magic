@@ -81,7 +81,12 @@ pub fn run(sh: &mut Shell, argv: &[String], out: &mut dyn Write) -> i32 {
                     Some(p) => format!(" < {}", quote(&p)),
                     None => String::new(),
                 };
-                return sh.run_text(&format!("magic env {}{inp}", join_quoted(args)));
+                let shell = sh.vars.remove("MAGIC_SHELL");
+                let st = sh.run_text(&format!("magic env {}{inp}", join_quoted(args)));
+                if let Some(v) = shell {
+                    sh.vars.insert("MAGIC_SHELL".into(), v);
+                }
+                return st;
             }
             let env = vec![("MAGIC_EE_WRAP".into(), "2".into())];
             wrapped(sh, "ee", &["magic", "env"], args, env)

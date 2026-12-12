@@ -60,3 +60,6 @@ Interactive shell crate (`msh` binary). Plan: `docs/plans/shell-3-plan.md`; deci
   and drop `MAGIC_SHELL` for the child. Pty tests use `pty::plain_config()` (prompt `msh❯ `, no OSC/title);
   `tests/it/wiring.rs` holds the T9 pty/stats/check cases. Unverified: real atuin (`search -i` fd convention,
   `ATUIN_SHELL_BASH`), title/OSC 7 in a real terminal and tmux; the atuin "≤ 15 ms" check asserts < 400 ms in debug.
+- T9 known limits: the atuin recorder's env is a startup snapshot (later `export PATH`/`ATUIN_*` unseen); empty and
+  space-led lines skip atuin and the duration; at exit msh waits ≤ 200 ms for the last `history end`; `>` on the
+  `ee exec|decrypt` bypass is not applied to the `magic` child (it writes to the shell's stdout).

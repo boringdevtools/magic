@@ -277,6 +277,9 @@ pub fn repl(sh: &mut Shell, rd: &mut dyn LineReader, hist: &History, cfg: Option
         }
     }
     let _ = stats::flush(&stats_path, &counts);
+    if let Some(a) = ui.and_then(|u| u.atuin) {
+        a.finish(Duration::from_millis(200));
+    }
     sh.jobs.hangup_all();
     sh.exit.unwrap_or(sh.status)
 }
@@ -286,7 +289,7 @@ fn run_line(sh: &mut Shell, ui: Option<&mut Ui>, counts: &mut stats::Counts, tex
     if let Some(c) = classify(sh, text) {
         counts.record(c);
     }
-    let Some(u) = ui else {
+    let Some(u) = ui.filter(|_| !text.trim().is_empty() && !text.starts_with(' ')) else {
         sh.run_text(text);
         return;
     };

@@ -324,11 +324,11 @@ fn script_ee_eee_wrappers() {
     ch.stdin
         .take()
         .unwrap()
-        .write_all(b"eee cd\npwd\nee ok\n")
+        .write_all(b"eee cd\npwd\nee ok\nee decrypt y\n")
         .unwrap();
     let o = Out::from(ch.wait_with_output().unwrap());
     assert_eq!(
-        o.out.trim_end(),
+        o.out.lines().next().unwrap_or_default(),
         e.path("a b").canonicalize().unwrap().display().to_string()
     );
     let log = e.log();
@@ -337,5 +337,6 @@ fn script_ee_eee_wrappers() {
         log.contains("argv:repo cd\nwrap= initv=2 shell=\n"),
         "{log}"
     );
+    assert!(log.contains("argv:env decrypt y\n"), "{log}");
     assert!(!log.contains("shell=zsh"), "{log}");
 }
