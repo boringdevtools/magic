@@ -2,9 +2,11 @@
 
 Base: `docs/plans/palette-5-study.md` (ids O*, U*, F* are the study's). Round 3 (implementation
 plan) builds on this file. No code changed here. Checked against the code on `a88e7dd`.
-Visuals (look of the action panel, detail pane, icons, grid) belong to
-`docs/plans/palette-design-plan.md`; that file did not exist when this was written, so behaviour
-below is binding and every visual detail is "design plan decides".
+Visuals belong to `docs/plans/palette-design-plan.md` (read at `0329921`); aligned points: split
+preview = list 328 / detail 392 for `preview = true` modes; actions panel max 8 rows, filter at
+the bottom, `destructive` actions last after a separator; pointer hover may highlight (`--hov`)
+but never moves the selection; choice prompts take digits `1`-`9`, lists take Alt+1..9; the icon
+tile shows `Item.icon` or a monogram, real images stay the gated stretch of 6.2.
 
 Hard limits for round 4 (unchanged): 0 wakeups while hidden with no user activity, key → buffer
 committed p95 ≤ 8 ms (today 4.9), show → commit warm p95 ≤ 8 ms, idle RSS ≤ 45 MB (today 36.5),
@@ -72,7 +74,7 @@ Scored as value (H3 M2 L1) × fit (unlocks others, verifiable on headless sway) 
 | U1      | action panel                                                             | section 6.5                                                                                                                                                                     | B       |
 | U2 / O2 | preview pane                                                             | section 6.5; emitted by files, clipboard, translate history, apps (kv), calc (steps)                                                                                            | B       |
 | U8 / O1 | title / subtitle ellipsis                                                | char budget per column from measured average advance, cached per (text, width)                                                                                                  | B       |
-| U16     | pointer in panel / pane                                                  | click only (no hover, like rows)                                                                                                                                                | B       |
+| U16     | pointer in panel / pane                                                  | click; hover highlight only (design plan)                                                                                                                                       | B       |
 | U9      | `type_text` effect (type or paste into the previous window)              | section 6.5; reuses `wlinput` detection from `magic-sys`                                                                                                                        | C       |
 | F1      | apps                                                                     | `.desktop` scan (cached, dir mtime check on show), actions, terminal apps, uwsm / hyprctl / swaymsg / scope spawn; `main = true`; no icons unless the gate passes               | C       |
 | F2      | windows                                                                  | Hyprland + sway: focus, close; "move to workspace" = stretch                                                                                                                    | C       |
