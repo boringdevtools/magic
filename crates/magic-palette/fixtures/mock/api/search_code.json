@@ -1,0 +1,60 @@
+{
+  "total_count": 6,
+  "incomplete_results": false,
+  "items": [
+    {
+      "name": "offline-sync-queue.md",
+      "path": ".kh/ideas/offline-sync-queue.md",
+      "sha": "5c1a0e0b9d3b7e0a2f1d4c6b8a9e0f1d2c3b4a59",
+      "url": "https://api.github.com/repositories/700100001/contents/.kh/ideas/offline-sync-queue.md",
+      "html_url": "https://github.com/demo/notes/blob/main/.kh/ideas/offline-sync-queue.md",
+      "repository": { "full_name": "demo/notes" },
+      "score": 1.0
+    },
+    {
+      "name": "local-first-software.md",
+      "path": ".kh/wiki/local-first-software.md",
+      "sha": "8f2b1c0d4e6a7b9c0d1e2f3a4b5c6d7e8f9a0b1c",
+      "url": "https://api.github.com/repositories/700100001/contents/.kh/wiki/local-first-software.md",
+      "html_url": "https://github.com/demo/notes/blob/main/.kh/wiki/local-first-software.md",
+      "repository": { "full_name": "demo/notes" },
+      "score": 0.9
+    },
+    {
+      "name": "work.todos.md",
+      "path": ".kh/work.todos.md",
+      "sha": "1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e",
+      "url": "https://api.github.com/repositories/700100001/contents/.kh/work.todos.md",
+      "html_url": "https://github.com/demo/notes/blob/main/.kh/work.todos.md",
+      "repository": { "full_name": "demo/notes" },
+      "score": 0.8
+    },
+    {
+      "name": "meeting-2026-12-03.md",
+      "path": "notes/meeting-2026-12-03.md",
+      "sha": "a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0",
+      "url": "https://api.github.com/repositories/700100001/contents/notes/meeting-2026-12-03.md",
+      "html_url": "https://github.com/demo/notes/blob/main/notes/meeting-2026-12-03.md",
+      "repository": { "full_name": "demo/notes" },
+      "score": 0.7
+    },
+    {
+      "name": "commands.commands.md",
+      "path": "commands.commands.md",
+      "sha": "0f1e2d3c4b5a69788796a5b4c3d2e1f0a9b8c7d6",
+      "url": "https://api.github.com/repositories/700100001/contents/commands.commands.md",
+      "html_url": "https://github.com/demo/notes/blob/main/commands.commands.md",
+      "repository": { "full_name": "demo/notes" },
+      "score": 0.6
+    },
+    {
+      "name": "rates-2027.md",
+      "path": "docs/rates-2027.md",
+      "sha": "3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d",
+      "url": "https://api.github.com/repositories/700100001/contents/docs/rates-2027.md",
+      "html_url": "https://github.com/demo/notes/blob/main/docs/rates-2027.md",
+      "repository": { "full_name": "demo/notes" },
+      "score": 0.5
+    }
+  ]
+}

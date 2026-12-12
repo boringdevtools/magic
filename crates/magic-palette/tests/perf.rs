@@ -313,7 +313,7 @@ mod editor {
 
     /// 60 frames of `make(i)`: apply (patch + resolve), then paint + B/R swap.
     fn run(w: u32, h: u32, scale: f32, make: &mut dyn FnMut(usize) -> Frame) -> Stat {
-        let mut d = EditDoc::new(Theme::Dark, w, h, scale).expect("document");
+        let mut d = EditDoc::new(&Theme::dark(), w, h, scale).expect("document");
         let (pw, ph) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
         let mut painter = Painter::default();
         let chrome = Chrome {

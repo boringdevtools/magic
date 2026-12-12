@@ -1,0 +1,7 @@
+client: acme-gmbh
+name: Dispatcher dashboard
+status: active
+rate:
+  per: hour
+  amount: 9500
+budget_minutes: 4800

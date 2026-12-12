@@ -1,0 +1,8 @@
+#!/bin/sh
+# Mock stub: never touches the real program. Logs "<program> <args>" to $MAGIC_PALETTE_MOCK_LOG.
+S="${MAGIC_PALETTE_MOCK_STATE:-${TMPDIR:-/tmp}/magic-palette-mock-state}"
+mkdir -p "$S" 2>/dev/null
+if [ -n "$MAGIC_PALETTE_MOCK_LOG" ]; then
+  { printf "%s" "${0##*/}"; for a in "$@"; do printf " %s" "$a"; done; printf "\n"; } >> "$MAGIC_PALETTE_MOCK_LOG"
+fi
+exit 0

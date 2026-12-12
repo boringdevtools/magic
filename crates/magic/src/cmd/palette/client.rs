@@ -81,6 +81,25 @@ pub fn query_argv(mode: Option<&str>, json: bool, text: &str) -> Vec<String> {
     v
 }
 
+/// `magic palette demo …`: `magic-palette --mock …` in the foreground (exit code passed on).
+pub fn demo(rest: &[String]) -> i32 {
+    let Some(bin) = locate() else {
+        eprintln!("palette: demo needs magic-palette (beside magic or on PATH): {INSTALL_LINE}");
+        return 1;
+    };
+    match std::process::Command::new(bin)
+        .arg("--mock")
+        .args(rest)
+        .status()
+    {
+        Ok(s) => s.code().unwrap_or(1),
+        Err(e) => {
+            eprintln!("palette: magic-palette: {e}");
+            1
+        }
+    }
+}
+
 /// `magic palette query`: runs `magic-palette query` (the built-in modes live there, not in
 /// `magic`); its exit code. No binary = exit 1 with the install line.
 pub fn query(mode: Option<&str>, json: bool, text: &str) -> i32 {

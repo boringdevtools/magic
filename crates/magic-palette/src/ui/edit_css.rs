@@ -18,20 +18,12 @@ pub const FOOT_H: f32 = 26.0;
 /// Width reserved at the right for the scroll thumb in CSS px.
 pub const THUMB_W: f32 = 6.0;
 
-const DARK: &str = "--bg:#1b1d23;--bg2:#252830;--sel:#33384a;--fg:#e6e8ee;--dim:#9096a6;--line:#343846;\
---accent:#7aa2f7;--ok:#9ece6a;--warn:#e0af68;--bad:#f7768e;--info:#7dcfff;--hit:#4a4226;--hitc:#8a6d1c;";
-const LIGHT: &str = "--bg:#fbfbfd;--bg2:#eef0f5;--sel:#dde3f5;--fg:#1d2029;--dim:#6a7083;--line:#d6d9e2;\
---accent:#3b62d0;--ok:#3d8a2a;--warn:#a8680c;--bad:#c7243f;--info:#157bb5;--hit:#f5e7b0;--hitc:#f0c040;";
-
-pub fn css(theme: Theme) -> String {
-    let vars = match theme {
-        Theme::Dark => DARK,
-        Theme::Light => LIGHT,
-    };
+pub fn css(theme: &Theme) -> String {
+    let vars = theme.vars();
     format!(
         ":root{{{vars}}}\n{}",
         r#"
-html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:sans-serif;font-size:14px}
+html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:14px}
 .off,#fb.off,#sw.off,#thumb.off,#ph.off{display:none}
 #ed{position:relative;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
 #main{position:relative;flex:1;overflow:hidden}

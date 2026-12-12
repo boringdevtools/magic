@@ -30,6 +30,9 @@ anyrender = "0.15"
 anyrender_vello_cpu = { version = "0.19", features = ["softbuffer_window_renderer"] }
 winit = { version = "=0.31.0-beta.4" }
 keyboard-types = { version = "0.8", default-features = false }
+base64 = "0.22"
+png = "0.18"
+toml = "1.2.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = [
@@ -39,4 +42,5 @@ smithay-client-toolkit = { version = "=0.21.1", default-features = false, featur
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
 
 [dev-dependencies]
+cascivo-tui = "0.2"
 tempfile = "3"

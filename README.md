@@ -19,6 +19,11 @@ then bind `magic palette toggle` in your compositor (Hyprland: `bind = SUPER, SP
 See [Docs › palette](https://magic.boringdevtools.com/docs/#palette).
 Built-in editor: `magic palette edit <file> [--wait]` opens a file in a palette window (autosave);
 `EDITOR="magic palette edit --wait"` works for tools that run `$EDITOR`.
+Try it offline with sample data (no network, keyring, GitHub or real files; everything is gone on
+exit): `cargo run -p magic-palette -- --mock` from a clone, or `magic palette demo`. Add
+`--theme <name>` or `--script <file>` (keys, waits, `shot out.png`) for screenshots.
+Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (cascivo themes: `magic palette theme list`,
+`magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity.
 Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, knowledge, business invoices):
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
 Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).

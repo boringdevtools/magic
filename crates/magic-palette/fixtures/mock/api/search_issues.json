@@ -1,0 +1,78 @@
+{
+  "total_count": 7,
+  "incomplete_results": false,
+  "items": [
+    {
+      "number": 218,
+      "title": "Fix timezone handling in the timetable export",
+      "html_url": "https://github.com/acme-logistik/acme-dispatch-dashboard/pull/218",
+      "repository_url": "https://api.github.com/repos/acme-logistik/acme-dispatch-dashboard",
+      "state": "open",
+      "updated_at": "2026-12-11T15:20:41Z",
+      "user": { "login": "demo" },
+      "pull_request": {
+        "url": "https://api.github.com/repos/acme-logistik/acme-dispatch-dashboard/pulls/218"
+      }
+    },
+    {
+      "number": 42,
+      "title": "Offline write queue: journal format",
+      "html_url": "https://github.com/demo/palette-plugins/pull/42",
+      "repository_url": "https://api.github.com/repos/demo/palette-plugins",
+      "state": "open",
+      "updated_at": "2026-12-10T21:02:09Z",
+      "user": { "login": "demo" },
+      "pull_request": {
+        "url": "https://api.github.com/repos/demo/palette-plugins/pulls/42"
+      }
+    },
+    {
+      "number": 131,
+      "title": "Dispatcher dashboard: keyboard shortcuts for lanes",
+      "html_url": "https://github.com/acme-logistik/acme-dispatch-dashboard/issues/131",
+      "repository_url": "https://api.github.com/repos/acme-logistik/acme-dispatch-dashboard",
+      "state": "open",
+      "updated_at": "2026-12-09T09:12:00Z",
+      "user": { "login": "sven-hartmann" }
+    },
+    {
+      "number": 17,
+      "title": "Hyphenation dictionary for German is missing words",
+      "html_url": "https://github.com/demo/ebook-pipeline/issues/17",
+      "repository_url": "https://api.github.com/repos/demo/ebook-pipeline",
+      "state": "open",
+      "updated_at": "2026-12-04T08:44:33Z",
+      "user": { "login": "ines-albrecht" }
+    },
+    {
+      "number": 9,
+      "title": "Add a dark colour scheme to the portfolio",
+      "html_url": "https://github.com/demo/site/issues/9",
+      "repository_url": "https://api.github.com/repos/demo/site",
+      "state": "open",
+      "updated_at": "2026-11-28T18:30:12Z",
+      "user": { "login": "demo" }
+    },
+    {
+      "number": 6,
+      "title": "CI: cache cargo registry between runs",
+      "html_url": "https://github.com/demo/rust-tail/pull/6",
+      "repository_url": "https://api.github.com/repos/demo/rust-tail",
+      "state": "open",
+      "updated_at": "2026-11-17T07:55:00Z",
+      "user": { "login": "demo" },
+      "pull_request": {
+        "url": "https://api.github.com/repos/demo/rust-tail/pulls/6"
+      }
+    },
+    {
+      "number": 3,
+      "title": "Document the float rule for the braindump window",
+      "html_url": "https://github.com/demo/dotfiles/issues/3",
+      "repository_url": "https://api.github.com/repos/demo/dotfiles",
+      "state": "open",
+      "updated_at": "2026-11-02T20:10:48Z",
+      "user": { "login": "demo" }
+    }
+  ]
+}

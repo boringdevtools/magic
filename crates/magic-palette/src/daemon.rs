@@ -47,6 +47,12 @@ impl Fx for CoreFx {
             E::RunTerminal { argv } => {
                 term::run_terminal(argv, self.terminal.as_deref()).map(|_| None)
             }
+            E::RunBackground { argv, .. } if crate::mock::active() => {
+                // `--mock`: sample commands (scp, docker prune…) must not run for real.
+                crate::mock::log_effect("run_background", argv);
+                notify::notify("Mock: not run", &argv.join(" "));
+                Ok(None)
+            }
             E::RunBackground { argv, notify } => {
                 let (argv, n) = (argv.clone(), *notify);
                 std::thread::spawn(move || bg::run_background(&argv, n));
@@ -93,7 +99,12 @@ pub fn run(opts: Options) -> Result<i32> {
     let settings = settings(&paths);
     let fx = CoreFx {
         terminal: settings.terminal.clone(),
-        secrets: palette_core::fx::secret::os_store(),
+        // `--mock`: never the OS keyring.
+        secrets: if crate::mock::active() {
+            None
+        } else {
+            palette_core::fx::secret::os_store()
+        },
     };
     let cfg = AppConfig {
         settings,
@@ -220,6 +231,7 @@ pub fn serve(shell: &mut dyn Shell, listener: UnixListener, cfg: AppConfig) -> R
         });
     }
     let debug = cfg.debug;
+    crate::theme_live::watch(cfg.paths.settings_file(), queue.clone(), waker.clone());
     let mut app = App::new(cfg, waker, queue)?;
     app.set_waits(waits);
     app.prewarm();

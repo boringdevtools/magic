@@ -190,6 +190,9 @@ impl Clock {
     }
 }
 
+#[path = "theme_app.rs"]
+mod theme_app;
+
 pub struct AppConfig {
     pub paths: Paths,
     pub settings: Settings,
@@ -265,6 +268,7 @@ pub struct App {
     waker: Arc<dyn Wake>,
     paths: Paths,
     settings: Settings,
+    theme: Theme,
     contributes: BTreeMap<String, Contribute>,
     want_plugins: bool,
     plugins_loaded: bool,
@@ -355,11 +359,8 @@ impl App {
         let (relay_tx, relay_rx) = channel();
         relay(relay_rx, tx, waker.clone());
         engine.set_sink_sender(relay_tx.clone());
-        let theme = match cfg.settings.theme.as_deref() {
-            Some("light") => Theme::Light,
-            _ => Theme::Dark,
-        };
-        let doc = PaletteDoc::new(theme, 1.0)?;
+        let theme = crate::theme_live::resolve(cfg.settings.theme.as_ref());
+        let doc = PaletteDoc::new(&theme, 1.0)?;
         Ok(App {
             engine,
             doc,
@@ -373,6 +374,7 @@ impl App {
             waker,
             paths: cfg.paths,
             settings: cfg.settings,
+            theme,
             contributes: BTreeMap::new(),
             want_plugins: cfg.plugins,
             plugins_loaded: false,
@@ -628,6 +630,9 @@ impl App {
             Cmd::Edit { path, title, .. } => {
                 self.edit_file(shell, Path::new(&path), title, r.sent_at_ms)
             }
+            Cmd::Reload => self.reload_theme(shell),
+            Cmd::Key(k) => return self.script_key(shell, &k),
+            Cmd::Shot(p) => self.shot(&p),
         }
         Flow::Continue
     }
@@ -883,10 +888,7 @@ impl App {
         owner: Owner,
         text: &str,
     ) -> Result<()> {
-        let theme = match self.settings.theme.as_deref() {
-            Some("light") => Theme::Light,
-            _ => Theme::Dark,
-        };
+        let theme = &self.theme;
         let doc = match &mut self.edit_doc {
             Some(d) if d.theme() == theme => d,
             slot => slot.insert(EditDoc::new(theme, spec.width, spec.height, 1.0)?),

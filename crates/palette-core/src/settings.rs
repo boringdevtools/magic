@@ -31,9 +31,14 @@ pub struct Settings {
     /// `<mode id> = false` turns a mode off.
     #[serde(default)]
     pub modes: BTreeMap<String, bool>,
-    /// `dark` (default) or `light`.
-    #[serde(default)]
-    pub theme: Option<String>,
+    /// `theme = "<name>|auto"` or `[theme]` + `[theme.overrides]` (see `crate::theme`).
+    /// A malformed value never fails the whole file: it becomes a problem (`ThemeTable::invalid`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::theme::lenient"
+    )]
+    pub theme: Option<crate::theme::ThemeSetting>,
     /// Terminal command for `run_terminal` (else `$TERMINAL`, ghostty, foot, kitty, alacritty).
     #[serde(default)]
     pub terminal: Option<String>,
@@ -655,7 +660,7 @@ url = "https://logs.test/?q={query}"
         assert_eq!(s.marketplaces[0].name, "mine");
         assert!(s.plugin_enabled("kaihuman") && !s.plugin_enabled("x"));
         assert!(!s.mode_enabled("wifi") && s.mode_enabled("files"));
-        assert_eq!(s.theme.as_deref(), Some("light"));
+        assert_eq!(s.theme.as_ref().and_then(|t| t.name()), Some("light"));
         assert_eq!(s.editor, EditorChoice::External);
         let l = s.links(&[]);
         assert_eq!(l.engines.last().map(|e| e.name.as_str()), Some("Kagi"));

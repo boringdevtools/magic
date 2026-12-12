@@ -1,0 +1,4 @@
+- 2026-12-11 call the landlord about the heating
+- 2026-12-10 buy printer paper
+- 2026-12-08 ask Ines for the final cover file
+- 2026-12-05 idea: calendar view for the retainer dates

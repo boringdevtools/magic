@@ -28,6 +28,12 @@ pub enum Cmd {
         title: Option<String>,
         wait: bool,
     },
+    /// Re-read `palette.toml` (theme) now; the daemon's own watcher sends it too.
+    Reload,
+    /// One key as the shell would deliver it (`enter`, `ctrl+k`, `a`; scripts and tests).
+    Key(String),
+    /// Paint the palette panel into a PNG at this absolute path (headless screenshots).
+    Shot(String),
 }
 
 /// One parsed request.
@@ -68,6 +74,9 @@ impl Cmd {
                 };
                 format!("edit {flags} {}{title} {sent_at_ms}\n", escape(path))
             }
+            Cmd::Reload => format!("reload {sent_at_ms}\n"),
+            Cmd::Key(k) => format!("key {} {sent_at_ms}\n", escape(k)),
+            Cmd::Shot(p) => format!("shot {} {sent_at_ms}\n", escape(p)),
         }
     }
 }
@@ -119,6 +128,27 @@ pub fn parse_line(line: &str) -> Result<Request, String> {
             }
             Cmd::Edit { path, title, wait }
         }
+        "reload" => none(Cmd::Reload)?,
+        "key" => match args {
+            [k] => {
+                let k = unescape(k)?;
+                if k.is_empty() {
+                    return Err("empty key".into());
+                }
+                Cmd::Key(k)
+            }
+            _ => return Err("key wants one key".into()),
+        },
+        "shot" => match args {
+            [p] => {
+                let p = unescape(p)?;
+                if !p.starts_with('/') {
+                    return Err(format!("path {p:?} is not absolute"));
+                }
+                Cmd::Shot(p)
+            }
+            _ => return Err("shot wants one path".into()),
+        },
         "" => return Err("empty request".into()),
         other => return Err(format!("unknown command {other:?}")),
     };
@@ -373,6 +403,10 @@ mod tests {
                 },
                 "edit - /ü/n%0Al 5\n",
             ),
+            (Cmd::Reload, "reload 5\n"),
+            (Cmd::Key("ctrl+k".into()), "key ctrl+k 5\n"),
+            (Cmd::Key(" ".into()), "key %20 5\n"),
+            (Cmd::Shot("/tmp/a b.png".into()), "shot /tmp/a%20b.png 5\n"),
         ];
         for (cmd, line) in cases {
             assert_eq!(cmd.line(5), line);
@@ -391,6 +425,9 @@ mod tests {
     #[test]
     fn bad_lines() {
         let cases = [
+            ("reload x 5", "reload takes no arguments"),
+            ("key 5", "key wants one key"),
+            ("shot rel.png 5", "path \"rel.png\" is not absolute"),
             ("", "missing timestamp"),
             (" 5", "empty request"),
             ("toggle", "missing timestamp"),

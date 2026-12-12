@@ -9,6 +9,7 @@ mod consent;
 pub(crate) mod doctor;
 mod market;
 mod plugin_cli;
+mod theme;
 
 use anyhow::Result;
 
@@ -22,6 +23,8 @@ pub const USAGE: &str = "usage: magic palette <command>   (alias: pal)
   marketplace add <url> | list | remove <name>
   plugin install <name> | update [name] | remove <name> | enable <name> | disable <name>
   plugin list | lint [dir] | run <name> -- <argv…>
+  theme list | set <name>          cascivo themes (or auto); a running palette follows
+  demo [--theme T] [--script F]    offline mock palette with sample data (magic-palette --mock)
 
 Exit codes: 0 ok, 1 error, 2 usage, 4 integrity (lock or sha256 mismatch).";
 
@@ -57,6 +60,10 @@ pub enum Action {
         name: String,
         argv: Vec<String>,
     },
+    ThemeList,
+    ThemeSet(String),
+    /// Arguments after `demo`, passed to `magic-palette --mock`.
+    Demo(Vec<String>),
     Help,
 }
 
@@ -161,6 +168,12 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
                 other => Err(format!("unknown plugin subcommand {other:?}")),
             }
         }
+        "theme" => match rest.split_first() {
+            Some((s, r)) if s == "list" && r.is_empty() => Ok(Action::ThemeList),
+            Some((s, r)) if s == "set" => one(r, "theme name").map(Action::ThemeSet),
+            _ => Err("theme list | set <name>".into()),
+        },
+        "demo" => Ok(Action::Demo(rest.to_vec())),
         other => Err(format!("unknown command {other:?}")),
     }
 }
@@ -216,6 +229,9 @@ pub fn run(mut args: Vec<String>) -> Result<()> {
             | Action::PluginLint(_)
             | Action::PluginRun { .. }),
         ) => market::finish(market::dispatch(a, yes)),
+        Ok(Action::ThemeList) => market::finish(theme::list()),
+        Ok(Action::ThemeSet(name)) => market::finish(theme::set_cmd(&name)),
+        Ok(Action::Demo(rest)) => std::process::exit(client::demo(&rest)),
         Ok(a) if client::handles(&a) => {
             let code = client::run(&a, debug)?;
             std::process::exit(code);
@@ -300,6 +316,13 @@ mod tests {
             ("plugin enable x", PluginEnable("x".into())),
             ("plugin disable x", PluginDisable("x".into())),
             ("plugin list", PluginList),
+            ("theme list", ThemeList),
+            ("theme set midnight", ThemeSet("midnight".into())),
+            ("demo", Demo(vec![])),
+            (
+                "demo --theme warm",
+                Demo(vec!["--theme".into(), "warm".into()]),
+            ),
             ("plugin lint", PluginLint(None)),
             ("plugin lint ./p", PluginLint(Some("./p".into()))),
             (
@@ -315,6 +338,9 @@ mod tests {
         }
         for bad in [
             "toggle now",
+            "theme",
+            "theme set",
+            "theme list x",
             "open",
             "edit",
             "edit a b",
