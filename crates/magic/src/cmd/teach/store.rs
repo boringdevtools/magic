@@ -106,24 +106,84 @@ fn market_order(paths: &Paths) -> Vec<String> {
     v
 }
 
-/// Markets holding an installed copy of `tool`, in resolution order.
-pub fn installed_markets(paths: &Paths, tool: &str) -> Result<Vec<String>> {
-    let lock = read_lock(paths)?;
+fn sorted_markets(paths: &Paths, tool: &str, keys: Vec<&String>) -> Vec<String> {
     let order = market_order(paths);
-    let mut v: Vec<String> = lock
-        .doc
-        .keys()
+    let mut v: Vec<String> = keys
+        .into_iter()
         .filter_map(|k| k.split_once('@'))
         .filter(|(t, _)| *t == tool)
         .map(|(_, m)| m.to_string())
         .collect();
-    v.sort_by_key(|m| {
-        (
-            order.iter().position(|o| o == m).unwrap_or(usize::MAX),
-            m.clone(),
-        )
-    });
-    Ok(v)
+    v.sort();
+    v.dedup();
+    v.sort_by_key(|m| order.iter().position(|o| o == m).unwrap_or(usize::MAX));
+    v
+}
+
+/// Markets holding an installed doc of `tool`, in resolution order.
+fn installed_doc_markets(paths: &Paths, tool: &str) -> Result<Vec<String>> {
+    let lock = read_lock(paths)?;
+    Ok(sorted_markets(paths, tool, lock.doc.keys().collect()))
+}
+
+/// Markets holding an installed doc or overlay of `tool`, in resolution order.
+pub fn installed_markets(paths: &Paths, tool: &str) -> Result<Vec<String>> {
+    let lock = read_lock(paths)?;
+    Ok(sorted_markets(
+        paths,
+        tool,
+        lock.doc.keys().chain(lock.overlay.keys()).collect(),
+    ))
+}
+
+/// `<data>/teach/overlays/<market>/<tool>.toml`.
+pub fn installed_overlay_path(paths: &Paths, market: &str, tool: &str) -> PathBuf {
+    paths
+        .data
+        .join("teach")
+        .join("overlays")
+        .join(market)
+        .join(format!("{tool}.toml"))
+}
+
+/// Installed market overlays of `tool` as `(market, path, text)`, in resolution order. Each file's
+/// sha256 must equal its lock entry (mismatch or missing file: exit 4).
+pub fn installed_overlays(paths: &Paths, tool: &str) -> Result<Vec<(String, PathBuf, String)>> {
+    let lock = read_lock(paths)?;
+    let markets = sorted_markets(paths, tool, lock.overlay.keys().collect());
+    let mut out = Vec::new();
+    for m in markets {
+        let Some(e) = lock.overlay.get(&lock_key(tool, &m)) else {
+            continue;
+        };
+        let path = installed_overlay_path(paths, &m, tool);
+        let bytes = match read_capped(&path) {
+            Ok(b) => b,
+            Err(_) if !path.exists() => {
+                return Err(coded(
+                    4,
+                    format!(
+                        "{}: installed overlay is missing (lock entry exists); run `magic teach install {tool}@{m}`",
+                        path.display()
+                    ),
+                ));
+            }
+            Err(e) => return Err(e),
+        };
+        if sha256_hex(&bytes) != e.sha256 {
+            return Err(coded(
+                4,
+                format!(
+                    "{}: sha256 differs from lock.toml (edited or corrupt); run `magic teach install {tool}@{m}`",
+                    path.display()
+                ),
+            ));
+        }
+        let text = String::from_utf8(bytes)
+            .map_err(|_| coded(1, format!("{}: not UTF-8", path.display())))?;
+        out.push((m, path, text));
+    }
+    Ok(out)
 }
 
 /// `(tool, market, path)` of every installed doc, sorted.
@@ -199,7 +259,7 @@ pub fn resolve(tool: &str, market: Option<&str>, paths: &Paths) -> Result<Option
         Some("local") => local_doc(tool, paths),
         Some(m) => installed_doc(tool, m, paths),
         None => {
-            let markets = installed_markets(paths, tool)?;
+            let markets = installed_doc_markets(paths, tool)?;
             if let Some(r) = local_doc(tool, paths)? {
                 if let Some(m) = markets.first() {
                     eprintln!("note: {tool} is in local and {m}; showing local (use {tool}@{m})");

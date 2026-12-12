@@ -50,6 +50,15 @@ pub struct Doc {
     pub endpoints: Vec<Endpoint>,
 }
 
+/// `kind` of a `[[var]]`: one value, or a list of named entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VarKind {
+    #[default]
+    String,
+    List,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Var {
     pub name: String,
@@ -60,6 +69,8 @@ pub struct Var {
     pub default: Option<String>,
     #[serde(default)]
     pub secret: bool,
+    #[serde(default)]
+    pub kind: VarKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
@@ -124,6 +135,18 @@ pub enum VarValue {
         #[serde(default)]
         ee: Option<String>,
     },
+    List(Vec<ListEntry>),
+}
+
+/// One entry of a list var (`env` is a reference name, rendered `$ENV`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ListEntry {
+    pub name: String,
+    pub value: String,
+    #[serde(default)]
+    pub note: Option<String>,
+    #[serde(default)]
+    pub env: Option<String>,
 }
 
 /// A user or project overlay. Unknown keys are ignored here (`overlay::parse` warns).
@@ -138,17 +161,20 @@ pub struct Overlay {
 }
 
 /// Where a var value or a list entry comes from. Doc entries of lists carry no scope.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Scope {
     Default,
+    /// An installed marketplace overlay, by market name.
+    Market(String),
     User,
     Project,
 }
 
 impl Scope {
-    pub fn as_str(self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Scope::Default => "default",
+            Scope::Market(m) => m,
             Scope::User => "user",
             Scope::Project => "project",
         }
@@ -162,7 +188,7 @@ pub struct MergedVar {
     pub value: Option<(VarValue, Scope)>,
 }
 
-/// Doc + overlays after `overlay::merge`. Lists: doc entries (`None`), then user, then project.
+/// Doc + overlays after `overlay::merge`. Lists: doc entries (`None`), then markets, user, project.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Merged {
     pub doc: Doc,
@@ -171,6 +197,8 @@ pub struct Merged {
     pub gotchas: Vec<(Option<Scope>, Gotcha)>,
     pub user_overlay: bool,
     pub project_overlay: bool,
+    /// Names of the market overlays merged, in resolution order.
+    pub market_overlays: Vec<String>,
 }
 
 /// Provenance of the shown doc.
@@ -250,7 +278,7 @@ impl Issue {
 }
 
 /// Subcommand words; a doc cannot use one as its name (D2).
-pub const RESERVED: [&str; 12] = [
+pub const RESERVED: [&str; 13] = [
     "list",
     "search",
     "lint",
@@ -262,6 +290,7 @@ pub const RESERVED: [&str; 12] = [
     "remove",
     "index",
     "new",
+    "guide",
     "help",
 ];
 

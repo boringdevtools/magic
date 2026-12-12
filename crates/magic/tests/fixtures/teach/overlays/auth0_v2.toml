@@ -1,0 +1,5 @@
+[vars]
+tenant = "acme-two.eu.auth0.com"
+client_secret = { ee = "auth0-prod", env = "AUTH0_CLIENT_SECRET" }
+[[gotcha]]
+text = "Read-only commands only on this tenant from an agent session."

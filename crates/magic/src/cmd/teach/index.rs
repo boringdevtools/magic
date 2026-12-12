@@ -10,7 +10,7 @@ use super::doc::{string_problem, valid_doc_name};
 use super::types::Kind;
 
 /// Names a user cannot give a marketplace.
-pub const RESERVED_MARKETS: [&str; 2] = ["default", "local"];
+pub const RESERVED_MARKETS: [&str; 4] = ["default", "local", "user", "project"];
 
 fn check_schema(text: &str, what: &str) -> Result<()> {
     let table: toml::Table = toml::from_str(text).map_err(|e| anyhow!("invalid {what}: {e}"))?;
@@ -46,12 +46,21 @@ pub struct IndexDoc {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IndexOverlay {
+    pub name: String,
+    pub path: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Index {
     pub schema: i64,
     pub name: String,
     pub owner: String,
     #[serde(default, rename = "doc")]
     pub docs: Vec<IndexDoc>,
+    #[serde(default, rename = "overlay", skip_serializing_if = "Vec::is_empty")]
+    pub overlays: Vec<IndexOverlay>,
 }
 
 impl Index {
@@ -61,6 +70,7 @@ impl Index {
             name: name.into(),
             owner: owner.into(),
             docs,
+            overlays: Vec::new(),
         }
     }
 }
@@ -94,7 +104,7 @@ fn valid_sha256(s: &str) -> bool {
     s.len() == 64 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-const MAX_DOCS: usize = 1000;
+pub const MAX_DOCS: usize = 1000;
 
 /// Parse and validate an index (schema, names, paths, hashes, display strings).
 pub fn parse_index(text: &str) -> Result<Index> {
@@ -139,6 +149,31 @@ pub fn parse_index(text: &str) -> Result<Index> {
             );
         }
     }
+    if idx.overlays.len() > MAX_DOCS {
+        bail!("teach-index.toml: more than {MAX_DOCS} overlays");
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for o in &idx.overlays {
+        if !seen.insert(o.name.as_str()) {
+            bail!("teach-index.toml: overlay `{}` listed twice", o.name);
+        }
+        if !valid_doc_name(&o.name) {
+            bail!("teach-index.toml: overlay name `{}` is not valid", o.name);
+        }
+        if !valid_doc_path(&o.path) {
+            bail!(
+                "teach-index.toml: overlay `{}`: path `{}` is not a safe relative path",
+                o.name,
+                o.path
+            );
+        }
+        if !valid_sha256(&o.sha256) {
+            bail!(
+                "teach-index.toml: overlay `{}`: sha256 must be 64 lowercase hex",
+                o.name
+            );
+        }
+    }
     Ok(idx)
 }
 
@@ -163,6 +198,9 @@ pub struct Lock {
     /// Keys are `<tool>@<market>`.
     #[serde(default)]
     pub doc: BTreeMap<String, LockEntry>,
+    /// Keys are `<tool>@<market>`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub overlay: BTreeMap<String, LockEntry>,
 }
 
 impl Default for Lock {
@@ -170,6 +208,7 @@ impl Default for Lock {
         Lock {
             schema: 1,
             doc: BTreeMap::new(),
+            overlay: BTreeMap::new(),
         }
     }
 }
@@ -185,7 +224,7 @@ pub fn valid_sha40(s: &str) -> bool {
 pub fn parse_lock(text: &str) -> Result<Lock> {
     check_schema(text, "lock.toml")?;
     let lock: Lock = de(text, "lock.toml")?;
-    for (k, e) in &lock.doc {
+    for (k, e) in lock.doc.iter().chain(lock.overlay.iter()) {
         if split_key(k).is_none() {
             bail!("lock.toml: key `{k}` is not <tool>@<market>");
         }
@@ -668,5 +707,43 @@ mod tests {
         ] {
             assert!(parse_spec(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn overlays_in_index_and_lock() {
+        let old = "schema = 1\nname = \"x\"\nowner = \"o\"\n";
+        let idx = parse_index(old).unwrap();
+        assert!(idx.overlays.is_empty());
+        assert!(!index_to_string(&idx).unwrap().contains("overlay"));
+        let old_lock = "schema = 1\n";
+        assert!(
+            !lock_to_string(&parse_lock(old_lock).unwrap())
+                .unwrap()
+                .contains("overlay")
+        );
+
+        let t = format!(
+            "{old}[[overlay]]\nname = \"auth0\"\npath = \"overlays/auth0.toml\"\nsha256 = \"{H}\"\n"
+        );
+        let idx = parse_index(&t).unwrap();
+        assert_eq!(idx.overlays[0].name, "auth0");
+        assert_eq!(parse_index(&index_to_string(&idx).unwrap()).unwrap(), idx);
+        let dup =
+            format!("{t}[[overlay]]\nname = \"auth0\"\npath = \"o/b.toml\"\nsha256 = \"{H}\"\n");
+        assert!(parse_index(&dup).is_err());
+        assert!(parse_index(&t.replace("overlays/auth0.toml", "../x.toml")).is_err());
+        assert!(parse_index(&t.replace(H, "abc")).is_err());
+        assert!(parse_index(&t.replace("name = \"auth0\"", "name = \"Bad Name\"")).is_err());
+
+        let l = format!(
+            "schema = 1\n[overlay.\"auth0@acme\"]\nurl = \"u\"\ncommit = \"{}\"\nsha256 = \"{H}\"\n",
+            "a".repeat(40)
+        );
+        let lock = parse_lock(&l).unwrap();
+        assert!(lock.overlay.contains_key("auth0@acme"));
+        assert_eq!(parse_lock(&lock_to_string(&lock).unwrap()).unwrap(), lock);
+        assert!(parse_lock(&l.replace("auth0@acme", "auth0")).is_err());
+        assert!(parse_lock(&l.replace(H, "zz")).is_err());
+        assert!(check_market_name("user").is_err() && check_market_name("project").is_err());
     }
 }
