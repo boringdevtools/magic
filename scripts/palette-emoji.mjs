@@ -11,13 +11,24 @@ const data = join(dirname(fileURLToPath(import.meta.url)), "..", "crates", "pale
 const out = join(data, "emoji.tsv");
 const strip = (s) => s.replaceAll("️", "");
 const decode = (s) =>
-  s.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&quot;", '"').replaceAll("&apos;", "'").replaceAll("&amp;", "&");
+  s
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&amp;", "&");
 
 const keywords = new Map();
 for (const m of readFileSync(join(data, "cldr-46-annotations-en.xml"), "utf8").matchAll(
   /<annotation cp="([^"]+)">([^<]*)<\/annotation>/g,
 )) {
-  keywords.set(decode(m[1]), decode(m[2]).split(" | ").map((k) => k.trim()).filter(Boolean));
+  keywords.set(
+    decode(m[1]),
+    decode(m[2])
+      .split(" | ")
+      .map((k) => k.trim())
+      .filter(Boolean),
+  );
 }
 
 const isTone = (c) => c >= 0x1f3fb && c <= 0x1f3ff;
@@ -36,7 +47,9 @@ for (const line of readFileSync(join(data, "emoji-test-16.0.txt"), "utf8").split
     if (group === "Component") continue;
     base.set(ch, true);
     const name = m[3];
-    const kw = (keywords.get(strip(ch)) ?? []).filter((k) => !name.split(/\W+/).includes(k)).slice(0, 8);
+    const kw = (keywords.get(strip(ch)) ?? [])
+      .filter((k) => !name.split(/\W+/).includes(k))
+      .slice(0, 8);
     rows.push([ch, name, kw.join(", "), group]);
   } else if (tones.size === 1 && cps.filter(isTone).length >= 1) {
     const parent = String.fromCodePoint(...cps.filter((c) => !isTone(c)));
@@ -47,7 +60,13 @@ for (const line of readFileSync(join(data, "emoji-test-16.0.txt"), "utf8").split
 const parents = new Set(rows.filter((r) => r.length === 4).map((r) => r[0]));
 const tsv =
   rows
-    .filter((r) => r.length === 4 || parents.has(r[4]) || parents.has(r[4] + "️") || [...parents].some((p) => strip(p) === r[4]))
+    .filter(
+      (r) =>
+        r.length === 4 ||
+        parents.has(r[4]) ||
+        parents.has(r[4] + "️") ||
+        [...parents].some((p) => strip(p) === r[4]),
+    )
     .map((r) => {
       if (r.length === 5) {
         const p = [...parents].find((p) => strip(p) === r[4]) ?? r[4];
