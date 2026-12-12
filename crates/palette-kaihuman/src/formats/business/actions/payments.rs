@@ -87,6 +87,7 @@ pub fn record_payment(
 
 #[cfg(test)]
 mod tests {
+    use crate::formats::business::check::{CheckInput, Level, check_business_repo};
     use crate::formats::business::paths::{BusinessPath, classify_business_path};
     use crate::formats::business::repo::{LoadedIssued, fixture::fixture_repo, load_business_repo};
 
@@ -201,9 +202,23 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs check/issue port"]
     fn produces_a_repository_the_check_accepts() {
-        // TS: apply the changes to the fixture files and expect
-        // checkBusinessRepo({ files, changes: null, today: '2027-01-10' }) to have no errors.
+        let mut files = fixture_repo();
+        let r = record_payment(&repo(), None, &pay(), ID).unwrap();
+        for (p, c) in r.changes {
+            if let Some(c) = c {
+                files.insert(p, c);
+            }
+        }
+        let errors: Vec<_> = check_business_repo(&CheckInput {
+            files: &files,
+            changes: None,
+            symlinks: &[],
+            today: "2027-01-10",
+        })
+        .into_iter()
+        .filter(|f| f.level == Level::Error)
+        .collect();
+        assert_eq!(errors, []);
     }
 }
