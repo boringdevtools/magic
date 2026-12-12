@@ -20,3 +20,14 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
 - All Blitz use behind `src/ui/` (shells only paint a `BaseDocument`); `src/shell/mod.rs` (`Shell`, `Handler`, `choose`, `NullShell`) is frozen after M0.
 - Exact pins: `cascivo-blitz =0.1.0`, `blitz-* =0.3.0-beta.6`, `winit =0.31.0-beta.4`, `smithay-client-toolkit =0.21.1`.
 - Exception to the one-binary rule: the plan names `tests/perf.rs` (and in magic-palette `tests/{ui,smoke}.rs`) as separate binaries (release/GUI runs).
+- Mock (`src/mock/`, `fixtures/mock/`): `cargo run -p magic-palette -- --mock [--theme T] [--script F] [--keep]`
+  (= `magic palette demo`). Parent builds a temp root (XDG, HOME, `bin/` stubs, seeded files, kaihuman
+  installed), runs the in-process fake GitHub/DeepL/Claude server (`server.rs`) seeded from
+  `fixture_repo.rs`, and spawns `daemon` with env pointed at it (dead proxies, no D-Bus,
+  `MAGIC_PALETTE_MOCK=1` = in-memory keyrings). New fixture files must be listed in `fixture_repo.rs` /
+  `fixture_host.rs` (a test compares with the directory). Script lines: `show hide toggle quit`,
+  `key <k>`, `type <text>`, `wait <ms>`, `shot <png>`, `open <plugin.view>`, `theme <name>`; headless
+  with `MAGIC_PALETTE_SHELL=null` (`shot` paints the panel without a window). Test: `tests/ui/mock.rs`.
+- Themes: `ui/theme.rs` (`PALETTES` = cascivo-tui's 12 palettes, synced by a test; CSS vars),
+  `palette_core::theme` (config parse/validate/`auto`), `theme_live.rs` (system scheme probe,
+  `palette.toml` watcher → `reload`), `theme_app.rs` (child of `app.rs`: reload/key/shot).
