@@ -1,5 +1,5 @@
 //! Completion list state: rows ≤ 10, select, scroll, common prefix. `Completion` is what the editor
-//! applies; T8/T9 fill it from `complete::Candidates` (the `From` impl below).
+//! applies; filled from `complete::Candidates` (the `From` impl below).
 use super::render::Style;
 use crate::complete::Candidates;
 
@@ -15,10 +15,17 @@ pub struct Completion {
     pub list: Vec<String>,
 }
 
-/// T8/T9 wiring point: map the completer's result. Until then Tab changes nothing.
 impl From<Candidates> for Completion {
-    fn from(_: Candidates) -> Completion {
-        Completion::default()
+    fn from(c: Candidates) -> Completion {
+        let Some(m) = c.merge() else {
+            return Completion::default();
+        };
+        Completion {
+            start: c.start,
+            end: c.end,
+            insert: m.insert,
+            list: m.menu.into_iter().map(|x| x.text).collect(),
+        }
     }
 }
 
