@@ -496,5 +496,5 @@ both targets met or names the blocking lever and its owner decision.
   compositors other than sway, password-manager hints, colour emoji in Blitz, real keyring
   writes, Frankfurter and DeepL endpoints, fractional scale, size estimates of section 10 until
   P1 measures them, `[profile.palette]` keys accepted from cargo config (P1 checks).
-- Spike results (filled in by the lanes): D1 colour emoji: —; B2.7 row images: —; P1 config
+- Spike results (filled in by the lanes): D1 colour emoji: not run (no sway/grim in the lane D container; Noto Color Emoji is installed, so the row titles carry the glyphs as plain text and the shot is a manual check); B2.7 row images: —; P1 config
   profile: —.
