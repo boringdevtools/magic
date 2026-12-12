@@ -7,7 +7,12 @@
 //!   surface; a press outside the panel is `Outside` (kaihuman: backdrop mousedown = close);
 //! - IME: `preedit_string` / `commit_string` applied on `done` → `Preedit` / `Text`.
 //!
-//! Owner: T1.5 (docs/plans/palette-3-plan.md).
+//! Two surfaces: the palette and the built-in editor toplevel (`toplevel_layer.rs`). Keys go to
+//! the surface with keyboard focus, pointer events to the surface under the pointer, IME events
+//! to the surface text input entered, a paste to the surface that asked for it; the toplevel's
+//! events land on [`State::top_pending`] (pointer in window coordinates, no `Outside`).
+//!
+//! Owner: T1.5 (docs/plans/palette-3-plan.md), E3.1 (docs/plans/palette-editor-plan.md).
 
 use std::io::Read;
 
@@ -44,9 +49,9 @@ use wayland_protocols::wp::text_input::zv3::client::{
     zwp_text_input_v3::{self, ContentHint, ContentPurpose, ZwpTextInputV3},
 };
 
-use super::ShellEvent;
 use super::keymap::{self, Mapped};
 use super::layer::{State, Ud};
+use super::{ImeRect, ShellEvent, Surface};
 
 /// Linux `BTN_LEFT`.
 const BTN_LEFT: u32 = 0x110;
@@ -59,6 +64,8 @@ struct Ime {
     commit: Option<String>,
     /// The surface has text-input focus (enter received).
     active: bool,
+    /// Which surface text input entered.
+    target: Option<Surface>,
 }
 
 pub struct Input {
@@ -74,6 +81,12 @@ pub struct Input {
     data_device: Option<DataDevice>,
     /// Button 1 went down inside the panel (release goes to the panel too).
     pressed_inside: bool,
+    /// Button 1 went down on the editor toplevel.
+    pressed_top: bool,
+    /// Surface with keyboard focus.
+    kb_focus: Option<WlSurface>,
+    /// Last IME caret rects from `Shell::ime_rect` (palette, toplevel).
+    ime_rects: [Option<ImeRect>; 2],
 }
 
 impl Input {
@@ -90,12 +103,20 @@ impl Input {
             dd_manager: DataDeviceManagerState::bind(globals, qh).ok(),
             data_device: None,
             pressed_inside: false,
+            pressed_top: false,
+            kb_focus: None,
+            ime_rects: [None, None],
         }
     }
 
-    /// The palette surface is being destroyed.
-    pub(super) fn surface_gone(&mut self, _surface: &WlSurface) {
+    /// A surface (palette or editor toplevel) is being destroyed.
+    pub(super) fn surface_gone(&mut self, surface: &WlSurface) {
+        if self.kb_focus.as_ref() == Some(surface) {
+            self.kb_focus = None;
+        }
+        // The other surface's pointer / IME state stays; unknown target = reset all.
         self.pressed_inside = false;
+        self.pressed_top = false;
         self.ime = Ime::default();
         if let Some(ti) = &self.text_input {
             ti.disable();
@@ -104,24 +125,70 @@ impl Input {
     }
 }
 
+fn slot(s: Surface) -> usize {
+    match s {
+        Surface::Palette => 0,
+        Surface::Toplevel => 1,
+    }
+}
+
 impl State {
-    fn ours(&self, surface: &WlSurface) -> bool {
-        self.surf
+    /// Which of our surfaces `surface` is.
+    pub(super) fn target(&self, surface: &WlSurface) -> Option<Surface> {
+        if self
+            .surf
             .as_ref()
             .is_some_and(|s| s.layer.wl_surface() == surface)
+        {
+            Some(Surface::Palette)
+        } else if self.top.as_ref().is_some_and(|t| t.surface() == surface) {
+            Some(Surface::Toplevel)
+        } else {
+            None
+        }
+    }
+
+    /// Queue `ev` for the handler of `to`.
+    pub(super) fn emit(&mut self, to: Surface, ev: ShellEvent) {
+        match to {
+            Surface::Palette => self.pending.push(ev),
+            Surface::Toplevel => self.top_pending.push(ev),
+        }
+    }
+
+    /// Surface keys go to: the focused one; the palette while it is mapped and focus is unknown.
+    fn key_target(&self) -> Option<Surface> {
+        match self.input.kb_focus.as_ref().and_then(|s| self.target(s)) {
+            Some(t) => Some(t),
+            None => self.surf.is_some().then_some(Surface::Palette),
+        }
     }
 
     fn key(&mut self, ev: &KeyEvent) {
+        let Some(to) = self.key_target() else { return };
         match keymap::map(ev.keysym, self.input.mods, ev.utf8.as_deref()) {
-            Some(Mapped::Key(k)) => self.pending.push(ShellEvent::Key(k)),
-            Some(Mapped::Text(t)) => self.pending.push(ShellEvent::Text(t)),
-            Some(Mapped::Paste) => self.paste(),
+            Some(Mapped::Key(k)) => self.emit(to, ShellEvent::Key(k)),
+            Some(Mapped::Text(t)) => self.emit(to, ShellEvent::Text(t)),
+            Some(Mapped::Paste) => self.paste(to),
             None => {}
         }
     }
 
-    /// Read the clipboard selection asynchronously; the text arrives as `ShellEvent::Text`.
-    fn paste(&mut self) {
+    /// Remember the IME caret rect; apply it now if text input is on that surface.
+    pub(super) fn set_ime_rect(&mut self, r: ImeRect) {
+        self.input.ime_rects[slot(r.surface)] = Some(r);
+        if self.input.ime.active
+            && self.input.ime.target == Some(r.surface)
+            && let Some(ti) = &self.input.text_input
+        {
+            ti.set_cursor_rectangle(r.x, r.y, r.w.max(1), r.h.max(1));
+            ti.commit();
+        }
+    }
+
+    /// Read the clipboard selection asynchronously; the text arrives as `ShellEvent::Text` for
+    /// the surface `to`.
+    fn paste(&mut self, to: Surface) {
         let Some(offer) = self
             .input
             .data_device
@@ -151,7 +218,7 @@ impl State {
                     Ok(0) => {
                         let text = String::from_utf8_lossy(&buf).into_owned();
                         if !text.is_empty() {
-                            st.pending.push(ShellEvent::Text(text));
+                            st.emit(to, ShellEvent::Text(text));
                         }
                         PostAction::Remove
                     }
@@ -249,11 +316,12 @@ impl KeyboardHandler for State {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
-        _: &WlSurface,
+        surface: &WlSurface,
         _: u32,
         _: &[u32],
         _: &[Keysym],
     ) {
+        self.input.kb_focus = Some(surface.clone());
     }
 
     fn leave(
@@ -261,9 +329,12 @@ impl KeyboardHandler for State {
         _: &Connection,
         _: &QueueHandle<Self>,
         _: &WlKeyboard,
-        _: &WlSurface,
+        surface: &WlSurface,
         _: u32,
     ) {
+        if self.input.kb_focus.as_ref() == Some(surface) {
+            self.input.kb_focus = None;
+        }
     }
 
     fn press_key(
@@ -274,9 +345,7 @@ impl KeyboardHandler for State {
         _: u32,
         ev: KeyEvent,
     ) {
-        if self.surf.is_some() {
-            self.key(&ev);
-        }
+        self.key(&ev);
     }
 
     fn repeat_key(
@@ -287,9 +356,7 @@ impl KeyboardHandler for State {
         _: u32,
         ev: KeyEvent,
     ) {
-        if self.surf.is_some() {
-            self.key(&ev);
-        }
+        self.key(&ev);
     }
 
     fn release_key(
@@ -330,8 +397,13 @@ impl PointerHandler for State {
         events: &[PointerEvent],
     ) {
         for ev in events {
-            if !self.ours(&ev.surface) {
-                continue;
+            match self.target(&ev.surface) {
+                Some(Surface::Palette) => {}
+                Some(Surface::Toplevel) => {
+                    self.top_pointer(ev);
+                    continue;
+                }
+                None => continue,
             }
             let panel = self.surf.as_ref().expect("ours").panel();
             let (x, y) = ev.position;
@@ -368,20 +440,67 @@ impl PointerHandler for State {
                     self.pending.push(with(false));
                 }
                 PointerEventKind::Axis { vertical, .. } if inside => {
-                    let lines = if vertical.value120 != 0 {
-                        vertical.value120 as f32 / 120.0
-                    } else if vertical.discrete != 0 {
-                        vertical.discrete as f32
-                    } else {
-                        // Touchpads: ~15 px per line (libinput's wheel step).
-                        (vertical.absolute / 15.0) as f32
-                    };
+                    let lines = axis_lines(&vertical);
                     if lines != 0.0 {
                         self.pending.push(ShellEvent::Scroll(lines));
                     }
                 }
                 _ => {}
             }
+        }
+    }
+}
+
+/// Wheel / touchpad axis in lines (positive = down).
+fn axis_lines(vertical: &smithay_client_toolkit::seat::pointer::AxisScroll) -> f32 {
+    if vertical.value120 != 0 {
+        vertical.value120 as f32 / 120.0
+    } else if vertical.discrete != 0 {
+        vertical.discrete as f32
+    } else {
+        // Touchpads: ~15 px per line (libinput's wheel step).
+        (vertical.absolute / 15.0) as f32
+    }
+}
+
+impl State {
+    /// Pointer on the editor toplevel: window coordinates, button 1, wheel.
+    fn top_pointer(&mut self, ev: &PointerEvent) {
+        let (x, y) = (ev.position.0 as f32, ev.position.1 as f32);
+        let out = match ev.kind {
+            PointerEventKind::Motion { .. } | PointerEventKind::Enter { .. } => {
+                Some(ShellEvent::Pointer {
+                    x,
+                    y,
+                    pressed: None,
+                })
+            }
+            PointerEventKind::Press { button, .. } if button == BTN_LEFT => {
+                self.input.pressed_top = true;
+                Some(ShellEvent::Pointer {
+                    x,
+                    y,
+                    pressed: Some(true),
+                })
+            }
+            PointerEventKind::Release { button, .. }
+                if button == BTN_LEFT && self.input.pressed_top =>
+            {
+                self.input.pressed_top = false;
+                Some(ShellEvent::Pointer {
+                    x,
+                    y,
+                    pressed: Some(false),
+                })
+            }
+            PointerEventKind::Axis { vertical, .. } => {
+                let lines = axis_lines(&vertical);
+                (lines != 0.0).then_some(ShellEvent::Scroll(lines))
+            }
+            _ => None,
+        };
+        if let Some(e) = out {
+            self.top_pending.push(e);
         }
     }
 }
@@ -409,14 +528,20 @@ impl Dispatch2<ZwpTextInputV3, State> for Ud {
     ) {
         use zwp_text_input_v3::Event as E;
         match ev {
-            E::Enter { surface } if st.ours(&surface) => {
+            E::Enter { surface } if st.target(&surface).is_some() => {
+                let to = st.target(&surface).expect("checked");
                 st.input.ime.active = true;
+                st.input.ime.target = Some(to);
                 ti.enable();
                 ti.set_content_type(ContentHint::None, ContentPurpose::Normal);
-                // Candidate window near the input row at the top of the panel.
-                if let Some(s) = &st.surf {
-                    let p = s.panel();
-                    ti.set_cursor_rectangle(p.x as i32 + 16, p.y as i32 + 8, 1, 20);
+                match (st.input.ime_rects[slot(to)], to, &st.surf) {
+                    (Some(r), _, _) => ti.set_cursor_rectangle(r.x, r.y, r.w.max(1), r.h.max(1)),
+                    // Candidate window near the input row at the top of the panel.
+                    (None, Surface::Palette, Some(s)) => {
+                        let p = s.panel();
+                        ti.set_cursor_rectangle(p.x as i32 + 16, p.y as i32 + 8, 1, 20);
+                    }
+                    _ => {}
                 }
                 ti.commit();
             }
@@ -434,16 +559,17 @@ impl Dispatch2<ZwpTextInputV3, State> for Ud {
             }
             E::CommitString { text } => st.input.ime.commit = text,
             E::Done { .. } if st.input.ime.active => {
+                let to = st.input.ime.target.unwrap_or(Surface::Palette);
                 // Order per protocol: (delete surrounding), commit, then the new preedit.
                 if let Some(t) = st.input.ime.commit.take() {
-                    st.pending.push(ShellEvent::Text(t));
+                    st.emit(to, ShellEvent::Text(t));
                 }
                 let (text, cursor) = match st.input.ime.preedit.take() {
                     Some((t, b, e)) if b >= 0 && e >= 0 => (t, Some((b as usize, e as usize))),
                     Some((t, _, _)) => (t, None),
                     None => (String::new(), None),
                 };
-                st.pending.push(ShellEvent::Preedit { text, cursor });
+                st.emit(to, ShellEvent::Preedit { text, cursor });
             }
             _ => {}
         }

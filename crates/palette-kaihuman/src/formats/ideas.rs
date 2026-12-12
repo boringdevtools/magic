@@ -516,11 +516,20 @@ fn first_section(body: &[String]) -> usize {
         .unwrap_or(body.len())
 }
 
-/// Replaces a section's content with `edit(content)`, creating the section after the summary if
-/// it is missing (REF also has before-braindump / end placements; only the log uses this here). A section is always written as heading, blank line, content, blank line.
+/// Where a missing section is created.
+#[derive(Clone, Copy)]
+enum Place {
+    AfterSummary,
+    BeforeBraindump,
+    End,
+}
+
+/// Replaces a section's content with `edit(content)`, creating the section where `place` says if
+/// it is missing. A section is always written as heading, blank line, content, blank line.
 fn edit_section(
     body: &[String],
     name: &str,
+    place: Place,
     edit: impl FnOnce(Vec<String>) -> Vec<String>,
 ) -> Vec<String> {
     let block = |content: Vec<String>| -> Vec<String> {
@@ -536,7 +545,11 @@ fn edit_section(
         out.extend_from_slice(&body[range.end..]);
         return out;
     }
-    let at = first_section(body);
+    let at = match place {
+        Place::AfterSummary => first_section(body),
+        Place::BeforeBraindump => find_section(body, "Braindump").map_or(body.len(), |r| r.start),
+        Place::End => body.len(),
+    };
     let mut before = body[..at].to_vec();
     while before.last().is_some_and(|l| l.trim().is_empty()) {
         before.pop();
@@ -694,7 +707,89 @@ pub fn log_idea(text: &str, message: &str, edit: &IdeaEdit) -> Result<String> {
     let doc = split(text);
     let front = set_field(&doc.front, "updated", &idea_timestamp(&edit.now));
     let line = log_line(message, edit)?;
-    let body = edit_section(&doc.body, "Log", |content| {
+    let body = edit_section(&doc.body, "Log", Place::AfterSummary, |content| {
+        std::iter::once(line).chain(content).collect()
+    });
+    Ok(join(&front, &body))
+}
+
+fn touch(front: &[String], now: &Zoned) -> Vec<String> {
+    set_field(front, "updated", &idea_timestamp(now))
+}
+
+/// Adds an open challenge at the end of `## Challenges`.
+pub fn add_idea_challenge(text: &str, challenge: &str, now: &Zoned) -> Result<String> {
+    let line = format!("- [ ] {}", one_line(challenge, "challenge")?);
+    let doc = split(text);
+    let front = touch(&doc.front, now);
+    let body = edit_section(&doc.body, "Challenges", Place::BeforeBraindump, |content| {
+        content.into_iter().chain([line]).collect()
+    });
+    Ok(join(&front, &body))
+}
+
+/// Appends text at the end of `## Braindump`, under what is already there.
+pub fn append_idea_braindump(text: &str, addition: &str, now: &Zoned) -> Result<String> {
+    let lines = braindump_lines(addition);
+    if lines.is_empty() {
+        bail!("The braindump text is empty.");
+    }
+    let doc = split(text);
+    let front = touch(&doc.front, now);
+    let body = edit_section(&doc.body, "Braindump", Place::End, |content| {
+        if content.is_empty() {
+            lines
+        } else {
+            content
+                .into_iter()
+                .chain([String::new()])
+                .chain(lines)
+                .collect()
+        }
+    });
+    Ok(join(&front, &body))
+}
+
+/// Replaces the summary under the title: the one part that is rewritten instead of added to.
+pub fn set_idea_summary(text: &str, summary: &str, now: &Zoned) -> Result<String> {
+    let lines = trim_blank(&lines_of(summary));
+    if lines.is_empty() {
+        bail!("The summary is empty.");
+    }
+    let doc = split(text);
+    let front = touch(&doc.front, now);
+    let title_at = title_index(&doc.body);
+    let end = first_section(&doc.body);
+    let mut body: Vec<String> = title_at.map_or_else(Vec::new, |i| doc.body[..=i].to_vec());
+    body.push(String::new());
+    body.extend(lines);
+    body.push(String::new());
+    body.extend_from_slice(&doc.body[end..]);
+    Ok(join(&front, &body))
+}
+
+/// Changes the status and logs the change, with the reason if there is one.
+pub fn set_idea_status(
+    text: &str,
+    status: IdeaStatus,
+    reason: Option<&str>,
+    edit: &IdeaEdit,
+) -> Result<String> {
+    let doc = split(text);
+    let from = parse_idea(text).status;
+    if from == status {
+        bail!("The idea is already {}.", status.as_str());
+    }
+    let reason = match reason.filter(|r| !r.trim().is_empty()) {
+        Some(r) => format!(" {}", one_line(r, "reason")?),
+        None => String::new(),
+    };
+    let line = log_line(
+        &format!("Status {} → {}.{reason}", from.as_str(), status.as_str()),
+        edit,
+    )?;
+    let front = set_field(&touch(&doc.front, &edit.now), "status", status.as_str());
+    let body = edit_section(&doc.body, "Log", Place::AfterSummary, |content| {
         std::iter::once(line).chain(content).collect()
     });
     Ok(join(&front, &body))
@@ -794,6 +889,189 @@ pub fn new_idea(input: &NewIdea, edit: &IdeaEdit) -> Result<NewIdeaFile> {
         path: idea_path(&slug),
         slug,
         content: join(&front, &body),
+    })
+}
+
+// --- hand-off -------------------------------------------------------------------------------
+
+/// What a chat app that cannot write to the repo hands over: a fenced `kh-idea` block of
+/// `key: value` lines, pasted into `kh idea import` or the console's quick idea box.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IdeaHandoff {
+    /// An existing slug, or absent for a new idea.
+    pub slug: Option<String>,
+    pub title: Option<String>,
+    pub status: Option<IdeaStatus>,
+    pub product: Option<String>,
+    pub tags: Vec<String>,
+    pub summary: Option<String>,
+    pub log: Option<String>,
+    pub challenges: Vec<String>,
+    pub braindump: Option<String>,
+}
+
+const HANDOFF_KEYS: [&str; 9] = [
+    "slug",
+    "title",
+    "status",
+    "product",
+    "tags",
+    "summary",
+    "log",
+    "challenges",
+    "braindump",
+];
+
+/// `^([a-z]+):\s*(.*)$` with a known key.
+fn handoff_field(raw: &str) -> Option<(&str, &str)> {
+    let (key, value) = raw.split_once(':')?;
+    (HANDOFF_KEYS.contains(&key)).then_some((key, value.trim()))
+}
+
+/// `^\s*-\s+(.+)$`: the text of a list item.
+fn list_item(raw: &str) -> Option<&str> {
+    group_after_space(raw.trim_start().strip_prefix('-')?)
+}
+
+fn parse_handoff_body(block: &str) -> Result<IdeaHandoff> {
+    let mut h = IdeaHandoff::default();
+    let mut key: Option<&str> = None;
+    for raw in block.split('\n') {
+        if let Some((k, value)) = handoff_field(raw) {
+            key = Some(k);
+            if value.is_empty() || value == "|" {
+                continue;
+            }
+            match k {
+                "tags" => h.tags = list_field(&[format!("tags: {value}")], "tags"),
+                "challenges" => h.challenges.push(unquote(value)),
+                "status" => {
+                    h.status =
+                        Some(IdeaStatus::parse(value).ok_or_else(|| {
+                            anyhow::anyhow!("\"{value}\" is not an idea status.")
+                        })?);
+                }
+                "slug" => {
+                    if value != "new" {
+                        h.slug = Some(value.to_string());
+                    }
+                }
+                "title" => h.title = Some(unquote(value)),
+                "product" => h.product = Some(unquote(value)),
+                "summary" => h.summary = Some(unquote(value)),
+                "log" => h.log = Some(unquote(value)),
+                _ => h.braindump = Some(unquote(value)),
+            }
+            continue;
+        }
+        // Continuation lines: list items, or more text for a multi-line field.
+        let item = list_item(raw);
+        match (key, item) {
+            (Some("challenges"), Some(i)) => h.challenges.push(unquote(i.trim())),
+            (Some("tags"), Some(i)) => h.tags.push(unquote(i.trim())),
+            (Some(k @ ("summary" | "braindump" | "log")), _) => {
+                let line = raw.strip_prefix("  ").unwrap_or(raw);
+                let slot = match k {
+                    "summary" => &mut h.summary,
+                    "braindump" => &mut h.braindump,
+                    _ => &mut h.log,
+                };
+                *slot = Some(match slot.take() {
+                    None => line.to_string(),
+                    Some(prev) => format!("{prev}\n{line}"),
+                });
+            }
+            _ => {}
+        }
+    }
+    for slot in [&mut h.summary, &mut h.braindump, &mut h.log] {
+        *slot = slot
+            .take()
+            .map(|v| v.trim().to_string())
+            .filter(|v| !v.is_empty());
+    }
+    Ok(h)
+}
+
+/// Every `kh-idea` block in a pasted text; a paste of a bare block body counts as one block.
+pub fn parse_idea_handoffs(text: &str) -> Result<Vec<IdeaHandoff>> {
+    let text = text.replace("\r\n", "\n");
+    let mut blocks: Vec<&str> = Vec::new();
+    let mut rest = text.as_str();
+    while let Some(at) = rest.find("```kh-idea") {
+        let after = &rest[at + "```kh-idea".len()..];
+        let Some(nl) = after.find('\n') else { break };
+        let body = &after[nl + 1..];
+        let Some(end) = body.find("```") else { break };
+        blocks.push(&body[..end]);
+        rest = &body[end + 3..];
+    }
+    let bare = text
+        .split('\n')
+        .any(|l| l.starts_with("slug:") || l.starts_with("title:"));
+    if blocks.is_empty() && bare {
+        blocks.push(&text);
+    }
+    blocks.into_iter().map(parse_handoff_body).collect()
+}
+
+/// Applies a hand-off to an idea's text, or creates the idea when `existing` is `None`. The log
+/// entry is the hand-off's own `log`, or "Imported." for a new idea with none.
+pub fn apply_idea_handoff(
+    existing: Option<&str>,
+    h: &IdeaHandoff,
+    edit: &IdeaEdit,
+) -> Result<NewIdeaFile> {
+    let Some(existing) = existing else {
+        let Some(title) = &h.title else {
+            bail!("A new idea needs a title.");
+        };
+        let mut file = new_idea(
+            &NewIdea {
+                title: title.clone(),
+                slug: h.slug.clone(),
+                status: h.status,
+                product: h.product.clone(),
+                tags: h.tags.clone(),
+                summary: h.summary.clone(),
+                braindump: h.braindump.clone(),
+                note: Some(h.log.clone().unwrap_or_else(|| "Imported.".into())),
+            },
+            edit,
+        )?;
+        for challenge in &h.challenges {
+            file.content = add_idea_challenge(&file.content, challenge, &edit.now)?;
+        }
+        return Ok(file);
+    };
+    let Some(slug) = h.slug.as_deref().and_then(as_idea_slug) else {
+        bail!("A hand-off for an existing idea needs its slug.");
+    };
+    let mut content = existing.to_string();
+    if let Some(summary) = &h.summary {
+        content = set_idea_summary(&content, summary, &edit.now)?;
+    }
+    for challenge in &h.challenges {
+        content = add_idea_challenge(&content, challenge, &edit.now)?;
+    }
+    if let Some(braindump) = &h.braindump {
+        content = append_idea_braindump(&content, braindump, &edit.now)?;
+    }
+    if let Some(status) = h.status
+        && status != parse_idea(&content).status
+    {
+        content = set_idea_status(&content, status, None, edit)?;
+    }
+    if let Some(log) = &h.log {
+        content = log_idea(&content, log, edit)?;
+    }
+    if content == existing {
+        bail!("The hand-off for {} changes nothing.", slug.as_str());
+    }
+    Ok(NewIdeaFile {
+        path: idea_path(&slug),
+        slug,
+        content,
     })
 }
 
@@ -1275,6 +1553,141 @@ second thought
                 .contains("empty")
         );
         assert!(log_idea(SAMPLE, "x", &edit("Claude")).is_err());
+    }
+
+    #[test]
+    fn adds_a_challenge_at_the_end_before_the_braindump_if_new() {
+        let next = add_idea_challenge(SAMPLE, "Battery?", &now()).unwrap();
+        assert_eq!(
+            parse_idea(&next).challenges.last().unwrap(),
+            &IdeaChallenge {
+                done: false,
+                text: "Battery?".into()
+            }
+        );
+        let fresh = add_idea_challenge("# T\n\n## Braindump\n\nraw\n", "Why?", &now()).unwrap();
+        assert!(fresh.find("## Challenges").unwrap() < fresh.find("## Braindump").unwrap());
+    }
+
+    #[test]
+    fn appends_to_the_braindump_without_changing_what_is_there() {
+        let next = append_idea_braindump(SAMPLE, "And sync on wake.", &now()).unwrap();
+        assert_eq!(
+            parse_idea(&next).braindump,
+            format!("{}\n\nAnd sync on wake.", parse_idea(SAMPLE).braindump)
+        );
+        assert!(
+            append_idea_braindump("# T\n", "raw", &now())
+                .unwrap()
+                .ends_with("## Braindump\n\nraw\n")
+        );
+        assert!(append_idea_braindump(SAMPLE, " \n", &now()).is_err());
+    }
+
+    #[test]
+    fn appended_braindump_headings_stay_inside_the_section() {
+        let next = append_idea_braindump(SAMPLE, "## Later\nmore", &now()).unwrap();
+        assert!(parse_idea(&next).braindump.ends_with("### Later\nmore"));
+    }
+
+    #[test]
+    fn replaces_only_the_summary() {
+        let next = set_idea_summary(SAMPLE, "Queue writes; no CRDT.", &now()).unwrap();
+        assert_eq!(parse_idea(&next).summary, "Queue writes; no CRDT.");
+        assert_eq!(parse_idea(&next).log, parse_idea(SAMPLE).log);
+    }
+
+    #[test]
+    fn changes_the_status_and_logs_it() {
+        let e = edit("claude");
+        let next =
+            set_idea_status(SAMPLE, IdeaStatus::Committed, Some("Small enough."), &e).unwrap();
+        let idea = parse_idea(&next);
+        assert_eq!(idea.status, IdeaStatus::Committed);
+        assert_eq!(
+            idea.log[0].text,
+            "Status exploring → committed. Small enough."
+        );
+        let err = set_idea_status(SAMPLE, IdeaStatus::Exploring, None, &e).unwrap_err();
+        assert!(err.to_string().contains("already"));
+    }
+
+    const PASTED: &str = "Here is the summary of our chat:\n\n```kh-idea\nslug: new\ntitle: Ideas tools in kb-mcp\nproduct: kaihuman\ntags: [mcp, ideas]\nlog: Compared CLI vs MCP; MCP for Claude Desktop.\nchallenges:\n  - Needs the clone to be fresh\n  - Who pushes?\nsummary: |\n  Claude Desktop reads and writes ideas\n  through kb-mcp.\n```";
+
+    #[test]
+    fn reads_every_handoff_block() {
+        assert_eq!(
+            parse_idea_handoffs(PASTED).unwrap(),
+            vec![IdeaHandoff {
+                title: Some("Ideas tools in kb-mcp".into()),
+                product: Some("kaihuman".into()),
+                tags: vec!["mcp".into(), "ideas".into()],
+                log: Some("Compared CLI vs MCP; MCP for Claude Desktop.".into()),
+                challenges: vec!["Needs the clone to be fresh".into(), "Who pushes?".into()],
+                summary: Some("Claude Desktop reads and writes ideas\nthrough kb-mcp.".into()),
+                ..IdeaHandoff::default()
+            }]
+        );
+        assert!(parse_idea_handoffs("no block here").unwrap().is_empty());
+        assert_eq!(
+            parse_idea_handoffs("title: Bare").unwrap(),
+            vec![IdeaHandoff {
+                title: Some("Bare".into()),
+                ..IdeaHandoff::default()
+            }]
+        );
+    }
+
+    #[test]
+    fn creates_a_new_idea_from_a_handoff() {
+        let h = parse_idea_handoffs(PASTED).unwrap().remove(0);
+        let file = apply_idea_handoff(None, &h, &edit("claude.ai")).unwrap();
+        assert_eq!(file.slug.as_str(), "ideas-tools-in-kb-mcp");
+        let idea = parse_idea(&file.content);
+        assert_eq!(
+            idea.log,
+            vec![IdeaLogEntry {
+                at: "2026-10-15 08:05".into(),
+                author: "claude.ai".into(),
+                text: "Compared CLI vs MCP; MCP for Claude Desktop.".into()
+            }]
+        );
+        let texts: Vec<_> = idea.challenges.iter().map(|c| c.text.as_str()).collect();
+        assert_eq!(texts, ["Needs the clone to be fresh", "Who pushes?"]);
+        assert_eq!(
+            idea.summary,
+            "Claude Desktop reads and writes ideas\nthrough kb-mcp."
+        );
+    }
+
+    #[test]
+    fn updates_an_existing_idea_and_refuses_a_noop() {
+        let h = IdeaHandoff {
+            slug: Some("palette-sync".into()),
+            status: Some(IdeaStatus::Parked),
+            log: Some("Not now.".into()),
+            ..IdeaHandoff::default()
+        };
+        let next = apply_idea_handoff(Some(SAMPLE), &h, &edit("gemini")).unwrap();
+        let idea = parse_idea(&next.content);
+        assert_eq!(idea.status, IdeaStatus::Parked);
+        let texts: Vec<_> = idea.log.iter().take(2).map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["Not now.", "Status exploring → parked."]);
+        let noop = IdeaHandoff {
+            slug: Some("palette-sync".into()),
+            ..IdeaHandoff::default()
+        };
+        let err = apply_idea_handoff(Some(SAMPLE), &noop, &edit("claude")).unwrap_err();
+        assert!(err.to_string().contains("changes nothing"));
+        let err =
+            apply_idea_handoff(Some(SAMPLE), &IdeaHandoff::default(), &edit("claude")).unwrap_err();
+        assert!(err.to_string().contains("slug"));
+    }
+
+    #[test]
+    fn refuses_an_unknown_handoff_status() {
+        let err = parse_idea_handoffs("```kh-idea\nstatus: done\n```").unwrap_err();
+        assert!(err.to_string().contains("status"));
     }
 
     #[test]

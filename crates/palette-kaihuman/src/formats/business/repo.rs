@@ -1,7 +1,7 @@
 //! The loaded business folder (REF formats/business/repo.ts): every file parsed and validated,
 //! one broken file never stopping the others. Ported: `BusinessRepo`, `load_business_repo`.
-//! Not ported: `loadBusinessRepoDetailed`'s cross-file data (`RepoCrossData`, consumed only by
-//! the console's repo check) and the scope helpers `clientOfPath`/`inScope`/`isBusinessPath`.
+//! `load_business_repo_detailed` (+ `RepoCrossData`, kh D2) adds the cross-file data for check.rs.
+//! Not ported: the scope helpers `clientOfPath`/`inScope`/`isBusinessPath` (see paths.rs).
 //!
 //! Owner: T4.5 (docs/plans/palette-3-plan.md).
 
@@ -135,6 +135,77 @@ impl Sink<'_> {
 /// holds fetched contents; `tree_paths` lists every path in the tree, so artifacts and receipts
 /// are known without fetching them.
 pub fn load_business_repo(files: &BTreeMap<String, String>, tree_paths: &[String]) -> BusinessRepo {
+    load_business_repo_detailed(files, tree_paths).0
+}
+
+/// What the cross-file rules of `checkBusinessRepo` need beyond the records (REF `RepoCrossData`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RepoCrossData {
+    pub invoice_pattern: String,
+    pub offer_pattern: String,
+    /// Client slugs by path, including those whose file is invalid.
+    pub clients: BTreeSet<String>,
+    /// `client/project` by path, including invalid files.
+    pub projects: BTreeSet<String>,
+    pub issued: Vec<CrossIssued>,
+    pub drafts: Vec<CrossDraft>,
+    pub refs: Vec<CrossRef>,
+    pub payments: Vec<CrossPayment>,
+    pub doc_refs: Vec<CrossDocRef>,
+}
+
+impl RepoCrossData {
+    pub fn pattern(&self, series: Series) -> &str {
+        match series {
+            Series::Invoice => &self.invoice_pattern,
+            Series::Offer => &self.offer_pattern,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrossIssued {
+    pub file: String,
+    pub series: Series,
+    pub year: u32,
+    pub doc: Issued,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CrossDraft {
+    pub file: String,
+    pub doc: Draft,
+}
+
+/// A client (and maybe project) a file points at.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossRef {
+    pub file: String,
+    pub line: Option<usize>,
+    pub client: Option<String>,
+    pub project: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossPayment {
+    pub file: String,
+    pub line: usize,
+    pub invoice: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrossDocRef {
+    pub file: String,
+    pub line: usize,
+    pub doc: String,
+    pub what: &'static str,
+}
+
+/// `load_business_repo` plus the cross-file data (`loadBusinessRepoDetailed`).
+pub fn load_business_repo_detailed(
+    files: &BTreeMap<String, String>,
+    tree_paths: &[String],
+) -> (BusinessRepo, RepoCrossData) {
     let mut repo = BusinessRepo::default();
     let mut findings: Vec<Finding> = Vec::new();
     let mut sink = Sink {
@@ -193,6 +264,17 @@ pub fn load_business_repo(files: &BTreeMap<String, String>, tree_paths: &[String
     };
     let invoice_pattern = pattern(Series::Invoice);
     let offer_pattern = pattern(Series::Offer);
+    let mut cross = RepoCrossData {
+        invoice_pattern: invoice_pattern.clone(),
+        offer_pattern: offer_pattern.clone(),
+        ..RepoCrossData::default()
+    };
+    let cref = |file: &str, line: Option<usize>, client: &str, project: &Option<String>| CrossRef {
+        file: file.to_string(),
+        line,
+        client: Some(client.to_string()),
+        project: project.clone().filter(|p| !p.is_empty()),
+    };
 
     for file in paths.iter() {
         let file = file.as_str();
@@ -237,6 +319,7 @@ pub fn load_business_repo(files: &BTreeMap<String, String>, tree_paths: &[String
                 Issue::new("", "unrecognised file in the business folder"),
             ),
             BusinessPath::Client { client } => {
+                cross.clients.insert(client.clone());
                 let Some(text) = text else { continue };
                 match read_yaml(text, |raw| validate_client(raw, &client)) {
                     Ok(c) => repo.clients.push(c),
@@ -244,6 +327,7 @@ pub fn load_business_repo(files: &BTreeMap<String, String>, tree_paths: &[String
                 }
             }
             BusinessPath::Project { client, project } => {
+                cross.projects.insert(format!("{client}/{project}"));
                 let Some(text) = text else { continue };
                 match read_yaml(text, |raw| validate_project(raw, &project, &client)) {
                     Ok(pr) => repo.projects.push(pr),
@@ -284,6 +368,7 @@ pub fn load_business_repo(files: &BTreeMap<String, String>, tree_paths: &[String
                     continue;
                 }
                 attachment_present(&mut sink, file, "file", c.file.as_ref());
+                cross.refs.push(cref(file, None, &c.client, &None));
                 repo.contracts.push(c);
             }
             BusinessPath::Draft { id } => {
@@ -292,6 +377,11 @@ pub fn load_business_repo(files: &BTreeMap<String, String>, tree_paths: &[String
                     Err(issues) => sink.issues(file, issues),
                     Ok(d) => {
                         sink.same_id(file, &d.id, &id);
+                        cross.drafts.push(CrossDraft {
+                            file: file.to_string(),
+                            doc: d.clone(),
+                        });
+                        cross.refs.push(cref(file, None, &d.client, &d.project));
                         repo.drafts.push(d);
                     }
                 }
@@ -321,6 +411,13 @@ pub fn load_business_repo(files: &BTreeMap<String, String>, tree_paths: &[String
                         Series::Offer => &offer_pattern,
                     },
                 );
+                cross.issued.push(CrossIssued {
+                    file: file.to_string(),
+                    series,
+                    year,
+                    doc: doc.clone(),
+                });
+                cross.refs.push(cref(file, None, &doc.client, &doc.project));
                 repo.issued.push(LoadedIssued {
                     path: file.to_string(),
                     doc,
@@ -330,12 +427,20 @@ pub fn load_business_repo(files: &BTreeMap<String, String>, tree_paths: &[String
                 let Some(text) = text else { continue };
                 let (entries, issues) = parse_jsonl(text, validate_time_entry);
                 sink.issues(file, issues);
-                repo.time.extend(entries.into_iter().map(|(_, v)| v));
+                for (line, v) in entries {
+                    cross
+                        .refs
+                        .push(cref(file, Some(line), &v.client, &v.project));
+                    repo.time.push(v);
+                }
             }
             BusinessPath::Timer => {
                 let Some(text) = text else { continue };
                 match read_yaml(text, validate_timer) {
-                    Ok(t) => repo.timer = Some(t),
+                    Ok(t) => {
+                        cross.refs.push(cref(file, None, &t.client, &t.project));
+                        repo.timer = Some(t);
+                    }
                     Err(issues) => sink.issues(file, issues),
                 }
             }
@@ -371,30 +476,56 @@ pub fn load_business_repo(files: &BTreeMap<String, String>, tree_paths: &[String
                     continue;
                 }
                 attachment_present(&mut sink, file, "receipt", e.receipt.as_ref());
+                if let Some(c) = e.client.as_deref().filter(|c| !c.is_empty()) {
+                    cross.refs.push(cref(file, None, c, &e.project));
+                }
                 repo.expenses.push(e);
             }
             BusinessPath::Payments { .. } => {
                 let Some(text) = text else { continue };
                 let (entries, issues) = parse_jsonl(text, validate_payment);
                 sink.issues(file, issues);
-                repo.payments.extend(entries.into_iter().map(|(_, v)| v));
+                for (line, v) in entries {
+                    cross.payments.push(CrossPayment {
+                        file: file.to_string(),
+                        line,
+                        invoice: v.invoice.clone(),
+                    });
+                    repo.payments.push(v);
+                }
             }
             BusinessPath::Events => {
                 let Some(text) = text else { continue };
                 let (entries, issues) = parse_jsonl(text, validate_event);
                 sink.issues(file, issues);
-                repo.events.extend(entries.into_iter().map(|(_, v)| v));
+                for (line, v) in entries {
+                    cross.doc_refs.push(CrossDocRef {
+                        file: file.to_string(),
+                        line,
+                        doc: v.doc.clone(),
+                        what: "doc",
+                    });
+                    repo.events.push(v);
+                }
             }
             BusinessPath::Links => {
                 let Some(text) = text else { continue };
                 let (entries, issues) = parse_jsonl(text, validate_link);
                 sink.issues(file, issues);
-                repo.links.extend(entries.into_iter().map(|(_, v)| v));
+                for (line, v) in entries {
+                    cross.doc_refs.push(CrossDocRef {
+                        file: file.to_string(),
+                        line,
+                        doc: v.doc.clone(),
+                        what: "doc",
+                    });
+                    repo.links.push(v);
+                }
             }
         }
     }
     repo.findings = findings;
-    repo
+    (repo, cross)
 }
 
 /// The cross-checks of one issued file: name, number pattern, year folder, series, retention and

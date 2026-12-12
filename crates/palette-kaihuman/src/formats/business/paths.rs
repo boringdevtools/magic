@@ -1,8 +1,9 @@
 //! Business repo layout: where each record lives (REF formats/business/paths.ts). Ported: the
 //! root and the paths the capture closure uses, `classify_business_path`, and the capture file
 //! predicates of `actions/capture.ts` (they are the parity target of src-tauri `business.rs`).
-//! Not ported (callers only in drafts/issue/expenses): the other path builders, `clientOfPath`,
-//! `inScope`, `ATTACHMENT_MAX_BYTES`.
+//! Also ported (kh D1): draft/issued/time/payments/document builders, `EVENTS_PATH`, `LINKS_PATH`,
+//! `DOCUMENTS_DIR`, `client_of_path`, `in_scope`. Also (kh D2): `expense_path`, `receipt_path`,
+//! `contract_path`, `contract_file_path`, `ATTACHMENT_MAX_BYTES`.
 //!
 //! Owner: T4.5 (docs/plans/palette-3-plan.md).
 
@@ -13,6 +14,28 @@ pub const TIMER_PATH: &str = ".kh/business/time/running.yaml";
 pub const PROFILE_PATH: &str = ".kh/business/business.yaml";
 pub const RECEIPT_EXTENSIONS: [&str; 6] = ["pdf", "jpg", "jpeg", "png", "webp", "heic"];
 pub const CONTRACT_EXTENSIONS: [&str; 1] = ["pdf"];
+
+/// Largest receipt or contract file (10 MiB).
+pub const ATTACHMENT_MAX_BYTES: usize = 10_485_760;
+
+pub fn expense_path(year: &str, id: &str) -> String {
+    format!("{BUSINESS_ROOT}/expenses/{year}/{id}.yaml")
+}
+
+pub fn receipt_path(year: &str, id: &str, ext: &str) -> String {
+    format!(
+        "{BUSINESS_ROOT}/expenses/{year}/{id}.{}",
+        ext.to_lowercase()
+    )
+}
+
+pub fn contract_path(client: &str, id: &str) -> String {
+    format!("{}/contracts/{id}.yaml", client_dir(client))
+}
+
+pub fn contract_file_path(client: &str, id: &str) -> String {
+    format!("{}/contracts/{id}.pdf", client_dir(client))
+}
 
 /// Which numbering series an issued document belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -89,6 +112,60 @@ pub enum BusinessPath {
 
 pub fn client_dir(slug: &str) -> String {
     format!("{BUSINESS_ROOT}/clients/{slug}")
+}
+
+pub const EVENTS_PATH: &str = ".kh/business/events.jsonl";
+pub const LINKS_PATH: &str = ".kh/business/links.jsonl";
+pub const DOCUMENTS_DIR: &str = ".kh/business/documents";
+
+pub fn draft_path(id: &str) -> String {
+    format!("{BUSINESS_ROOT}/drafts/{id}.yaml")
+}
+
+pub fn issued_path(doc: Series, year: u32, number: &str) -> String {
+    let dir = match doc {
+        Series::Invoice => "invoices",
+        Series::Offer => "offers",
+    };
+    format!("{BUSINESS_ROOT}/{dir}/{year}/{number}.yaml")
+}
+
+pub fn time_path(month: &str) -> String {
+    format!("{BUSINESS_ROOT}/time/{month}.jsonl")
+}
+
+pub fn payments_path(year: u32) -> String {
+    format!("{BUSINESS_ROOT}/payments/{year}.jsonl")
+}
+
+pub fn document_path(slug: &str) -> String {
+    format!("{DOCUMENTS_DIR}/{slug}.md")
+}
+
+pub fn is_business_path(path: &str) -> bool {
+    path.starts_with(".kh/business/")
+}
+
+/// The client slug of any path under `.kh/business/clients/<slug>/`, else `None`.
+pub fn client_of_path(path: &str) -> Option<Slug> {
+    let rest = path.strip_prefix(".kh/business/clients/")?;
+    let (slug, _) = rest.split_once('/')?;
+    as_slug(slug)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scope {
+    All,
+    Business,
+    Personal,
+}
+
+pub fn in_scope(path: &str, scope: Scope) -> bool {
+    match scope {
+        Scope::All => true,
+        Scope::Business => is_business_path(path),
+        Scope::Personal => !is_business_path(path),
+    }
 }
 
 /// What an issued file name (without `.yaml`) may be: `^[A-Za-z0-9][A-Za-z0-9_-]*$`.
@@ -354,6 +431,28 @@ pub fn is_capture_write_path(path: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn attachment_path_builders() {
+        let id = "01M5AMBK0038DJQW16BGNTZ49F";
+        assert_eq!(
+            expense_path("2026", id),
+            format!(".kh/business/expenses/2026/{id}.yaml")
+        );
+        assert_eq!(
+            receipt_path("2026", id, "PNG"),
+            format!(".kh/business/expenses/2026/{id}.png")
+        );
+        assert_eq!(
+            contract_path("acme-gmbh", id),
+            format!(".kh/business/clients/acme-gmbh/contracts/{id}.yaml")
+        );
+        assert_eq!(
+            contract_file_path("acme-gmbh", id),
+            format!(".kh/business/clients/acme-gmbh/contracts/{id}.pdf")
+        );
+        assert_eq!(ATTACHMENT_MAX_BYTES, 10485760);
+    }
+
     use super::*;
 
     const ID: &str = "01M50ARQ007CHPV05AFMSY38DJ";
@@ -544,6 +643,57 @@ mod tests {
             ["pdf", "jpg", "jpeg", "png", "webp", "heic"]
         );
         assert_eq!(CONTRACT_EXTENSIONS, ["pdf"]);
+    }
+
+    #[test]
+    fn builders_round_trip_through_classify() {
+        let id = "01M50ARQ007CHPV05AFMSY38DJ";
+        assert_eq!(classify_business_path(LINKS_PATH), BusinessPath::Links);
+        assert_eq!(classify_business_path(EVENTS_PATH), BusinessPath::Events);
+        assert_eq!(
+            classify_business_path(&issued_path(Series::Invoice, 2026, "RE-2026-0001")),
+            BusinessPath::Issued {
+                doc: Series::Invoice,
+                year: 2026,
+                number: "RE-2026-0001".into()
+            }
+        );
+        assert_eq!(
+            classify_business_path(&draft_path(id)),
+            BusinessPath::Draft { id: id.into() }
+        );
+        assert_eq!(
+            classify_business_path(&time_path("2026-10")),
+            BusinessPath::Time {
+                month: "2026-10".into()
+            }
+        );
+        assert_eq!(
+            classify_business_path(&payments_path(2026)),
+            BusinessPath::Payments { year: 2026 }
+        );
+        assert_eq!(
+            classify_business_path(&document_path("angebot")),
+            BusinessPath::Document {
+                slug: "angebot".into()
+            }
+        );
+    }
+
+    #[test]
+    fn client_of_path_and_scope() {
+        assert_eq!(
+            client_of_path(".kh/business/clients/acme-gmbh/todos.todos.md").as_deref(),
+            Some("acme-gmbh")
+        );
+        assert_eq!(client_of_path("todos/work.todos.md"), None);
+        assert_eq!(client_of_path(".kh/business/invoices/2026/x.yaml"), None);
+        let log = ".kh/business/clients/acme-gmbh/log.actionlog.md";
+        assert!(in_scope("todos/work.todos.md", Scope::Personal));
+        assert!(!in_scope(log, Scope::Personal));
+        assert!(in_scope(log, Scope::Business));
+        assert!(!in_scope("todos/work.todos.md", Scope::Business));
+        assert!(in_scope(log, Scope::All));
     }
 
     #[test]

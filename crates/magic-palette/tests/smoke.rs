@@ -213,6 +213,10 @@ mod smoke {
     #[path = "e2e.rs"]
     mod e2e;
 
+    /// E3.1 / E3.2: the built-in editor toplevel (`-E 'test(/toplevel_layer|toplevel_winit/)'`).
+    #[path = "toplevel.rs"]
+    mod toplevel;
+
     #[cfg(target_os = "linux")]
     mod layer {
         use super::*;
