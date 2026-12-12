@@ -193,7 +193,7 @@ fn perf_toggle_and_idle_rss() {
     // hidden: no thread of the daemon may wake (no timers, no polling)
     let before = switches(pid);
     std::thread::sleep(Duration::from_secs(3));
-    let wakeups = switches(pid) - before;
+    let wakeups = switches(pid).saturating_sub(before);
     send(Cmd::Quit);
 
     let f = factor();

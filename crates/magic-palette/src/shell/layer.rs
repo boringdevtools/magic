@@ -317,7 +317,8 @@ impl LayerShell {
 
         let wl = surf.layer.wl_surface();
         slot.buffer.attach_to(wl).context("attach buffer")?;
-        if full {
+        // A new surface (show reusing a dimmed spare buffer) gets full damage once.
+        if full || !surf.committed {
             wl.damage_buffer(0, 0, bw as i32, bh as i32);
         } else {
             wl.damage_buffer(
@@ -364,14 +365,7 @@ impl Shell for LayerShell {
         layer.set_size(0, 0);
         layer.commit();
         let (pool, slots) = match st.spare.take() {
-            Some((mut pool, slots)) => {
-                // Buffers the compositor still holds are dropped (never wait for them).
-                let slots = slots
-                    .into_iter()
-                    .filter(|sl| pool.canvas(&sl.buffer).is_some())
-                    .collect();
-                (pool, slots)
-            }
+            Some((pool, slots)) => (pool, slots),
             None => (
                 SlotPool::new(4096, &st.shm).context("shm pool")?,
                 Vec::new(),
@@ -478,9 +472,7 @@ impl Shell for LayerShell {
                 }
             }
             // Events that draw nothing (modifiers, ignored keys) end the measurement.
-            if !self.state.needs_paint
-                && self.state.surf.as_ref().is_none_or(|sf| !sf.frame_pending)
-            {
+            if !self.state.needs_paint {
                 pal_key_at = None;
             }
             let events = std::mem::take(&mut self.state.top_pending);
@@ -556,7 +548,16 @@ impl State {
                 v.destroy();
             }
             drop(surf.layer);
-            self.spare = Some((surf.pool, surf.slots));
+            // Keep the pool and one buffer the compositor released (backdrop already dimmed)
+            // for the next show: idle cost one full-output buffer (8 MB at 1080p).
+            let mut pool = surf.pool;
+            let slots: Vec<Slot> = surf
+                .slots
+                .into_iter()
+                .filter(|sl| pool.canvas(&sl.buffer).is_some())
+                .take(1)
+                .collect();
+            self.spare = Some((pool, slots));
         }
         self.needs_paint = false;
     }
@@ -685,7 +686,8 @@ impl LayerShellHandler for State {
         let size = (cfg.new_size.0.max(1), cfg.new_size.1.max(1));
         if size != surf.size {
             surf.size = size;
-            surf.slots.clear();
+            // Slots of another size are dropped by `paint` (spare ones of a hidden surface
+            // with the same size are kept).
             self.set_size();
         }
         self.needs_paint = true;
@@ -751,7 +753,6 @@ impl Dispatch2<WpFractionalScaleV1, State> for Ud {
         let s = scale as f64 / 120.0;
         if surf.frac_scale != Some(s) {
             surf.frac_scale = Some(s);
-            surf.slots.clear();
             st.set_size();
         }
     }

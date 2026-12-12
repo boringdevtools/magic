@@ -57,33 +57,34 @@ Release build, 4 vCPU container, headless sway (pixman, 1920x1080@1). Commands:
 multiplied by `MAGIC_PALETTE_PERF_FACTOR` (CI 3) and asserted in the perf tests, except the
 0-wakeups check (exact).
 
-| metric                                                               | target                        | before       | after                                       | original (estimate)                                                                                                 |
-| -------------------------------------------------------------------- | ----------------------------- | ------------ | ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| key → buffer committed, typing + arrows on sway (`presented`)        | p95 ≤ 8 ms                    | not measured | p50 2.7, p95 5.4 ms                         | webview: input event → `replaceChildren` of every row → style, layout, GPU composite: ~8-20 ms per key plus a vsync |
-| key → pixels in-process, typing (`list`, 500 items)                  | p95 ≤ 8, max ≤ 16 ms          | same code    | @1 p95 ~2 ms, @2 p95 ~4 ms                  | (as above)                                                                                                          |
-| arrow scroll (`list`)                                                | p95 ≤ 8, max ≤ 16             | same code    | @1 p95 2.1, max 3.2; @2 p95 4.0, max 5.7 ms | `scrollIntoView` + full rebuild per press                                                                           |
-| page scroll (`list`)                                                 | p95 ≤ 8                       | same code    | @1 p95 2.0; @2 p95 4.0 ms                   | no PageUp/PageDown                                                                                                  |
-| mode switch (`list`)                                                 | p95 ≤ 8                       | same code    | @1 p95 0.9; @2 p95 2.5 ms                   | full rebuild                                                                                                        |
-| paint while typing (`presented`, max)                                | ≤ 16 ms                       | not measured | max 3.2 ms (p50 1.6)                        | —                                                                                                                   |
-| show → buffer committed, first show of a fresh daemon                | ≤ 16 ms                       | not measured | 6.7 ms                                      | Tauri `show()` + webview repaint: 30-100 ms                                                                         |
-| show → buffer committed, warm                                        | p95 ≤ 4 ms                    | not measured | p50 3.0, p95 3.8 ms                         | (as above)                                                                                                          |
-| show → frame callback (compositor presented), warm                   | info (60 Hz compositor clock) | p50 11.5 ms  | p50 7.1, p95 8.1 ms                         | —                                                                                                                   |
-| toggle → frame requested, fresh daemon (`perf_toggle`, socket stamp) | ≤ 16 ms                       | 153 ms       | 1 ms                                        | first toggle waits for `webview_ready` (`main.rs:343`)                                                              |
-| toggle → frame requested, warm p95                                   | ≤ 4 ms                        | 1 ms         | 1 ms                                        | —                                                                                                                   |
-| daemon socket → ready (prewarmed)                                    | info                          | —            | 46 ms                                       | webview load, ~0.5-1 s                                                                                              |
-| wakeups while hidden (3 s, every thread)                             | 0                             | not measured | 0                                           | webview timers keep running                                                                                         |
-| fuzzy 10k (nucleo, palette-core)                                     | ≤ 2 ms                        | 0.41 ms      | 0.41 ms                                     | no fuzzy; `includes` per word                                                                                       |
-| idle RSS hidden, no plugin                                           | ≤ 60 MB                       | 27 MB        | 28.7 MB                                     | WebKitGTK process tree, 150 MB+                                                                                     |
+| metric                                                               | target                        | before       | after                                                          | original (estimate)                                                                                                 |
+| -------------------------------------------------------------------- | ----------------------------- | ------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| key → buffer committed, typing + arrows on sway (`presented`)        | p95 ≤ 8 ms                    | not measured | p50 2.3, p95 4.9 ms                                            | webview: input event → `replaceChildren` of every row → style, layout, GPU composite: ~8-20 ms per key plus a vsync |
+| key → pixels in-process, typing (`list`, 500 items)                  | p95 ≤ 8, max ≤ 16 ms          | same code    | @1 p95 2.7, max 2.9; @2 p95 4.0, max 4.4 ms                    | (as above)                                                                                                          |
+| arrow scroll (`list`)                                                | p95 ≤ 8, max ≤ 16             | same code    | @1 p95 2.0, max 2.4; @2 p95 4.3, max 10.4 ms                   | `scrollIntoView` + full rebuild per press                                                                           |
+| page scroll (`list`)                                                 | p95 ≤ 8                       | same code    | @1 p95 2.1; @2 p95 4.2 ms                                      | no PageUp/PageDown                                                                                                  |
+| mode switch (`list`)                                                 | p95 ≤ 8                       | same code    | @1 p95 0.9; @2 p95 3.2 ms                                      | full rebuild                                                                                                        |
+| paint while typing (`presented`, max)                                | ≤ 16 ms                       | not measured | max 2.3 ms (p50 1.4)                                           | —                                                                                                                   |
+| show → buffer committed, first show of a fresh daemon                | ≤ 16 ms                       | not measured | 5.8 ms                                                         | Tauri `show()` + webview repaint: 30-100 ms                                                                         |
+| show → buffer committed, warm                                        | p95 ≤ 4 ms                    | not measured | p50 1.5, p95 3.1 ms                                            | (as above)                                                                                                          |
+| show → frame callback (compositor presented), warm                   | info (60 Hz compositor clock) | p50 11.5 ms  | p50 5.0, p95 7.5 ms                                            | —                                                                                                                   |
+| toggle → frame requested, fresh daemon (`perf_toggle`, socket stamp) | ≤ 16 ms                       | 153 ms       | 1 ms                                                           | first toggle waits for `webview_ready` (`main.rs:343`)                                                              |
+| toggle → frame requested, warm p95                                   | ≤ 4 ms                        | 1 ms         | 1 ms                                                           | —                                                                                                                   |
+| daemon socket → ready (prewarmed)                                    | info                          | —            | 41 ms                                                          | webview load, ~0.5-1 s                                                                                              |
+| wakeups while hidden (3 s, every thread)                             | 0                             | not measured | 0                                                              | webview timers keep running                                                                                         |
+| fuzzy 10k (nucleo, palette-core)                                     | ≤ 2 ms                        | 0.41 ms      | 0.41 ms                                                        | no fuzzy; `includes` per word                                                                                       |
+| idle RSS hidden, no plugin                                           | ≤ 60 MB                       | 27 MB        | 36.5 MB (+8 MB: one spare 1080p buffer; 39.6 after 30 toggles) | WebKitGTK process tree, 150 MB+                                                                                     |
 
 What changed for speed:
 
 - **Prewarm** (`App::prewarm`, run by the daemon before `ready`): one offscreen layout + paint of
   a full 50-row frame (fonts, glyph and style caches). The first show of a fresh daemon cost
   153 ms; now as much as a warm one.
-- **Prewarmed hidden window** (`shell/layer.rs` `State::spare`): hiding keeps the shm pool and its
-  buffers (backdrop already dimmed); the next show reuses them (no memfd, no 8 MB fill). Buffers
-  the compositor still holds are dropped, never waited for. Warm show → frame callback
-  11.5 → 7.1 ms p50.
+- **Prewarmed hidden window** (`shell/layer.rs` `State::spare`): hiding keeps the shm pool and
+  one buffer the compositor released (backdrop already dimmed); the next show reuses them (no new
+  memfd, no full-output fill; the first commit of the new surface still damages the whole
+  buffer). Idle cost: one full-output buffer while hidden (8 MB at 1080p, 33 MB at 4K). Warm
+  show → frame callback 11.5 → 5.0 ms p50, show → commit p50 1.5 ms.
 - Already in place, now measured: pooled rows (50 node sets, attribute/text writes per key, no
   selector matching), damage = panel rect after the first frame, ranking 0.4 ms for 10k on the UI
   thread, plugin queries answered on their own threads (relay → waker), no timer while hidden
@@ -100,5 +101,5 @@ original's numbers are estimates from its architecture; no instrumented build of
 ## 3. Unverified
 
 Real Hyprland and GPU compositors (only headless sway with pixman), a real fractional or 2x
-output (2x measured in-process only), IME preedit with a real input method (fcitx5, ibus), mouse
+output (2x measured in-process only), IME preedit with a real input method (fcitx5, ibus; on masked steps only the drawing is dotted, the text-input purpose stays Normal), mouse
 click on a real seat (hit-test unit and app tests only), multi-monitor placement.

@@ -681,7 +681,14 @@ impl Engine {
             return false;
         }
         self.selected = i;
-        self.enter();
+        if self.prompt.is_some() {
+            self.enter();
+        } else {
+            // The clicked row itself, even in a submit mode with unsubmitted text.
+            self.toast = None;
+            let t = self.entries[i].target.clone();
+            self.choose(t);
+        }
         self.rebuild();
         true
     }

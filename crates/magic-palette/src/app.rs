@@ -397,8 +397,9 @@ impl App {
         })
     }
 
-    /// Lay out and paint a typical frame offscreen once (fonts, glyph and style caches,
-    /// renderer), so the first `show` of a fresh daemon costs what a warm one does.
+    /// Lay out and paint a typical frame offscreen once (fonts, text shaping, glyph and style
+    /// caches of the document), so the first `show` of a fresh daemon costs about what a warm one
+    /// does. The shell's own renderer is still created on the first real paint.
     pub fn prewarm(&mut self) {
         let rows = (0..palette_core::model::MAX_ROWS)
             .map(|i| palette_core::model::Row {
@@ -583,7 +584,13 @@ impl App {
             return;
         }
         self.preedit = text.to_string();
-        self.doc.set_preedit(text);
+        // A masked prompt step never shows composed text either.
+        if self.model.input.masked {
+            self.doc
+                .set_preedit(&"\u{2022}".repeat(text.chars().count()));
+        } else {
+            self.doc.set_preedit(text);
+        }
         self.doc.apply(&self.model.clone());
         if shell.visible() {
             shell.redraw(Surface::Palette);
