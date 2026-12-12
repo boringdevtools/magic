@@ -524,7 +524,9 @@ mod tests {
     }
 
     /// Fake DeepL: answers every request; records (auth header, body).
-    fn fake(status: u16, reply: &'static str) -> (String, Arc<Mutex<Vec<(String, String)>>>) {
+    type Seen = Arc<Mutex<Vec<(String, String)>>>;
+
+    fn fake(status: u16, reply: &'static str) -> (String, Seen) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v2/translate", l.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -540,11 +542,11 @@ mod tests {
                         break;
                     }
                     let low = line.to_ascii_lowercase();
-                    if low.starts_with("authorization:") {
-                        auth = line[14..].trim().to_string();
+                    if let Some(v) = low.strip_prefix("authorization:") {
+                        auth = line[line.len() - v.len()..].trim().to_string();
                     }
-                    if low.starts_with("content-length:") {
-                        len = low[15..].trim().parse().unwrap_or(0);
+                    if let Some(v) = low.strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap_or(0);
                     }
                 }
                 let mut body = vec![0; len];
