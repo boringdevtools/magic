@@ -54,7 +54,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | aead | 0.5.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
 | cargo | aes | 0.8.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/block-ciphers |
 | cargo | aes | 0.9.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/block-ciphers |
-| cargo | aes-gcm | 0.10.3 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/AEADs |
+| cargo | aes-gcm | 0.10.3 | Apache-2.0 OR MIT | yes | no | https://github.com/RustCrypto/AEADs |
 | cargo | age | 0.12.1 | MIT OR Apache-2.0 | yes | no | https://github.com/str4d/rage |
 | cargo | age-core | 0.12.0 | MIT OR Apache-2.0 | no | no | https://github.com/str4d/rage |
 | cargo | aho-corasick | 1.1.5 | Unlicense OR MIT | no | no | https://github.com/BurntSushi/aho-corasick |
@@ -147,7 +147,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | cpubits | 0.1.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | cpufeatures | 0.2.17 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | cpufeatures | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
-| cargo | crc32fast | 1.5.6 | MIT OR Apache-2.0 | no | no | https://github.com/srijs/rust-crc32fast |
+| cargo | crc32fast | 1.5.6 | MIT OR Apache-2.0 | yes | no | https://github.com/srijs/rust-crc32fast |
 | cargo | critical-section | 1.2.0 | MIT OR Apache-2.0 | no | no | https://github.com/rust-embedded/critical-section |
 | cargo | crossbeam-deque | 0.8.8 | MIT OR Apache-2.0 | no | no | https://github.com/crossbeam-rs/crossbeam |
 | cargo | crossbeam-epoch | 0.9.21 | MIT OR Apache-2.0 | no | no | https://github.com/crossbeam-rs/crossbeam |
@@ -401,7 +401,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | parley_data | 0.13.0 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/parley |
 | cargo | parley_emoji | 0.13.0 | MIT | no | no | https://github.com/linebender/parley |
 | cargo | parley_engine | 0.13.0 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/parley |
-| cargo | pbkdf2 | 0.12.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2 |
+| cargo | pbkdf2 | 0.12.2 | MIT OR Apache-2.0 | yes | no | https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2 |
 | cargo | peniko | 0.6.1 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/peniko |
 | cargo | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | no | no | https://github.com/servo/rust-url/ |
 | cargo | pest | 2.9.7 | MIT OR Apache-2.0 | no | no | https://github.com/pest-parser/pest |
@@ -444,7 +444,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | psm | 0.1.32 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/stacker/ |
 | cargo | pxfm | 0.2.1 | BSD-3-Clause OR Apache-2.0 | no | no | https://github.com/awxkee/pxfm |
 | cargo | quick-error | 2.0.1 | MIT/Apache-2.0 | no | no | http://github.com/tailhook/quick-error |
-| cargo | quick-xml | 0.41.0 | MIT | no | no | https://github.com/tafia/quick-xml |
+| cargo | quick-xml | 0.41.0 | MIT | yes | no | https://github.com/tafia/quick-xml |
 | cargo | quote | 1.0.47 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/quote |
 | cargo | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | no | no | https://github.com/r-efi/r-efi |
 | cargo | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | no | no | https://github.com/r-efi/r-efi |
@@ -465,7 +465,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | redox_event | 0.4.8 | MIT | no | no | https://gitlab.redox-os.org/redox-os/event |
 | cargo | redox_syscall | 0.5.18 | MIT | no | no | https://gitlab.redox-os.org/redox-os/syscall |
 | cargo | redox_syscall | 0.9.5 | MIT | no | no | https://gitlab.redox-os.org/redox-os/kernel |
-| cargo | regex | 1.13.2 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/regex |
+| cargo | regex | 1.13.2 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-lang/regex |
 | cargo | regex-automata | 0.4.19 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/regex |
 | cargo | regex-syntax | 0.8.12 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/regex |
 | cargo | ring | 0.17.14 | Apache-2.0 AND ISC | no | no | https://github.com/briansmith/ring |
@@ -594,10 +594,10 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | unicode-bidi | 0.3.18 | MIT OR Apache-2.0 | no | no | https://github.com/servo/unicode-bidi |
 | cargo | unicode-ident | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 | no | no | https://github.com/dtolnay/unicode-ident |
 | cargo | unicode-script | 0.5.9 | MIT OR Apache-2.0 | no | no | https://github.com/unicode-rs/unicode-script |
-| cargo | unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | no | no | https://github.com/unicode-rs/unicode-segmentation |
+| cargo | unicode-segmentation | 1.13.3 | MIT OR Apache-2.0 | yes | no | https://github.com/unicode-rs/unicode-segmentation |
 | cargo | unicode-truncate | 2.0.1 | MIT OR Apache-2.0 | no | no | https://github.com/Aetf/unicode-truncate |
 | cargo | unicode-vo | 0.1.0 | MIT/Apache-2.0 | no | no | https://github.com/RazrFalcon/unicode-vo |
-| cargo | unicode-width | 0.2.3 | MIT OR Apache-2.0 | no | no | https://github.com/unicode-rs/unicode-width |
+| cargo | unicode-width | 0.2.3 | MIT OR Apache-2.0 | yes | no | https://github.com/unicode-rs/unicode-width |
 | cargo | universal-hash | 0.5.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
 | cargo | untrusted | 0.9.0 | ISC | no | no | https://github.com/briansmith/untrusted |
 | cargo | ureq | 3.5.2 | MIT OR Apache-2.0 | yes | no | https://github.com/algesten/ureq |
