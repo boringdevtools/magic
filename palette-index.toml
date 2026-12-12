@@ -1,0 +1,18 @@
+schema = 1
+name = "magic"
+
+[[plugin]]
+name = "kaihuman"
+path = "plugins/kaihuman"
+runtime = "bundled"
+summary = "kaihuman notes, bookmarks, ideas and braindumps from GitHub"
+version = "0.1.0"
+sha256 = "ad5ca37198783a84a091c9c33f941fcfe43e00840c7c98226ce02d842f0aaaef"
+
+[[plugin]]
+name = "links-example"
+path = "plugins/links-example"
+runtime = "declarative"
+summary = "Example declarative plugin: GitHub and Crates.io search, a few static items"
+version = "0.1.0"
+sha256 = "bc553e0a74e4382387cfa6f547e9fbc76b7e46638d6fbd4eaa62adc51de90fba"
