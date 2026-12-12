@@ -21,3 +21,7 @@ Interactive shell crate (`msh` binary). Plan: `docs/plans/shell-3-plan.md`; deci
   `CookedReader` reads fd 0 byte by byte (no read-ahead for scripts). Prompt in cooked mode: `msh❯ ` on stderr.
   Loc over the plan table (exec ~590, jobs ~310, builtins ~230, main ~250 after rustfmt): T10 trims or notes.
   Tests: `tests/it/script.rs` (piped stdin, `-c`, stub git/tmux), `tests/it/jobs.rs` (pty, spike list).
+- T7 prompt: `render(&PromptState, &config::PromptCfg, width)` (width unused: no truncation yet); `PromptState` holds raw
+  values (branch from `git::branch`, `counts` from `Msg::Git`, k8s raw context, alias applied in render). Fs-injected
+  caches `ctx::{K8sCache, NodeCache}`, `gcloud_project`; worker `git::spawn_worker(program, timeout_ms, Sender<Msg>)`
+  → `Sender<git::Request{generation,cwd}>`. Render ~2 µs release. T9 wires state gathering and `generation`.
