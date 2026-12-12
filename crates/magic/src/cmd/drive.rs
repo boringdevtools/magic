@@ -9,6 +9,7 @@ mod plan;
 mod rclone;
 mod state;
 mod status;
+mod watch;
 
 use std::fmt;
 use std::fs;
@@ -26,6 +27,7 @@ use self::lease::Lease;
 use self::plan::{InitCase, ResyncMode, Side};
 use self::rclone::{Out, Rclone};
 use self::state::{State, Status};
+use crate::cmd::common;
 use crate::cmd::env::{EeError, Exit};
 
 /// An error with its own exit code; `run_code` prints `drive: <msg>` (when not empty).
@@ -708,7 +710,11 @@ fn once_one(
     st.last_run = t;
     st.last_exit = o.code;
     st.filters_sha256 = sha;
-    st.conflicts = status::conflicts(&local_files(&d.local), host);
+    let found = status::conflicts(&local_files(&d.local), host);
+    for c in status::new_conflicts(&st.conflicts, &found) {
+        common::notify(&format!("drive {name}"), &format!("conflict copy: {c}"));
+    }
+    st.conflicts = found;
     save_state(name, &st)?;
     status_result(name, s, o.code)
 }
@@ -878,16 +884,193 @@ fn cmd_key_import(_cfg: &Config, a: Action) -> Result<(), Coded> {
     Ok(())
 }
 
-fn cmd_run(_cfg: &Config, _a: Action) -> Result<(), Coded> {
-    not_implemented("run")
+/// One drive's run loop (own thread): pass on start, on change (debounced), every interval.
+fn watch_drive(cfg: Config, d: Drive, watcher: bool) {
+    use self::watch::{Event, Step};
+    let Some(rc) = Rclone::find() else {
+        return;
+    };
+    let host = host_name(&cfg, None);
+    let tool = format!("drive {}", d.name);
+    let s = watch::Sched {
+        debounce: cfg.debounce,
+        min_gap: cfg.min_gap,
+        interval: d.interval,
+    };
+    let (mut ev, mut watching, mut last_end) = (Event::Start, watcher, 0u64);
+    let mut notified: Option<Status> = None;
+    loop {
+        let since = if last_end == 0 {
+            u64::MAX
+        } else {
+            now().saturating_sub(last_end)
+        };
+        match watch::next(since, &s, ev) {
+            Step::Backoff => {
+                eprintln!("drive {}: inotifywait failed; interval-only", d.name);
+                common::notify(&tool, "inotifywait failed; syncing every interval only");
+                std::thread::sleep(std::time::Duration::from_secs(watch::BACKOFF));
+                watching = false;
+                ev = Event::Timeout;
+                continue;
+            }
+            Step::Sync { wait } => std::thread::sleep(std::time::Duration::from_secs(wait)),
+        }
+        // Start the watcher before the pass: a change during the pass ends it at once.
+        let mut child = if watching {
+            std::process::Command::new("inotifywait")
+                .args(watch::watch_args(&d.local, d.interval))
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .ok()
+        } else {
+            None
+        };
+        if watching && child.is_none() {
+            ev = Event::Failed;
+            continue;
+        }
+        let r = once_one(&cfg, &rc, &d, &host, false, false);
+        last_end = now();
+        let mut blocked = false;
+        if let Err(c) = r {
+            if !c.msg.is_empty() {
+                eprintln!("drive: {c}");
+            }
+            if c.code == 4 {
+                blocked = true;
+            } else {
+                common::notify(&tool, &format!("error: {}", c.msg));
+                std::thread::sleep(std::time::Duration::from_secs(watch::BACKOFF));
+            }
+        }
+        let st = load_state(&d.name).ok().flatten().map(|s| s.status);
+        match st {
+            Some(x @ (Status::Held | Status::Blocked | Status::NeedsResync))
+                if notified != Some(x) =>
+            {
+                common::notify(&tool, &format!("{}; {}", x.as_str(), resync_hint(&d.name)));
+                notified = Some(x);
+            }
+            Some(Status::Ok) => notified = None,
+            _ => {}
+        }
+        ev = match child.as_mut() {
+            Some(c) if !blocked => event_wait(c),
+            other => {
+                if let Some(c) = other {
+                    let _ = c.kill();
+                    let _ = c.wait();
+                }
+                std::thread::sleep(std::time::Duration::from_secs(d.interval));
+                Event::Timeout
+            }
+        };
+    }
 }
 
-fn cmd_install(_cfg: &Config, _a: Action) -> Result<(), Coded> {
-    not_implemented("install")
+fn event_wait(c: &mut std::process::Child) -> watch::Event {
+    watch::event_of(c.wait().ok().and_then(|s| s.code()))
 }
 
-fn cmd_uninstall(_cfg: &Config, _a: Action) -> Result<(), Coded> {
-    not_implemented("uninstall")
+fn cmd_run(cfg: &Config, a: Action) -> Result<(), Coded> {
+    let Action::Run { names } = a else {
+        return Err(coded(2, "run: bad action"));
+    };
+    let drives = pick(cfg, &names)?;
+    if drives.is_empty() {
+        return Err(coded(
+            2,
+            format!("no drives in {}", config_path().display()),
+        ));
+    }
+    rclone_checked()?;
+    let watcher = common::have("inotifywait");
+    if !watcher {
+        eprintln!(
+            "drive: inotifywait not found; syncing every interval only (install inotify-tools)"
+        );
+    }
+    let handles: Vec<_> = drives
+        .into_iter()
+        .map(|d| {
+            let (c, d) = (cfg.clone(), d.clone());
+            std::thread::spawn(move || watch_drive(c, d, watcher))
+        })
+        .collect();
+    for h in handles {
+        let _ = h.join();
+    }
+    Ok(())
+}
+
+fn cmd_install(cfg: &Config, a: Action) -> Result<(), Coded> {
+    let Action::Install { names, force } = a else {
+        return Err(coded(2, "install: bad action"));
+    };
+    let drives = pick(cfg, &names)?;
+    if !common::have("systemctl") {
+        return Err(coded(
+            1,
+            "systemctl not found: systemd user units are unavailable here",
+        ));
+    }
+    let user = std::env::var("USER").unwrap_or_default();
+    let linger = std::process::Command::new("loginctl")
+        .args(["show-user", &user, "-p", "Linger"])
+        .output()
+        .map(|o| common::linger_enabled(&String::from_utf8_lossy(&o.stdout)))
+        .unwrap_or(false);
+    if !linger {
+        eprintln!(
+            "warning: lingering is off, so drives stop when you log out. Enable: sudo loginctl enable-linger {user}"
+        );
+    }
+    let exe = std::env::current_exe().map_err(|e| coded(1, e.to_string()))?;
+    let text = common::unit_text(&exe.to_string_lossy(), "drive");
+    let path = common::unit_dir().join(common::unit_name("drive", ""));
+    match fs::read_to_string(&path) {
+        Ok(old) if old == text => {}
+        Ok(_) if !force => {
+            return Err(coded(
+                2,
+                format!(
+                    "{} exists and differs; use --force to overwrite",
+                    path.display()
+                ),
+            ));
+        }
+        _ => {
+            if let Some(dir) = path.parent() {
+                fs::create_dir_all(dir).map_err(|e| coded(1, format!("{}: {e}", dir.display())))?;
+            }
+            fs::write(&path, &text).map_err(|e| coded(1, format!("{}: {e}", path.display())))?;
+            eprintln!("wrote {}", path.display());
+        }
+    }
+    common::systemctl(&["daemon-reload"]).map_err(io1)?;
+    for d in drives {
+        let u = common::unit_name("drive", &d.name);
+        if !common::systemctl(&["enable", "--now", &u]).map_err(io1)? {
+            return Err(coded(1, format!("systemctl enable --now {u} failed")));
+        }
+        eprintln!("enabled {u}; logs: journalctl --user -u {u} -f");
+    }
+    Ok(())
+}
+
+fn cmd_uninstall(cfg: &Config, a: Action) -> Result<(), Coded> {
+    let Action::Uninstall { names } = a else {
+        return Err(coded(2, "uninstall: bad action"));
+    };
+    for d in pick(cfg, &names)? {
+        let u = common::unit_name("drive", &d.name);
+        if common::systemctl(&["disable", "--now", &u]).map_err(io1)? {
+            eprintln!("disabled {u}");
+        }
+    }
+    Ok(())
 }
 
 fn cmd_trash(_cfg: &Config, _a: Action) -> Result<(), Coded> {

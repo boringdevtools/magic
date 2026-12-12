@@ -702,3 +702,172 @@ fn conflicts_are_recorded_from_the_local_tree() {
         serde_json::json!(["sub/a.conflict-remote-2026-12-11.txt"])
     );
 }
+
+// ---- S2: run loop, notify, install ----
+
+impl D {
+    fn script(&self, name: &str, body: &str) {
+        let p = self.t().join("bin").join(name);
+        fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&p, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    fn logfile(&self, name: &str) -> String {
+        fs::read_to_string(self.t().join(name)).unwrap_or_default()
+    }
+
+    /// Fake that logs argv to `<name>.log` in the temp dir.
+    fn logger(&self, name: &str, extra: &str) {
+        let log = self.t().join(format!("{name}.log"));
+        self.script(name, &format!("echo \"$@\" >>{}\n{extra}", log.display()));
+    }
+
+    fn fast_config(&self) {
+        let p = self.config_file();
+        let text = fs::read_to_string(&p).unwrap();
+        fs::write(&p, format!("min_gap = \"0\"\ndebounce = \"0\"\n{text}")).unwrap();
+    }
+}
+
+fn wait_for(f: impl Fn() -> bool) -> bool {
+    for _ in 0..100 {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
+}
+
+#[test]
+fn run_syncs_on_start_event_and_interval() {
+    let d = D::new();
+    d.init_push();
+    d.fast_config();
+    let cnt = d.t().join("iw.count");
+    // 1st watcher: change event (exit 0), 2nd: timeout (exit 2), then sleeps.
+    d.script(
+        "inotifywait",
+        &format!(
+            "n=$(cat {c} 2>/dev/null || echo 0); echo $((n+1)) >{c}\n\
+             echo \"$@\" >>{l}\n\
+             case $n in 0) exit 0;; 1) exit 2;; esac\nexec sleep 30",
+            c = cnt.display(),
+            l = d.t().join("iw.log").display()
+        ),
+    );
+    let mut child = d.cmd(&["run", "docs"]).spawn().unwrap();
+    let ok = wait_for(|| d.bisync_lines().len() >= 3);
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(ok, "bisync calls: {}", d.log());
+    let iw = d.logfile("iw.log");
+    assert!(
+        iw.contains("-q -r --timeout 900 -e modify,create,delete,move"),
+        "{iw}"
+    );
+}
+
+#[test]
+fn run_without_inotifywait_still_syncs_on_start() {
+    let d = D::new();
+    d.init_push();
+    d.fast_config();
+    // PATH has only the temp bin (+ /usr/bin:/bin): hide a system inotifywait if present.
+    let mut child = d
+        .cmd(&["run", "docs"])
+        .env("PATH", d.t().join("bin"))
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let ok = wait_for(|| d.bisync_lines().len() >= 1);
+    let _ = child.kill();
+    let o = child.wait_with_output().unwrap();
+    assert!(ok, "{}", d.log());
+    assert!(err(&o).contains("inotifywait not found"), "{}", err(&o));
+}
+
+#[test]
+fn run_unknown_drive_exits_2() {
+    let d = D::new();
+    d.init_push();
+    let o = d.run(&["run", "nope"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+}
+
+#[test]
+fn run_blocked_drive_makes_no_bisync_call_and_notifies_once() {
+    let d = D::new();
+    d.init_push();
+    d.fast_config();
+    d.fake("bisync", "exit", "7");
+    d.logger("notify-send", "");
+    let o = d.run(&["once", "docs"]);
+    assert_eq!(code(&o), 4, "{}", err(&o)); // 7 -> blocked
+    d.clear_log();
+    d.fake("bisync", "exit", "0");
+    let mut child = d.cmd(&["run", "docs"]).spawn().unwrap();
+    let ok = wait_for(|| d.logfile("notify-send.log").contains("blocked"));
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    let _ = child.kill();
+    let _ = child.wait();
+    assert!(ok, "{}", d.logfile("notify-send.log"));
+    assert_eq!(d.bisync_lines().len(), 0, "{}", d.log());
+    assert_eq!(d.logfile("notify-send.log").matches("blocked").count(), 1);
+}
+
+#[test]
+fn new_conflict_copy_notifies_once() {
+    let d = D::new();
+    d.init_push();
+    d.logger("notify-send", "");
+    fs::write(d.local().join("a.conflict-remote-2026-12-11.txt"), "x").unwrap();
+    for _ in 0..2 {
+        let o = d.run(&["once", "docs"]);
+        assert_eq!(code(&o), 0, "{}", err(&o));
+    }
+    let n = d.logfile("notify-send.log");
+    assert_eq!(n.matches("conflict copy").count(), 1, "{n}");
+    assert!(n.contains("magic drive docs"), "{n}");
+}
+
+#[test]
+fn install_writes_template_unit_and_enables() {
+    let d = D::new();
+    d.init_push();
+    d.logger("systemctl", "");
+    d.logger("loginctl", "echo Linger=no");
+    let o = d.run(&["install", "docs"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let unit = d.t().join("config/systemd/user/magic-drive@.service");
+    let text = fs::read_to_string(&unit).unwrap();
+    assert!(text.contains(" drive run %i\n"), "{text}");
+    assert!(text.contains("Description=magic drive job %i"), "{text}");
+    assert_eq!(
+        d.logfile("systemctl.log"),
+        "--user daemon-reload\n--user enable --now magic-drive@docs.service\n"
+    );
+    assert!(err(&o).contains("enable-linger"), "{}", err(&o));
+    // A changed unit is not overwritten without --force.
+    fs::write(&unit, "old").unwrap();
+    let o = d.run(&["install", "docs"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+    assert_eq!(fs::read_to_string(&unit).unwrap(), "old");
+    let o = d.run(&["install", "docs", "--force"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(fs::read_to_string(&unit).unwrap().contains("drive run %i"));
+}
+
+#[test]
+fn uninstall_disables() {
+    let d = D::new();
+    d.init_push();
+    d.logger("systemctl", "");
+    let o = d.run(&["uninstall", "docs"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert_eq!(
+        d.logfile("systemctl.log"),
+        "--user disable --now magic-drive@docs.service\n"
+    );
+}

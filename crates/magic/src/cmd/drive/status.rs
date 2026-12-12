@@ -65,6 +65,11 @@ pub fn conflicts(paths: &[String], host: &str) -> Vec<String> {
         .collect()
 }
 
+/// Names in `new` that are not in `old` (conflict copies to notify about).
+pub fn new_conflicts(old: &[String], new: &[String]) -> Vec<String> {
+    new.iter().filter(|n| !old.contains(n)).cloned().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -119,6 +124,15 @@ mod tests {
         assert_eq!(h(Status::NeedsResync), h(Status::Blocked));
         assert!(h(Status::Error).contains("stderr"));
         assert_eq!(h(Status::New), "hint: drive once docs");
+    }
+
+    #[test]
+    fn new_conflict_diff() {
+        let o = vec!["a".to_string(), "b".to_string()];
+        let n = vec!["b".to_string(), "c".to_string()];
+        assert_eq!(new_conflicts(&o, &n), ["c"]);
+        assert!(new_conflicts(&n, &n).is_empty());
+        assert_eq!(new_conflicts(&[], &o), ["a", "b"]);
     }
 
     #[test]
