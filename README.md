@@ -28,6 +28,21 @@ Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, 
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
 Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).
 
+## Palette screenshots
+
+Mock data (`--mock`), headless sway at scale 2; regenerate with `bash scripts/palette-screenshots.sh`.
+
+|                                                                           |                                                                           |
+| ------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| ![Root list](docs/screenshots/root.png) Root list                         | ![Ideas](docs/screenshots/ideas.png) Ideas (`>id`)                        |
+| ![Prompts](docs/screenshots/prompts.png) Prompts (`>p`)                   | ![Bookmarks](docs/screenshots/bookmarks.png) Bookmarks (`>b`)             |
+| ![Repo files](docs/screenshots/files.png) Repo files (`>f`)               | ![Add a todo](docs/screenshots/todos.png) Add a todo                      |
+| ![Business capture](docs/screenshots/business.png) Business capture       | ![Claude usage](docs/screenshots/preview.png) Claude usage (`>u`)         |
+| ![Loading](docs/screenshots/loading.png) Loading state                    | ![Built-in editor](docs/screenshots/editor.png) Built-in editor, markdown |
+| ![Theme list](docs/screenshots/theme-list.png) `magic palette theme list` | ![light](docs/screenshots/theme-light.png) Theme `light`                  |
+| ![midnight](docs/screenshots/theme-midnight.png) Theme `midnight`         | ![warm](docs/screenshots/theme-warm.png) Theme `warm`                     |
+| ![pastel](docs/screenshots/theme-pastel.png) Theme `pastel`               | ![cyberpunk](docs/screenshots/theme-cyberpunk.png) Theme `cyberpunk`      |
+
 ## Repo template notes
 
 Generated from hull 0.25.0.
