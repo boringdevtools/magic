@@ -290,6 +290,7 @@ impl Complete for Completer {
         let cx = context(text, cursor);
         let mut out = Candidates {
             start: cx.start,
+            end: cursor,
             quote: cx.quote,
             ..Default::default()
         };
@@ -510,5 +511,14 @@ mod tests {
         let m = many.merge().unwrap();
         assert_eq!((m.insert.as_str(), m.menu.len()), ("feat/", 2));
         assert!(Candidates::default().merge().is_none());
+    }
+
+    #[test]
+    fn candidates_end_at_cursor() {
+        let mut c = Completer::new(CompleteCfg::default());
+        c.cwd = Some(PathBuf::from(env!("CARGO_MANIFEST_DIR")));
+        let r = c.complete("ls src/ma x", 9);
+        assert_eq!((r.start, r.end), (3, 9));
+        assert!(r.items.iter().any(|i| i.text == "src/main.rs"), "{r:?}");
     }
 }

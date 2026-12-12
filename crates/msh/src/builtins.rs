@@ -77,7 +77,16 @@ pub fn run(sh: &mut Shell, argv: &[String], out: &mut dyn Write) -> i32 {
         }
         "ee" => {
             if matches!(a1, Some("exec" | "decrypt")) {
-                return sh.run_text(&format!("magic env {}", join_quoted(args)));
+                let inp = match sh.pending_in.take() {
+                    Some(p) => format!(" < {}", quote(&p)),
+                    None => String::new(),
+                };
+                let shell = sh.vars.remove("MAGIC_SHELL");
+                let st = sh.run_text(&format!("magic env {}{inp}", join_quoted(args)));
+                if let Some(v) = shell {
+                    sh.vars.insert("MAGIC_SHELL".into(), v);
+                }
+                return st;
             }
             let env = vec![("MAGIC_EE_WRAP".into(), "2".into())];
             wrapped(sh, "ee", &["magic", "env"], args, env)
@@ -238,7 +247,12 @@ fn wrapped(
 ) -> i32 {
     let mut argv: Vec<String> = base.iter().map(|s| s.to_string()).collect();
     argv.extend(args.iter().cloned());
+    // the child must not see msh's own MAGIC_SHELL (it would pick the wrong glue)
+    let shell = sh.vars.remove("MAGIC_SHELL");
     let (st, out) = sh.run_captured(argv, env);
+    if let Some(v) = shell {
+        sh.vars.insert("MAGIC_SHELL".into(), v);
+    }
     if st != 0 {
         return st;
     }

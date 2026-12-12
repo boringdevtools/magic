@@ -24,6 +24,8 @@ pub struct Shell {
     pub exit: Option<i32>,
     /// Stdout of `$(…)` (and ee/eee) while it runs.
     capture: Option<OwnedFd>,
+    /// `ee … < file`: stdin file for the `magic` child of ee/eee (consumed by `run_captured`).
+    pub(crate) pending_in: Option<String>,
     pub(crate) source_depth: u8,
     fn_depth: u8,
 }
@@ -174,6 +176,7 @@ impl Shell {
             jobs: Jobs::new(interactive),
             exit: None,
             capture: None,
+            pending_in: None,
             source_depth: 0,
             fn_depth: 0,
         }
@@ -371,7 +374,10 @@ impl Shell {
         if is_builtin(&name) || self.fns.contains_key(&name) {
             // D1: `VAR=x builtin` applies for that call and is restored.
             // v1: builtins and native fns take only `>` / `>>`
-            if redirs.iter().any(|r| !matches!(r, Rd::Out(..)))
+            let wrap = matches!(name.as_str(), "ee" | "eee");
+            if redirs
+                .iter()
+                .any(|r| !matches!(r, Rd::Out(..)) && !(wrap && matches!(r, Rd::In(_))))
                 && !matches!(self.fns.get(&name), Some(FnDef::Sh { .. }))
             {
                 err(format_args!("{name}: only > and >> redirects (v1)"));
@@ -399,6 +405,10 @@ impl Shell {
                 Some(FnDef::Sh { .. }) => self.run_stages(argv, env, redirs),
                 None => match redirect(&redirs, (None, None, None)) {
                     Ok((_, out, _)) => {
+                        self.pending_in = redirs.iter().rev().find_map(|r| match r {
+                            Rd::In(p) if wrap => Some(p.clone()),
+                            _ => None,
+                        });
                         let mut w: Box<dyn Write> = match out {
                             Some(fd) => Box::new(File::from(fd)),
                             None => self.out(),
@@ -613,11 +623,8 @@ impl Shell {
             s
         });
         let text = argv.join(" ");
-        let stage = Stage {
-            argv,
-            env,
-            redirs: vec![],
-        };
+        let redirs = self.pending_in.take().map(Rd::In).into_iter().collect();
+        let stage = Stage { argv, env, redirs };
         let saved = self.capture.replace(w.into());
         let control = self.jobs.control && saved.is_none();
         let mut st = self.spawn(vec![stage], &text, false, control);

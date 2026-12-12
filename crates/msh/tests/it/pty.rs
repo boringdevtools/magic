@@ -162,3 +162,14 @@ fn resize_is_seen_by_stty() {
     p.expect("10 40", Duration::from_secs(5)).unwrap();
     assert!(p.wait().success());
 }
+
+/// `MSH_CONFIG` for pty tests: the plain `msh❯ ` prompt, no OSC 7/title.
+pub fn plain_config() -> &'static str {
+    static P: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    P.get_or_init(|| {
+        let p = std::env::temp_dir().join(format!("msh-plain-{}.toml", std::process::id()));
+        let cfg = "[prompt]\nparts = []\nsymbol = \"msh❯ \"\n[term]\ntitle = false\nosc7 = false\n";
+        std::fs::write(&p, cfg).unwrap();
+        p.to_string_lossy().into_owned()
+    })
+}

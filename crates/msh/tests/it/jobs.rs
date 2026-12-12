@@ -15,7 +15,7 @@ impl Sh {
     fn start() -> Option<Sh> {
         let state = tempfile::tempdir().unwrap();
         let env = [
-            ("MSH_CONFIG", "/dev/null"),
+            ("MSH_CONFIG", crate::pty::plain_config()),
             ("MSH_NO_ATUIN", "1"),
             ("TERM", "xterm"),
             ("XDG_STATE_HOME", state.path().to_str().unwrap()),

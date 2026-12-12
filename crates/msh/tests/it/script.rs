@@ -272,3 +272,71 @@ fn script_fn_recursion_is_bounded() {
     assert_eq!(o.out, "alive\n");
     assert!(o.err.contains("f: fn calls nested too deep"), "{}", o.err);
 }
+
+// T9: ee/eee wrappers against a stub `magic` (mode = first arg after `env`/`repo`).
+fn stub_magic(e: &Env) {
+    use std::os::unix::fs::PermissionsExt;
+    let body = r#"#!/bin/sh
+{ printf 'argv:%s\n' "$*"; printf 'wrap=%s initv=%s shell=%s\n' "${MAGIC_EE_WRAP-}" "${MAGIC_INIT_V-}" "${MAGIC_SHELL-}"; } >> "$LOG"
+case "$2" in
+ok) printf "export A='x y'\n"; printf 'export B="q'"'"'q"\n' ;;
+fail) echo 'export A=z'; exit 3 ;;
+empty) ;;
+decrypt) echo 'export C=1' ;;
+new) cat > "$LOG.stdin" ;;
+cd) printf "cd '%s'\n" "$CDDIR" ;;
+esac
+"#;
+    let p = e.path("bin/magic");
+    std::fs::write(&p, body).unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn script_ee_eee_wrappers() {
+    let e = Env::new();
+    stub_magic(&e);
+    let o = e.stdin("ee ok\necho \"A=[$A] B=[$B]\"\n");
+    assert_eq!(o.out, "A=[x y] B=[q'q]\n", "{}", o.err);
+    let o = e.stdin("ee fail\necho \"s=$? A=[$A]\"\n");
+    assert_eq!(o.out, "s=3 A=[]\n", "{}", o.err);
+    let o = e.stdin("ee empty\necho \"s=$?\"\n");
+    assert_eq!(o.out, "s=0\n", "{}", o.err);
+    let o = e.stdin("ee decrypt x\necho \"C=[$C]\"\n");
+    assert_eq!(o.out, "export C=1\nC=[]\n", "{}", o.err);
+    // stdin
+    std::fs::write(e.path("in.txt"), "secret\n").unwrap();
+    let o = e.stdin("ee new x --from - < in.txt\necho \"s=$?\"\n");
+    assert_eq!(o.out, "s=0\n", "{}", o.err);
+    assert_eq!(
+        std::fs::read_to_string(e.path("log.stdin")).unwrap(),
+        "secret\n"
+    );
+    // eee cd
+    std::fs::create_dir(e.path("a b")).unwrap();
+    let mut c = e.cmd(&[]);
+    c.env("CDDIR", e.path("a b")).env("MAGIC_SHELL", "zsh");
+    c.stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    use std::io::Write;
+    let mut ch = c.spawn().unwrap();
+    ch.stdin
+        .take()
+        .unwrap()
+        .write_all(b"eee cd\npwd\nee ok\nee decrypt y\n")
+        .unwrap();
+    let o = Out::from(ch.wait_with_output().unwrap());
+    assert_eq!(
+        o.out.lines().next().unwrap_or_default(),
+        e.path("a b").canonicalize().unwrap().display().to_string()
+    );
+    let log = e.log();
+    assert!(log.contains("wrap=2 initv=2 shell=\n"), "{log}");
+    assert!(
+        log.contains("argv:repo cd\nwrap= initv=2 shell=\n"),
+        "{log}"
+    );
+    assert!(log.contains("argv:env decrypt y\n"), "{log}");
+    assert!(!log.contains("shell=zsh"), "{log}");
+}
