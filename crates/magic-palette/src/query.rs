@@ -5,7 +5,7 @@
 //! submitted); a prefix-less main mode (e.g. `search`) is queried alone as the main search.
 //! Plugins are not loaded here (built-ins only).
 //!
-//! `magic palette query` execs `magic-palette query` (this), so the built-in modes are not linked
+//! `magic palette query` runs `magic-palette query` (this), so the built-in modes are not linked
 //! into `magic` (plan section 8: `magic` growth ≤ 1 MB). Owner: T1.8, moved in T5.2.
 
 use std::io::Write;

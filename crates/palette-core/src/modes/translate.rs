@@ -192,40 +192,66 @@ impl KeyStore for NoKeyring {
 
 /// The OS keyring through [`crate::fx::secret`] (feature `keyring`; `magic` builds without it).
 /// Reads `magic-palette`/`deepl-api-key`, then kaihuman's `kaihuman-palette` / `lifosy-palette`
-/// entries; writes only the first. An empty stored value counts as no key.
-pub struct OsKeys;
+/// entries only while ours is absent; writes only ours, so an empty value ("forget") also hides
+/// the old entries. A keyring that cannot be reached (no Secret Service) counts as no key, so the
+/// mode shows the setup hint. One lookup per daemon run; `set` updates the cached value.
+pub struct OsKeys {
+    store: fn() -> Option<Box<dyn crate::fx::secret::SecretStore>>,
+    cache: std::sync::Mutex<Option<Option<String>>>,
+}
 
 const KEY_USER: &str = "deepl-api-key";
 const KEY_SERVICES: &[&str] = &["magic-palette", "kaihuman-palette", "lifosy-palette"];
 
-impl KeyStore for OsKeys {
-    fn get(&self) -> Result<Option<String>, String> {
-        let Some(store) = crate::fx::secret::os_store() else {
-            return Ok(None);
-        };
-        let mut first_err = None;
-        for svc in KEY_SERVICES {
+impl OsKeys {
+    pub fn new(store: fn() -> Option<Box<dyn crate::fx::secret::SecretStore>>) -> OsKeys {
+        OsKeys {
+            store,
+            cache: std::sync::Mutex::new(None),
+        }
+    }
+
+    fn lookup(&self) -> Option<String> {
+        let store = (self.store)()?;
+        for (i, svc) in KEY_SERVICES.iter().enumerate() {
             match store.get(svc, KEY_USER) {
-                Ok(Some(v)) if !v.trim().is_empty() => return Ok(Some(v.trim().to_string())),
+                // Ours, even empty, decides; the old palette's entries only fill in for none.
+                Ok(Some(v)) if i == 0 => {
+                    return Some(v.trim().to_string()).filter(|v| !v.is_empty());
+                }
+                Ok(Some(v)) if !v.trim().is_empty() => return Some(v.trim().to_string()),
                 Ok(_) => {}
-                Err(e) => first_err = first_err.or(Some(e)),
+                Err(_) => return None,
             }
         }
-        first_err.map_or(Ok(None), Err)
+        None
+    }
+}
+
+impl KeyStore for OsKeys {
+    fn get(&self) -> Result<Option<String>, String> {
+        let mut c = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if c.is_none() {
+            *c = Some(self.lookup());
+        }
+        Ok(c.clone().flatten())
     }
 
     fn set(&self, key: &str) -> Result<(), String> {
-        match crate::fx::secret::os_store() {
-            Some(store) => store.set(KEY_SERVICES[0], KEY_USER, key.trim()),
-            None => NoKeyring.set(key),
-        }
+        let Some(store) = (self.store)() else {
+            return NoKeyring.set(key);
+        };
+        store.set(KEY_SERVICES[0], KEY_USER, key.trim())?;
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Some(key.trim().to_string()).filter(|k| !k.is_empty()));
+        Ok(())
     }
 }
 
 /// The real keyring when this build has one, else [`NoKeyring`].
 fn default_keys() -> Arc<dyn KeyStore> {
     if crate::fx::secret::os_store().is_some() {
-        Arc::new(OsKeys)
+        Arc::new(OsKeys::new(crate::fx::secret::os_store))
     } else {
         Arc::new(NoKeyring)
     }
@@ -473,6 +499,50 @@ mod tests {
             text: format!("{target} text"),
             detected_source: src.into(),
         }
+    }
+
+    #[test]
+    fn os_keys_forget_hides_the_old_palette_entry_and_errors_are_no_key() {
+        use crate::fx::secret::SecretStore;
+        use std::collections::HashMap;
+        static MEM: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+        static FAIL: Mutex<bool> = Mutex::new(false);
+        struct Mem;
+        impl SecretStore for Mem {
+            fn get(&self, s: &str, _u: &str) -> Result<Option<String>, String> {
+                if *FAIL.lock().unwrap() {
+                    return Err("no Secret Service".into());
+                }
+                Ok(MEM.lock().unwrap().get_or_insert_default().get(s).cloned())
+            }
+            fn set(&self, s: &str, _u: &str, v: &str) -> Result<(), String> {
+                MEM.lock()
+                    .unwrap()
+                    .get_or_insert_default()
+                    .insert(s.into(), v.into());
+                Ok(())
+            }
+        }
+        fn mem() -> Option<Box<dyn SecretStore>> {
+            Some(Box::new(Mem))
+        }
+        MEM.lock()
+            .unwrap()
+            .get_or_insert_default()
+            .insert("kaihuman-palette".into(), "old".into());
+        assert_eq!(OsKeys::new(mem).get(), Ok(Some("old".into())));
+        let k = OsKeys::new(mem);
+        k.set("").unwrap();
+        assert_eq!(k.get(), Ok(None));
+        assert_eq!(
+            OsKeys::new(mem).get(),
+            Ok(None),
+            "forgotten for a new run too"
+        );
+        k.set(" new ").unwrap();
+        assert_eq!(k.get(), Ok(Some("new".into())));
+        *FAIL.lock().unwrap() = true;
+        assert_eq!(OsKeys::new(mem).get(), Ok(None));
     }
 
     #[test]

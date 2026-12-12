@@ -16,7 +16,7 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
 ## palette-core
 
 - Plan: `docs/plans/palette-3-plan.md`. UI-free, musl-safe; `magic` links it (keep it lean: feature `keyring` only for `magic-palette`).
-- Frozen after M0 (plan rule 2): module lists (`lib.rs`, every `mod.rs`), `proto/`, `manifest.rs`, `modes/mod.rs` registry and `Mode`/`Sink`/`Ctx`. A change = one `feat(palette-core)!: proto …` commit touching nothing else.
+- Frozen after M0 (plan rule 2): module lists (`lib.rs`, every `mod.rs`), `proto/`, `manifest.rs`, `modes/mod.rs` registry and `Mode`/`Sink`/`Ctx`. A change = one `feat(palette-core)!: proto …` commit touching nothing else. After M5 (single session) the freeze is lifted; exception taken: `modes::reserved_prefixes` became a const list (T5.2, keeps the built-ins out of `magic`).
 - Protocol goldens: `tests/fixtures/proto/{host,plugin}-<type>.jsonl` (canonical encoding = struct field order), plus `unknown-field`, `unknown-type`, `stale-id`; `oversize` is generated in `proto::tests`.
 - Built-in modes: each file keeps `pub fn new(ctx: Ctx) -> Box<dyn Mode>`; the registry calls it.
 - Exception to the one-binary rule: the plan names `tests/perf.rs` (and in magic-palette `tests/{ui,smoke}.rs`) as separate binaries (release/GUI runs).

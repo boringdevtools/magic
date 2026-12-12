@@ -8,8 +8,10 @@
         "Cargo.toml",
         "$TURBO_ROOT$/Cargo.toml",
         "$TURBO_ROOT$/Cargo.lock",
-        "$TURBO_ROOT$/scripts/palette-deps.sh"
+        "$TURBO_ROOT$/scripts/palette-deps.sh",
+        "$TURBO_ROOT$/scripts/palette-build.sh"
       ],
+      "env": ["CI"],
       "outputs": ["$TURBO_ROOT$/target/release/magic-palette"]
     },
     "lint": {

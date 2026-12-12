@@ -389,12 +389,15 @@ impl App {
                                     })),
                                     error: None,
                                 },
-                                Err(e) => HostMsg::EffectResult {
-                                    rid,
-                                    ok: false,
-                                    value: None,
-                                    error: Some(e),
-                                },
+                                Err(e) => {
+                                    eprintln!("magic-palette: run_background: {e}");
+                                    HostMsg::EffectResult {
+                                        rid,
+                                        ok: false,
+                                        value: None,
+                                        error: Some(e),
+                                    }
+                                }
                             };
                             p.send(msg);
                         });

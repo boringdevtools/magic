@@ -12,6 +12,16 @@ done
 [ ${#missing[@]} -eq 0 ] && exit 0
 pkgs=(pkg-config libxkbcommon-dev libfontconfig1-dev)
 if [ "${CI:-}" = true ] && command -v apt-get >/dev/null; then
+  # Turbo runs several palette tasks at once: one installer at a time, then check again.
+  if command -v flock >/dev/null; then
+    exec 9>"${TMPDIR:-/tmp}/magic-palette-deps.lock"
+    flock 9
+    missing=()
+    for lib in xkbcommon fontconfig; do
+      pkg-config --exists "$lib" 2>/dev/null || missing+=("$lib")
+    done
+    [ ${#missing[@]} -eq 0 ] && exit 0
+  fi
   sudo=()
   [ "$(id -u)" -eq 0 ] || sudo=(sudo)
   "${sudo[@]}" apt-get update -qq
