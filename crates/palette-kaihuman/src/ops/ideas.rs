@@ -224,6 +224,25 @@ fn create(cx: &Ctx, file: &NewIdeaFile, action: &str, message: String) -> Result
         .id(file.slug.as_str()))
 }
 
+/// A new idea file already built (the palette's braindump promotion): create-only, so an idea
+/// of that slug is a conflict. `slug` is the id of the result.
+pub fn put_new(
+    cx: &Ctx,
+    path: &str,
+    slug: &str,
+    content: &str,
+    message: &str,
+) -> Result<Outcome, KhError> {
+    if cx.store.read(path)?.is_some() {
+        return Err(KhError::Conflict(format!("{path} already exists")));
+    }
+    let c = cx.store.commit(
+        &[Change::put(path, content, Base::Absent)],
+        &cx.message(message),
+    )?;
+    Ok(Outcome::new("idea.new").committed(&c).path(path).id(slug))
+}
+
 /// What `kh idea new` makes of its text: the first non-empty line is the title; when there is
 /// more, all of it is kept as the braindump.
 pub fn split_text(text: &str) -> (String, Option<String>) {
@@ -366,4 +385,22 @@ pub fn import(cx: &Ctx, text: &str, by: &str) -> Result<Vec<Result<Outcome, KhEr
                 .with("created", created.get()))
         })
         .collect())
+}
+
+#[cfg(test)]
+mod put_new_tests {
+    use super::*;
+
+    #[test]
+    fn put_new_creates_once() {
+        let m = crate::store::mem::MemStore::new();
+        let c = Ctx::new(&m, "2026-03-04T10:00:00+00:00[UTC]".parse().unwrap());
+        let o = put_new(&c, ".kh/ideas/x.md", "x", "body", "msg").unwrap();
+        assert_eq!(o.id.as_deref(), Some("x"));
+        assert_eq!(m.text(".kh/ideas/x.md").unwrap(), "body");
+        assert!(matches!(
+            put_new(&c, ".kh/ideas/x.md", "x", "again", "msg"),
+            Err(KhError::Conflict(_))
+        ));
+    }
 }

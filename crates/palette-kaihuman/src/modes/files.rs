@@ -12,13 +12,14 @@ use std::collections::BTreeMap;
 
 use palette_core::proto::{Item, PromptStep, StepKind};
 
+use crate::error::KhError;
 use crate::formats::dates::today;
-use crate::formats::entries::{
-    ActionLogEntryInput, EventInput, TodoEntry, add_action_log_entry, add_command_entry,
-    add_event_entry, add_prompt_entry, add_todo_entry,
-};
-use crate::gh::client::{Read, TreeEntry};
+use crate::gh::client::TreeEntry;
 use crate::gh::paths::{ENTRY_SUFFIXES, console_file_url, is_entry_path};
+use crate::ops::{
+    Ctx as OpCtx, Outcome, commands as ops_commands, events as ops_events, log as ops_log,
+    prompts as ops_prompts, todos as ops_todos,
+};
 use crate::plugin::{Act, Cx, KMode, Query, Req, item_id};
 
 const MODE: &str = "files";
@@ -33,8 +34,8 @@ pub struct EntryKind {
     pub entry: &'static str,
     /// `(label, initial value)`; asked in order.
     pub prompts: &'static [PromptSpec],
-    /// The file with the entry added; `Err` is the message to show.
-    pub add: fn(&str, &[String], i64) -> Result<String, String>,
+    /// Adds the answers to the file through the `kh` op for that kind (`Err` is shown).
+    pub add: fn(&OpCtx, &str, &[String]) -> Result<Outcome, KhError>,
 }
 
 fn general() -> String {
@@ -45,8 +46,8 @@ fn answer(answers: &[String], i: usize) -> &str {
     answers.get(i).map(String::as_str).unwrap_or("")
 }
 
-fn msg(e: anyhow::Error) -> String {
-    e.to_string()
+fn some(s: &str) -> Option<&str> {
+    Some(s).filter(|s| !s.trim().is_empty())
 }
 
 /// The files the palette can add to (same order as REF `ENTRY_KINDS`).
@@ -55,25 +56,22 @@ pub static ENTRY_KINDS: [EntryKind; 5] = [
         suffix: ".todos.md",
         entry: "a todo",
         prompts: &[("What needs to be done? #tags", None)],
-        add: |content, a, now| {
-            let entry = TodoEntry {
-                text: answer(a, 0).into(),
-                ..TodoEntry::default()
-            };
-            add_todo_entry(content, &entry, now).map_err(msg)
+        add: |cx, path, a| {
+            ops_todos::add(
+                cx,
+                &ops_todos::AddInput {
+                    text: answer(a, 0).into(),
+                    list: Some(path.into()),
+                    ..Default::default()
+                },
+            )
         },
     },
     EntryKind {
         suffix: ".actionlog.md",
         entry: "an action",
         prompts: &[("What happened? #tags", None)],
-        add: |content, a, now| {
-            let entry = ActionLogEntryInput {
-                description: answer(a, 0).into(),
-                ..ActionLogEntryInput::default()
-            };
-            add_action_log_entry(content, &entry, now).map_err(msg)
-        },
+        add: |cx, path, a| ops_log::add(cx, answer(a, 0), &[], Some(path), None),
     },
     EntryKind {
         suffix: ".events.csv",
@@ -84,23 +82,24 @@ pub static ENTRY_KINDS: [EntryKind; 5] = [
             ("Start date (YYYY-MM-DD)", Some(today)),
             ("End date (YYYY-MM-DD) — empty for one day", None),
         ],
-        add: |content, a, _| {
-            let entry = EventInput {
-                name: answer(a, 0).into(),
-                r#type: answer(a, 1).into(),
-                start_date: answer(a, 2).into(),
-                end_date: Some(answer(a, 3).into()),
-            };
-            add_event_entry(content, &entry).map_err(msg)
+        add: |cx, path, a| {
+            ops_events::add(
+                cx,
+                path,
+                &ops_events::NewEvent {
+                    name: answer(a, 0),
+                    r#type: some(answer(a, 1)),
+                    start: answer(a, 2),
+                    end: some(answer(a, 3)),
+                },
+            )
         },
     },
     EntryKind {
         suffix: ".prompts.md",
         entry: "a prompt",
         prompts: &[("Title #tags", None), ("Prompt", None)],
-        add: |content, a, _| {
-            add_prompt_entry(content, answer(a, 0), &[], answer(a, 1)).map_err(msg)
-        },
+        add: |cx, path, a| ops_prompts::add(cx, answer(a, 0), &[], answer(a, 1), Some(path)),
     },
     EntryKind {
         suffix: ".commands.md",
@@ -109,9 +108,7 @@ pub static ENTRY_KINDS: [EntryKind; 5] = [
             ("Title #tags", None),
             ("Command — {{name}} for a parameter", None),
         ],
-        add: |content, a, _| {
-            add_command_entry(content, answer(a, 0), &[], answer(a, 1), None).map_err(msg)
-        },
+        add: |cx, path, a| ops_commands::add(cx, answer(a, 0), &[], answer(a, 1), "", Some(path)),
     },
 ];
 
@@ -145,22 +142,11 @@ pub fn answers(inputs: &BTreeMap<String, String>) -> Vec<String> {
         .collect()
 }
 
-/// Reads `path`, adds the entry and writes it back over the version read: a change made in the
-/// console meanwhile fails the write rather than being overwritten. A file not there yet is
-/// created.
+/// Adds the entry through the `kh` op of its kind, over the version in the repository: a change
+/// made in the console meanwhile is re-applied or fails, never overwritten. A file not there yet
+/// is created.
 pub fn add_entry(cx: &Cx, path: &str, kind: &EntryKind, answers: &[String]) -> Result<(), String> {
-    let gh = cx.gh()?;
-    let (content, sha) = match gh.read(path, None)? {
-        Read::Found { content, sha, .. } => (content, Some(sha)),
-        Read::Missing | Read::NotModified => (String::new(), None),
-    };
-    let next = (kind.add)(&content, answers, cx.now_ms() as i64)?;
-    gh.write(
-        path,
-        &next,
-        sha.as_deref(),
-        &format!("Add to {path} via the desktop palette"),
-    )
+    super::run_op(cx, |o| (kind.add)(o, path, answers)).map(|_| ())
 }
 
 /// Every such blob of a tree listing, sorted by path.
@@ -278,6 +264,11 @@ fn writable(path: &str) -> Result<&'static EntryKind, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::formats::entries::{
+        ActionLogEntryInput, EventInput, TodoEntry, add_action_log_entry, add_command_entry,
+        add_event_entry, add_prompt_entry, add_todo_entry,
+    };
+    use crate::store::mem::MemStore;
 
     fn blob(path: &str, kind: &str) -> TreeEntry {
         TreeEntry {
@@ -323,21 +314,78 @@ mod tests {
         assert_eq!(answers(&inputs), ["x", ""]);
     }
 
+    fn ctx(store: &MemStore) -> OpCtx<'_> {
+        OpCtx::new(store, "2026-03-04T10:20:30+00:00[UTC]".parse().unwrap())
+    }
+
+    const NOW_MS: i64 = 1_772_619_630_000; // 2026-03-04T10:20:30Z
+
+    fn add(store: &MemStore, path: &str, a: &[&str]) -> Result<Outcome, KhError> {
+        let a: Vec<String> = a.iter().map(|s| s.to_string()).collect();
+        (entry_kind_of(path).unwrap().add)(&ctx(store), path, &a)
+    }
+
+    /// The palette writes the bytes `kh` writes: the ops are the truth, and the formats the
+    /// palette used before give the same file.
     #[test]
-    fn missing_answers_read_as_empty() {
-        let kind = entry_kind_of("e.events.csv").unwrap();
-        let err = (kind.add)("", &[], 0).unwrap_err();
-        assert_eq!(err, "An event needs a name");
-        let kind = entry_kind_of("p.prompts.md").unwrap();
+    fn entries_are_the_bytes_of_the_old_writers() {
+        // An existing list is picked by path; the file starts empty as the entry files do.
+        let s = MemStore::with(&[("a.todos.md", "")]);
+        add(&s, "a.todos.md", &["Buy milk #home"]).unwrap();
+        let entry = TodoEntry {
+            text: "Buy milk #home".into(),
+            ..TodoEntry::default()
+        };
+        let no_id = |t: String| t.split("::id::").next().unwrap().to_string();
         assert_eq!(
-            (kind.add)("", &[], 0).unwrap_err(),
-            "A prompt needs a title"
+            no_id(s.text("a.todos.md").unwrap()),
+            no_id(add_todo_entry("", &entry, NOW_MS).unwrap())
         );
-        let kind = entry_kind_of("c.commands.md").unwrap();
+        add(&s, "l.actionlog.md", &["Did it #x"]).unwrap();
+        let entry = ActionLogEntryInput {
+            description: "Did it #x".into(),
+            ..ActionLogEntryInput::default()
+        };
         assert_eq!(
-            (kind.add)("", &["t".into()], 0).unwrap_err(),
-            "Nothing to add"
+            s.text("l.actionlog.md").unwrap(),
+            add_action_log_entry("", &entry, NOW_MS).unwrap()
         );
+        add(&s, "e.events.csv", &["Party", "general", "2026-05-01", ""]).unwrap();
+        let ev = EventInput {
+            name: "Party".into(),
+            r#type: "general".into(),
+            start_date: "2026-05-01".into(),
+            end_date: Some(String::new()),
+        };
+        assert_eq!(
+            s.text("e.events.csv").unwrap(),
+            add_event_entry("", &ev).unwrap()
+        );
+        add(&s, "p.prompts.md", &["Title #t", "Body"]).unwrap();
+        assert_eq!(
+            s.text("p.prompts.md").unwrap(),
+            add_prompt_entry("", "Title #t", &[], "Body").unwrap()
+        );
+        add(&s, "c.commands.md", &["Run #t", "ls {{dir}}"]).unwrap();
+        assert_eq!(
+            s.text("c.commands.md").unwrap(),
+            add_command_entry("", "Run #t", &[], "ls {{dir}}", None).unwrap()
+        );
+    }
+
+    #[test]
+    fn missing_answers_are_refused() {
+        let s = MemStore::new();
+        for (path, a) in [
+            ("e.events.csv", &[][..]),
+            ("p.prompts.md", &[]),
+            ("c.commands.md", &["t"]),
+            ("a.todos.md", &[]),
+            ("l.actionlog.md", &[]),
+        ] {
+            assert!(add(&s, path, a).is_err(), "{path}");
+        }
+        assert!(s.text("e.events.csv").is_none());
     }
 
     #[test]

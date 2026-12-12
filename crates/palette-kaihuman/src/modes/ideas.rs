@@ -140,12 +140,6 @@ fn listed(gh: &Client, files: Vec<IdeaFile>) -> Vec<Listed> {
         .collect()
 }
 
-fn now_zoned(cx: &Cx) -> Zoned {
-    jiff::Timestamp::from_millisecond(cx.now_ms() as i64)
-        .unwrap_or_default()
-        .to_zoned(jiff::tz::TimeZone::system())
-}
-
 fn idea_item(l: &Listed) -> Item {
     let mut item = Item::new(
         item_id(MODE, &format!("idea:{}", l.slug.as_str())),
@@ -267,7 +261,7 @@ impl KMode for Ideas {
     fn query(&self, cx: &Cx, req: &Req, q: &Query) -> Result<(), String> {
         let gh = cx.gh()?;
         let ideas = listed(&gh, fetch(cx, &gh)?);
-        req.items(idea_items(&ideas, &q.text, &now_zoned(cx)), false);
+        req.items(idea_items(&ideas, &q.text, &super::now_zoned(cx)), false);
         Ok(())
     }
 
@@ -275,7 +269,7 @@ impl KMode for Ideas {
         let item = act.item.as_deref().unwrap_or("");
         let gh = cx.gh()?;
         let edit = IdeaEdit {
-            now: now_zoned(cx),
+            now: super::now_zoned(cx),
             author: IDEA_AUTHOR.into(),
         };
         let store = GhStore::new(cx.gh()?);

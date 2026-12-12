@@ -20,6 +20,7 @@ use super::files::{add_entry, answers, entry_kind_of, prompt_steps};
 use crate::config::{Settings, is_repo_name};
 use crate::gh::client::Read;
 use crate::gh::paths::{CONSOLE_URL, is_entry_path, is_note_path};
+use crate::ops::files as ops_files;
 use crate::plugin::{Act, Cx, KMode, Query, Req};
 
 /// The default dump, always offered.
@@ -129,8 +130,8 @@ impl KMode for Actions {
                     if !is_note_path(path) {
                         return Err(format!("Refusing to write to {path}"));
                     }
-                    cx.gh()?
-                        .add_lines(path, &format!("- {}", note.trim()), true)?;
+                    let line = format!("- {}", note.trim());
+                    super::run_op(cx, |o| ops_files::append_lines(o, path, &line, true))?;
                 }
                 req.done(Some(format!("Added to {path}")));
                 Ok(())
