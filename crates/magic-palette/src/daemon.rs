@@ -15,56 +15,45 @@ use palette_core::sock::{self, Bound, Reply};
 use crate::app::{App, AppConfig, Fx, Queue, Report};
 use crate::shell::{self, Kind, NullShell, SHELL_ENV, Shell};
 
-/// Effects until `palette_core::fx` (T1.9) lands: open, copy, notify; the rest report an error.
-pub struct SpawnFx;
+/// Effects through `palette_core::fx`. `run_background` runs on its own thread (the shell thread
+/// never waits on a command): its `effect_result` is `ok` with no value, the outcome goes to the
+/// notification. `secret_set` needs a host masked prompt (not wired yet): error.
+pub struct CoreFx {
+    /// `palette.toml` `terminal`.
+    pub terminal: Option<String>,
+    pub secrets: Option<Box<dyn palette_core::fx::secret::SecretStore>>,
+}
 
-impl Fx for SpawnFx {
+impl Fx for CoreFx {
     fn run(
         &mut self,
-        _mode: &str,
+        mode: &str,
         effect: &palette_core::proto::Effect,
     ) -> Result<Option<serde_json::Value>, String> {
+        use palette_core::fx::{bg, clip, notify, open, save, secret, term};
         use palette_core::proto::Effect as E;
-        use std::io::Write;
-        use std::process::{Command, Stdio};
-        let spawn = |argv: &[&str], input: Option<&str>| -> Result<(), String> {
-            let mut c = Command::new(argv[0]);
-            c.args(&argv[1..])
-                .stdin(if input.is_some() {
-                    Stdio::piped()
-                } else {
-                    Stdio::null()
-                })
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
-            let mut child = c.spawn().map_err(|e| format!("{}: {e}", argv[0]))?;
-            if let (Some(i), Some(mut s)) = (input, child.stdin.take()) {
-                s.write_all(i.as_bytes()).map_err(|e| e.to_string())?;
-            }
-            // Reaped by a detached thread; the daemon never waits on effects.
-            std::thread::spawn(move || child.wait());
-            Ok(())
-        };
-        let opener = if cfg!(target_os = "macos") {
-            "open"
-        } else {
-            "xdg-open"
-        };
+        let plugin = mode.split('.').next().unwrap_or(mode);
         match effect {
-            E::OpenUrl { url } => spawn(&[opener, url], None).map(|_| None),
-            E::Copy { text, .. } => {
-                let tries: &[&[&str]] = &[
-                    &["wl-copy"],
-                    &["xclip", "-selection", "clipboard"],
-                    &["pbcopy"],
-                ];
-                tries
-                    .iter()
-                    .find_map(|a| spawn(a, Some(text)).ok())
-                    .map(|_| None)
-                    .ok_or_else(|| "no clipboard tool (wl-copy, xclip, pbcopy)".to_string())
+            E::OpenUrl { url } => open::open_url(url).map(|_| None),
+            E::Copy { text, .. } => clip::copy(text).map(|_| None),
+            E::Notify { title, body } => {
+                notify::notify(title, body);
+                Ok(None)
             }
-            E::Notify { title, body } => spawn(&["notify-send", title, body], None).map(|_| None),
+            E::RunTerminal { argv } => {
+                term::run_terminal(argv, self.terminal.as_deref()).map(|_| None)
+            }
+            E::RunBackground { argv, notify } => {
+                let (argv, n) = (argv.clone(), *notify);
+                std::thread::spawn(move || bg::run_background(&argv, n));
+                Ok(None)
+            }
+            E::SecretGet { name } => {
+                let store = self.secrets.as_deref().ok_or("no OS keyring")?;
+                secret::secret_get(store, plugin, name).map(|v| v.map(serde_json::Value::String))
+            }
+            E::SaveAs { suggested, text } => save::save_as(suggested, text)
+                .map(|p| Some(serde_json::Value::String(p.display().to_string()))),
             other => Err(format!("{} is not available yet", other.name())),
         }
     }
@@ -97,10 +86,15 @@ pub fn run(opts: Options) -> Result<i32> {
         }
         Bound::Listener(l) => l,
     };
+    let settings = settings(&paths);
+    let fx = CoreFx {
+        terminal: settings.terminal.clone(),
+        secrets: palette_core::fx::secret::os_store(),
+    };
     let cfg = AppConfig {
-        settings: settings(&paths),
+        settings,
         paths: paths.clone(),
-        fx: Box::new(SpawnFx),
+        fx: Box::new(fx),
         plugins: true,
         exe: std::env::current_exe().ok(),
         debug: opts.debug,

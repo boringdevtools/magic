@@ -994,3 +994,167 @@ fn engine_text_editing_keys() {
     assert_eq!(e.text(), "élloX ");
     assert_eq!(e.model().input.cursor, 5);
 }
+
+// ----- review regressions -------------------------------------------------------------------
+
+#[test]
+fn engine_replaced_queries_do_not_leak_requests() {
+    let log = Log::default();
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let mut f = Fake::new(meta("slow", "s", "Slow"), vec![], &log);
+    f.hold = Some(held.clone());
+    let mut t = T::new(vec![f]);
+    t.typ(">s").typ("a").typ("b");
+    // the host drops the replaced queries' answers: only the newest is pending
+    assert_eq!(t.e.pending(), 1);
+    let (_, sink) = held.lock().unwrap().pop().unwrap();
+    sink.items(vec![]);
+    t.e.pump();
+    assert_eq!(t.e.pending(), 0);
+}
+
+#[test]
+fn engine_superseded_action_only_toasts() {
+    let log = Log::default();
+    let held: Arc<Mutex<Vec<Sink>>> = Arc::default();
+    struct Slow(ModeMeta, Arc<Mutex<Vec<Sink>>>);
+    impl Mode for Slow {
+        fn meta(&self) -> &ModeMeta {
+            &self.0
+        }
+        fn query(&mut self, _q: &Query, sink: Sink) {
+            sink.items(vec![it("a", "A"), it("b", "B")]);
+        }
+        fn action(&mut self, _a: &ActionReq, sink: Sink) {
+            self.1.lock().unwrap().push(sink);
+        }
+    }
+    let _ = log;
+    let mut e = Engine::new(
+        vec![Box::new(Slow(meta("x", "x", "X"), held.clone()))],
+        None,
+    );
+    e.show();
+    e.insert(">x");
+    e.key(pk("enter")); // action on A
+    e.key(pk("down"));
+    e.key(pk("enter")); // action on B supersedes
+    let sinks: Vec<Sink> = held.lock().unwrap().drain(..).collect();
+    sinks[0].items(vec![it("late", "late choice")]);
+    e.pump();
+    assert!(e.all_rows().iter().all(|r| r.title != "late choice"));
+    sinks[0].done(Some("first done".into()));
+    sinks[1].more(vec![it("c1", "one")], true);
+    sinks[1].more(vec![it("c2", "two")], false);
+    sinks[1].send(PluginMsg::Items {
+        id: sinks[1].id(),
+        items: vec![],
+        more: false,
+        replace: false,
+        empty_text: None,
+    });
+    e.pump();
+    let titles: Vec<String> = e.all_rows().into_iter().map(|r| r.title).collect();
+    assert_eq!(titles, ["one", "two"], "chunks collected");
+    assert_eq!(e.model().status.as_deref(), Some("B"));
+}
+
+#[test]
+fn engine_remove_mode_with_debounce_pending() {
+    let log = Log::default();
+    let mut a = meta("a", "a", "A");
+    a.main = true;
+    a.debounce_ms = 100;
+    let mut b = meta("b", "b", "B");
+    b.main = true;
+    b.debounce_ms = 100;
+    let mut t = T::new(vec![
+        Fake::new(a, vec![it("1", "one")], &log),
+        Fake::new(b, vec![it("2", "two")], &log),
+    ]);
+    t.typ("o");
+    t.e.remove_mode("a");
+    t.e.poll_at(Instant::now() + Duration::from_secs(1));
+    assert_eq!(t.titles(), ["two"]);
+}
+
+#[test]
+fn engine_debounced_query_does_not_replace_choices() {
+    let log = Log::default();
+    let mut m = meta("kh.cmd", "x", "Commands");
+    m.debounce_ms = 100;
+    let mut f = Fake::new(m, vec![it("cmd", "Commit")], &log);
+    f.on_action = choices;
+    let mut t = T::new(vec![f]);
+    t.typ(">x");
+    t.e.poll_at(Instant::now() + Duration::from_secs(1));
+    t.typ("c"); // schedules a query
+    t.key("enter"); // choices before the deadline
+    t.e.poll_at(Instant::now() + Duration::from_secs(1));
+    assert_eq!(t.titles(), ["git commit -m x", "Run it"]);
+}
+
+#[test]
+fn engine_back_from_children_resubmits() {
+    let log = Log::default();
+    struct Sub(ModeMeta);
+    impl Mode for Sub {
+        fn meta(&self) -> &ModeMeta {
+            &self.0
+        }
+        fn query(&mut self, q: &Query, sink: Sink) {
+            if !q.submit {
+                return sink.items(vec![]);
+            }
+            sink.items(vec![Item {
+                children: true,
+                ..it("r", &format!("result {}", q.text))
+            }]);
+        }
+        fn children(&mut self, _item: &str, sink: Sink) {
+            sink.items(vec![it("c", "child")]);
+        }
+    }
+    let _ = log;
+    let mut m = meta("files", "o", "Files");
+    m.submit = true;
+    let mut e = Engine::new(vec![Box::new(Sub(m))], None);
+    e.show();
+    e.insert(">o");
+    e.insert("cat");
+    e.key(pk("enter"));
+    e.key(pk("tab"));
+    assert_eq!(e.all_rows()[0].title, "child");
+    e.key(pk("esc"));
+    assert_eq!(e.text(), "cat");
+    assert_eq!(e.all_rows()[0].title, "result cat");
+}
+
+#[test]
+fn engine_leading_space_in_mode_keeps_cursor() {
+    let log = Log::default();
+    let mut t = T::new(vec![prompts(&log)]);
+    t.typ(">p").typ("abc").key("home").typ(" ");
+    assert_eq!(t.e.text(), "abc");
+    assert_eq!(t.e.model().input.cursor, 0);
+}
+
+#[test]
+fn engine_handled_effect_with_rid_is_answered() {
+    fn eff(_: &ActionReq, s: &Sink) {
+        s.send(PluginMsg::Effect {
+            rid: Some("r1".into()),
+            effect: Effect::Refresh { mode: "a".into() },
+        });
+        s.done(Some("ok".into()));
+    }
+    let log = Log::default();
+    let mut f = Fake::new(meta("a", "a", "A"), vec![it("x", "X")], &log);
+    f.on_action = eff;
+    let mut t = T::new(vec![f]);
+    t.typ(">a").key("enter");
+    assert!(t.out().contains(&Out::EffectResult {
+        mode: "a".into(),
+        rid: "r1".into()
+    }));
+}

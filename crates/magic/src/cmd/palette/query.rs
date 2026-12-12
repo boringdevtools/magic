@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use palette_core::engine::state::Engine;
-use palette_core::model::{Key, PaletteKey, Row};
+use palette_core::model::Row;
 use palette_core::modes::{Mode, builtins};
 use palette_core::paths::Paths;
 use palette_core::settings::Settings;
@@ -84,18 +84,15 @@ pub fn plan(modes: Vec<Box<dyn Mode>>, mode: Option<&str>, text: &str) -> Result
 pub fn rows(
     modes: Vec<Box<dyn Mode>>,
     text: &str,
-    submit: bool,
     links: &palette_core::modes::Links,
 ) -> (Vec<Row>, bool) {
     let mut e = Engine::new(modes, None);
     e.set_links(links);
     e.show();
     e.set_text(text);
-    let mut ok = e.settle(TIMEOUT);
-    if submit {
-        e.key(PaletteKey::plain(Key::Enter));
-        ok = e.settle(TIMEOUT) && ok;
-    }
+    // Entering a submit mode with text already submits it; never press Enter here (it would run
+    // the first row's action: `query` stays read-only).
+    let ok = e.settle(TIMEOUT);
     (e.all_rows(), ok)
 }
 
@@ -107,14 +104,14 @@ pub fn run(mode: Option<&str>, json: bool, text: &str) -> Result<()> {
         .into_iter()
         .filter(|m| s.mode_enabled(&m.meta().id))
         .collect();
-    let (modes, typed, submit) = match plan(modes, mode, text) {
+    let (modes, typed, _submit) = match plan(modes, mode, text) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("palette: {e}");
             std::process::exit(2);
         }
     };
-    let (rows, ok) = rows(modes, &typed, submit, &links);
+    let (rows, ok) = rows(modes, &typed, &links);
     let out = if json {
         serde_json::to_string(&rows)? + "\n"
     } else {
@@ -191,10 +188,11 @@ mod tests {
     #[test]
     fn palette_query_rows_and_plain() {
         let (_, t, s) = plan(modes(), Some("t"), "hallo").unwrap();
-        let (r, ok) = rows(modes(), &t, s, &Links::default());
+        let _ = s;
+        let (r, ok) = rows(modes(), &t, &Links::default());
         assert!(ok);
         assert_eq!(r[0].title, "submitted hallo");
-        let (r, _) = rows(modes(), ">s up", false, &Links::default());
+        let (r, _) = rows(modes(), ">s up", &Links::default());
         assert_eq!(plain(&r), "# symbols\ntyped up  —  symbols up\n");
     }
 }

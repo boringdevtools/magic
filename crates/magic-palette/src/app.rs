@@ -378,6 +378,19 @@ impl App {
                         }
                     }
                     Out::OpenView { view } => self.open_view(&view),
+                    Out::EffectResult { mode, rid } => {
+                        if let Some(h) = &self.host {
+                            h.send(
+                                &mode,
+                                HostMsg::EffectResult {
+                                    rid,
+                                    ok: true,
+                                    value: None,
+                                    error: None,
+                                },
+                            );
+                        }
+                    }
                     Out::Editor { mode, msg } => self.editor_msg(shell, &mode, msg),
                 }
             }

@@ -59,6 +59,9 @@ pub enum Out {
     Editor { mode: String, msg: PluginMsg },
     /// `open_view` effect: open a plugin view (`<plugin>.<view>`).
     OpenView { view: String },
+    /// Answer an effect the engine handled itself (`hide`, `set_query`, `open_view`, `refresh`)
+    /// that carried a `rid`: send `effect_result{rid, ok:true}` to `mode`'s plugin.
+    EffectResult { mode: String, rid: String },
 }
 
 /// Answers for one request.
@@ -223,6 +226,10 @@ pub struct Engine {
     sink_tx: Sender<Answer>,
     rx: Receiver<Answer>,
     next_id: u64,
+    /// The newest action request; answers to older ones only toast (REF `submitToken`).
+    current_action: Option<u64>,
+    /// `items{more:true}` chunks per action id.
+    action_items: HashMap<u64, Vec<Item>>,
     reqs: HashMap<u64, Req>,
     ranker: Ranker,
 
@@ -301,6 +308,8 @@ impl Engine {
             tx,
             rx,
             next_id: 0,
+            current_action: None,
+            action_items: HashMap::new(),
             reqs: HashMap::new(),
             ranker: Ranker::default(),
             open: false,
@@ -341,8 +350,12 @@ impl Engine {
         self.reset_view();
         self.modes.remove(i);
         self.reqs.clear();
+        self.due.clear();
         self.main_slots.clear();
         self.refilter_tools();
+        if self.open {
+            self.query_main(true);
+        }
         self.rebuild();
     }
 
@@ -435,6 +448,8 @@ impl Engine {
     }
 
     fn reset_view(&mut self) {
+        // A debounced level query belongs to the level being left.
+        self.due.retain(|d| d.main);
         self.level = Level::Main;
         self.prompt = None;
         self.detail = None;
@@ -529,8 +544,10 @@ impl Engine {
         self.offset = 0;
         self.note = None;
         if self.text.starts_with(char::is_whitespace) && matches!(self.level, Level::Mode(_)) {
+            let before = self.char_len();
             self.text = self.text.trim_start().to_string();
-            self.cursor = self.cursor.min(self.char_len());
+            let trimmed = before - self.char_len();
+            self.cursor = self.cursor.saturating_sub(trimmed).min(self.char_len());
         }
         let empty = self.text.trim().is_empty();
         let mode_flags = match &self.level {
@@ -689,7 +706,7 @@ impl Engine {
                     if self.in_children() {
                         self.query_children();
                     } else {
-                        self.query_level(false);
+                        self.back_to_level();
                     }
                 } else {
                     self.level = Level::Main;
@@ -697,6 +714,31 @@ impl Engine {
                     self.query_main(false);
                 }
             }
+        }
+    }
+
+    /// Out of a child list into the mode itself: a submit mode shows its answer again (the text
+    /// it answered back in the input); others query the empty text.
+    fn back_to_level(&mut self) {
+        let Level::Mode(l) = &self.level else { return };
+        let (submit, history) = {
+            let m = self.modes[l.mode].meta();
+            (m.submit, m.history)
+        };
+        match l.answered.clone() {
+            Some(q) if submit => {
+                self.set_text_quiet(&q);
+                self.query_level(true);
+            }
+            _ if submit => {
+                if let Level::Mode(l) = &mut self.level {
+                    l.slot = Slot::default();
+                }
+                if history {
+                    self.query_level(false);
+                }
+            }
+            _ => self.query_level(false),
         }
     }
 
@@ -831,7 +873,9 @@ impl Engine {
         let id = self.new_id(mode, ReqKind::MainQuery);
         // Keep the old rows until the new ones arrive (no flicker), but tie the slot to `id`.
         let slot = self.main_slots.entry(mode).or_default();
-        slot.id = id;
+        let old = std::mem::replace(&mut slot.id, id);
+        // The host drops the replaced query's late answer: forget it here too.
+        self.reqs.remove(&old);
         slot.done = false;
         let q = Query {
             id,
@@ -865,6 +909,7 @@ impl Engine {
         let text = self.query_text(tool.as_ref());
         let id = self.new_id(mode, ReqKind::LevelQuery);
         if let Level::Mode(l) = &mut self.level {
+            self.reqs.remove(&l.slot.id);
             let keep = std::mem::take(&mut l.slot.items);
             l.slot = Slot::waiting(id);
             if !submit {
@@ -896,6 +941,7 @@ impl Engine {
         let mode = l.mode;
         let id = self.new_id(mode, ReqKind::LevelQuery);
         if let Level::Mode(l) = &mut self.level {
+            self.reqs.remove(&l.slot.id);
             l.slot = Slot::waiting(id);
         }
         let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.sink_tx.clone());
@@ -911,6 +957,7 @@ impl Engine {
             },
         );
         let req = ActionReq { id, ..a };
+        self.current_action = Some(id);
         self.note = Some(format!("{}…", ellipsis_free(&title)));
         let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.sink_tx.clone());
         self.modes[mode].action(&req, sink);
@@ -928,7 +975,8 @@ impl Engine {
                 if matches!(self.level, Level::Main) {
                     self.send_main_query(d.mode);
                 }
-            } else if matches!(&self.level, Level::Mode(l) if l.mode == d.mode && l.parents.is_empty())
+            } else if matches!(&self.level, Level::Mode(l)
+                if l.mode == d.mode && l.parents.is_empty() && l.choices.is_none())
             {
                 self.query_level(false);
             }
@@ -1066,7 +1114,57 @@ impl Engine {
                     };
                 }
             }
-            ReqKind::Action { title } => self.action_answer(req.mode, title, msg),
+            ReqKind::Action { title } => {
+                // Chunks (`more:true`) collect until the terminal message.
+                let msg = match msg {
+                    PluginMsg::Items {
+                        id,
+                        items,
+                        more,
+                        replace,
+                        empty_text,
+                    } => {
+                        let acc = self.action_items.entry(id).or_default();
+                        if replace {
+                            acc.clear();
+                        }
+                        acc.extend(items);
+                        if more {
+                            return;
+                        }
+                        let items = self.action_items.remove(&id).unwrap_or_default();
+                        PluginMsg::Items {
+                            id,
+                            items,
+                            more,
+                            replace: true,
+                            empty_text,
+                        }
+                    }
+                    m => m,
+                };
+                if self.current_action == Some(id) {
+                    self.current_action = None;
+                    self.action_answer(req.mode, title, msg);
+                } else {
+                    // Superseded by a newer action: only its outcome as a toast.
+                    match msg {
+                        PluginMsg::Done { toast: Some(t), .. } => {
+                            self.toast = Some(Toast {
+                                text: t,
+                                tone: Tone::Ok,
+                            })
+                        }
+                        PluginMsg::Error { message, .. } => {
+                            self.toast = Some(Toast {
+                                text: message,
+                                tone: Tone::Bad,
+                            })
+                        }
+                        _ => {}
+                    }
+                }
+            }
         }
     }
 
@@ -1164,6 +1262,19 @@ impl Engine {
     }
 
     fn effect(&mut self, mode: String, rid: Option<String>, effect: Effect) {
+        let handled = matches!(
+            effect,
+            Effect::Hide
+                | Effect::SetQuery { .. }
+                | Effect::OpenView { .. }
+                | Effect::Refresh { .. }
+        );
+        if handled && let Some(rid) = &rid {
+            self.out.push(Out::EffectResult {
+                mode: mode.clone(),
+                rid: rid.clone(),
+            });
+        }
         match effect {
             Effect::Hide => {
                 self.out.push(Out::Hide);
