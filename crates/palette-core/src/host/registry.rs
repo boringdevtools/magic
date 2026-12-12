@@ -58,6 +58,14 @@ fn hex(s: &str, n: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
+/// A plugin or market name used as a path component: `[a-z0-9_-]{1,64}`.
+pub fn safe_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 64
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
 /// Parse and validate a lock file.
 pub fn parse_lock(text: &str) -> Result<Lock, String> {
     let l: Lock = toml::from_str(text).map_err(|e| format!("lock.toml: {e}"))?;
@@ -66,7 +74,7 @@ pub fn parse_lock(text: &str) -> Result<Lock, String> {
     }
     for (k, e) in &l.plugin {
         if k.split_once('@')
-            .is_none_or(|(n, m)| n.is_empty() || m.is_empty())
+            .is_none_or(|(n, m)| !safe_name(n) || !safe_name(m))
         {
             return Err(format!("lock.toml: bad key {k:?} (want name@market)"));
         }
@@ -292,6 +300,7 @@ mod tests {
         assert_eq!(parse_lock(&t).unwrap(), l);
         assert!(parse_lock(&t.replace(C40, "abc")).is_err());
         assert!(parse_lock(&t.replace("kaihuman@default", "kaihuman")).is_err());
+        assert!(parse_lock(&t.replace("kaihuman@default", "x@../..")).is_err());
         assert!(parse_lock("schema = 2").is_err());
         assert!(parse_lock("schema = 1\nextra = 1").is_err());
     }
