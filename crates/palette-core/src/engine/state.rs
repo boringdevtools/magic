@@ -205,6 +205,20 @@ struct Entry {
     target: Target,
 }
 
+impl Entry {
+    /// Identity across a rebuild (selection keeping); `None`: not worth keeping.
+    fn key(&self) -> Option<(u8, usize, String)> {
+        match &self.target {
+            Target::Item { mode, item } => Some((0, *mode, item.id.clone())),
+            Target::Recent(i) => Some((1, *i, String::new())),
+            Target::Action(i) => Some((2, *i, String::new())),
+            Target::Enter { prefix, text } => Some((3, 0, format!("{prefix}\0{text}"))),
+            Target::Choice(id) => Some((4, 0, id.clone())),
+            Target::Note => None,
+        }
+    }
+}
+
 /// A query waiting for its mode's debounce.
 #[derive(Debug, Clone)]
 struct Due {
@@ -656,6 +670,22 @@ impl Engine {
         true
     }
 
+    /// Mouse: choose the `row`-th drawn row (REF mousedown = `choose(position)`). `false`
+    /// when there is no such row.
+    pub fn click(&mut self, row: usize) -> bool {
+        if self.detail.is_some() {
+            return false;
+        }
+        let i = self.offset + row;
+        if row >= ROWS || i >= self.entries.len() {
+            return false;
+        }
+        self.selected = i;
+        self.enter();
+        self.rebuild();
+        true
+    }
+
     fn in_children(&self) -> bool {
         matches!(&self.level, Level::Mode(l) if !l.parents.is_empty())
     }
@@ -1017,8 +1047,9 @@ impl Engine {
                 .saturating_duration_since(now)
                 .max(Duration::from_millis(1));
             if let Ok(a) = self.rx.recv_timeout(wait) {
+                let keep = self.kept();
                 self.apply(a);
-                self.rebuild();
+                self.rebuild_keeping(keep);
             }
         }
     }
@@ -1027,13 +1058,14 @@ impl Engine {
 
     /// Apply every answer that arrived. Returns whether anything changed.
     pub fn pump(&mut self) -> bool {
+        let keep = self.kept();
         let mut any = false;
         while let Ok(a) = self.rx.try_recv() {
             self.apply(a);
             any = true;
         }
         if any {
-            self.rebuild();
+            self.rebuild_keeping(keep);
         }
         any
     }
@@ -1046,8 +1078,34 @@ impl Engine {
 
     /// Feed one answer from outside (the plugin host, when it routes its own channel).
     pub fn answer(&mut self, a: Answer) {
+        let keep = self.kept();
         self.apply(a);
+        self.rebuild_keeping(keep);
+    }
+
+    /// The selected row's identity when the user moved there (row 0 = untouched: it follows
+    /// the best match).
+    fn kept(&self) -> Option<(u8, usize, String)> {
+        (self.selected > 0)
+            .then(|| self.entries.get(self.selected).and_then(Entry::key))
+            .flatten()
+    }
+
+    /// Rebuild after answers; a row the user moved to stays selected wherever the refresh puts
+    /// it (no row jumping under the cursor).
+    fn rebuild_keeping(&mut self, keep: Option<(u8, usize, String)>) {
         self.rebuild();
+        if let Some(k) = keep
+            && let Some(i) = self
+                .entries
+                .iter()
+                .position(|e| e.key().as_ref() == Some(&k))
+            && i != self.selected
+        {
+            self.selected = i;
+            self.offset = window::scroll(self.offset, i, self.entries.len(), ROWS);
+            self.highlight_window();
+        }
     }
 
     /// Send new requests' answers to `tx` instead of the engine's own channel; the owner then
@@ -1700,7 +1758,12 @@ impl Engine {
             self.selected = n.saturating_sub(1);
         }
         self.offset = window::scroll(self.offset, self.selected, n, ROWS);
-        // Highlights for the visible window only (masked prompts never get any).
+        self.highlight_window();
+    }
+
+    /// Highlights for the visible window only (masked prompts never get any).
+    fn highlight_window(&mut self) {
+        let n = self.entries.len();
         let masked = self
             .prompt
             .as_ref()
@@ -2126,7 +2189,20 @@ impl Engine {
             })
             .collect();
         let selected = (!rows.is_empty()).then(|| self.selected - self.offset);
-        let status = match (&self.note, self.crumb()) {
+        // REF "Loading <mode>…": the mode's query is in flight (or waiting for its debounce).
+        let loading = match &self.level {
+            Level::Mode(l) if self.prompt.is_none() && self.detail.is_none() => {
+                (!l.slot.done && self.reqs.contains_key(&l.slot.id))
+                    || self.due.iter().any(|d| !d.main)
+            }
+            _ => false,
+        };
+        let note = match (&self.note, loading) {
+            (Some(n), _) => Some(n.clone()),
+            (None, true) => Some("Loading…".to_string()),
+            (None, false) => None,
+        };
+        let status = match (&note, self.crumb()) {
             (Some(n), Some(c)) => Some(format!("{c} · {n}")),
             (Some(n), None) => Some(n.clone()),
             (None, c) => c,

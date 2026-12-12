@@ -1158,3 +1158,69 @@ fn engine_handled_effect_with_rid_is_answered() {
         rid: "r1".into()
     }));
 }
+
+#[test]
+fn engine_async_refresh_keeps_the_selected_item() {
+    // REF shifts the selection when late rows land above it; magic keeps the item itself
+    // (moved by the user) wherever the refresh puts it, so rows never jump under the cursor.
+    let log = Log::default();
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let mut f = Fake::new(meta("slow", "s", "Slow"), vec![], &log);
+    f.hold = Some(held.clone());
+    let mut t = T::new(vec![f]);
+    t.typ(">s");
+    let (_, sink) = held.lock().unwrap().pop().unwrap();
+    sink.more(vec![it("a", "A"), it("b", "B"), it("c", "C")], true);
+    t.e.pump();
+    assert_eq!(t.selected(), "A");
+    t.key("down");
+    assert_eq!(t.selected(), "B");
+    sink.more(
+        vec![it("z", "Z"), it("a", "A"), it("b", "B"), it("c", "C")],
+        true,
+    );
+    t.e.pump();
+    assert_eq!(t.selected(), "B");
+    // the item went away: the index stays (clamped)
+    sink.more(vec![it("a", "A"), it("c", "C")], true);
+    t.e.pump();
+    assert_eq!(t.selected(), "C");
+    // untouched selection (top row) follows the best row
+    t.key("up");
+    assert_eq!(t.selected(), "A");
+    sink.more(vec![it("y", "Y"), it("a", "A"), it("c", "C")], true);
+    t.e.pump();
+    assert_eq!(t.selected(), "Y");
+}
+
+#[test]
+fn engine_click_chooses_the_visible_row() {
+    // REF: mousedown on a row = choose(position); `row` counts from the drawn window's top.
+    let log = Log::default();
+    let mut t = T::new(vec![kh(&log)]);
+    assert_eq!(t.titles(), ["Docs", "Mail", "Calendar"]);
+    assert!(!t.e.click(99)); // past the rows: nothing
+    assert!(t.out().is_empty());
+    assert!(t.e.click(1));
+    assert!(
+        matches!(&t.out()[0], Out::Effect { effect: Effect::OpenUrl { url }, .. } if url.contains("mail"))
+    );
+}
+
+#[test]
+fn engine_loading_note_while_the_mode_query_runs() {
+    // REF: status "Loading <mode>…" until the items land (666).
+    let log = Log::default();
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let mut f = Fake::new(meta("slow", "s", "Slow"), vec![], &log);
+    f.hold = Some(held.clone());
+    let mut t = T::new(vec![f]);
+    t.typ(">s");
+    let status = t.e.model().status.unwrap_or_default();
+    assert!(status.ends_with("Loading…"), "{status}");
+    let (_, sink) = held.lock().unwrap().pop().unwrap();
+    sink.items(vec![it("a", "A")]);
+    t.e.pump();
+    let status = t.e.model().status.unwrap_or_default();
+    assert!(!status.contains("Loading"), "{status}");
+}
