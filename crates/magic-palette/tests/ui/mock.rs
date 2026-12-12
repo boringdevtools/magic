@@ -44,8 +44,9 @@ fn mock_headless_fixture_rows_write_roundtrip_and_isolation() {
     let idea = ".kh/ideas/palette-sticky-notes.md";
     let before = mock.server.file(idea).expect("seeded idea");
 
-    // `>id <slug>: <text>` in one insert: the ideas mode answers with the "Log on …" row first
-    // (typed key by key, later level answers are not shown yet: see the L2 report).
+    // `>id <slug>: <text>` typed key by key: every re-query answers with `replace:false`, and
+    // only the newest answer may show, so Enter hits the "Log on …" row (stale rows would put
+    // "Palette sticky notes" (open) first).
     let shot = tmp.path().join("ideas.png");
     mock.run_script(&[Step::Send(Cmd::Show)]).unwrap();
     // Plugins start after the first frame; kaihuman's `ready` reads the repo's link settings.
@@ -55,11 +56,16 @@ fn mock_headless_fixture_rows_write_roundtrip_and_isolation() {
             .iter()
             .any(|(_, p)| p.ends_with(".kh/command-palette.settings.json"))
     });
-    mock.run_script(&[
-        Step::Wait(Duration::from_millis(300)),
-        key("text:>id palette-sticky-notes: tried the mock run"),
-    ])
-    .unwrap();
+    let mut steps = vec![Step::Wait(Duration::from_millis(300)), key("text:>id")];
+    for c in "palette-sticky-notes: tried the mock run".chars() {
+        steps.push(if c == ' ' {
+            key("space")
+        } else {
+            key(&format!("text:{c}"))
+        });
+        steps.push(Step::Wait(Duration::from_millis(40)));
+    }
+    mock.run_script(&steps).unwrap();
     // The ideas mode read the seeded folder through the fake (fixture rows present).
     wait_until("ideas listed", 20, || {
         mock.server

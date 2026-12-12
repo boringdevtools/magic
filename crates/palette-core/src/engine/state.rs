@@ -72,6 +72,9 @@ struct Slot {
     done: bool,
     empty_text: Option<String>,
     error: Option<String>,
+    /// `items` are an earlier query's rows kept on screen until this request answers: the
+    /// first answer replaces them even with `replace:false` (no stale rows on top).
+    placeholder: bool,
 }
 
 impl Slot {
@@ -99,7 +102,7 @@ impl Slot {
                 empty_text,
                 ..
             } => {
-                if replace {
+                if replace || std::mem::take(&mut self.placeholder) {
                     self.items = items;
                 } else {
                     self.items.extend(items);
@@ -950,6 +953,7 @@ impl Engine {
             let keep = std::mem::take(&mut l.slot.items);
             l.slot = Slot::waiting(id);
             if !submit {
+                l.slot.placeholder = !keep.is_empty();
                 l.slot.items = keep;
             }
             if submit {

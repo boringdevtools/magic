@@ -1224,3 +1224,38 @@ fn engine_loading_note_while_the_mode_query_runs() {
     let status = t.e.model().status.unwrap_or_default();
     assert!(!status.contains("Loading"), "{status}");
 }
+
+#[test]
+fn engine_requery_append_answer_drops_placeholder_rows() {
+    // kaihuman answers with `replace:false`: the rows kept from the earlier query are only a
+    // placeholder, so the newest query's first answer replaces them (no stale rows on top).
+    let log = Log::default();
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let mut f = Fake::new(meta("slow", "s", "Slow"), vec![], &log);
+    f.hold = Some(held.clone());
+    let mut t = T::new(vec![f]);
+    t.typ(">s").typ("p");
+    let (_, sink) = held.lock().unwrap().pop().unwrap();
+    sink.more(vec![it("old", "pal old row")], false);
+    t.e.pump();
+    assert_eq!(t.titles(), ["pal old row"]);
+    t.typ("a").typ("l");
+    let mut h = held.lock().unwrap();
+    let (q, sink) = h.pop().unwrap();
+    assert_eq!(q.text, "pal");
+    let older: Vec<_> = h.drain(..).collect();
+    drop(h);
+    for (_, s) in &older {
+        s.more(vec![it("mid", "pal mid row")], false);
+    }
+    sink.more(vec![it("new", "pal row")], false);
+    t.e.pump();
+    assert_eq!(
+        t.titles(),
+        ["pal row"],
+        "older answers and placeholders dropped"
+    );
+    sink.more(vec![it("new2", "pal row 2")], false);
+    t.e.pump();
+    assert_eq!(t.titles(), ["pal row", "pal row 2"], "later chunks append");
+}
