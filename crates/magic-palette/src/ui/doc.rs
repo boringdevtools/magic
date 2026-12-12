@@ -5,39 +5,102 @@
 //! selector matching. No transitions. The shell paints [`PaletteDoc::document`] as its own
 //! document at (panel x, y) (spike T0.4: `paint_scene` offsets only add).
 
+use std::time::{Duration, Instant};
+
 use anyhow::{Result, anyhow};
 use blitz_dom::NodeId;
 use cascivo_blitz::{App, ColorScheme, InteractiveDocument, Options, Viewport};
 use palette_core::model::{MAX_ROWS, UiModel, View};
+use palette_core::proto::Tone;
 
 use super::detail::DetailNodes;
 use super::list::ListNodes;
 use super::prompt::{MAX_CHOICES, PromptNodes};
-use super::rows::tone_name;
+use super::rows::{ROW_HTML, RowNodes, hint_parts, monogram, tone_name};
 use super::theme::{self, Theme};
 
+/// Loading shows nothing new for this long (no flash), then skeleton rows and `…`.
+pub const LOADING_DELAY: Duration = Duration::from_millis(150);
+/// Footer hint slots (label + up to two keycaps each).
+const FOOT_HINTS: usize = 3;
+const SKELETON_ROWS: usize = 3;
+
 fn skeleton(theme: &Theme) -> String {
-    let row = "<div class=\"row off\"><div class=\"sec off\"></div><div class=\"main\">\
-<span class=\"ico\"></span><span class=\"col\"><span class=\"t\"></span><span class=\"s off\"></span></span>\
-<span class=\"bdg off\"></span><span class=\"hint off\"></span><span class=\"chev off\">&#8250;</span></div></div>";
-    let rows = row.repeat(MAX_ROWS);
-    let choices = "<div class=\"ch off\"></div>".repeat(MAX_CHOICES);
+    let rows = ROW_HTML.repeat(MAX_ROWS);
+    let choices =
+        "<div class=\"ch off\"><span class=\"bar\"></span><span class=\"ct\"></span></div>"
+            .repeat(MAX_CHOICES);
+    let sk = "<div class=\"sk\"><span class=\"ico\"></span><span class=\"col\">\
+<span class=\"b1\"></span><span class=\"b2\"></span></span></div>"
+        .repeat(SKELETON_ROWS);
+    let fh = "<span class=\"fh off\"><span class=\"fl\"></span><span class=\"kc\"></span>\
+<span class=\"kc off\"></span></span>";
+    let fh = fh.repeat(FOOT_HINTS);
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>{css}</style></head><body>\
 <div id=\"panel\">\
 <div id=\"bar\"><span id=\"chip\" class=\"off\"></span><span id=\"pre\"></span>\
 <span id=\"pe\" class=\"off\" style=\"text-decoration:underline\"></span><span id=\"caret\"></span>\
-<span id=\"post\"></span><span id=\"ph\"></span></div>\
+<span id=\"post\"></span><span id=\"ph\"></span><span id=\"cnt\" class=\"off\"></span></div>\
 <div id=\"body\">\
 <div id=\"v-list\">{rows}</div>\
-<div id=\"v-prompt\" class=\"pane off\"><div id=\"p-title\"></div><div id=\"p-step\"></div>\
+<div id=\"empty\" class=\"off\"><div id=\"e-ico\"></div><div id=\"e-t\"></div><div id=\"e-s\"></div></div>\
+<div id=\"skel\" class=\"off\">{sk}</div>\
+<div id=\"v-prompt\" class=\"pane off\"><div id=\"p-title\"></div>\
 <div id=\"p-label\"></div><div id=\"p-err\" class=\"off\"></div>{choices}</div>\
 <div id=\"v-detail\" class=\"pane off\"><div id=\"d-title\"></div><div id=\"d-body\"></div></div>\
+<div id=\"actions\" class=\"off\"></div>\
 </div>\
-<div id=\"foot\"><span id=\"status\"></span><span id=\"toast\" class=\"off\"></span></div>\
+<div id=\"foot\"><span id=\"status\"></span><span id=\"toast\" class=\"off\"></span>\
+<span id=\"fh\">{fh}<span id=\"fsep\" class=\"off\"></span></span></div>\
 </div></body></html>",
         css = theme::css(theme)
     )
+}
+
+/// Footer hints for a frame: `(label, keys)`, left to right (design plan 3, Footer). Until the
+/// engine supplies action hints (round 4 plan) they come from the selected row's `hint`.
+pub fn foot_hints(m: &UiModel) -> Vec<(String, Vec<String>)> {
+    let k = |s: &str| vec![s.to_string()];
+    let esc = |m: &UiModel| {
+        let label = if m.input.prefix.is_empty() {
+            "Close"
+        } else {
+            "Back"
+        };
+        (label.to_string(), k("Esc"))
+    };
+    match &m.view {
+        View::Prompt(_) => vec![("Next".into(), k("↵")), ("Back".into(), k("Esc"))],
+        View::Detail(_) => vec![("Back".into(), k("Esc"))],
+        View::List | View::Editor(_) => {
+            let mut out = Vec::new();
+            if let Some(r) = m.selected.and_then(|i| m.rows.get(i)).filter(|r| !r.note) {
+                if let Some(h) = &r.hint {
+                    out.push(hint_parts(h));
+                }
+                if r.children && !out.iter().any(|(_, keys)| keys == &k("⇥")) {
+                    out.push(("More".into(), k("⇥")));
+                }
+            }
+            out.push(esc(m));
+            out
+        }
+    }
+}
+
+/// `true` while the engine says the list is loading (status `… Loading…`).
+fn loading(m: &UiModel) -> bool {
+    matches!(m.view, View::List) && m.status.as_deref().is_some_and(|s| s.ends_with("Loading…"))
+}
+
+/// The list shows the empty state: only the engine's "No matches" note. No rows at all (the main
+/// search still waiting for its sources) draws nothing: no flash.
+fn empty_note(m: &UiModel) -> Option<&str> {
+    match m.rows.as_slice() {
+        [r] if r.note && r.tone != Some(Tone::Bad) => Some(r.title.as_str()),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -61,6 +124,13 @@ pub struct Snapshot {
     pub rows: Vec<RowSnap>,
     pub status: String,
     pub toast: Option<(String, String)>,
+    /// Footer hints as drawn (`Copy ↵`).
+    pub foot_hints: Vec<String>,
+    /// Bar right slot (`2 of 7`, `…`, prompt `2 / 3`); empty when hidden.
+    pub count: String,
+    /// List body state: `rows`, `empty` (with its title) or `loading` (skeleton).
+    pub body: String,
+    pub empty_title: String,
     pub prompt_title: String,
     pub prompt_label: String,
     pub prompt_step: String,
@@ -77,6 +147,9 @@ pub struct RowSnap {
     pub subtitle: String,
     pub badge: Option<(String, String)>,
     pub selected: bool,
+    /// The section header sits inside the selected rect (bug F1; must stay false).
+    pub section_selected: bool,
+    pub icon: String,
     pub bad: bool,
     pub children: bool,
     pub hint: String,
@@ -91,6 +164,14 @@ pub struct PaletteDoc {
     ph: NodeId,
     status: NodeId,
     toast: NodeId,
+    cnt: NodeId,
+    empty: NodeId,
+    e_ico: NodeId,
+    e_t: NodeId,
+    e_s: NodeId,
+    skel: NodeId,
+    fh: Vec<(NodeId, NodeId, [NodeId; 2])>,
+    fsep: NodeId,
     v_list: NodeId,
     v_prompt: NodeId,
     v_detail: NodeId,
@@ -98,6 +179,10 @@ pub struct PaletteDoc {
     prompt: PromptNodes,
     detail: DetailNodes,
     shown: Shown,
+    /// When the current loading began (skeleton after [`LOADING_DELAY`]), and whether the late
+    /// look (skeleton, `…`) is drawn.
+    loading_since: Option<Instant>,
+    late_shown: bool,
 }
 
 impl PaletteDoc {
@@ -131,7 +216,21 @@ impl PaletteDoc {
         let pe = q("#pe")?;
         let (status, toast) = (q("#status")?, q("#toast")?);
         let (v_list, v_prompt, v_detail) = (q("#v-list")?, q("#v-prompt")?, q("#v-detail")?);
-        let list = ListNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: row pool"))?;
+        let list = ListNodes::lookup(&dom, theme.metrics())
+            .ok_or_else(|| anyhow!("palette document: row pool"))?;
+        let (cnt, empty, skel, fsep) = (q("#cnt")?, q("#empty")?, q("#skel")?, q("#fsep")?);
+        let (e_ico, e_t, e_s) = (q("#e-ico")?, q("#e-t")?, q("#e-s")?);
+        let mut fh = Vec::with_capacity(FOOT_HINTS);
+        for n in dom.query_all(".fh") {
+            let kc = dom.query_all_in(n, ".kc");
+            let fl = dom.query_in(n, ".fl");
+            if let (Some(fl), [a, b]) = (fl, kc.as_slice()) {
+                fh.push((n, fl, [*a, *b]));
+            }
+        }
+        if fh.len() != FOOT_HINTS {
+            return Err(anyhow!("palette document: footer hints"));
+        }
         let prompt =
             PromptNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: prompt"))?;
         let detail =
@@ -145,6 +244,14 @@ impl PaletteDoc {
             ph,
             status,
             toast,
+            cnt,
+            empty,
+            e_ico,
+            e_t,
+            e_s,
+            skel,
+            fh,
+            fsep,
             v_list,
             v_prompt,
             v_detail,
@@ -152,6 +259,8 @@ impl PaletteDoc {
             prompt,
             detail,
             shown: Shown::List,
+            loading_since: None,
+            late_shown: false,
         };
         me.apply(&UiModel::default());
         Ok(me)
@@ -163,11 +272,39 @@ impl PaletteDoc {
     }
 
     pub fn apply(&mut self, m: &UiModel) {
-        self.patch(m);
+        self.apply_at(m, Instant::now());
+    }
+
+    /// [`apply`](Self::apply) with an explicit clock (tests).
+    pub fn apply_at(&mut self, m: &UiModel, now: Instant) {
+        self.loading_since = if loading(m) {
+            Some(self.loading_since.unwrap_or(now))
+        } else {
+            None
+        };
+        let late = self
+            .loading_since
+            .is_some_and(|t| now.duration_since(t) >= LOADING_DELAY);
+        self.late_shown = late;
+        self.patch(m, late);
         self.doc.resolve(0.0);
     }
 
-    fn patch(&mut self, m: &UiModel) {
+    /// The loading delay ran out but the late look is not drawn yet: apply again.
+    pub fn due(&self, now: Instant) -> bool {
+        !self.late_shown
+            && self
+                .loading_since
+                .is_some_and(|t| now.duration_since(t) >= LOADING_DELAY)
+    }
+
+    /// When the loading skeleton is due (the caller repaints then); `None`: nothing pending.
+    pub fn deadline(&self, now: Instant) -> Option<Instant> {
+        let at = self.loading_since? + LOADING_DELAY;
+        (at > now).then_some(at)
+    }
+
+    fn patch(&mut self, m: &UiModel, late: bool) {
         let mut dom = self.doc.dom();
         // Input bar.
         let dots = |s: &str| "\u{2022}".repeat(s.chars().count());
@@ -195,28 +332,99 @@ impl PaletteDoc {
             View::Detail(_) => Shown::Detail,
         };
         if want != self.shown {
-            dom.set_class(self.v_list, "off", want != Shown::List);
             dom.set_class(self.v_prompt, "off", want != Shown::Prompt);
             dom.set_class(self.v_detail, "off", want != Shown::Detail);
             self.shown = want;
         }
+        let list = matches!(m.view, View::List | View::Editor(_));
+        let empty = if list && !loading(m) {
+            empty_note(m)
+        } else {
+            None
+        };
+        let skeleton = list && late && m.rows.is_empty();
+        let mut count = String::new();
         match &m.view {
-            View::List | View::Editor(_) => self.list.set(&mut dom, &m.rows, m.selected),
-            View::Prompt(p) => self.prompt.set(&mut dom, p, m.selected),
+            View::List | View::Editor(_) => {
+                if empty.is_some() || skeleton {
+                    self.list.clear(&mut dom);
+                } else {
+                    self.list
+                        .set(&mut dom, &m.rows, m.selected, &m.input.prefix);
+                    let (a, b) = self.list.visible();
+                    let total = m.total.max(m.rows.len());
+                    if let Some(sel) = m.selected.filter(|_| b - a < total) {
+                        count = format!("{} of {total}", m.first + sel + 1);
+                    }
+                }
+                if late {
+                    count = "…".into();
+                }
+            }
+            View::Prompt(p) => {
+                self.prompt.set(&mut dom, p, m.selected);
+                if p.steps > 1 {
+                    count = format!("{} / {}", p.step + 1, p.steps);
+                }
+            }
             View::Detail(d) => self.detail.set(&mut dom, &d.title, &d.text, d.format),
         }
+        dom.set_class(self.v_list, "off", !list || empty.is_some() || skeleton);
+        dom.set_class(self.skel, "off", !skeleton);
+        dom.set_class(self.empty, "off", empty.is_none());
+        if let Some(t) = empty {
+            let tile = monogram(
+                &palette_core::model::Row {
+                    title: "?".into(),
+                    ..Default::default()
+                },
+                &m.input.prefix,
+                None,
+            );
+            dom.set_text(self.e_ico, &tile);
+            dom.set_text(self.e_t, t);
+            let tip = if m.input.prefix.is_empty() {
+                "Type ? for modes and help"
+            } else {
+                "Backspace on an empty input leaves the mode"
+            };
+            dom.set_text(self.e_s, tip);
+        }
+        dom.set_class(self.cnt, "off", count.is_empty());
+        dom.set_text(self.cnt, &count);
         // Footer.
         dom.set_text(self.status, m.status.as_deref().unwrap_or(""));
+        // A toast replaces the status; a tone glyph keeps tone from being colour only.
+        dom.set_class(self.status, "off", m.toast.is_some());
         match &m.toast {
             Some(t) => {
+                let glyph = match t.tone {
+                    Tone::Ok => "✓",
+                    Tone::Warn => "!",
+                    Tone::Bad => "✕",
+                    Tone::Info => "i",
+                };
                 dom.set_attr(self.toast, "class", tone_name(t.tone));
-                dom.set_text(self.toast, &t.text);
+                dom.set_text(self.toast, &format!("{glyph} {}", t.text));
             }
             None => {
                 dom.set_attr(self.toast, "class", "off");
                 dom.set_text(self.toast, "");
             }
         }
+        let hints = foot_hints(m);
+        for (i, (n, fl, kc)) in self.fh.iter().enumerate() {
+            let h = hints.get(i);
+            dom.set_class(*n, "off", h.is_none());
+            let (label, keys) = h.cloned().unwrap_or_default();
+            dom.set_text(*fl, &label);
+            for (j, k) in kc.iter().enumerate() {
+                dom.set_class(*k, "off", j >= keys.len());
+                dom.set_text(*k, keys.get(j).map_or("", String::as_str));
+            }
+        }
+        // `#fsep` (before `Actions Ctrl K`) stays hidden until the actions panel exists.
+        dom.set_class(self.fsep, "off", true);
     }
 
     /// IME preedit at the caret (empty clears it); call [`apply`](Self::apply) or
@@ -270,8 +478,36 @@ impl PaletteDoc {
             } else {
                 dom.text(self.ph)
             },
-            status: dom.text(self.status),
+            status: if off(self.status) {
+                String::new()
+            } else {
+                dom.text(self.status)
+            },
+            count: if off(self.cnt) {
+                String::new()
+            } else {
+                dom.text(self.cnt)
+            },
             ..Snapshot::default()
+        };
+        for (n, _, _) in &self.fh {
+            if !off(*n) {
+                let parts: Vec<String> = dom
+                    .query_all_in(*n, "span")
+                    .into_iter()
+                    .filter(|c| !off(*c) && !dom.text(*c).is_empty())
+                    .map(|c| dom.text(c))
+                    .collect();
+                s.foot_hints.push(parts.join(" "));
+            }
+        }
+        s.body = if !off(self.skel) {
+            "loading".into()
+        } else if !off(self.empty) {
+            s.empty_title = dom.text(self.e_t);
+            "empty".into()
+        } else {
+            "rows".into()
         };
         if !off(self.toast) {
             let tone = dom.attr(self.toast, "class").unwrap_or_default();
@@ -298,15 +534,20 @@ impl PaletteDoc {
                             .to_string();
                         (dom.text(b), tone)
                     });
+                    let sec = q(".sec").filter(|c| !dom.has_class(*c, "off"));
+                    // Ancestors of the header: the row root (and the list, never `sel`).
+                    let section_selected = sec.is_some() && dom.has_class(n, "sel");
                     s.rows.push(RowSnap {
                         section: text_of(".sec"),
                         title: q(".t").map(|t| dom.text(t)).unwrap_or_default(),
                         subtitle: text_of(".s"),
                         badge,
-                        selected: dom.has_class(n, "sel"),
+                        selected: q(".main").is_some_and(|c| dom.has_class(c, "sel")),
+                        section_selected,
+                        icon: q(".ico").map(|t| dom.text(t)).unwrap_or_default(),
                         bad: dom.has_class(n, "bad"),
                         children: q(".chev").is_some_and(|c| !dom.has_class(c, "off")),
-                        hint: text_of(".hint"),
+                        hint: RowNodes::hint_text(&dom, n),
                     });
                 }
             }
@@ -314,7 +555,7 @@ impl PaletteDoc {
                 let t = |sel: &str| dom.query(sel).map(|n| dom.text(n)).unwrap_or_default();
                 s.prompt_title = t("#p-title");
                 s.prompt_label = t("#p-label");
-                s.prompt_step = t("#p-step");
+                s.prompt_step = s.count.clone();
                 s.prompt_error = dom
                     .query("#p-err")
                     .filter(|n| !dom.has_class(*n, "off"))

@@ -311,6 +311,7 @@ fn row_of(item: &Item) -> Row {
         matched: Vec::new(),
         tone: None,
         hint: hint_of(item),
+        note: false,
     }
 }
 
@@ -2148,7 +2149,10 @@ impl Engine {
                     .clone()
                     .unwrap_or_else(|| "No matches.".into());
                 self.entries.push(Entry {
-                    row: plain_row(t, None),
+                    row: Row {
+                        note: true,
+                        ..plain_row(t, None)
+                    },
                     target: Target::Note,
                 });
             }
@@ -2308,6 +2312,8 @@ impl Engine {
             selected,
             status,
             toast: self.toast.clone(),
+            first: self.offset,
+            total: self.entries.len(),
         }
     }
 

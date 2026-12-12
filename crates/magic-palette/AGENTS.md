@@ -26,8 +26,19 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
   `fixture_repo.rs`, and spawns `daemon` with env pointed at it (dead proxies, no D-Bus,
   `MAGIC_PALETTE_MOCK=1` = in-memory keyrings). New fixture files must be listed in `fixture_repo.rs` /
   `fixture_host.rs` (a test compares with the directory). Script lines: `show hide toggle quit`,
-  `key <k>`, `type <text>`, `wait <ms>`, `shot <png>`, `grim <png>` (whole output), `latency <ms>` (fake server), `edit <file>` (built-in editor), `open <plugin.view>`, `theme <name>`; headless
+  `key <k>`, `type <text>`, `wait <ms>`, `shot <png>`, `grim <png>` (whole output), `latency <ms>` (fake server), `edit <file>` (built-in editor), `open <plugin.view>`, `theme <name | inline table>` (`theme { name = "dark", overrides = { density = "compact" } }`); headless
   with `MAGIC_PALETTE_SHELL=null` (`shot` paints the panel without a window). Test: `tests/ui/mock.rs`.
 - Themes: `ui/theme.rs` (`PALETTES` = cascivo-tui's 12 palettes, synced by a test; CSS vars),
   `palette_core::theme` (config parse/validate/`auto`), `theme_live.rs` (system scheme probe,
   `palette.toml` watcher → `reload`), `theme_app.rs` (child of `app.rs`: reload/key/shot).
+- Look (plan `docs/plans/palette-design-plan.md`): `Theme::derived()` = readable variants of the
+  15 roles (`ensure` mixes toward `fg` in 5 % steps until WCAG 4.5, UI marks 3.0), CSS
+  `--accent-t --accent-ts --dim-s --dim-k --{ok,warn,bad,info}-t --mark --edge --hov --scrim
+  --foot-bg` (names: `palette_core::theme::DERIVED_TOKENS`); test `contrast_contract_all_themes`
+  checks every text pair in all 12 themes plus an override. Text colours in CSS use the `-t`
+  variants, never a raw role. `Theme::metrics()` = bar/foot/row/section/list heights from density
+  × `font_size / 15` (rows even px); `rows::window` and the CSS (`--row-h --sec-h --list-h`) use
+  the same numbers. Row markup `rows::ROW_HTML` + `theme::row_css()` are shared with the editor
+  switcher; `sel` goes on `.main`, never on the row root (the section header sits above it).
+  Blitz 0.3.0-beta.6 paints no `text-overflow: ellipsis` (clip), and an id rule beats `.off`:
+  give `#id` blocks with `display` their own `#id.off` rule.

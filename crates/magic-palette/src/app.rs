@@ -632,7 +632,7 @@ impl App {
     /// Apply the model to the document when it changed (or `force`), request a frame.
     fn render(&mut self, shell: &mut dyn Shell, force: bool) {
         let m = self.engine.model();
-        if force || m != self.model {
+        if force || m != self.model || self.doc.due(Instant::now()) {
             self.doc.apply(&m);
             self.model = m;
             if shell.visible() {
@@ -1185,6 +1185,11 @@ impl App {
                 rows: o.items.iter().map(item_row).collect(),
                 selected: Some(o.selected),
             }),
+            title: b.host.title().to_string(),
+            unsaved: b.host.unsaved(),
+            line: b.host.position().0,
+            col: b.host.position().1,
+            words: b.host.word_count(),
         };
         doc.apply(&frame, &chrome);
         if let Some((row, cell)) = frame
@@ -1222,10 +1227,15 @@ impl App {
             .as_ref()
             .and_then(|b| b.host.deadline())
             .map(|ms| self.clock.instant(ms));
-        let at = match (self.engine.next_deadline(), ed) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        // The loading skeleton's 150 ms delay, only while the palette is open (hidden: no wake).
+        let doc = self
+            .doc
+            .deadline(Instant::now())
+            .filter(|_| self.engine.is_open());
+        let at = [self.engine.next_deadline(), ed, doc]
+            .into_iter()
+            .flatten()
+            .min();
         self.timer.arm(at);
     }
 

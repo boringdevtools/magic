@@ -9,11 +9,30 @@
 /// Panel size in CSS px; the shell paints it as its own document (spike T0.4 section 3).
 pub const PANEL_W: u32 = 720;
 pub const PANEL_H: u32 = 460;
-/// Row heights in CSS px; `rows::window` uses the same numbers.
-pub const ROW_H: f32 = 44.0;
-pub const SECTION_H: f32 = 22.0;
-/// Height of the list area (8 plain rows).
-pub const LIST_H: f32 = 352.0;
+
+/// Sizes that follow `density` and `font_size` (design plan 2.2). `rows::window` and the CSS use
+/// the same numbers, so the window maths matches what is painted.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Metrics {
+    pub bar_h: f32,
+    pub foot_h: f32,
+    /// Row slot (the selection rect is 2 px shorter) and section header height.
+    pub row_h: f32,
+    pub sec_h: f32,
+    /// List padding top/bottom.
+    pub list_pad: f32,
+    /// Height of the list area (panel minus bar, footer, hairlines and padding).
+    pub list_h: f32,
+    /// Icon tile edge.
+    pub ico: f32,
+    /// Plain rows that fit the list area.
+    pub page: usize,
+}
+
+/// Round to an even number of px (1.5x lands on whole pixels).
+fn even(x: f32) -> f32 {
+    (x / 2.0).round() * 2.0
+}
 
 use palette_core::theme::{self as cfg, COLOR_TOKENS, Density, ThemeSetting};
 
@@ -74,6 +93,75 @@ fn hex(c: [u8; 4]) -> String {
 fn alpha(c: [u8; 4], a: f32) -> String {
     hex([c[0], c[1], c[2], (f32::from(c[3]) * a).round() as u8])
 }
+
+/// WCAG 2.1 relative luminance of an sRGB color (alpha ignored).
+pub fn luminance(c: [u8; 4]) -> f64 {
+    let ch = |v: u8| {
+        let x = f64::from(v) / 255.0;
+        if x <= 0.039_28 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2])
+}
+
+/// WCAG 2.1 contrast ratio (1..21).
+pub fn ratio(a: [u8; 4], b: [u8; 4]) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Linear sRGB-space mix: `t = 0` is `a`, `t = 1` is `b` (opaque result).
+pub fn mix(a: [u8; 4], b: [u8; 4], t: f64) -> [u8; 4] {
+    let m = |x: u8, y: u8| (f64::from(x) + (f64::from(y) - f64::from(x)) * t).round() as u8;
+    [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2]), 255]
+}
+
+/// `c` mixed toward `toward` in 5 % steps until its ratio against every color in `on` reaches
+/// `min`; if `toward` itself is not enough, the stronger of black/white is used instead.
+pub fn ensure(c: [u8; 4], toward: [u8; 4], on: &[[u8; 4]], min: f64) -> [u8; 4] {
+    let ok = |x: [u8; 4]| on.iter().all(|o| ratio(x, *o) >= min);
+    let steps = |to: [u8; 4]| (0..=20).map(move |i| mix(c, to, f64::from(i) * 0.05));
+    if let Some(x) = steps(toward).find(|x| ok(*x)) {
+        return x;
+    }
+    let (black, white) = ([0, 0, 0, 255], [255, 255, 255, 255]);
+    let worst = |x: [u8; 4]| on.iter().map(|o| ratio(x, *o)).fold(f64::MAX, f64::min);
+    let far = if worst(black) >= worst(white) {
+        black
+    } else {
+        white
+    };
+    steps(far).find(|x| ok(*x)).unwrap_or(far)
+}
+
+/// Colors derived from the 15 roles (design plan 2.3): readable variants of the roles used as
+/// text, the selection mark and the hover fill. Pure; computed after overrides.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Derived {
+    /// Accent as text on `bg` / on `selection`.
+    pub accent_t: [u8; 4],
+    pub accent_ts: [u8; 4],
+    /// Muted text on `selection` / on `surface2` (keycaps, badges, icon tiles).
+    pub dim_s: [u8; 4],
+    pub dim_k: [u8; 4],
+    /// Muted text on `bg` and on `surface` (footer) at once.
+    pub dim: [u8; 4],
+    /// Tone text on `surface2` and `bg`: success, warning, danger, info.
+    pub ok_t: [u8; 4],
+    pub warn_t: [u8; 4],
+    pub bad_t: [u8; 4],
+    pub info_t: [u8; 4],
+    /// Selection bar and caret: ≥ 3:1 against `bg` and `selection`.
+    pub mark: [u8; 4],
+    pub hov: [u8; 4],
+}
+
+/// Minimum ratios of the contrast contract.
+pub const AA_TEXT: f64 = 4.5;
+pub const AA_UI: f64 = 3.0;
 
 impl Theme {
     /// Every theme name, cascivo order.
@@ -142,18 +230,69 @@ impl Theme {
             .map(|i| self.colors[i])
     }
 
+    /// Sizes for this density and font size.
+    pub fn metrics(&self) -> Metrics {
+        let (bar_h, foot_h, row, sec, list_pad, ico) = match self.density {
+            Density::Compact => (46.0, 28.0, 36.0, 22.0, 6.0, 20.0),
+            Density::Normal => (56.0, 32.0, 44.0, 24.0, 9.0, 24.0),
+            Density::Comfortable => (62.0, 34.0, 52.0, 28.0, 12.0, 28.0),
+        };
+        let k = self.font_size / 15.0;
+        let row_h = even(row * k);
+        let list_h = PANEL_H as f32 - bar_h - foot_h - 2.0 - 2.0 * list_pad;
+        Metrics {
+            bar_h,
+            foot_h,
+            row_h,
+            sec_h: even(sec * k),
+            list_pad,
+            list_h,
+            ico: even(ico * k).min(row_h - 8.0),
+            page: ((list_h / row_h) as usize).max(1),
+        }
+    }
+
+    /// Derived tokens (design plan 2.3).
+    pub fn derived(&self) -> Derived {
+        let c = |t: &str| self.color(t).unwrap_or([0, 0, 0, 255]);
+        let (bg, sel, fg, s1, s2) = (
+            c("bg"),
+            c("selection"),
+            c("fg"),
+            c("surface"),
+            c("surface2"),
+        );
+        let tone = |t: &str| ensure(c(t), fg, &[s2, bg, s1, sel], AA_TEXT);
+        Derived {
+            accent_t: ensure(c("accent"), fg, &[bg, s2], AA_TEXT),
+            accent_ts: ensure(c("accent"), fg, &[sel], AA_TEXT),
+            dim_s: ensure(c("muted"), fg, &[sel], AA_TEXT),
+            dim_k: ensure(c("muted"), fg, &[s2], AA_TEXT),
+            dim: ensure(c("muted"), fg, &[bg, s1], AA_TEXT),
+            ok_t: tone("success"),
+            warn_t: tone("warning"),
+            bad_t: tone("danger"),
+            info_t: tone("info"),
+            mark: ensure(c("focus"), fg, &[bg, sel], AA_UI),
+            hov: mix(bg, fg, 0.06),
+        }
+    }
+
     /// `:root` custom properties: one per color token (`--c-<token>`), the short names the rules
     /// use, and the style tokens.
     pub fn vars(&self) -> String {
         let c = |t: &str| self.color(t).unwrap_or([0, 0, 0, 255]);
-        let mut v = String::with_capacity(900);
+        let d = self.derived();
+        let mut v = String::with_capacity(1400);
         for t in COLOR_TOKENS {
             v.push_str(&format!("--c-{}:{};", t.replace('_', "-"), hex(c(t))));
         }
-        let (bar, foot, pad) = match self.density {
-            Density::Compact => (46, 26, 12),
-            Density::Normal => (56, 30, 16),
-            Density::Comfortable => (62, 32, 20),
+        let m = self.metrics();
+        let (bar, foot) = (m.bar_h, m.foot_h);
+        let pad = match self.density {
+            Density::Compact => 12,
+            Density::Normal => 16,
+            Density::Comfortable => 20,
         };
         v.push_str(&format!(
             "--bg:{};--panel:{};--bg2:{};--sel:{};--fg:{};--dim:{};--line:{};--accent:{};\
@@ -164,7 +303,7 @@ impl Theme {
             hex(c("surface2")),
             hex(c("selection")),
             hex(c("fg")),
-            hex(c("muted")),
+            hex(d.dim),
             hex(c("border")),
             hex(c("accent")),
             hex(c("accent_fg")),
@@ -179,53 +318,146 @@ impl Theme {
             self.font,
             self.font_size,
         ));
+        v.push_str(&format!(
+            "--accent-t:{};--accent-ts:{};--dim-s:{};--dim-k:{};--ok-t:{};--warn-t:{};--bad-t:{};\
+--info-t:{};--mark:{};--edge:{};--hov:{};--scrim:{};--foot-bg:{};",
+            hex(d.accent_t),
+            hex(d.accent_ts),
+            hex(d.dim_s),
+            hex(d.dim_k),
+            hex(d.ok_t),
+            hex(d.warn_t),
+            hex(d.bad_t),
+            hex(d.info_t),
+            hex(d.mark),
+            hex(c("border_strong")),
+            hex(d.hov),
+            alpha(c("bg"), 0.55),
+            hex(c("surface")),
+        ));
+        let fs = self.font_size;
+        let r = self.radius;
+        let px = |x: f32| format!("{x}px");
+        v.push_str(&format!(
+            "--t-xs:{};--t-sm:{};--t-md:{};--t-lg:{};--t-xl:{};--t-in:{};--t-body:{};\
+--row-h:{};--main-h:{};--sec-h:{};--list-pad:{};--list-h:{};--ico:{};--row-pad-x:{};\
+--r-row:{};--r-ctl:{};--r-key:{};--r-pill:{};--r-in:{};",
+            px((fs - 4.0).max(10.0)),
+            px((fs - 3.0).max(10.0)),
+            px(fs - 2.0),
+            px(fs),
+            px(fs + 1.0),
+            px((fs * 1.2).round()),
+            px(fs - 1.0),
+            px(m.row_h),
+            px(m.row_h - 2.0),
+            px(m.sec_h),
+            px(m.list_pad),
+            px(m.list_h),
+            px(m.ico),
+            px(if self.density == Density::Comfortable {
+                12.0
+            } else {
+                10.0
+            }),
+            px(r.min(8.0)),
+            px(r.min(6.0)),
+            px(r.min(4.0)),
+            px(if r == 0.0 { 0.0 } else { 9.0 }),
+            px((r - 1.0).max(0.0)),
+        ));
         v
     }
 }
 
+/// Row rules shared by the palette list and the editor's switcher overlay ([`super::rows::ROW_HTML`]).
+pub fn row_css(theme: &Theme) -> String {
+    let mut s = String::from(
+        r#"
+.row{box-sizing:border-box}
+.row .sec{box-sizing:border-box;height:var(--sec-h);line-height:var(--sec-h);padding:0 10px;font-size:var(--t-xs);font-weight:600;letter-spacing:0.04em;color:var(--dim);text-transform:uppercase;white-space:nowrap;overflow:hidden}
+.row .main{box-sizing:border-box;position:relative;display:flex;flex-direction:row;align-items:center;height:var(--main-h);margin:1px 0;padding:0 var(--row-pad-x);border-radius:var(--r-row)}
+.row .main.sel{background:var(--sel)}
+.row .bar{position:absolute;left:0;top:25%;width:3px;height:50%;border-radius:2px}
+.row .main.sel .bar{background:var(--mark)}
+.row .ico{flex:none;box-sizing:border-box;width:var(--ico);height:var(--ico);line-height:var(--ico);margin-right:12px;border-radius:var(--r-ctl);background:var(--bg2);color:var(--dim-k);font-size:var(--t-sm);font-weight:600;text-align:center;overflow:hidden;white-space:nowrap}
+.row .main.sel .ico{color:var(--accent-t)}
+.row.bad .ico,.row.bad .main.sel .ico{color:var(--bad-t)}
+.row .col{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;overflow:hidden}
+.row .t{white-space:nowrap;overflow:hidden;font-size:var(--t-lg);font-weight:500}
+.row .t b{color:var(--accent-t);font-weight:600}
+.row .main.sel .t b{color:var(--accent-ts)}
+.row .s{margin-top:1px;font-size:var(--t-sm);color:var(--dim);white-space:nowrap;overflow:hidden}
+.row .main.sel .s{color:var(--dim-s)}
+.row.bad .t{color:var(--bad-t)}
+.row .bdg{flex:none;height:18px;line-height:18px;padding:0 7px;margin-left:8px;border-radius:var(--r-pill);background:var(--bg2);font-size:var(--t-xs);font-weight:600;white-space:nowrap}
+.bdg.ok{color:var(--ok-t)}.bdg.warn{color:var(--warn-t)}.bdg.bad{color:var(--bad-t)}.bdg.info{color:var(--info-t)}
+.row .hint{flex:none;display:flex;flex-direction:row;align-items:center;margin-left:10px;font-size:var(--t-sm);color:var(--dim-s);white-space:nowrap}
+.kc{box-sizing:border-box;height:18px;line-height:16px;min-width:18px;padding:0 4px;margin-left:4px;border:1px solid var(--edge);border-radius:var(--r-key);background:var(--bg2);color:var(--dim-k);font-size:var(--t-xs);font-weight:400;text-align:center;white-space:nowrap}
+.row .chev{flex:none;color:var(--dim);margin-left:8px}
+.row .main.sel .chev{color:var(--dim-s)}
+"#,
+    );
+    if theme.density == Density::Compact {
+        // Compact: the hint label is dropped, the keycap stays.
+        s.push_str(".row .hl{display:none}\n");
+    }
+    s
+}
+
 pub fn css(theme: &Theme) -> String {
     format!(
-        ":root{{{}}}\n{}",
+        ":root{{{}}}\n{}{}",
         theme.vars(),
         r#"
 html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font-size:var(--fs);color:var(--fg)}
-.off{display:none}
-#panel{box-sizing:border-box;width:720px;height:460px;margin:0;background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column}
-#bar{display:flex;flex-direction:row;align-items:center;height:var(--bar-h);padding:0 18px;border-bottom:1px solid var(--line);font-size:18px}
-#chip{background:var(--bg2);color:var(--accent);border-radius:6px;padding:2px 8px;margin-right:10px;font-size:14px}
-#caret{width:2px;height:22px;background:var(--accent)}
-#ph{color:var(--dim);margin-left:2px}
-#body{flex:1;overflow:hidden}
-.row{box-sizing:border-box;padding:0 10px}
-.row.sel{background:var(--sel)}
-.row .sec{height:22px;line-height:22px;padding:0 8px;font-size:12px;color:var(--dim);text-transform:uppercase}
-.row .main{display:flex;flex-direction:row;align-items:center;height:44px;padding:0 8px}
-.row .ico{width:26px;color:var(--dim)}
-.row .col{flex:1;display:flex;flex-direction:column;overflow:hidden}
-.row .t{white-space:nowrap;overflow:hidden}
-.row .t b{color:var(--accent);font-weight:700}
-.row .s{font-size:12px;color:var(--dim);white-space:nowrap;overflow:hidden}
-.row.bad .t{color:var(--bad)}
-.row .bdg{font-size:12px;border-radius:4px;padding:1px 6px;margin-left:8px;background:var(--bg2)}
-.bdg.ok{color:var(--ok)}.bdg.warn{color:var(--warn)}.bdg.bad{color:var(--bad)}.bdg.info{color:var(--info)}
-.row .hint{font-size:12px;color:var(--dim);margin-left:8px}
-.row .chev{color:var(--dim);margin-left:8px}
-.pane{padding:var(--pad) 22px}
-#p-title,#d-title{font-size:16px;font-weight:700;margin-bottom:6px}
-#p-step{font-size:12px;color:var(--dim)}
-#p-label{margin:10px 0;color:var(--fg)}
-#p-err{color:var(--bad);margin-bottom:8px}
-.ch{box-sizing:border-box;padding:0 10px;height:34px;line-height:34px;border-radius:6px}
+.off{display:none !important}
+#panel{box-sizing:border-box;width:720px;height:460px;margin:0;background:var(--panel);border:1px solid var(--edge);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column}
+#bar{flex:none;display:flex;flex-direction:row;align-items:center;height:var(--bar-h);padding:0 16px;border-bottom:1px solid var(--line);font-size:var(--t-in);white-space:nowrap;overflow:hidden}
+#chip{flex:none;height:24px;line-height:24px;padding:0 8px;margin-right:10px;border-radius:var(--r-ctl);background:var(--bg2);color:var(--accent-t);font-size:var(--t-sm);font-weight:600}
+#caret{flex:none;width:2px;height:22px;background:var(--mark)}
+#ph{color:var(--dim);margin-left:2px;overflow:hidden}
+#cnt{flex:none;margin-left:auto;padding-left:12px;font-size:var(--t-sm);color:var(--dim)}
+#body{flex:1;position:relative;overflow:hidden}
+#v-list{padding:var(--list-pad) 8px}
+#empty{padding-top:96px;display:flex;flex-direction:column;align-items:center}
+#e-ico{box-sizing:border-box;width:40px;height:40px;line-height:40px;border-radius:var(--r-row);background:var(--bg2);color:var(--dim-k);font-size:var(--t-lg);font-weight:600;text-align:center}
+#e-t{margin-top:12px;font-size:var(--t-lg);font-weight:500}
+#e-s{margin-top:4px;font-size:var(--t-sm);color:var(--dim)}
+#skel{padding:var(--list-pad) 8px}
+.sk{box-sizing:border-box;display:flex;flex-direction:row;align-items:center;height:var(--main-h);margin:1px 0;padding:0 var(--row-pad-x)}
+.sk .ico{flex:none;width:var(--ico);height:var(--ico);margin-right:12px;border-radius:var(--r-ctl);background:var(--bg2)}
+.sk .b1{height:10px;width:40%;border-radius:5px;background:var(--bg2)}
+.sk .b2{height:8px;width:60%;margin-top:7px;border-radius:4px;background:var(--bg2)}
+.sk .col{flex:1;display:flex;flex-direction:column}
+.pane{padding:14px 22px}
+#p-title,#d-title{font-size:var(--t-xl);font-weight:600;margin-bottom:6px}
+#d-meta{font-size:var(--t-sm);color:var(--dim);margin-bottom:8px}
+#p-label{margin:10px 0;font-size:var(--t-lg);color:var(--fg)}
+#p-err{color:var(--bad-t);font-size:var(--t-sm);margin-bottom:8px}
+.ch{box-sizing:border-box;position:relative;padding:0 10px;height:36px;line-height:36px;border-radius:var(--r-row);font-size:var(--t-lg);white-space:nowrap;overflow:hidden}
 .ch.sel{background:var(--sel)}
-#d-body{overflow:hidden;line-height:1.45}
-#d-body h1,#d-body h2,#d-body h3{margin:8px 0 4px}
+.ch .bar{position:absolute;left:0;top:25%;width:3px;height:50%;border-radius:2px}
+.ch.sel .bar{background:var(--mark)}
+#d-body{overflow:hidden;line-height:1.5;font-size:var(--t-body)}
+#d-body h1,#d-body h2,#d-body h3{margin:10px 0 4px;font-size:var(--t-xl);font-weight:600}
+#d-body h1,#d-body h2{color:var(--accent-t)}
 #d-body p{margin:6px 0}
-#d-body code{background:var(--bg2);border-radius:4px;padding:0 4px}
-#d-body a{color:var(--accent)}
+#d-body code{font-family:monospace;font-size:var(--t-md);background:var(--bg2);border-radius:var(--r-key);padding:0 4px}
+#d-body a{color:var(--accent-t)}
 #d-body.plain{white-space:pre-wrap}
-#foot{display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:var(--foot-h);padding:0 18px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
-#toast.ok{color:var(--ok)}#toast.warn{color:var(--warn)}#toast.bad{color:var(--bad)}#toast.info{color:var(--info)}
-"#
+#d-body .kv{display:flex;flex-direction:row;height:24px;line-height:24px;border-bottom:1px solid var(--line)}
+#d-body .kv .k{flex:none;width:90px;color:var(--dim);font-size:var(--t-sm)}
+#d-body .kv .v{flex:1;white-space:nowrap;overflow:hidden}
+#foot{flex:none;box-sizing:border-box;display:flex;flex-direction:row;align-items:center;height:var(--foot-h);padding:0 12px 0 16px;border-top:1px solid var(--line);background:var(--foot-bg);border-radius:0 0 var(--r-in) var(--r-in);font-size:var(--t-sm);color:var(--dim);white-space:nowrap;overflow:hidden}
+#toast.ok{color:var(--ok-t)}#toast.warn{color:var(--warn-t)}#toast.bad{color:var(--bad-t)}#toast.info{color:var(--info-t)}
+#fh{margin-left:auto;display:flex;flex-direction:row;align-items:center}
+.fh{display:flex;flex-direction:row;align-items:center;margin-left:14px;color:var(--fg);font-weight:500}
+.fh .kc{margin-left:6px}
+.fh .kc + .kc{margin-left:3px}
+#fsep{width:1px;height:14px;margin-left:14px;background:var(--edge)}
+"#,
+        row_css(theme)
     )
 }
 
@@ -268,6 +500,103 @@ mod tests {
         assert!(dark >= 3 && dark < Theme::names().count(), "{dark}");
         assert!(Theme::dark().dark && !Theme::light().dark);
         assert_eq!(Theme::default(), Theme::dark());
+    }
+
+    /// Every text pair the CSS uses, per theme (design plan 2.3 contract).
+    fn contract(t: &Theme) -> Vec<String> {
+        let c = |n: &str| t.color(n).unwrap();
+        let d = t.derived();
+        let (bg, sel, s1, s2, fg) = (
+            c("bg"),
+            c("selection"),
+            c("surface"),
+            c("surface2"),
+            c("fg"),
+        );
+        let text = [
+            ("fg/bg", fg, bg),
+            ("fg/sel", fg, sel),
+            ("fg/surface", fg, s1),
+            ("fg/bg2", fg, s2),
+            ("dim/bg", d.dim, bg),
+            ("dim/surface", d.dim, s1),
+            ("dim-s/sel", d.dim_s, sel),
+            ("dim-k/bg2", d.dim_k, s2),
+            ("accent-t/bg", d.accent_t, bg),
+            ("accent-t/bg2", d.accent_t, s2),
+            ("accent-ts/sel", d.accent_ts, sel),
+            ("ok-t/bg2", d.ok_t, s2),
+            ("warn-t/bg2", d.warn_t, s2),
+            ("bad-t/bg2", d.bad_t, s2),
+            ("info-t/bg2", d.info_t, s2),
+            ("ok-t/surface", d.ok_t, s1),
+            ("warn-t/surface", d.warn_t, s1),
+            ("bad-t/surface", d.bad_t, s1),
+            ("info-t/surface", d.info_t, s1),
+            ("bad-t/bg", d.bad_t, bg),
+            ("info-t/bg", d.info_t, bg),
+            ("ok-t/bg", d.ok_t, bg),
+            ("bad-t/sel", d.bad_t, sel),
+        ];
+        let ui = [("mark/bg", d.mark, bg), ("mark/sel", d.mark, sel)];
+        let mut bad = Vec::new();
+        for (n, a, b) in text {
+            let r = ratio(a, b);
+            if r < AA_TEXT {
+                bad.push(format!("{} {n} {r:.2}", t.name));
+            }
+        }
+        for (n, a, b) in ui {
+            let r = ratio(a, b);
+            if r < AA_UI {
+                bad.push(format!("{} {n} {r:.2}", t.name));
+            }
+        }
+        bad
+    }
+
+    #[test]
+    fn wcag_ratio_mix_ensure_table() {
+        let (k, w) = ([0, 0, 0, 255], [255, 255, 255, 255]);
+        assert!((ratio(k, w) - 21.0).abs() < 1e-9);
+        assert!((ratio(w, w) - 1.0).abs() < 1e-9);
+        assert!((ratio([0x77, 0x77, 0x77, 255], w) - 4.48).abs() < 0.01);
+        assert_eq!(mix(k, w, 0.0), k);
+        assert_eq!(mix(k, w, 1.0), w);
+        assert_eq!(mix(k, w, 0.5), [128, 128, 128, 255]);
+        // Already readable: unchanged. Yellow on white: darkened toward black text.
+        assert_eq!(ensure(k, k, &[w], 4.5), k);
+        let y = ensure([0xeb, 0xdd, 0, 255], k, &[w], 4.5);
+        assert!(ratio(y, w) >= 4.5 && y != [0xeb, 0xdd, 0, 255], "{y:?}");
+        // `toward` too weak: falls back to the stronger of black/white.
+        let g = ensure([0x80, 0x80, 0x80, 255], [0x90, 0x90, 0x90, 255], &[k], 4.5);
+        assert!(ratio(g, k) >= 4.5, "{g:?}");
+    }
+
+    #[test]
+    fn contrast_contract_all_themes() {
+        let mut bad = Vec::new();
+        for n in Theme::names() {
+            bad.extend(contract(&Theme::named(n).unwrap()));
+        }
+        // An override that fails as text is made readable too.
+        let (t, p) = from(
+            "[theme]\nname = \"light\"\n[theme.overrides]\naccent = \"#ffff00\"\nselection = \"#ffe0f0\"\nmuted = \"#cccccc\"\n",
+        );
+        assert!(p.is_empty(), "{p:?}");
+        bad.extend(contract(&t));
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn vars_carry_derived_tokens() {
+        let v = Theme::named("brutalist").unwrap().vars();
+        for name in palette_core::theme::DERIVED_TOKENS {
+            assert!(v.contains(&format!("--{name}:#")), "{name}: {v}");
+        }
+        // Brutalist yellow accent is not readable on cream: the text variant differs.
+        assert!(!v.contains("--accent-t:#ebdd00"), "{v}");
+        assert!(v.contains("--accent:#ebdd00"), "{v}");
     }
 
     #[test]

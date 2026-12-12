@@ -38,6 +38,23 @@ pub const COLOR_TOKENS: [&str; 15] = [
 pub const STYLE_TOKENS: [&str; 6] = ["radius", "font", "font_size", "density", "opacity", "blur"];
 
 /// Every token name a theme override (or a plugin talking about colors) may use.
+/// CSS variables the palette derives from the color tokens (not settable; design plan 2.3).
+pub const DERIVED_TOKENS: [&str; 13] = [
+    "accent-t",
+    "accent-ts",
+    "dim-s",
+    "dim-k",
+    "ok-t",
+    "warn-t",
+    "bad-t",
+    "info-t",
+    "mark",
+    "edge",
+    "hov",
+    "scrim",
+    "foot-bg",
+];
+
 pub fn tokens() -> impl Iterator<Item = &'static str> {
     COLOR_TOKENS.iter().chain(STYLE_TOKENS.iter()).copied()
 }

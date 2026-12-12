@@ -9,7 +9,15 @@ use palette_core::model::Row;
 use palette_core::proto::Tone;
 
 use super::detail::escape;
-use super::theme::{LIST_H, ROW_H, SECTION_H};
+use super::theme::Metrics;
+
+/// Pooled row markup (palette list and the editor's switcher). The section header is its own
+/// block above `.main`; only `.main` takes `sel` (design plan F1).
+pub const ROW_HTML: &str = "<div class=\"row off\"><div class=\"sec off\"></div><div class=\"main\">\
+<span class=\"bar\"></span><span class=\"ico\"></span><span class=\"col\"><span class=\"t\"></span>\
+<span class=\"s off\"></span></span><span class=\"bdg off\"></span><span class=\"hint off\">\
+<span class=\"hl\"></span><span class=\"kc\"></span><span class=\"kc off\"></span></span>\
+<span class=\"chev off\">&#8250;</span></div></div>";
 
 pub fn tone_name(t: Tone) -> &'static str {
     match t {
@@ -20,19 +28,64 @@ pub fn tone_name(t: Tone) -> &'static str {
     }
 }
 
-fn row_height(r: &Row) -> f32 {
-    ROW_H + if r.section.is_some() { SECTION_H } else { 0.0 }
+/// Key glyphs a hint starts with (`↵ copy`, `⇥ more`, `⇧↵ …`).
+fn is_key_glyph(c: char) -> bool {
+    matches!(
+        c,
+        '↵' | '⇥' | '⇧' | '⌘' | '⌥' | '⌃' | '←' | '→' | '↑' | '↓' | '⎋' | '⌫'
+    )
+}
+
+/// `"↵ copy"` → `("Copy", ["↵"])`: label (first letter upper case) and one keycap per key glyph.
+/// A hint without a leading key glyph is all label.
+pub fn hint_parts(hint: &str) -> (String, Vec<String>) {
+    let hint = hint.trim();
+    let (head, rest) = hint.split_once(' ').unwrap_or((hint, ""));
+    if head.is_empty() || !head.chars().all(is_key_glyph) {
+        return (hint.to_string(), Vec::new());
+    }
+    let mut label = rest.trim().to_string();
+    if let Some(c) = label.chars().next() {
+        label = c.to_uppercase().chain(label.chars().skip(1)).collect();
+    }
+    (label, head.chars().map(String::from).collect())
+}
+
+/// Icon tile text: the row's `icon`, else the first letter of the mode prefix, of the section the
+/// row is in, or of the title; upper case. `bad` rows show `!`.
+pub fn monogram(r: &Row, prefix: &str, section: Option<&str>) -> String {
+    if r.tone == Some(Tone::Bad) {
+        return "!".into();
+    }
+    if let Some(i) = r.icon.as_deref().filter(|i| !i.trim().is_empty()) {
+        return i.trim().to_string();
+    }
+    let first = |s: &str| s.chars().find(|c| c.is_alphanumeric());
+    [prefix, section.unwrap_or(""), r.title.as_str()]
+        .into_iter()
+        .find_map(first)
+        .map(|c| c.to_uppercase().collect())
+        .unwrap_or_default()
+}
+
+fn row_height(r: &Row, m: &Metrics) -> f32 {
+    m.row_h + if r.section.is_some() { m.sec_h } else { 0.0 }
 }
 
 /// Rows `first..last` that fit the list area with `selected` inside. `prev_first` keeps the
 /// window still while the selection moves inside it.
-pub fn window(rows: &[Row], selected: Option<usize>, prev_first: usize) -> (usize, usize) {
+pub fn window(
+    rows: &[Row],
+    selected: Option<usize>,
+    prev_first: usize,
+    m: &Metrics,
+) -> (usize, usize) {
     let n = rows.len();
     let fill = |first: usize| {
         let mut h = 0.0;
         let mut last = first;
-        while last < n && h + row_height(&rows[last]) <= LIST_H {
-            h += row_height(&rows[last]);
+        while last < n && h + row_height(&rows[last], m) <= m.list_h {
+            h += row_height(&rows[last], m);
             last += 1;
         }
         // Always show at least one row.
@@ -57,11 +110,14 @@ pub fn window(rows: &[Row], selected: Option<usize>, prev_first: usize) -> (usiz
 pub struct RowNodes {
     pub root: NodeId,
     sec: NodeId,
+    main: NodeId,
     ico: NodeId,
     title: NodeId,
     sub: NodeId,
     bdg: NodeId,
     hint: NodeId,
+    hl: NodeId,
+    kc: [NodeId; 2],
     chev: NodeId,
     shown_title: (String, Vec<u32>),
 }
@@ -69,14 +125,18 @@ pub struct RowNodes {
 impl RowNodes {
     pub fn lookup(dom: &Dom, root: NodeId) -> Option<Self> {
         let q = |sel: &str| dom.query_in(root, sel);
+        let kc = dom.query_all_in(root, ".kc");
         Some(Self {
             root,
             sec: q(".sec")?,
+            main: q(".main")?,
             ico: q(".ico")?,
             title: q(".t")?,
             sub: q(".s")?,
             bdg: q(".bdg")?,
             hint: q(".hint")?,
+            hl: q(".hl")?,
+            kc: [*kc.first()?, *kc.get(1)?],
             chev: q(".chev")?,
             shown_title: (String::new(), Vec::new()),
         })
@@ -86,18 +146,32 @@ impl RowNodes {
         dom.set_attr(self.root, "class", "row off");
     }
 
-    pub fn set(&mut self, dom: &mut Dom, r: &Row, selected: bool) {
-        let mut class = String::from("row");
-        if selected {
-            class.push_str(" sel");
-        }
-        if r.tone == Some(Tone::Bad) {
-            class.push_str(" bad");
-        }
-        dom.set_attr(self.root, "class", &class);
+    /// `prefix`: the mode chip; `section`: the section the row is in (monogram fallback).
+    pub fn set(
+        &mut self,
+        dom: &mut Dom,
+        r: &Row,
+        selected: bool,
+        prefix: &str,
+        section: Option<&str>,
+    ) {
+        dom.set_attr(
+            self.root,
+            "class",
+            if r.tone == Some(Tone::Bad) {
+                "row bad"
+            } else {
+                "row"
+            },
+        );
+        dom.set_attr(
+            self.main,
+            "class",
+            if selected { "main sel" } else { "main" },
+        );
         flag(dom, self.sec, r.section.is_some());
         dom.set_text(self.sec, r.section.as_deref().unwrap_or(""));
-        dom.set_text(self.ico, r.icon.as_deref().unwrap_or(""));
+        dom.set_text(self.ico, &monogram(r, prefix, section));
         self.set_title(dom, r);
         flag(dom, self.sub, r.subtitle.is_some());
         dom.set_text(self.sub, r.subtitle.as_deref().unwrap_or(""));
@@ -111,9 +185,32 @@ impl RowNodes {
                 dom.set_text(self.bdg, "");
             }
         }
-        flag(dom, self.hint, r.hint.is_some() && selected);
-        dom.set_text(self.hint, r.hint.as_deref().unwrap_or(""));
+        let hint = r.hint.as_deref().filter(|_| selected);
+        flag(dom, self.hint, hint.is_some());
+        let (label, keys) = hint.map(hint_parts).unwrap_or_default();
+        dom.set_text(self.hl, &label);
+        for (i, kc) in self.kc.iter().enumerate() {
+            flag(dom, *kc, i < keys.len());
+            dom.set_text(*kc, keys.get(i).map_or("", String::as_str));
+        }
         flag(dom, self.chev, r.children);
+    }
+
+    /// The hint as drawn (`label` + keycaps joined by a space), empty when hidden.
+    pub fn hint_text(dom: &Dom, root: NodeId) -> String {
+        let Some(h) = dom
+            .query_in(root, ".hint")
+            .filter(|h| !dom.has_class(*h, "off"))
+        else {
+            return String::new();
+        };
+        let mut parts: Vec<String> = Vec::new();
+        for n in dom.query_all_in(h, "span") {
+            if !dom.has_class(n, "off") && !dom.text(n).is_empty() {
+                parts.push(dom.text(n));
+            }
+        }
+        parts.join(" ")
     }
 
     fn set_title(&mut self, dom: &mut Dom, r: &Row) {
@@ -161,6 +258,8 @@ pub fn highlight(title: &str, matched: &[u32]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::theme::Theme;
+    use palette_core::theme::Density;
 
     fn rows(n: usize) -> Vec<Row> {
         (0..n)
@@ -171,21 +270,100 @@ mod tests {
             .collect()
     }
 
+    fn m(d: Density, fs: f32) -> Metrics {
+        let mut t = Theme::dark();
+        t.density = d;
+        t.font_size = fs;
+        t.metrics()
+    }
+
     #[test]
     fn window_table() {
         // 352 / 44 = 8 plain rows.
+        let n = m(Density::Normal, 15.0);
         let r = rows(30);
-        assert_eq!(window(&r, Some(0), 0), (0, 8));
-        assert_eq!(window(&r, Some(7), 0), (0, 8));
-        assert_eq!(window(&r, Some(8), 0), (1, 9));
-        assert_eq!(window(&r, Some(29), 0), (22, 30));
-        assert_eq!(window(&r, Some(3), 10), (3, 11)); // scroll back up
-        assert_eq!(window(&r, Some(12), 10), (10, 18)); // inside: stay
-        assert_eq!(window(&[], None, 5), (0, 0));
-        assert_eq!(window(&rows(3), Some(1), 0), (0, 3));
+        assert_eq!(window(&r, Some(0), 0, &n), (0, 8));
+        assert_eq!(window(&r, Some(7), 0, &n), (0, 8));
+        assert_eq!(window(&r, Some(8), 0, &n), (1, 9));
+        assert_eq!(window(&r, Some(29), 0, &n), (22, 30));
+        assert_eq!(window(&r, Some(3), 10, &n), (3, 11)); // scroll back up
+        assert_eq!(window(&r, Some(12), 10, &n), (10, 18)); // inside: stay
+        assert_eq!(window(&[], None, 5, &n), (0, 0));
+        assert_eq!(window(&rows(3), Some(1), 0, &n), (0, 3));
         let mut s = rows(10);
-        s[0].section = Some("A".into()); // 66 + 7*44 = 374 > 352 -> 7 rows
-        assert_eq!(window(&s, Some(0), 0), (0, 7));
+        s[0].section = Some("A".into()); // 68 + 7*44 = 376 > 352 -> 7 rows
+        assert_eq!(window(&s, Some(0), 0, &n), (0, 7));
+    }
+
+    #[test]
+    fn window_follows_density_and_font_size() {
+        let r = rows(30);
+        // (density, font size) -> rows in the window, row height.
+        let cases = [
+            (Density::Compact, 15.0, 10, 36.0),
+            (Density::Normal, 15.0, 8, 44.0),
+            (Density::Comfortable, 15.0, 6, 52.0),
+            (Density::Normal, 10.0, 11, 30.0),
+            (Density::Normal, 24.0, 5, 70.0),
+        ];
+        for (d, fs, want, h) in cases {
+            let mm = m(d, fs);
+            assert_eq!(mm.row_h, h, "{d:?} {fs}");
+            assert_eq!(window(&r, Some(0), 0, &mm), (0, want), "{d:?} {fs}");
+            assert_eq!(mm.page, want, "{d:?} {fs}");
+        }
+    }
+
+    #[test]
+    fn hint_parts_table() {
+        let k = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(hint_parts("↵ copy"), ("Copy".into(), k(&["↵"])));
+        assert_eq!(hint_parts("⇥ more"), ("More".into(), k(&["⇥"])));
+        assert_eq!(hint_parts("↵ open"), ("Open".into(), k(&["↵"])));
+        assert_eq!(
+            hint_parts("⇧↵ open all"),
+            ("Open all".into(), k(&["⇧", "↵"]))
+        );
+        assert_eq!(hint_parts("↵"), (String::new(), k(&["↵"])));
+        assert_eq!(
+            hint_parts("space enters >l"),
+            ("space enters >l".into(), k(&[]))
+        );
+        assert_eq!(hint_parts(""), (String::new(), k(&[])));
+    }
+
+    #[test]
+    fn monogram_table() {
+        let r = |t: &str| Row {
+            title: t.into(),
+            ..Row::default()
+        };
+        let with_icon = Row {
+            icon: Some("★".into()),
+            ..r("x")
+        };
+        let bad = Row {
+            tone: Some(Tone::Bad),
+            ..r("x")
+        };
+        let cases: [(&Row, &str, Option<&str>, &str); 8] = [
+            (&with_icon, "b", Some("Sec"), "★"),
+            (&bad, "b", None, "!"),
+            (&r("title"), "gw", Some("Sec"), "G"),
+            (&r("title"), ">", Some("bookmarks"), "B"),
+            (&r("title"), "", None, "T"),
+            (&r("ärger"), "", None, "Ä"),
+            (&r("日本"), "", None, "日"),
+            (&r("  "), "", None, ""),
+        ];
+        for (row, prefix, sec, want) in cases {
+            assert_eq!(
+                monogram(row, prefix, sec),
+                want,
+                "{prefix} {sec:?} {}",
+                row.title
+            );
+        }
     }
 
     #[test]
