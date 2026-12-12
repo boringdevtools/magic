@@ -1,6 +1,6 @@
 //! `kh consumption` tests. Owner: B1.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const FILE: &str = "created,Gas[unit:m3]\n2025-01-01,100\n2025-01-02,110\n2025-02-01,140";
 const NOW: &str = "2025-02-02T08:00:00+00:00[UTC]";

@@ -1,6 +1,6 @@
 //! `kh csv` tests. Owner: B1.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const FILE: &str = "Name[title:X],Qty\nb,10\na,9\nc,100\n";
 
