@@ -928,6 +928,7 @@ impl Engine {
         // The host drops the replaced query's late answer: forget it here too.
         self.reqs.remove(&old);
         slot.done = false;
+        slot.placeholder = !slot.items.is_empty();
         let q = Query {
             id,
             text: self.text.trim().to_string(),

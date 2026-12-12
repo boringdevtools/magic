@@ -1274,3 +1274,40 @@ fn rebuild_keeping_follows_action_identity_not_index() {
     assert_eq!(t.titles(), ["Sync now", "New bookmark…"]);
     assert_eq!(t.selected(), "Sync now");
 }
+
+#[test]
+fn engine_main_requery_append_answer_drops_placeholder_rows() {
+    // Same as the level case, for a `main` mode (kaihuman business offers).
+    let log = Log::default();
+    let held = Arc::new(Mutex::new(Vec::new()));
+    let mut m = meta("biz", "j", "Business");
+    m.main = true;
+    let mut f = Fake::new(m, vec![], &log);
+    f.hold = Some(held.clone());
+    let mut t = T::new(vec![f]);
+    t.typ("todo acme: draf");
+    let (_, sink) = held.lock().unwrap().pop().unwrap();
+    // Scored rows skip the local filter (plugin offers), so a stale one would stay visible.
+    let scored = |id: &str, t: &str| Item {
+        score: Some(1.0),
+        ..it(id, t)
+    };
+    sink.more(vec![scored("old", "Add todo acme: draf")], false);
+    sink.done(None);
+    t.e.pump();
+    assert!(t.titles().contains(&"Add todo acme: draf".to_string()));
+    t.typ("t");
+    let (q, sink) = held.lock().unwrap().pop().unwrap();
+    assert_eq!(q.text, "todo acme: draft");
+    sink.more(vec![scored("new", "Add todo acme: draft")], false);
+    t.e.pump();
+    let titles = t.titles();
+    assert!(
+        titles.contains(&"Add todo acme: draft".to_string()),
+        "{titles:?}"
+    );
+    assert!(
+        !titles.contains(&"Add todo acme: draf".to_string()),
+        "{titles:?}"
+    );
+}
