@@ -8,7 +8,9 @@
 //!
 //! Owner: T1.7 (docs/plans/palette-3-plan.md).
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -21,12 +23,16 @@ use palette_core::model::{Key, PaletteKey, UiModel};
 use palette_core::modes::{Answer, Links, Mode, builtins};
 use palette_core::paths::Paths;
 use palette_core::proto::{Contribute, EditorEvent, Effect, EventName, HostMsg, PluginMsg};
-use palette_core::settings::Settings;
-use palette_core::sock::{Cmd, Request};
+use palette_core::settings::{EditorChoice, Settings};
+use palette_core::sock::{Cmd, Reply, Request};
 
+use crate::editor_host::{self, Metrics, Out as HostOut};
 use crate::shell::toplevel::{EditorWindow, editor_argv, editor_command};
-use crate::shell::{Flow, Handler, Shell, ShellEvent, Surface, Toplevel, Wake};
+use crate::shell::{
+    Flow, Handler, ImeRect, Shell, ShellEvent, Surface, TOPLEVEL_MIN, Toplevel, Wake,
+};
 use crate::ui::doc::{PaletteDoc, Snapshot};
+use crate::ui::edit_doc::{Chrome, EditDoc, EditSnap, Switcher};
 use crate::ui::editor::{Out as EditorOut, file_for};
 use crate::ui::theme::Theme;
 
@@ -56,6 +62,74 @@ impl Fx for RecordFx {
 
 /// Socket commands waiting for the shell thread.
 pub type Queue = Arc<Mutex<VecDeque<Request>>>;
+
+/// `edit --wait` clients by file path: answered when that file's editor window closes.
+pub type Waits = Arc<Mutex<HashMap<PathBuf, Vec<Sender<Reply>>>>>;
+
+/// Largest file `magic palette edit` loads (the editor's own text limit).
+pub const EDIT_MAX: usize = palette_edit::MAX_TEXT;
+
+/// Read a file for `edit`: missing = empty (created on the first save); too large or not UTF-8
+/// = the reason.
+pub fn load_edit_file(path: &Path) -> Result<String, String> {
+    match std::fs::metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(format!("{}: {e}", path.display())),
+        Ok(m) if m.is_dir() => return Err(format!("{} is a directory", path.display())),
+        Ok(m) if m.len() > EDIT_MAX as u64 => {
+            return Err(format!(
+                "{}: too large ({} bytes, limit {} KiB)",
+                path.display(),
+                m.len(),
+                EDIT_MAX >> 10
+            ));
+        }
+        Ok(_) => {}
+    }
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    String::from_utf8(bytes).map_err(|_| format!("{}: not UTF-8 text", path.display()))
+}
+
+/// Write `text` next to `path` and rename it over (keeps the file's permissions).
+fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+    let tmp = path.with_file_name(format!(".{}.magic-edit", name.unwrap_or_default()));
+    std::fs::write(&tmp, text)?;
+    if let Ok(m) = std::fs::metadata(path) {
+        let _ = std::fs::set_permissions(&tmp, m.permissions());
+    }
+    std::fs::rename(&tmp, path)
+}
+
+/// The editor's `\n` text with the file's own line ends.
+fn line_ends(text: &str, crlf: bool) -> String {
+    if crlf {
+        text.replace('\n', "\r\n")
+    } else {
+        text.to_string()
+    }
+}
+
+/// Monotonic ms for the editor host; tests freeze it.
+#[derive(Clone)]
+struct Clock {
+    epoch: Instant,
+    fake: Option<Arc<AtomicU64>>,
+}
+
+impl Clock {
+    fn now_ms(&self) -> u64 {
+        match &self.fake {
+            Some(f) => f.load(Ordering::SeqCst),
+            None => self.epoch.elapsed().as_millis() as u64,
+        }
+    }
+
+    fn instant(&self, ms: u64) -> Instant {
+        let now = self.now_ms();
+        Instant::now() + Duration::from_millis(ms.saturating_sub(now))
+    }
+}
 
 pub struct AppConfig {
     pub paths: Paths,
@@ -138,9 +212,18 @@ pub struct App {
     debug: bool,
     /// The open editor view (T3.3: `$EDITOR` in a terminal), if any.
     editor: Option<OpenEditor>,
-    /// `[[view]] window` of every enabled plugin, by `plugin.view`: the editor window's title
-    /// (compositor float rules match it) and size.
-    windows: std::collections::HashMap<String, palette_core::manifest::WindowDecl>,
+    /// The open built-in editor window (palette-editor-plan), if any.
+    builtin: Option<Builtin>,
+    /// Kept between windows (building it costs more than a frame).
+    edit_doc: Option<EditDoc>,
+    clock: Clock,
+    waits: Waits,
+    /// `[[view]]` of every enabled plugin, by `plugin.view`: the editor window's title
+    /// (compositor float rules match it), size, keys and syntax.
+    views: HashMap<String, palette_core::manifest::ViewDecl>,
+    /// Editor messages for plugins, recorded (tests drive no plugin process).
+    #[cfg(test)]
+    sent: Vec<(String, HostMsg)>,
     pub report: Report,
 }
 
@@ -150,6 +233,28 @@ struct OpenEditor {
     plugin: String,
     view: String,
     win: EditorWindow,
+}
+
+/// Who the built-in editor writes to.
+enum Owner {
+    /// A plugin view: events go to the plugin.
+    Plugin { plugin: String, view: String },
+    /// `magic palette edit <file>`: autosaved by the host.
+    File {
+        path: PathBuf,
+        /// Last text written (LF line ends).
+        saved: String,
+        /// The file had CRLF line ends: written back with them.
+        crlf: bool,
+    },
+}
+
+/// The built-in editor window.
+struct Builtin {
+    owner: Owner,
+    host: editor_host::Host,
+    /// Toplevel title last set.
+    title: String,
 }
 
 /// Editor window size (kaihuman braindump window `inner_size(760.0, 520.0)`).
@@ -206,7 +311,16 @@ impl App {
             exe: cfg.exe,
             debug: cfg.debug,
             editor: None,
-            windows: Default::default(),
+            builtin: None,
+            edit_doc: None,
+            clock: Clock {
+                epoch: Instant::now(),
+                fake: None,
+            },
+            waits: Waits::default(),
+            views: Default::default(),
+            #[cfg(test)]
+            sent: Vec::new(),
             report: Report::default(),
         })
     }
@@ -221,6 +335,29 @@ impl App {
 
     pub fn snapshot(&mut self) -> Snapshot {
         self.doc.snapshot()
+    }
+
+    /// The built-in editor's drawn state, while its window is open.
+    pub fn editor_snapshot(&mut self) -> Option<EditSnap> {
+        self.builtin.as_ref()?;
+        self.edit_doc.as_mut().map(EditDoc::snapshot)
+    }
+
+    /// The built-in editor's text, while its window is open.
+    pub fn editor_text(&self) -> Option<String> {
+        self.builtin.as_ref().map(|b| b.host.text())
+    }
+
+    /// Freeze the editor clock (tests); returns the handle to move it (ms).
+    pub fn fake_clock(&mut self) -> Arc<AtomicU64> {
+        let f = Arc::new(AtomicU64::new(0));
+        self.clock.fake = Some(f.clone());
+        f
+    }
+
+    /// `edit --wait` clients (the daemon's socket thread registers them).
+    pub fn set_waits(&mut self, waits: Waits) {
+        self.waits = waits;
     }
 
     pub fn model(&self) -> &UiModel {
@@ -256,8 +393,7 @@ impl App {
         for e in &enabled {
             let m = &e.manifest;
             for v in &m.views {
-                self.windows
-                    .insert(format!("{}.{}", m.name, v.id), v.window.clone());
+                self.views.insert(format!("{}.{}", m.name, v.id), v.clone());
             }
             if let Some(first) = m.modes.first() {
                 for a in &m.actions {
@@ -273,6 +409,7 @@ impl App {
         let mut cfg = HostConfig::new(self.paths.clone());
         cfg.bundled_exe = self.exe.clone();
         cfg.debug = self.debug;
+        cfg.caps = host_caps(&self.settings);
         let (host, modes) = Host::build(&cfg, enabled, &self.relay);
         for m in modes {
             self.engine.add_mode(m);
@@ -356,8 +493,7 @@ impl App {
             Cmd::Hide => self.hide(shell),
             Cmd::Quit => return Flow::Exit,
             Cmd::Open(view) => self.open_view(&view),
-            // E7 wires it (palette-editor-plan).
-            Cmd::Edit { path, .. } => eprintln!("magic-palette: edit {path}: not supported yet"),
+            Cmd::Edit { path, title, .. } => self.edit_file(shell, Path::new(&path), title),
         }
         Flow::Continue
     }
@@ -472,10 +608,19 @@ impl App {
     /// `status` and the switcher `list` have no place in a foreign editor (spike section 4:
     /// the `d` mode actions stand in for them).
     fn editor_msg(&mut self, shell: &mut dyn Shell, mode: &str, msg: PluginMsg) {
-        let PluginMsg::Editor { view, text, .. } = msg else {
+        let PluginMsg::Editor { view, text, .. } = &msg else {
             return;
         };
+        let (view, text) = (view.clone(), text.clone());
         let plugin = mode.split('.').next().unwrap_or(mode).to_string();
+        if let Some(b) = &mut self.builtin
+            && matches!(&b.owner, Owner::Plugin { plugin: p, view: v } if *p == plugin && *v == view)
+        {
+            let outs = b.host.plugin(&msg, self.clock.now_ms());
+            self.host_outs(shell, outs);
+            self.render_editor(shell);
+            return;
+        }
         if let Some(ed) = &self.editor
             && ed.plugin == plugin
             && ed.view == view
@@ -491,16 +636,15 @@ impl App {
             return;
         }
         let Some(text) = text else { return };
-        if let Some(old) = self.editor.take() {
-            old.win.close();
-        }
+        self.close_editors(shell);
         // The manifest's window title, not the message's (that one names the text): float
         // rules such as `title:^(kaihuman-braindump)$` match the window title.
-        let spec = match self.windows.get(&format!("{plugin}.{view}")) {
-            Some(w) => Toplevel {
-                title: w.title.clone(),
-                width: w.width,
-                height: w.height,
+        let decl = self.views.get(&format!("{plugin}.{view}")).cloned();
+        let mut spec = match &decl {
+            Some(d) => Toplevel {
+                title: d.window.title.clone(),
+                width: d.window.width,
+                height: d.window.height,
                 min: (0, 0),
             },
             None => Toplevel {
@@ -510,6 +654,46 @@ impl App {
                 min: (0, 0),
             },
         };
+        if self.settings.editor == EditorChoice::Builtin {
+            let mut cfg = editor_host::Config::new(&view);
+            cfg.state_dir = Some(self.paths.state.clone());
+            if let Some(d) = &decl {
+                cfg.keys = d.keys.clone();
+                cfg.syntax = d.syntax;
+                cfg.wrap = d.wrap;
+            }
+            spec.min = TOPLEVEL_MIN;
+            let owner = Owner::Plugin {
+                plugin: plugin.clone(),
+                view: view.clone(),
+            };
+            match self.open_builtin(shell, &spec, cfg, owner, &text) {
+                Ok(()) => {
+                    if let Some(b) = &mut self.builtin {
+                        // Status, title, list and the editor fields of the opening message.
+                        let outs = b.host.plugin(&msg, self.clock.now_ms());
+                        self.host_outs(shell, outs);
+                    }
+                    self.render_editor(shell);
+                    return;
+                }
+                Err(e) => eprintln!("magic-palette: built-in editor: {e:#}; using $EDITOR"),
+            }
+            spec.min = (0, 0);
+        }
+        self.open_external(shell, plugin, view, spec, &text);
+    }
+
+    /// `$EDITOR` in a terminal (T3.3), for `editor = "external"`, `Ctrl+E` and when the
+    /// built-in window cannot open.
+    fn open_external(
+        &mut self,
+        shell: &mut dyn Shell,
+        plugin: String,
+        view: String,
+        spec: Toplevel,
+        text: &str,
+    ) {
         let env = |k: &str| std::env::var(k).ok();
         let term = palette_core::fx::term::terminal_argv(
             self.settings.terminal.as_deref(),
@@ -523,10 +707,282 @@ impl App {
         // The palette holds the keyboard while up: hide it first (kaihuman open_braindump).
         self.hide(shell);
         let _ = shell.open_toplevel(&spec);
-        match EditorWindow::open(&view, &spec, &file, &text, &argv, self.waker.clone()) {
+        match EditorWindow::open(&view, &spec, &file, text, &argv, self.waker.clone()) {
             Ok(win) => self.editor = Some(OpenEditor { plugin, view, win }),
             Err(e) => eprintln!("magic-palette: editor: {e:#}"),
         }
+    }
+
+    /// Close whatever editor is open (the built-in one sends `hidden` / saves first).
+    fn close_editors(&mut self, shell: &mut dyn Shell) {
+        if let Some(old) = self.editor.take() {
+            old.win.close();
+        }
+        if let Some(b) = &mut self.builtin {
+            let outs = b
+                .host
+                .shell(&ShellEvent::ToplevelClosed, self.clock.now_ms());
+            self.host_outs(shell, outs);
+        }
+    }
+
+    /// Open the built-in editor toplevel with `text`.
+    fn open_builtin(
+        &mut self,
+        shell: &mut dyn Shell,
+        spec: &Toplevel,
+        mut cfg: editor_host::Config,
+        owner: Owner,
+        text: &str,
+    ) -> Result<()> {
+        let theme = match self.settings.theme.as_deref() {
+            Some("light") => Theme::Light,
+            _ => Theme::Dark,
+        };
+        let doc = match &mut self.edit_doc {
+            Some(d) => d,
+            slot => slot.insert(EditDoc::new(theme, spec.width, spec.height, 1.0)?),
+        };
+        doc.resize(spec.width, spec.height, 1.0);
+        let (cols, rows) = doc.text_area();
+        let (x0, y0, cell_w, cell_h) = doc.cell_rect(0, 0);
+        cfg.cols = cols;
+        cfg.rows = rows;
+        cfg.title = spec.title.clone();
+        // The palette holds the keyboard while up: hide it first.
+        self.hide(shell);
+        shell.open_toplevel(spec)?;
+        let mut host = editor_host::Host::new(cfg, text);
+        host.set_metrics(Metrics {
+            x0,
+            y0,
+            cell_w,
+            cell_h,
+        });
+        self.builtin = Some(Builtin {
+            owner,
+            host,
+            title: spec.title.clone(),
+        });
+        Ok(())
+    }
+
+    /// `magic palette edit <file>`: the built-in editor on a file, autosaved.
+    fn edit_file(&mut self, shell: &mut dyn Shell, path: &Path, title: Option<String>) {
+        let text = match load_edit_file(path) {
+            Ok(t) => t,
+            Err(e) => {
+                eprintln!("magic-palette: edit: {e}");
+                self.answer_waits(path, Reply::Err(e));
+                return;
+            }
+        };
+        self.close_editors(shell);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let title = title.filter(|t| !t.is_empty()).unwrap_or(name);
+        let spec = Toplevel {
+            title: title.clone(),
+            width: EDITOR_W,
+            height: EDITOR_H,
+            min: TOPLEVEL_MIN,
+        };
+        let mut cfg = editor_host::Config::new(&path.display().to_string());
+        cfg.syntax = match path.extension().and_then(|e| e.to_str()) {
+            Some("md" | "markdown") => palette_core::proto::Syntax::Markdown,
+            _ => palette_core::proto::Syntax::Plain,
+        };
+        let owner = Owner::File {
+            path: path.to_path_buf(),
+            saved: text.replace("\r\n", "\n"),
+            crlf: text.contains("\r\n"),
+        };
+        if let Err(e) = self.open_builtin(shell, &spec, cfg, owner, &text) {
+            let e = format!("cannot open the editor window: {e:#}");
+            eprintln!("magic-palette: edit: {e}");
+            self.answer_waits(path, Reply::Err(e));
+            return;
+        }
+        self.render_editor(shell);
+    }
+
+    fn answer_waits(&self, path: &Path, reply: Reply) {
+        if let Some(ws) = self.waits.lock().unwrap().remove(path) {
+            for w in ws {
+                let _ = w.send(reply.clone());
+            }
+        }
+    }
+
+    /// Carry out what the editor host asked for.
+    fn host_outs(&mut self, shell: &mut dyn Shell, outs: Vec<HostOut>) {
+        for o in outs {
+            let Some(b) = &mut self.builtin else { return };
+            match o {
+                HostOut::Msg(m) => match &mut b.owner {
+                    Owner::Plugin { plugin, .. } => {
+                        #[cfg(test)]
+                        self.sent.push((plugin.clone(), m.clone()));
+                        if let Some(h) = &self.host {
+                            h.send(plugin, m);
+                        }
+                    }
+                    Owner::File { path, saved, crlf } => {
+                        if let HostMsg::Editor {
+                            text: Some(t),
+                            event,
+                            ..
+                        } = &m
+                            && *event != EditorEvent::Open
+                            && t != saved
+                        {
+                            match write_atomic(path, &line_ends(t, *crlf)) {
+                                Ok(()) => {
+                                    *saved = t.clone();
+                                    if self.debug {
+                                        eprintln!("magic-palette: saved {}", path.display());
+                                    }
+                                }
+                                Err(e) => eprintln!("magic-palette: save {}: {e}", path.display()),
+                            }
+                        }
+                    }
+                },
+                HostOut::Effect(e) => {
+                    let mode = match &b.owner {
+                        Owner::Plugin { plugin, .. } => plugin.clone(),
+                        Owner::File { .. } => "editor".into(),
+                    };
+                    if let Err(err) = self.fx.run(&mode, &e) {
+                        eprintln!("magic-palette: {}: {err}", e.name());
+                    }
+                }
+                HostOut::Close => {
+                    let b = self.builtin.take().expect("open");
+                    shell.close_toplevel();
+                    if let Owner::File { path, .. } = &b.owner {
+                        self.answer_waits(path, Reply::Ok);
+                    }
+                }
+                HostOut::External(text) => {
+                    let b = self.builtin.take().expect("open");
+                    shell.close_toplevel();
+                    match b.owner {
+                        Owner::Plugin { plugin, view } => {
+                            let decl = self.views.get(&format!("{plugin}.{view}"));
+                            let spec = Toplevel {
+                                title: decl.map_or_else(
+                                    || format!("{plugin}-{view}"),
+                                    |d| d.window.title.clone(),
+                                ),
+                                width: decl.map_or(EDITOR_W, |d| d.window.width),
+                                height: decl.map_or(EDITOR_H, |d| d.window.height),
+                                min: (0, 0),
+                            };
+                            self.open_external(shell, plugin, view, spec, &text);
+                        }
+                        Owner::File { path, saved, crlf } => {
+                            // Save, then the file itself in `$EDITOR`.
+                            if text != saved
+                                && let Err(e) = write_atomic(&path, &line_ends(&text, crlf))
+                            {
+                                eprintln!("magic-palette: save {}: {e}", path.display());
+                            }
+                            self.external_file(&path);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `Ctrl+E` on a file: `$EDITOR <file>` in a terminal; `--wait` clients are answered now.
+    fn external_file(&mut self, path: &Path) {
+        let env = |k: &str| std::env::var(k).ok();
+        let term = palette_core::fx::term::terminal_argv(
+            self.settings.terminal.as_deref(),
+            env("TERMINAL").as_deref(),
+            &palette_core::fx::term::on_path,
+        )
+        .unwrap_or_default();
+        let editor = editor_command(env("VISUAL").as_deref(), env("EDITOR").as_deref());
+        let spec = Toplevel {
+            title: "magic-edit".into(),
+            width: EDITOR_W,
+            height: EDITOR_H,
+            min: (0, 0),
+        };
+        let argv = editor_argv(&term, &spec, &editor, path);
+        if let Some((cmd, args)) = argv.split_first()
+            && let Err(e) = std::process::Command::new(cmd).args(args).spawn()
+        {
+            eprintln!("magic-palette: {cmd}: {e}");
+        }
+        self.answer_waits(path, Reply::Ok);
+    }
+
+    /// Patch the editor document from the host, retitle, place the IME rect, request a frame.
+    fn render_editor(&mut self, shell: &mut dyn Shell) {
+        let (Some(b), Some(doc)) = (&mut self.builtin, &mut self.edit_doc) else {
+            return;
+        };
+        let frame = b.host.frame();
+        let chrome = Chrome {
+            status: b.host.status().unwrap_or_default().to_string(),
+            read_only: b.host.read_only(),
+            placeholder: b.host.placeholder().unwrap_or_default().to_string(),
+            switcher: b.host.overlay().map(|o| Switcher {
+                rows: o.items.iter().map(item_row).collect(),
+                selected: Some(o.selected),
+            }),
+        };
+        doc.apply(&frame, &chrome);
+        if b.host.title() != b.title && !b.host.title().is_empty() {
+            b.title = b.host.title().to_string();
+            shell.set_toplevel_title(&b.title);
+        }
+        if let Some((row, cell)) = frame
+            .rows
+            .iter()
+            .enumerate()
+            .find_map(|(i, r)| r.caret_cell.map(|c| (i, c)))
+        {
+            let cols = doc.text_area().0;
+            let (x, y, w, h) = doc.cell_rect(row, cell.min(cols.saturating_sub(1)));
+            shell.ime_rect(ImeRect {
+                surface: Surface::Toplevel,
+                x: x as i32,
+                y: y as i32,
+                w: w.max(1.0) as i32,
+                h: h as i32,
+            });
+        }
+        shell.redraw(Surface::Toplevel);
+    }
+
+    /// Debounced `changed` of the built-in editor.
+    fn poll_editor(&mut self, shell: &mut dyn Shell) {
+        let Some(b) = &mut self.builtin else { return };
+        let outs = b.host.poll(self.clock.now_ms());
+        if !outs.is_empty() {
+            self.host_outs(shell, outs);
+            self.render_editor(shell);
+        }
+    }
+
+    fn arm_timer(&self) {
+        let ed = self
+            .builtin
+            .as_ref()
+            .and_then(|b| b.host.deadline())
+            .map(|ms| self.clock.instant(ms));
+        let at = match (self.engine.next_deadline(), ed) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        self.timer.arm(at);
     }
 
     /// Forward the editor's debounced changes and its final text to the owning plugin.
@@ -608,11 +1064,18 @@ impl Handler for App {
                 self.doc.apply(&self.model.clone());
                 shell.redraw(Surface::Palette);
             }
+            ShellEvent::ToplevelClosed => {
+                if let Some(b) = &mut self.builtin {
+                    let outs = b
+                        .host
+                        .shell(&ShellEvent::ToplevelClosed, self.clock.now_ms());
+                    self.host_outs(shell, outs);
+                }
+            }
             // Mouse rows and IME preedit are drawn by the ui later; nothing in the engine.
-            ShellEvent::Pointer { .. }
-            | ShellEvent::Preedit { .. }
-            | ShellEvent::ToplevelClosed => {}
+            ShellEvent::Pointer { .. } | ShellEvent::Preedit { .. } => {}
         }
+        self.poll_editor(shell);
         self.editor_events(shell);
         self.answers();
         self.engine.poll();
@@ -622,20 +1085,435 @@ impl Handler for App {
         } else if shell.visible() {
             shell.hide();
         }
-        self.timer.arm(self.engine.next_deadline());
+        self.arm_timer();
         Flow::Continue
     }
 
     fn document(&mut self, surface: Surface) -> Option<&mut blitz_dom::BaseDocument> {
-        if surface != Surface::Palette {
-            return None;
-        }
-        let d: &mut blitz_dom::BaseDocument = self.doc.document();
+        let d: &mut blitz_dom::BaseDocument = match surface {
+            Surface::Palette => self.doc.document(),
+            Surface::Toplevel => {
+                self.builtin.as_ref()?;
+                self.edit_doc.as_mut()?.document()
+            }
+        };
         Some(d)
+    }
+
+    fn toplevel_event(&mut self, shell: &mut dyn Shell, ev: ShellEvent) -> Flow {
+        let now = self.clock.now_ms();
+        let (Some(b), Some(doc)) = (&mut self.builtin, &mut self.edit_doc) else {
+            return Flow::Continue;
+        };
+        let outs = match &ev {
+            ShellEvent::Resized {
+                width,
+                height,
+                scale,
+            } => {
+                doc.resize(*width, *height, *scale as f32);
+                let (cols, rows) = doc.text_area();
+                let (x0, y0, cell_w, cell_h) = doc.cell_rect(0, 0);
+                b.host.set_metrics(Metrics {
+                    x0,
+                    y0,
+                    cell_w,
+                    cell_h,
+                });
+                b.host.resize(cols, rows, now)
+            }
+            ShellEvent::Wake => vec![],
+            _ => b.host.shell(&ev, now),
+        };
+        self.host_outs(shell, outs);
+        self.render_editor(shell);
+        self.answers();
+        self.engine.poll();
+        self.outputs(shell);
+        self.arm_timer();
+        Flow::Continue
+    }
+}
+
+/// `hello.caps`: `editor_builtin` only when the built-in editor is the setting.
+fn host_caps(settings: &Settings) -> Vec<String> {
+    palette_core::proto::CAPS
+        .iter()
+        .filter(|c| {
+            settings.editor == EditorChoice::Builtin
+                || **c != palette_core::proto::CAP_EDITOR_BUILTIN
+        })
+        .map(|c| c.to_string())
+        .collect()
+}
+
+/// A plugin `list` item as a switcher row.
+fn item_row(i: &palette_core::proto::Item) -> palette_core::model::Row {
+    palette_core::model::Row {
+        title: i.title.clone(),
+        subtitle: i.subtitle.clone(),
+        icon: i.icon.clone(),
+        badge: i.badge.clone(),
+        ..Default::default()
     }
 }
 
 /// Keys as text for tests: `"enter"` → `ShellEvent::Key`.
 pub fn key(s: &str) -> ShellEvent {
     ShellEvent::Key(s.parse().expect("key"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::shell::NullShell;
+    use palette_core::paths::Env;
+    use palette_core::proto::{Cursor, EditorExt, Item};
+
+    fn paths(tmp: &tempfile::TempDir) -> Paths {
+        let p = |s: &str| Some(tmp.path().join(s).to_string_lossy().into_owned());
+        Paths::from(&Env {
+            home: p("home"),
+            config: p("config"),
+            data: p("data"),
+            state: p("state"),
+            cache: p("cache"),
+            runtime: p("run"),
+            uid: 0,
+        })
+    }
+
+    struct T {
+        a: App,
+        sh: NullShell,
+        clock: Arc<AtomicU64>,
+        fx: RecordFx,
+        _tmp: tempfile::TempDir,
+    }
+
+    fn app(editor: EditorChoice) -> T {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(&tmp);
+        let mut settings = Settings::new();
+        settings.editor = editor;
+        let fx = RecordFx::default();
+        let sh = NullShell::default();
+        let cfg = AppConfig {
+            paths: p,
+            settings,
+            fx: Box::new(fx.clone()),
+            plugins: false,
+            exe: None,
+            debug: false,
+        };
+        let mut a = App::new(cfg, sh.waker(), Queue::default()).unwrap();
+        let clock = a.fake_clock();
+        T {
+            a,
+            sh,
+            clock,
+            fx,
+            _tmp: tmp,
+        }
+    }
+
+    fn msg(text: Option<&str>, ext: EditorExt) -> PluginMsg {
+        PluginMsg::Editor {
+            view: "braindump".into(),
+            text: text.map(Into::into),
+            status: Some("saved here".into()),
+            title: None,
+            list: None,
+            ext,
+        }
+    }
+
+    impl T {
+        fn open(&mut self, text: &str) {
+            let m = msg(Some(text), EditorExt::default());
+            self.a.editor_msg(&mut self.sh, "kh.braindump", m);
+        }
+        fn push(&mut self, m: PluginMsg) {
+            self.a.editor_msg(&mut self.sh, "kh.braindump", m);
+        }
+        fn top(&mut self, ev: ShellEvent) {
+            self.a.toplevel_event(&mut self.sh, ev);
+        }
+        fn at(&mut self, ms: u64) {
+            self.clock.store(ms, Ordering::SeqCst);
+            self.a.event(&mut self.sh, ShellEvent::Wake);
+        }
+        /// `(event, text)` of the editor messages sent so far, then cleared.
+        fn sent(&mut self) -> Vec<(EditorEvent, String)> {
+            self.a
+                .sent
+                .drain(..)
+                .filter_map(|(_, m)| match m {
+                    HostMsg::Editor { event, text, .. } => Some((event, text.unwrap_or_default())),
+                    _ => None,
+                })
+                .collect()
+        }
+        fn row0(&mut self) -> String {
+            self.a.editor_snapshot().expect("open").rows[0].text()
+        }
+    }
+
+    fn ev(e: EditorEvent, t: &str) -> (EditorEvent, String) {
+        (e, t.to_string())
+    }
+
+    #[test]
+    fn app_editor_builtin_open_type_debounce_save_close() {
+        let mut t = app(EditorChoice::Builtin);
+        t.open("hi");
+        let top = t.sh.toplevel().cloned().expect("toplevel");
+        assert_eq!(top.min, TOPLEVEL_MIN, "built-in toplevel");
+        assert_eq!(top.title, "kh-braindump");
+        assert_eq!(t.sh.frames.last(), Some(&Surface::Toplevel));
+        let snap = t.a.editor_snapshot().unwrap();
+        assert_eq!(
+            (snap.rows[0].text().as_str(), snap.status.as_str()),
+            ("hi", "saved here")
+        );
+        assert!(t.a.document(Surface::Toplevel).is_some());
+        // Ctrl+End then type: the plugin hears nothing before the debounce.
+        t.top(key("ctrl+end"));
+        t.top(ShellEvent::Text("!".into()));
+        assert_eq!(t.row0(), "hi!");
+        assert!(t.sent().is_empty());
+        t.at(399);
+        assert!(t.sent().is_empty());
+        t.at(400);
+        assert_eq!(t.sent(), vec![ev(EditorEvent::Changed, "hi!")]);
+        t.top(key("ctrl+s"));
+        assert_eq!(t.sent(), vec![ev(EditorEvent::Save, "hi!")]);
+        // Esc: `hidden` with the final text, window gone.
+        t.top(ShellEvent::Text("?".into()));
+        t.top(key("esc"));
+        assert_eq!(t.sent(), vec![ev(EditorEvent::Hidden, "hi!?")]);
+        assert!(t.sh.toplevel().is_none());
+        assert!(t.a.editor_snapshot().is_none());
+        assert!(t.a.document(Surface::Toplevel).is_none());
+        // Typing after close goes nowhere.
+        t.top(ShellEvent::Text("x".into()));
+        t.at(2000);
+        assert!(t.sent().is_empty());
+    }
+
+    #[test]
+    fn app_editor_external_setting_and_caps() {
+        let mut t = app(EditorChoice::External);
+        t.open("hi");
+        assert!(t.a.builtin.is_none());
+        let top = t.sh.toplevel().cloned();
+        assert!(top.as_ref().is_none_or(|s| s.min == (0, 0)), "{top:?}");
+        let mut s = Settings::new();
+        assert!(host_caps(&s).iter().any(|c| c == "editor_builtin"));
+        s.editor = EditorChoice::External;
+        let caps = host_caps(&s);
+        assert!(!caps.iter().any(|c| c == "editor_builtin"));
+        assert_eq!(caps.len(), palette_core::proto::CAPS.len() - 1);
+    }
+
+    #[test]
+    fn app_editor_ctrl_e_hands_over_to_external() {
+        let mut t = app(EditorChoice::Builtin);
+        t.open("draft");
+        t.top(key("ctrl+e"));
+        assert!(t.a.builtin.is_none());
+        assert!(t.sh.toplevel().is_none_or(|s| s.min == (0, 0)));
+    }
+
+    #[test]
+    fn app_editor_pointer_scroll_preedit_and_ime_rect() {
+        let mut t = app(EditorChoice::Builtin);
+        let text: String = (0..200).map(|i| format!("line {i}\n")).collect();
+        t.open(&text);
+        t.top(ShellEvent::Resized {
+            width: 760,
+            height: 520,
+            scale: 2.0,
+        });
+        assert_eq!(t.row0(), "line 0");
+        t.top(ShellEvent::Scroll(3.0));
+        assert_eq!(t.row0(), "line 3");
+        // Click on the second visible row, type: lands on line 4.
+        let (x, y, ..) = t.a.edit_doc.as_mut().unwrap().cell_rect(1, 0);
+        for p in [Some(true), Some(false)] {
+            t.top(ShellEvent::Pointer {
+                x: x + 1.0,
+                y: y + 1.0,
+                pressed: p,
+            });
+        }
+        t.top(ShellEvent::Text(">".into()));
+        assert!(t.a.editor_text().unwrap().contains("\n>line 4\n"));
+        t.top(ShellEvent::Preedit {
+            text: "ka".into(),
+            cursor: Some((2, 2)),
+        });
+        let snap = t.a.editor_snapshot().unwrap();
+        assert!(snap.rows[1].text().starts_with(">ka"), "{:?}", snap.rows[1]);
+        let r = *t.sh.ime_rects.last().unwrap();
+        assert_eq!((r.surface, r.y), (Surface::Toplevel, y as i32));
+        assert!(r.x > x as i32, "{r:?}");
+        // Preedit is not text.
+        assert!(!t.a.editor_text().unwrap().contains("ka"));
+        // A small window shows fewer rows.
+        t.top(ShellEvent::Resized {
+            width: 320,
+            height: 200,
+            scale: 1.0,
+        });
+        assert!(t.a.editor_snapshot().unwrap().rows.len() < 10);
+    }
+
+    #[test]
+    fn app_editor_plugin_pushes_text_list_and_close() {
+        let mut t = app(EditorChoice::Builtin);
+        t.open("a");
+        let rev0 = t.a.builtin.as_ref().unwrap().host.rev();
+        // A push at the current rev applies.
+        let ext = EditorExt {
+            base_rev: Some(rev0),
+            cursor: Some(Cursor { line: 0, col: 1 }),
+            ..Default::default()
+        };
+        t.push(msg(Some("b"), ext.clone()));
+        assert_eq!(t.row0(), "b");
+        // The user types; a stale push is dropped with a status.
+        t.top(ShellEvent::Text("x".into()));
+        t.push(msg(Some("stale"), ext));
+        let snap = t.a.editor_snapshot().unwrap();
+        assert_eq!(
+            (snap.rows[0].text().as_str(), snap.status.as_str()),
+            ("bx", "kept yours")
+        );
+        // Switcher list → overlay → Enter = pick.
+        let item = |id: &str, title: &str| Item {
+            id: id.into(),
+            title: title.into(),
+            ..Default::default()
+        };
+        t.push(PluginMsg::Editor {
+            view: "braindump".into(),
+            text: None,
+            status: None,
+            title: Some("Second".into()),
+            list: Some(vec![item("1", "One"), item("2", "Two")]),
+            ext: EditorExt::default(),
+        });
+        assert_eq!(t.sh.toplevel().unwrap().title, "Second");
+        let sw = t.a.editor_snapshot().unwrap().switcher.unwrap();
+        assert_eq!(sw.titles, vec!["One", "Two"]);
+        t.top(key("down"));
+        t.top(key("enter"));
+        let picks: Vec<_> =
+            t.a.sent
+                .drain(..)
+                .filter_map(|(_, m)| match m {
+                    HostMsg::Editor {
+                        event: EditorEvent::Pick,
+                        item,
+                        ..
+                    } => item,
+                    _ => None,
+                })
+                .collect();
+        assert_eq!(picks, vec!["2".to_string()]);
+        // Copy (Ctrl+A, Ctrl+C) runs the clipboard effect.
+        t.top(key("ctrl+a"));
+        t.top(key("ctrl+c"));
+        let fx = t.fx.0.lock().unwrap().clone();
+        assert!(
+            fx.iter()
+                .any(|(_, e)| matches!(e, Effect::Copy { text, .. } if text == "bx")),
+            "{fx:?}"
+        );
+        // Plugin `close`: hidden + window gone.
+        t.push(msg(
+            None,
+            EditorExt {
+                close: true,
+                ..Default::default()
+            },
+        ));
+        assert!(t.sh.toplevel().is_none());
+        assert_eq!(t.sent().last().map(|e| e.0), Some(EditorEvent::Hidden));
+    }
+
+    #[test]
+    fn app_editor_compositor_close_sends_hidden() {
+        let mut t = app(EditorChoice::Builtin);
+        t.open("z");
+        t.a.event(&mut t.sh, ShellEvent::ToplevelClosed);
+        assert_eq!(t.sent(), vec![ev(EditorEvent::Hidden, "z")]);
+        assert!(t.sh.toplevel().is_none());
+    }
+
+    #[test]
+    fn edit_file_autosave_wait_and_refusals() {
+        let mut t = app(EditorChoice::Builtin);
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("notes.md");
+        std::fs::write(&f, "one\r\ntwo\r\n").unwrap();
+        let (tx, rx) = channel();
+        t.a.waits.lock().unwrap().insert(f.clone(), vec![tx]);
+        t.a.edit_file(&mut t.sh, &f, None);
+        assert_eq!(t.sh.toplevel().unwrap().title, "notes.md");
+        assert_eq!(t.row0(), "one");
+        t.top(key("ctrl+end"));
+        t.top(ShellEvent::Text("three".into()));
+        t.at(399);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\r\ntwo\r\n");
+        t.at(400);
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\r\ntwo\r\nthree");
+        assert!(rx.try_recv().is_err(), "--wait still blocked");
+        t.top(ShellEvent::Text("!".into()));
+        t.top(key("esc"));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "one\r\ntwo\r\nthree!");
+        assert_eq!(rx.try_recv(), Ok(Reply::Ok));
+        assert!(t.sh.toplevel().is_none());
+        // Missing file: empty, created on save; title from the request.
+        let g = dir.path().join("new.txt");
+        t.a.edit_file(&mut t.sh, &g, Some("Commit message".into()));
+        assert_eq!(t.sh.toplevel().unwrap().title, "Commit message");
+        assert!(!g.exists());
+        t.top(ShellEvent::Text("x".into()));
+        t.top(key("esc"));
+        assert_eq!(std::fs::read_to_string(&g).unwrap(), "x");
+        // Refusals answer the waiter with the reason and open nothing.
+        let big = dir.path().join("big");
+        std::fs::write(&big, vec![b'a'; EDIT_MAX + 1]).unwrap();
+        let bin = dir.path().join("bin");
+        std::fs::write(&bin, [0xff, 0xfe, 0x00]).unwrap();
+        for (p, want) in [(&big, "too large"), (&bin, "not UTF-8")] {
+            let (tx, rx) = channel();
+            t.a.waits.lock().unwrap().insert(p.clone(), vec![tx]);
+            t.a.edit_file(&mut t.sh, p, None);
+            assert!(t.sh.toplevel().is_none());
+            match rx.try_recv() {
+                Ok(Reply::Err(e)) => assert!(e.contains(want), "{e}"),
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(load_edit_file(dir.path()).is_err(), "a directory");
+    }
+
+    #[test]
+    fn edit_file_replaces_plugin_editor() {
+        let mut t = app(EditorChoice::Builtin);
+        t.open("kept");
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.txt");
+        t.a.enqueue(Cmd::Edit {
+            path: f.display().to_string(),
+            title: None,
+            wait: false,
+        });
+        t.at(0);
+        assert_eq!(t.sent(), vec![ev(EditorEvent::Hidden, "kept")]);
+        assert_eq!(t.sh.toplevel().unwrap().title, "a.txt");
+    }
 }
