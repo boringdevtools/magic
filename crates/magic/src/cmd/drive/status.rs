@@ -1,5 +1,4 @@
 //! Pure `status` rows: jsonl, aligned tty line, hints, conflict filter.
-#![allow(dead_code)]
 use serde::Serialize;
 
 use super::state::Status;

@@ -1,11 +1,10 @@
 //! `drive.toml`: parsing, defaults, validation, `append_drive`. Pure. Plan: drive-3-plan.md "Formats".
 
-#![allow(dead_code)] // pub API consumed by later drive tasks (T3+); remove then
-
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+#[allow(dead_code)] // for docs and a later `drive config --example`
 pub const EXAMPLE: &str = r#"# $XDG_CONFIG_HOME/magic/drive.toml (written by `magic drive init`, never overwritten)
 # host = "laptop"        # default: the machine's host name
 # lease_ttl = "10m"
@@ -159,7 +158,7 @@ fn expand_home(p: &str, home: &Path) -> PathBuf {
     }
 }
 
-fn valid_name(n: &str) -> bool {
+pub fn valid_name(n: &str) -> bool {
     (1..=32).contains(&n.len())
         && n.bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')

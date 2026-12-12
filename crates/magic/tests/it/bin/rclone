@@ -1,0 +1,26 @@
+#!/bin/sh
+# Test stub rclone for `magic drive` (tests/it/drive.rs). Appends one line per call to
+# $FAKE_RCLONE_LOG: the argv, then ` | env:` and the NAMES (never values) of RCLONE_CONFIG_* vars.
+# `version` prints $FAKE_RCLONE_VERSION (default `rclone v1.76.1`); `obscure -` prints `OBS-` +
+# the stdin line; any other subcommand prints $FAKE_RCLONE_DIR/<sub>.out (stdout) and <sub>.err
+# (stderr) and exits with the number in <sub>.exit (default 0).
+names=$(env | sed -n 's/^\(RCLONE_CONFIG_[A-Za-z0-9_]*\)=.*/\1/p' | sort | tr '\n' ' ')
+printf '%s | env: %s\n' "$*" "$names" >>"${FAKE_RCLONE_LOG:-/dev/null}"
+sub=$1
+case "$sub" in
+version)
+  echo "${FAKE_RCLONE_VERSION:-rclone v1.76.1}"
+  exit 0
+  ;;
+obscure)
+  IFS= read -r line
+  echo "OBS-$line"
+  exit 0
+  ;;
+esac
+d=${FAKE_RCLONE_DIR:-/nonexistent}
+if [ -f "$d/$sub.out" ]; then cat "$d/$sub.out"; fi
+if [ -f "$d/$sub.err" ]; then cat "$d/$sub.err" >&2; fi
+code=0
+if [ -f "$d/$sub.exit" ]; then code=$(cat "$d/$sub.exit"); fi
+exit "$code"

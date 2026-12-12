@@ -2,6 +2,7 @@
 
 mod common;
 mod drive;
+mod drive_real;
 mod e2e;
 mod edit;
 mod exec;

@@ -1,8 +1,6 @@
 //! Pure planning for `magic drive`: rclone argv, crypt env, first-sync decision, version floor,
 //! dates and host names. No IO. Plan: drive-3-plan.md "Formats" and T4.
 
-#![allow(dead_code)] // consumed by T7 (drive.rs wiring)
-
 use std::path::{Path, PathBuf};
 
 use super::config::Drive;

@@ -1,5 +1,4 @@
 //! Pure lease decisions (D4): files `<host>.<epoch>` in the remote lease dir.
-#![allow(dead_code)]
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Lease {

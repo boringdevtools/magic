@@ -25,7 +25,6 @@ fn hex_ok(v: &str) -> bool {
     v.len() == HEX_LEN && v.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-#[allow(dead_code)]
 impl Key {
     /// Parses the ee file text: both lines in any order, blank lines ignored. Errors never
     /// quote a value.
@@ -95,7 +94,6 @@ impl Key {
 /// `password2 =` are left empty and the note says to fill them with `rclone obscure -`
 /// output. `remote` is the value magic passes as `RCLONE_CONFIG_<R>_REMOTE` (the drive's
 /// `remote`); the synced files are under `<name>-crypt:data`.
-#[allow(dead_code)]
 pub fn export_section(name: &str, remote: &str, key: &Key, name_encoding: NameEncoding) -> String {
     format!(
         "# magic drive {name}: crypt remote for rclone.conf (`rclone config file` shows where).\n\
@@ -130,7 +128,6 @@ fn random_hex() -> Zeroizing<String> {
 }
 
 /// A fresh key from the system RNG.
-#[allow(dead_code)]
 pub fn generate() -> Key {
     Key {
         password: random_hex(),
@@ -144,7 +141,6 @@ fn secret_name(drive: &str) -> String {
 }
 
 /// Reads `drive-<name>` from ee; locked key = `Exit::Locked` (3), bad content = exit 1.
-#[allow(dead_code)]
 pub fn load(drive: &str) -> Result<Key, EeError> {
     let name = secret_name(drive);
     let text = env::read_secret(&name)?;
@@ -152,13 +148,11 @@ pub fn load(drive: &str) -> Result<Key, EeError> {
 }
 
 /// Writes `drive-<name>` as a new ee file (refuses an existing one).
-#[allow(dead_code)]
 pub fn store(drive: &str, key: &Key) -> Result<(), EeError> {
     env::write_secret(&secret_name(drive), key.to_text().as_bytes())
 }
 
 /// `rclone obscure -` with `<plain>\n` on stdin; the password never reaches argv.
-#[allow(dead_code)]
 pub fn obscure(rclone_bin: &Path, plain: &str) -> Result<String> {
     let mut child = Command::new(rclone_bin)
         .args(["obscure", "-"])

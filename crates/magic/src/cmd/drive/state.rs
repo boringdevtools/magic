@@ -1,5 +1,4 @@
 //! Drive state file `$XDG_STATE_HOME/magic/drive/<name>.json` and exit classification (D8, D10).
-#![allow(dead_code)]
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
@@ -90,9 +89,9 @@ impl Default for State {
 
 /// D10: `.lst-err` / "Must run --resync" / exit 7 = blocked; "too many deletes" = held; 0 = ok.
 pub fn classify(exit: i32, stderr: &str, has_lst_err: bool) -> Status {
-    if has_lst_err || stderr.contains("Must run --resync") || exit == 7 {
+    if has_lst_err || stderr.contains(super::plan::BLOCKED_TEXT) || exit == 7 {
         Status::Blocked
-    } else if stderr.contains("too many deletes") {
+    } else if stderr.contains(super::plan::CAP_TEXT) {
         Status::Held
     } else if exit == 0 {
         Status::Ok

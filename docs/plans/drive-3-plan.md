@@ -251,3 +251,12 @@ systemd on a real session; `notify-send`; watch limits on big trees. bisync risk
   deletes` = `held`; 0 = `ok`; else `error`. (1.60 reports critical errors as exit 2, see section 0.)
 - D11 `init` runs `rclone mkdir <R>:data` before the first `--resync` (section 0).
 - D12 `drive_real.rs` skips below 1.76.0; this session only had 1.60.1, so the real set is unrun.
+- D13 Lease file removal = `rclone deletefile`; `lsf` exit 3 (dir not found) on `lease/` = no lease.
+- D14 `init` reuses an existing ee `drive-<name>` key (second machine after `key import`), else generates and stores
+  it only after the refuse/held checks and the merge confirmation; `--no-encrypt` uses no key.
+- D15 `init --host` writes a top-level `host` only when the config has none (else warning, config wins).
+- D16 `once` on a drive without state or status `new` = exit 4 + resync hint; `--force` is passed through for
+  `held`, `ok` and `error`. `resync` and `once` take the lease, `init` does not; a failed resync = `needs resync`,
+  a good one removes stale `*.lst-err`.
+- D17 `status` pretty prints the `hint:` lines on stdout under each row; `key import` exits 2 on bad input or an
+  existing key.
