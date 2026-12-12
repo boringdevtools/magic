@@ -5,6 +5,9 @@
 //! `!milestone`, `^priority`, the `::updated:: ::created:: ::due:: ::repeat:: ::done:: ::id::`
 //! metadata line, `> prompt` lines), `addTodo`, `moveTodo`, `setTodoDue`, `newTodoId`.
 //!
+//! Also the mutations the kh CLI needs (complete/uncomplete, update, rm, milestones), due state and
+//! recurrence arithmetic.
+//!
 //! Time is injected (`now_ms`, Unix ms) instead of read from the clock.
 
 use jiff::{Timestamp, tz::TimeZone};
@@ -845,6 +848,545 @@ pub fn set_todo_due(data: &TodoData, id: &str, due: Option<&TodoDue>, now_ms: i6
     next
 }
 
+// ─── Priority, due state, local time ─────────────────────────────────────────
+
+impl TodoPriority {
+    /// 1 = high, 2 = super-high, 3 = ultra-high.
+    pub fn rank(self) -> u8 {
+        match self {
+            Self::High => 1,
+            Self::SuperHigh => 2,
+            Self::UltraHigh => 3,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::High => "High",
+            Self::SuperHigh => "Super high",
+            Self::UltraHigh => "Ultra high",
+        }
+    }
+
+    /// `high`, `super-high`, `ultra-high`.
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "high" => Some(Self::High),
+            "super-high" => Some(Self::SuperHigh),
+            "ultra-high" => Some(Self::UltraHigh),
+            _ => None,
+        }
+    }
+}
+
+/// none -> high -> super-high -> ultra-high -> none.
+pub fn cycle_priority(p: Option<TodoPriority>) -> Option<TodoPriority> {
+    match p {
+        None => Some(TodoPriority::High),
+        Some(TodoPriority::High) => Some(TodoPriority::SuperHigh),
+        Some(TodoPriority::SuperHigh) => Some(TodoPriority::UltraHigh),
+        Some(TodoPriority::UltraHigh) => None,
+    }
+}
+
+impl TodoStatus {
+    /// `backlog`, `in-progress`, `done`, `rejected`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Backlog => "backlog",
+            Self::InProgress => "in-progress",
+            Self::Done => "done",
+            Self::Rejected => "rejected",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        [Self::Backlog, Self::InProgress, Self::Done, Self::Rejected]
+            .into_iter()
+            .find(|s| s.name() == name)
+    }
+
+    /// Backlog and in-progress.
+    pub fn is_open(self) -> bool {
+        matches!(self, Self::Backlog | Self::InProgress)
+    }
+}
+
+/// Highest priority rank among open items; 0 if none.
+pub fn max_priority_rank(items: &[TodoItem]) -> u8 {
+    items
+        .iter()
+        .filter(|i| i.status.is_open())
+        .filter_map(|i| i.priority.map(TodoPriority::rank))
+        .max()
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DueStatus {
+    Overdue,
+    Today,
+    Upcoming,
+}
+
+fn local_zoned(ms: i64) -> jiff::Zoned {
+    Timestamp::from_millisecond(ms)
+        .unwrap_or(Timestamp::UNIX_EPOCH)
+        .to_zoned(TimeZone::system())
+}
+
+/// Local calendar date of `ms` as `YYYY-MM-DD` (system time zone).
+pub fn local_date_string(ms: i64) -> String {
+    let z = local_zoned(ms);
+    format!("{}-{:02}-{:02}", z.year(), z.month(), z.day())
+}
+
+/// Due state of an open item at `now_ms` (local time); done, rejected and undated items have none.
+pub fn due_status(item: &TodoItem, now_ms: i64) -> Option<DueStatus> {
+    let due = item.due_date.as_deref()?;
+    if !item.status.is_open() {
+        return None;
+    }
+    let today = local_date_string(now_ms);
+    if due < today.as_str() {
+        return Some(DueStatus::Overdue);
+    }
+    if due > today.as_str() {
+        return Some(DueStatus::Upcoming);
+    }
+    if let Some(time) = item.due_time.as_deref() {
+        let z = local_zoned(now_ms);
+        if time <= format!("{:02}:{:02}", z.hour(), z.minute()).as_str() {
+            return Some(DueStatus::Overdue);
+        }
+    }
+    Some(DueStatus::Today)
+}
+
+/// Sort comparator: earlier due first, timed before all-day on the same date, undated last.
+pub fn compare_due(
+    a: (Option<&str>, Option<&str>),
+    b: (Option<&str>, Option<&str>),
+) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    match (a.0, b.0) {
+        (None, None) => Ordering::Equal,
+        (Some(_), None) => Ordering::Less,
+        (None, Some(_)) => Ordering::Greater,
+        (Some(da), Some(db)) => da
+            .cmp(db)
+            .then_with(|| a.1.unwrap_or("99:99").cmp(b.1.unwrap_or("99:99"))),
+    }
+}
+
+/// [`compare_due`] on two items.
+pub fn compare_item_due(a: &TodoItem, b: &TodoItem) -> std::cmp::Ordering {
+    compare_due(
+        (a.due_date.as_deref(), a.due_time.as_deref()),
+        (b.due_date.as_deref(), b.due_time.as_deref()),
+    )
+}
+
+// ─── Recurrence arithmetic (REF `todo-repeat.ts` nextOccurrenceDate/anchorRepeat) ──
+
+fn civil(date: &str) -> Option<jiff::civil::Date> {
+    date.parse().ok()
+}
+
+fn fmt_date(d: jiff::civil::Date) -> String {
+    format!("{:04}-{:02}-{:02}", d.year(), d.month(), d.day())
+}
+
+fn plus_days(d: jiff::civil::Date, days: i64) -> jiff::civil::Date {
+    d.checked_add(jiff::Span::new().days(days)).unwrap_or(d)
+}
+
+/// `year`/`month` with `day` clamped to the month's length (`None` = the last day).
+fn clamped_date(year: i32, month: u32, day: Option<u32>) -> Option<jiff::civil::Date> {
+    let first =
+        jiff::civil::Date::new(i16::try_from(year).ok()?, i8::try_from(month).ok()?, 1).ok()?;
+    let max = u32::try_from(first.days_in_month()).ok()?;
+    let day = day.map_or(max, |d| d.min(max));
+    jiff::civil::Date::new(first.year(), first.month(), i8::try_from(day).ok()?).ok()
+}
+
+/// The first occurrence of `repeat` strictly after both `date` and `after` (`YYYY-MM-DD`).
+/// `date` is the current due date and anchors the cycle. Unparsable dates come back unchanged.
+pub fn next_occurrence_date(date: &str, repeat: &TodoRepeat, after: Option<&str>) -> String {
+    use super::todo_repeat::MonthDay;
+    let Some(start) = civil(date) else {
+        return date.to_string();
+    };
+    let reference = after.and_then(civil).map_or(start, |a| a.max(start));
+    let n = i64::from(match repeat {
+        TodoRepeat::Day { interval }
+        | TodoRepeat::Week { interval, .. }
+        | TodoRepeat::Month { interval, .. }
+        | TodoRepeat::Year { interval, .. } => (*interval).max(1),
+    });
+    let plain_week = matches!(repeat, TodoRepeat::Week { weekdays, .. } if weekdays.as_ref().is_none_or(Vec::is_empty));
+    if matches!(repeat, TodoRepeat::Day { .. }) || plain_week {
+        let step = if matches!(repeat, TodoRepeat::Day { .. }) {
+            n
+        } else {
+            7 * n
+        };
+        let diff = i64::from((reference - start).get_days());
+        return fmt_date(plus_days(start, (diff.div_euclid(step) + 1) * step));
+    }
+    let (y, m) = (i32::from(start.year()), i64::from(start.month()));
+    match repeat {
+        TodoRepeat::Week { weekdays, .. } => {
+            let days = weekdays.clone().unwrap_or_default();
+            let monday = |d: jiff::civil::Date| i64::from(d.weekday().to_monday_zero_offset());
+            let week_start = plus_days(start, -monday(start));
+            for i in 1..=14 * n + 7 {
+                let candidate = plus_days(reference, i);
+                let week = i64::from((candidate - week_start).get_days()).div_euclid(7);
+                if week % n == 0 && days.contains(&u8::try_from(monday(candidate)).unwrap_or(0)) {
+                    return fmt_date(candidate);
+                }
+            }
+            fmt_date(plus_days(reference, 1))
+        }
+        TodoRepeat::Month { day, .. } => {
+            let want = match day {
+                Some(MonthDay::Last) => None,
+                Some(MonthDay::Day(d)) => Some(*d),
+                None => Some(u32::try_from(start.day()).unwrap_or(1)),
+            };
+            let months_ahead = (i64::from(reference.year()) - i64::from(y)) * 12
+                + (i64::from(reference.month()) - m);
+            let mut k = months_ahead.div_euclid(n).max(0);
+            loop {
+                let total = m - 1 + k * n;
+                let year = i64::from(y) + total.div_euclid(12);
+                let month = u32::try_from(total.rem_euclid(12) + 1).unwrap_or(1);
+                let Some(candidate) = i32::try_from(year)
+                    .ok()
+                    .and_then(|yr| clamped_date(yr, month, want))
+                else {
+                    return date.to_string();
+                };
+                if candidate > reference {
+                    return fmt_date(candidate);
+                }
+                k += 1;
+            }
+        }
+        TodoRepeat::Year { date: on, .. } => {
+            let (mm, dd) = on
+                .as_deref()
+                .and_then(|s| s.split_once('-'))
+                .and_then(|(a, b)| Some((a.parse::<u32>().ok()?, b.parse::<u32>().ok()?)))
+                .unwrap_or((
+                    u32::try_from(m).unwrap_or(1),
+                    u32::try_from(start.day()).unwrap_or(1),
+                ));
+            let mut k = ((i64::from(reference.year()) - i64::from(y)).div_euclid(n)).max(0);
+            loop {
+                let Some(candidate) = i32::try_from(i64::from(y) + k * n)
+                    .ok()
+                    .and_then(|yr| clamped_date(yr, mm, Some(dd)))
+                else {
+                    return date.to_string();
+                };
+                if candidate > reference {
+                    return fmt_date(candidate);
+                }
+                k += 1;
+            }
+        }
+        TodoRepeat::Day { .. } => date.to_string(),
+    }
+}
+
+/// Pins a month or year rule to the due date's day, so clamping (Jan 31 -> Feb 28) does not
+/// drift later occurrences. Other rules come back unchanged.
+pub fn anchor_repeat(repeat: &TodoRepeat, date: &str) -> TodoRepeat {
+    use super::todo_repeat::MonthDay;
+    match repeat {
+        TodoRepeat::Month {
+            interval,
+            day: None,
+        } => TodoRepeat::Month {
+            interval: *interval,
+            day: date
+                .get(8..10)
+                .and_then(|d| d.parse().ok())
+                .map(MonthDay::Day),
+        },
+        TodoRepeat::Year {
+            interval,
+            date: None,
+        } => TodoRepeat::Year {
+            interval: *interval,
+            date: date.get(5..10).map(str::to_string),
+        },
+        other => other.clone(),
+    }
+}
+
+/// Most completions kept in `::done::`, so a daily todo's line stays short.
+pub const DONE_LOG_LIMIT: usize = 30;
+
+/// The due that follows an item's current one; `None` for a todo that does not repeat.
+pub fn next_due(item: &TodoItem, now_ms: i64) -> Option<TodoDue> {
+    let repeat = item.repeat.as_ref()?;
+    let today = local_date_string(now_ms);
+    let date = next_occurrence_date(
+        item.due_date.as_deref().unwrap_or(&today),
+        repeat,
+        Some(&today),
+    );
+    Some(TodoDue {
+        date,
+        time: item.due_time.clone(),
+    })
+}
+
+// ─── More mutations (REF `setStatus`, `completeTodo`, ...; kh CLI update/rm) ──
+
+fn stamp(now_ms: i64) -> Option<u64> {
+    Some(now_ms.max(0).unsigned_abs())
+}
+
+fn index_of(data: &TodoData, id: &str) -> Option<usize> {
+    data.items.iter().position(|item| item.id == id)
+}
+
+/// Completes a todo. A recurring one is not finished: its due date moves to the first occurrence
+/// after both the current due date and today, today goes into `done_log` (capped), and it returns
+/// to the backlog. A plain todo is marked done. An unknown id changes nothing.
+pub fn complete_todo(data: &TodoData, id: &str, now_ms: i64) -> TodoData {
+    let Some(index) = index_of(data, id) else {
+        return data.clone();
+    };
+    let mut next = data.clone();
+    let item = &mut next.items[index];
+    let Some(rule) = item.repeat.clone() else {
+        item.status = TodoStatus::Done;
+        item.updated_at = stamp(now_ms);
+        return next;
+    };
+    let today = local_date_string(now_ms);
+    let repeat = anchor_repeat(&rule, item.due_date.as_deref().unwrap_or(&today));
+    item.repeat = Some(repeat);
+    let due = next_due(item, now_ms);
+    item.status = TodoStatus::Backlog;
+    item.due_date = due.map(|d| d.date);
+    let mut log = item.done_log.take().unwrap_or_default();
+    log.push(today);
+    let skip = log.len().saturating_sub(DONE_LOG_LIMIT);
+    item.done_log = Some(log.split_off(skip));
+    item.updated_at = stamp(now_ms);
+    next
+}
+
+/// Back to the backlog (undo of done/rejected). A todo that is already open changes nothing.
+pub fn uncomplete_todo(data: &TodoData, id: &str, now_ms: i64) -> TodoData {
+    let Some(index) = index_of(data, id) else {
+        return data.clone();
+    };
+    if data.items[index].status.is_open() {
+        return data.clone();
+    }
+    let mut next = data.clone();
+    next.items[index].status = TodoStatus::Backlog;
+    next.items[index].updated_at = stamp(now_ms);
+    next
+}
+
+/// Sets the status of the item at `index`; `Done` on a recurring todo completes it instead.
+pub fn set_status(data: &TodoData, index: usize, status: TodoStatus, now_ms: i64) -> TodoData {
+    let Some(item) = data.items.get(index) else {
+        return data.clone();
+    };
+    if status == TodoStatus::Done && item.repeat.is_some() {
+        return complete_todo(data, &item.id.clone(), now_ms);
+    }
+    let mut next = data.clone();
+    next.items[index].status = status;
+    next.items[index].updated_at = stamp(now_ms);
+    next
+}
+
+fn edit_item(data: &TodoData, id: &str, now_ms: i64, edit: impl FnOnce(&mut TodoItem)) -> TodoData {
+    let Some(index) = index_of(data, id) else {
+        return data.clone();
+    };
+    let mut next = data.clone();
+    edit(&mut next.items[index]);
+    next.items[index].updated_at = stamp(now_ms);
+    next
+}
+
+/// New text; an unknown id changes nothing.
+pub fn update_todo_text(data: &TodoData, id: &str, text: &str, now_ms: i64) -> TodoData {
+    edit_item(data, id, now_ms, |i| i.text = text.to_string())
+}
+
+/// Replaces the tags.
+pub fn set_todo_tags(data: &TodoData, id: &str, tags: Vec<String>, now_ms: i64) -> TodoData {
+    edit_item(data, id, now_ms, |i| i.tags = tags)
+}
+
+/// Sets or clears (`None`) the priority.
+pub fn set_todo_priority(
+    data: &TodoData,
+    id: &str,
+    priority: Option<TodoPriority>,
+    now_ms: i64,
+) -> TodoData {
+    edit_item(data, id, now_ms, |i| i.priority = priority)
+}
+
+/// Sets or clears (`None`) the recurrence.
+pub fn set_todo_repeat(
+    data: &TodoData,
+    id: &str,
+    repeat: Option<TodoRepeat>,
+    now_ms: i64,
+) -> TodoData {
+    edit_item(data, id, now_ms, |i| i.repeat = repeat)
+}
+
+/// Sets or clears (`None`) the milestone reference.
+pub fn set_todo_milestone(
+    data: &TodoData,
+    id: &str,
+    milestone_id: Option<&str>,
+    now_ms: i64,
+) -> TodoData {
+    edit_item(data, id, now_ms, |i| {
+        i.milestone_id = milestone_id.map(str::to_string);
+    })
+}
+
+/// Sets or clears (`None`) the prompt; unlike the others it leaves `updated_at` alone (REF).
+pub fn set_todo_prompt(data: &TodoData, id: &str, prompt: Option<TodoPrompt>) -> TodoData {
+    let Some(index) = index_of(data, id) else {
+        return data.clone();
+    };
+    let mut next = data.clone();
+    next.items[index].prompt = prompt;
+    next
+}
+
+/// Sets or clears (`None`) the file color.
+pub fn set_todo_color(data: &TodoData, color: Option<&str>) -> TodoData {
+    let mut next = data.clone();
+    next.color = color.map(str::to_string);
+    next
+}
+
+/// Removes the item with `id`; an unknown id changes nothing. Remaining `item-N` ids keep their
+/// numbers until the file is parsed again.
+pub fn remove_todo(data: &TodoData, id: &str) -> TodoData {
+    let mut next = data.clone();
+    next.items.retain(|item| item.id != id);
+    next
+}
+
+/// Fields `update_todo` may change; `None` = leave alone, `Some(None)` = clear.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TodoPatch {
+    pub text: Option<String>,
+    pub tags: Option<Vec<String>>,
+    pub priority: Option<Option<TodoPriority>>,
+    pub milestone_id: Option<Option<String>>,
+    pub repeat: Option<Option<TodoRepeat>>,
+    pub due: Option<Option<TodoDue>>,
+    pub status: Option<TodoStatus>,
+}
+
+/// Applies `patch` to the item with `id`. An unknown id or an invalid `due` changes nothing at
+/// all. The status is applied last, so completing a recurring todo sees the new due and rule.
+pub fn update_todo(data: &TodoData, id: &str, patch: &TodoPatch, now_ms: i64) -> TodoData {
+    if index_of(data, id).is_none() {
+        return data.clone();
+    }
+    let mut next = data.clone();
+    if let Some(text) = &patch.text {
+        next = update_todo_text(&next, id, text, now_ms);
+    }
+    if let Some(tags) = &patch.tags {
+        next = set_todo_tags(&next, id, tags.clone(), now_ms);
+    }
+    if let Some(priority) = patch.priority {
+        next = set_todo_priority(&next, id, priority, now_ms);
+    }
+    if let Some(milestone) = &patch.milestone_id {
+        next = set_todo_milestone(&next, id, milestone.as_deref(), now_ms);
+    }
+    if let Some(repeat) = &patch.repeat {
+        next = set_todo_repeat(&next, id, repeat.clone(), now_ms);
+    }
+    if let Some(due) = &patch.due {
+        let applied = set_todo_due(&next, id, due.as_ref(), now_ms);
+        let invalid = due.is_some() && applied == next;
+        if invalid {
+            return data.clone();
+        }
+        next = applied;
+    }
+    if let Some(status) = patch.status
+        && let Some(index) = index_of(&next, id)
+    {
+        next = set_status(&next, index, status, now_ms);
+    }
+    next
+}
+
+/// Adds a milestone at the end; an existing id is replaced in place (ids are unique).
+pub fn add_milestone(data: &TodoData, milestone: Milestone) -> TodoData {
+    let mut next = data.clone();
+    match next.milestones.iter_mut().find(|m| m.id == milestone.id) {
+        Some(existing) => *existing = milestone,
+        None => next.milestones.push(milestone),
+    }
+    next
+}
+
+/// Renames and/or re-dates a milestone; `due_date: Some(None)` clears it.
+pub fn update_milestone(
+    data: &TodoData,
+    id: &str,
+    name: Option<&str>,
+    due_date: Option<Option<&str>>,
+) -> TodoData {
+    let mut next = data.clone();
+    for m in next.milestones.iter_mut().filter(|m| m.id == id) {
+        if let Some(name) = name {
+            m.name = name.to_string();
+        }
+        if let Some(due) = due_date {
+            m.due_date = due.map(str::to_string);
+        }
+    }
+    next
+}
+
+/// Removes a milestone and clears the reference on the items that used it.
+pub fn remove_milestone(data: &TodoData, id: &str) -> TodoData {
+    let mut next = data.clone();
+    next.milestones.retain(|m| m.id != id);
+    for item in &mut next.items {
+        if item.milestone_id.as_deref() == Some(id) {
+            item.milestone_id = None;
+        }
+    }
+    next
+}
+
+/// The nearest milestone due today or later (`today` = `YYYY-MM-DD`).
+pub fn upcoming_milestone<'a>(milestones: &'a [Milestone], today: &str) -> Option<&'a Milestone> {
+    milestones
+        .iter()
+        .filter(|m| m.due_date.as_deref().is_some_and(|d| d >= today))
+        .min_by(|a, b| a.due_date.cmp(&b.due_date))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1116,5 +1658,394 @@ mod tests {
             Some("2026-01-02T03:04:05Z")
         );
         assert_eq!(legacy.items[0].text, "Fix");
+    }
+
+    // ─── recurrence, completion, edits (ported from todos-repeat.test.ts, todos.test.ts) ───
+
+    fn at(date: &str) -> i64 {
+        date.parse::<jiff::civil::Date>()
+            .unwrap()
+            .at(12, 0, 0, 0)
+            .to_zoned(TimeZone::system())
+            .unwrap()
+            .timestamp()
+            .as_millisecond()
+    }
+
+    fn file(meta: &str) -> TodoData {
+        parse_todos(&format!("- [>] task\n{meta}\n"))
+    }
+
+    fn rule(s: &str) -> TodoRepeat {
+        parse_repeat(s).unwrap()
+    }
+
+    #[test]
+    fn recurrence_files_round_trip_and_stay_byte_identical_without_it() {
+        let plain = "---\nmilestones:\n  - id: v1\n    name: V1\n    dueDate: 2026-12-01\n---\n\n- [ ] a #x !v1 ^high\n::updated:: 1 ::created:: 2026-01-01T00:00:00.000Z ::due:: 2026-11-10\n  > prompt\n- [x] b\n::due:: 2026-11-10T14:00\n- [-] c\n";
+        let data = parse_todos(plain);
+        assert!(
+            data.items
+                .iter()
+                .all(|i| i.repeat.is_none() && i.done_log.is_none())
+        );
+        assert_eq!(serialize_todos(&data), plain);
+        let md = "- [ ] water plants\n::updated:: 5 ::due:: 2026-11-12T09:00 ::repeat:: every 2 weeks:mon,thu ::done:: 2026-10-29,2026-11-02\n- [ ] rent\n::repeat:: monthly:last\n";
+        let data = parse_todos(md);
+        assert_eq!(data.items[0].repeat, Some(rule("every 2 weeks:mon,thu")));
+        assert_eq!(data.items[0].due_time.as_deref(), Some("09:00"));
+        assert_eq!(serialize_todos(&data), md);
+        let bad =
+            parse_todos("- [ ] a\n::due:: 2026-11-10 ::repeat:: hourly ::done:: nope,2026-11-01\n");
+        assert_eq!(bad.items[0].repeat, None);
+        assert_eq!(bad.items[0].done_log, Some(vec!["2026-11-01".to_string()]));
+    }
+
+    #[test]
+    fn complete_moves_a_recurring_todo_and_logs_the_completion() {
+        let data = file("::due:: 2026-11-09T08:30 ::repeat:: daily");
+        let done = complete_todo(&data, "item-0", at("2026-11-09"));
+        let item = &done.items[0];
+        assert_eq!(item.status, TodoStatus::Backlog);
+        assert_eq!(item.due_date.as_deref(), Some("2026-11-10"));
+        assert_eq!(item.due_time.as_deref(), Some("08:30"));
+        assert_eq!(item.done_log, Some(vec!["2026-11-09".to_string()]));
+        assert!(
+            serialize_todos(&done)
+                .contains("::due:: 2026-11-10T08:30 ::repeat:: daily ::done:: 2026-11-09")
+        );
+    }
+
+    #[test]
+    fn complete_skips_occurrences_missed_while_overdue() {
+        let data = file("::due:: 2026-11-02 ::repeat:: weekly:mon");
+        let done = complete_todo(&data, "item-0", at("2026-11-12"));
+        assert_eq!(done.items[0].due_date.as_deref(), Some("2026-11-16"));
+    }
+
+    #[test]
+    fn complete_pins_month_end_rules_on_first_completion() {
+        let data = file("::due:: 2026-01-31 ::repeat:: monthly");
+        let feb = complete_todo(&data, "item-0", at("2026-01-31"));
+        let mar = complete_todo(&feb, "item-0", at("2026-02-28"));
+        assert_eq!(feb.items[0].due_date.as_deref(), Some("2026-02-28"));
+        assert_eq!(mar.items[0].due_date.as_deref(), Some("2026-03-31"));
+        assert!(serialize_todos(&mar).contains("::repeat:: monthly:31"));
+    }
+
+    #[test]
+    fn complete_starts_from_today_without_a_due_date() {
+        let data = file("::repeat:: every 3 days");
+        let done = complete_todo(&data, "item-0", at("2026-11-09"));
+        assert_eq!(done.items[0].due_date.as_deref(), Some("2026-11-12"));
+    }
+
+    #[test]
+    fn complete_caps_the_log() {
+        let mut data = file("::due:: 2026-01-01 ::repeat:: daily");
+        for day in 1..=40 {
+            let date = format!("2026-02-{:02}", (day % 28) + 1);
+            data = complete_todo(&data, "item-0", at(&date));
+        }
+        assert_eq!(data.items[0].done_log.as_ref().unwrap().len(), 30);
+    }
+
+    #[test]
+    fn complete_marks_a_plain_todo_done_and_ignores_unknown_ids() {
+        let data = file("::due:: 2026-11-09");
+        let done = complete_todo(&data, "item-0", at("2026-11-09"));
+        assert_eq!(done.items[0].status, TodoStatus::Done);
+        assert_eq!(done.items[0].due_date.as_deref(), Some("2026-11-09"));
+        assert_eq!(complete_todo(&data, "missing", 0), data);
+    }
+
+    #[test]
+    fn set_status_done_completes_recurring_todos_instead_of_finishing_them() {
+        let data = file("::due:: 2000-01-01 ::repeat:: daily");
+        let item = &set_status(&data, 0, TodoStatus::Done, at("2026-11-09")).items[0];
+        assert_eq!(item.status, TodoStatus::Backlog);
+        assert_eq!(item.done_log.as_ref().unwrap().len(), 1);
+        let plain = file("::due:: 2000-01-01");
+        assert_eq!(
+            set_status(&plain, 0, TodoStatus::Done, 1).items[0].status,
+            TodoStatus::Done
+        );
+        assert_eq!(set_status(&plain, 5, TodoStatus::Done, 1), plain);
+    }
+
+    #[test]
+    fn uncomplete_returns_closed_todos_to_the_backlog() {
+        let data = parse_todos("- [x] a\n- [-] b\n- [>] c\n");
+        let back = uncomplete_todo(&data, "item-0", 5);
+        assert_eq!(back.items[0].status, TodoStatus::Backlog);
+        assert_eq!(back.items[0].updated_at, Some(5));
+        assert_eq!(
+            uncomplete_todo(&data, "item-1", 5).items[1].status,
+            TodoStatus::Backlog
+        );
+        assert_eq!(uncomplete_todo(&data, "item-2", 5), data);
+        assert_eq!(uncomplete_todo(&data, "nope", 5), data);
+    }
+
+    #[test]
+    fn next_due_keeps_the_time_and_set_repeat_sets_and_clears() {
+        let mut item = parse_todos("- [ ] a\n::due:: 2026-11-09T07:00 ::repeat:: daily\n")
+            .items
+            .remove(0);
+        assert_eq!(
+            next_due(&item, at("2026-11-09")),
+            Some(TodoDue {
+                date: "2026-11-10".into(),
+                time: Some("07:00".into())
+            })
+        );
+        item.repeat = None;
+        assert_eq!(next_due(&item, 0), None);
+        let data = parse_todos("- [ ] a\n::due:: 2026-11-09\n");
+        let set = set_todo_repeat(&data, "item-0", Some(rule("weekly:mon")), 1);
+        assert!(serialize_todos(&set).ends_with("::due:: 2026-11-09 ::repeat:: weekly:mon\n"));
+        assert!(!serialize_todos(&set_todo_repeat(&set, "item-0", None, 2)).contains("::repeat::"));
+        assert_eq!(set_todo_repeat(&data, "missing", None, 2), data);
+    }
+
+    #[test]
+    fn next_occurrence_covers_every_unit() {
+        let n = |d: &str, r: &str, after: Option<&str>| next_occurrence_date(d, &rule(r), after);
+        assert_eq!(
+            n("2026-11-09", "every 2 days", Some("2026-11-12")),
+            "2026-11-13"
+        );
+        assert_eq!(n("2026-11-09", "weekly", None), "2026-11-16");
+        assert_eq!(n("2026-11-09", "weekdays", None), "2026-11-10");
+        assert_eq!(n("2026-11-13", "weekdays", None), "2026-11-16");
+        assert_eq!(n("2026-11-09", "every 2 weeks:mon,thu", None), "2026-11-12");
+        assert_eq!(n("2026-11-12", "every 2 weeks:mon,thu", None), "2026-11-23");
+        assert_eq!(n("2026-01-15", "monthly:last", None), "2026-01-31");
+        assert_eq!(n("2026-01-31", "monthly:last", None), "2026-02-28");
+        assert_eq!(n("2026-12-15", "monthly", None), "2027-01-15");
+        assert_eq!(
+            n("2026-01-31", "every 3 months:31", Some("2026-08-01")),
+            "2026-10-31"
+        );
+        assert_eq!(n("2024-02-29", "yearly", None), "2025-02-28");
+        assert_eq!(n("2026-11-09", "yearly:02-29", None), "2027-02-28");
+        assert_eq!(
+            n("2026-11-09", "every 2 years", Some("2031-01-01")),
+            "2032-11-09"
+        );
+        assert_eq!(n("garbage", "daily", None), "garbage");
+    }
+
+    #[test]
+    fn anchor_repeat_pins_month_and_year_rules_only() {
+        assert_eq!(
+            anchor_repeat(&rule("monthly"), "2026-01-31"),
+            rule("monthly:31")
+        );
+        assert_eq!(
+            anchor_repeat(&rule("yearly"), "2026-03-04"),
+            rule("yearly:03-04")
+        );
+        assert_eq!(
+            anchor_repeat(&rule("monthly:5"), "2026-01-31"),
+            rule("monthly:5")
+        );
+        assert_eq!(anchor_repeat(&rule("daily"), "2026-01-31"), rule("daily"));
+    }
+
+    #[test]
+    fn due_status_is_overdue_today_or_upcoming_in_local_time() {
+        let now = jiff::civil::date(2026, 11, 10)
+            .at(12, 0, 0, 0)
+            .to_zoned(TimeZone::system())
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        let item = |date: Option<&str>, time: Option<&str>, status| {
+            let mut i = parse_todos("- [ ] t\n").items.remove(0);
+            i.due_date = date.map(str::to_string);
+            i.due_time = time.map(str::to_string);
+            i.status = status;
+            i
+        };
+        let open = TodoStatus::Backlog;
+        assert_eq!(due_status(&item(None, None, open), now), None);
+        let s = |d, t| due_status(&item(Some(d), t, open), now);
+        assert_eq!(s("2026-11-09", None), Some(DueStatus::Overdue));
+        assert_eq!(s("2026-11-10", None), Some(DueStatus::Today));
+        assert_eq!(s("2026-11-10", Some("11:00")), Some(DueStatus::Overdue));
+        assert_eq!(s("2026-11-10", Some("13:00")), Some(DueStatus::Today));
+        assert_eq!(s("2026-11-11", None), Some(DueStatus::Upcoming));
+        assert_eq!(
+            due_status(&item(Some("2026-11-09"), None, TodoStatus::Done), now),
+            None
+        );
+    }
+
+    #[test]
+    fn compare_due_sorts_by_date_then_time_undated_last() {
+        let mut v = vec![
+            (None, None),
+            (Some("2026-11-10"), Some("14:00")),
+            (Some("2026-11-10"), None),
+            (Some("2026-11-09"), None),
+        ];
+        v.sort_by(|a, b| compare_due(*a, *b));
+        assert_eq!(
+            v,
+            [
+                (Some("2026-11-09"), None),
+                (Some("2026-11-10"), Some("14:00")),
+                (Some("2026-11-10"), None),
+                (None, None)
+            ]
+        );
+    }
+
+    #[test]
+    fn priority_set_cycle_and_max_rank() {
+        let d = parse_todos("- [ ] a\n");
+        let s = set_todo_priority(&d, "item-0", Some(TodoPriority::High), 7);
+        assert_eq!(s.items[0].priority, Some(TodoPriority::High));
+        assert_eq!(s.items[0].updated_at, Some(7));
+        assert_eq!(
+            set_todo_priority(&s, "item-0", None, 8).items[0].priority,
+            None
+        );
+        assert_eq!(
+            set_todo_priority(&d, "nope", Some(TodoPriority::High), 7),
+            d
+        );
+        assert_eq!(cycle_priority(None), Some(TodoPriority::High));
+        assert_eq!(cycle_priority(Some(TodoPriority::UltraHigh)), None);
+        let d = parse_todos(
+            "- [x] a ^ultra-high\n- [ ] b ^high\n- [>] c ^super-high\n- [-] d ^ultra-high\n",
+        );
+        assert_eq!(max_priority_rank(&d.items), 2);
+        assert_eq!(max_priority_rank(&[]), 0);
+        assert_eq!(
+            TodoPriority::from_name("super-high"),
+            Some(TodoPriority::SuperHigh)
+        );
+    }
+
+    #[test]
+    fn edits_keep_the_stable_id() {
+        let line = "- [ ] a\n::updated:: 5 ::created:: 2026-01-01T00:00:00.000Z ::due:: 2026-02-01 ::id:: abc123xz\n";
+        let d = parse_todos(line);
+        let edited = [
+            set_status(&d, 0, TodoStatus::Done, 9),
+            set_todo_due(
+                &d,
+                "item-0",
+                Some(&TodoDue {
+                    date: "2026-03-01".into(),
+                    time: None,
+                }),
+                9,
+            ),
+            set_todo_priority(&d, "item-0", Some(TodoPriority::High), 9),
+            complete_todo(&d, "item-0", 9),
+            update_todo_text(&d, "item-0", "z", 9),
+        ];
+        for e in edited {
+            assert_eq!(e.items[0].todo_id.as_deref(), Some("abc123xz"));
+        }
+    }
+
+    #[test]
+    fn update_todo_applies_a_patch_and_status_last() {
+        let d = parse_todos("- [ ] a #x\n::due:: 2026-11-09\n- [ ] b\n");
+        let patch = TodoPatch {
+            text: Some("renamed".into()),
+            tags: Some(vec!["y".into(), "z".into()]),
+            priority: Some(Some(TodoPriority::SuperHigh)),
+            milestone_id: Some(Some("v1".into())),
+            repeat: Some(Some(rule("weekly:mon"))),
+            due: Some(Some(TodoDue {
+                date: "2026-11-10".into(),
+                time: Some("08:00".into()),
+            })),
+            status: Some(TodoStatus::Done),
+        };
+        let u = update_todo(&d, "item-0", &patch, at("2026-11-10"));
+        let i = &u.items[0];
+        assert_eq!(i.text, "renamed");
+        assert_eq!(i.tags, ["y", "z"]);
+        assert_eq!(i.priority, Some(TodoPriority::SuperHigh));
+        assert_eq!(i.milestone_id.as_deref(), Some("v1"));
+        // Done on a recurring todo completes it: due moves to the next Monday.
+        assert_eq!(i.status, TodoStatus::Backlog);
+        assert_eq!(i.due_date.as_deref(), Some("2026-11-16"));
+        assert_eq!(i.due_time.as_deref(), Some("08:00"));
+        assert_eq!(u.items[1], d.items[1]);
+        let clear = TodoPatch {
+            due: Some(None),
+            repeat: Some(None),
+            ..TodoPatch::default()
+        };
+        let c = update_todo(&d, "item-0", &clear, 3);
+        assert_eq!(c.items[0].due_date, None);
+        let bad = TodoPatch {
+            text: Some("q".into()),
+            due: Some(Some(TodoDue {
+                date: "bad".into(),
+                time: None,
+            })),
+            ..TodoPatch::default()
+        };
+        assert_eq!(update_todo(&d, "item-0", &bad, 3), d);
+        assert_eq!(update_todo(&d, "nope", &patch, 3), d);
+    }
+
+    #[test]
+    fn remove_todo_and_milestone_ops() {
+        let d = parse_todos("- [ ] a !v1\n- [ ] b !v2\n- [ ] c\n");
+        let r = remove_todo(&d, "item-1");
+        assert_eq!(texts(&r), ["a", "c"]);
+        assert_eq!(remove_todo(&d, "nope"), d);
+
+        let ms = |id: &str, name: &str, due: Option<&str>| Milestone {
+            id: id.into(),
+            name: name.into(),
+            due_date: due.map(str::to_string),
+        };
+        let m = add_milestone(&d, ms("v1", "One", Some("2026-12-01")));
+        let m = add_milestone(&m, ms("v2", "Two", None));
+        assert_eq!(m.milestones.len(), 2);
+        let m = add_milestone(&m, ms("v2", "Two!", None));
+        assert_eq!(m.milestones.len(), 2);
+        assert_eq!(m.milestones[1].name, "Two!");
+        let u = update_milestone(&m, "v1", Some("Uno"), Some(None));
+        assert_eq!(
+            (
+                u.milestones[0].name.as_str(),
+                u.milestones[0].due_date.clone()
+            ),
+            ("Uno", None)
+        );
+        let gone = remove_milestone(&m, "v1");
+        assert_eq!(gone.milestones.len(), 1);
+        assert_eq!(gone.items[0].milestone_id, None);
+        assert_eq!(gone.items[1].milestone_id.as_deref(), Some("v2"));
+        let soon = [
+            ms("a", "A", Some("2026-01-01")),
+            ms("b", "B", Some("2026-12-01")),
+            ms("c", "C", Some("2026-11-20")),
+            ms("d", "D", None),
+        ];
+        assert_eq!(
+            upcoming_milestone(&soon, "2026-11-01").map(|m| m.id.as_str()),
+            Some("c")
+        );
+        assert_eq!(upcoming_milestone(&soon, "2027-01-01"), None);
+    }
+
+    #[test]
+    fn color_set_and_clear() {
+        let d = parse_todos("- [ ] a\n");
+        let c = set_todo_color(&d, Some("pink"));
+        assert_eq!(serialize_todos(&c), "---\ncolor: pink\n---\n\n- [ ] a\n");
+        assert_eq!(serialize_todos(&set_todo_color(&c, None)), "- [ ] a\n");
     }
 }

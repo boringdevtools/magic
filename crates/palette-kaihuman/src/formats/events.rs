@@ -1,7 +1,9 @@
 //! `.events.csv`: `name;type;start iso date;end iso date`, no quoting.
 //!
-//! Port of REF `formats/events.ts`, only `parseEvents` and `serializeEvents` (reached through
-//! `addEventEntry`).
+//! Port of REF `formats/events.ts`: `parseEvents`, `serializeEvents` and `getUpcomingEvents`.
+
+use jiff::civil::Date;
+use jiff::Span;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventEntry {
@@ -74,6 +76,92 @@ pub fn serialize_events(data: &EventsData) -> String {
     csv
 }
 
+/// The next time an event is on: the start of a general event not over yet, the next
+/// anniversary of a birthday.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpcomingEvent {
+    pub entry: EventEntry,
+    pub date: Date,
+    pub days_until: i64,
+    /// `TODAY`, `TOMORROW` or `IN <n> DAYS`.
+    pub duration_label: String,
+}
+
+/// `year-month-day` as JavaScript's `new Date(y, m - 1, d)` reads it: a day past the end of
+/// the month rolls into the next one (29 February of a common year = 1 March).
+fn rolled_date(year: i16, month: i8, day: i8) -> Option<Date> {
+    if !(1..=12).contains(&month) || day < 1 {
+        return None;
+    }
+    Date::new(year, month, 1)
+        .ok()?
+        .checked_add(Span::new().days(i64::from(day) - 1))
+        .ok()
+}
+
+/// `YYYY-M-D` parts; `None` for fewer than three numeric parts.
+fn parse_parts(s: &str) -> Option<(i16, i8, i8)> {
+    let mut it = s.split('-');
+    let y = it.next()?.trim().parse().ok()?;
+    let m = it.next()?.trim().parse().ok()?;
+    let d = it.next()?.trim().parse().ok()?;
+    Some((y, m, d))
+}
+
+/// Events from `today` on, the nearest first, at most `limit`.
+pub fn get_upcoming_events(data: &EventsData, limit: usize, today: Date) -> Vec<UpcomingEvent> {
+    let mut upcoming = Vec::new();
+    for entry in &data.entries {
+        let Some((y, m, d)) = parse_parts(&entry.start_date) else {
+            continue;
+        };
+        let next = if entry.r#type == "birthday" {
+            let Some(this_year) = rolled_date(today.year(), m, d) else {
+                continue;
+            };
+            if this_year < today {
+                let Some(n) = rolled_date(today.year() + 1, this_year.month(), this_year.day())
+                else {
+                    continue;
+                };
+                n
+            } else {
+                this_year
+            }
+        } else {
+            let Some(start) = rolled_date(y, m, d) else {
+                continue;
+            };
+            let end = match parse_parts(&entry.end_date) {
+                Some((ey, em, ed)) if !entry.end_date.is_empty() => match rolled_date(ey, em, ed) {
+                    Some(e) => e,
+                    None => continue,
+                },
+                _ => start,
+            };
+            if end < today {
+                continue;
+            }
+            start
+        };
+        let days_until = i64::from((next - today).get_days());
+        let duration_label = match days_until {
+            0 => "TODAY".to_string(),
+            1 => "TOMORROW".to_string(),
+            n => format!("IN {n} DAYS"),
+        };
+        upcoming.push(UpcomingEvent {
+            entry: entry.clone(),
+            date: next,
+            days_until,
+            duration_label,
+        });
+    }
+    upcoming.sort_by_key(|u| u.days_until);
+    upcoming.truncate(limit);
+    upcoming
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -100,6 +188,37 @@ mod tests {
             ]
         );
         assert_eq!(parse_events(""), EventsData::default());
+    }
+
+    #[test]
+    fn counts_days_from_the_day_given_a_birthday_in_its_next_year() {
+        let data = parse_events(
+            "name;type;start iso date;end iso date\nOffsite;general;2026-09-25;2026-09-26\nOver;general;2026-09-01;2026-09-02\nAnna;birthday;1990-09-24;1990-09-24",
+        );
+        let up = get_upcoming_events(&data, 8, Date::constant(2026, 9, 23));
+        let got: Vec<_> = up
+            .iter()
+            .map(|u| {
+                (
+                    u.entry.name.as_str(),
+                    u.days_until,
+                    u.duration_label.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![("Anna", 1, "TOMORROW"), ("Offsite", 2, "IN 2 DAYS")]
+        );
+        // A birthday already passed this year, a running event, the limit.
+        let late = get_upcoming_events(&data, 1, Date::constant(2026, 9, 25));
+        assert_eq!(late.len(), 1);
+        assert_eq!(
+            (late[0].entry.name.as_str(), late[0].days_until),
+            ("Offsite", 0)
+        );
+        let next_year = get_upcoming_events(&data, 8, Date::constant(2026, 9, 27));
+        assert_eq!(next_year[0].date, Date::constant(2027, 9, 24));
     }
 
     #[test]
