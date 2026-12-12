@@ -137,6 +137,15 @@ pub fn parse_script(text: &str, base: &Path) -> Result<Vec<Step>, String> {
             "key" => Step::Send(Cmd::Key(need("a key")?)),
             "type" => Step::Send(Cmd::Key(format!("text:{}", need("text")?))),
             "open" => Step::Send(Cmd::Open(need("a view")?)),
+            "edit" => {
+                let p = PathBuf::from(need("a file")?);
+                let p = if p.is_absolute() { p } else { base.join(p) };
+                Step::Send(Cmd::Edit {
+                    path: p.display().to_string(),
+                    title: None,
+                    wait: false,
+                })
+            }
             "theme" => Step::Theme(need("a theme name")?),
             "wait" => Step::Wait(Duration::from_millis(
                 need("milliseconds")?
@@ -619,7 +628,7 @@ mod tests {
     #[test]
     fn script() {
         let steps = parse_script(
-            "# demo\nshow\nwait 200\ntype todo\nkey down\nkey ctrl+k\nshot out/a.png\ngrim g.png\nlatency 900\ntheme midnight\nopen kaihuman.braindump\nquit\n",
+            "# demo\nshow\nwait 200\ntype todo\nkey down\nkey ctrl+k\nshot out/a.png\ngrim g.png\nlatency 900\nedit n.md\ntheme midnight\nopen kaihuman.braindump\nquit\n",
             Path::new("/b"),
         )
         .unwrap();
@@ -634,12 +643,17 @@ mod tests {
                 Step::Send(Cmd::Shot("/b/out/a.png".into())),
                 Step::Grim("/b/g.png".into()),
                 Step::Latency(900),
+                Step::Send(Cmd::Edit {
+                    path: "/b/n.md".into(),
+                    title: None,
+                    wait: false,
+                }),
                 Step::Theme("midnight".into()),
                 Step::Send(Cmd::Open("kaihuman.braindump".into())),
                 Step::Send(Cmd::Quit),
             ]
         );
-        for bad in ["wait soon", "key", "frob", "shot", "grim", "latency x"] {
+        for bad in ["wait soon", "key", "frob", "shot", "grim", "latency x", "edit"] {
             assert!(parse_script(bad, Path::new("/")).is_err(), "{bad}");
         }
     }

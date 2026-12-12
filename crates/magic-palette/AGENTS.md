@@ -26,7 +26,7 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
   `fixture_repo.rs`, and spawns `daemon` with env pointed at it (dead proxies, no D-Bus,
   `MAGIC_PALETTE_MOCK=1` = in-memory keyrings). New fixture files must be listed in `fixture_repo.rs` /
   `fixture_host.rs` (a test compares with the directory). Script lines: `show hide toggle quit`,
-  `key <k>`, `type <text>`, `wait <ms>`, `shot <png>`, `grim <png>` (whole output), `latency <ms>` (fake server), `open <plugin.view>`, `theme <name>`; headless
+  `key <k>`, `type <text>`, `wait <ms>`, `shot <png>`, `grim <png>` (whole output), `latency <ms>` (fake server), `edit <file>` (built-in editor), `open <plugin.view>`, `theme <name>`; headless
   with `MAGIC_PALETTE_SHELL=null` (`shot` paints the panel without a window). Test: `tests/ui/mock.rs`.
 - Themes: `ui/theme.rs` (`PALETTES` = cascivo-tui's 12 palettes, synced by a test; CSS vars),
   `palette_core::theme` (config parse/validate/`auto`), `theme_live.rs` (system scheme probe,
