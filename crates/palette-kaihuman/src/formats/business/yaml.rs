@@ -1,12 +1,13 @@
 //! YAML 1.2 core schema in and out (REF formats/business/yaml.ts, built on the `yaml` npm
-//! package). Ported: `parse_yaml`, `stringify_yaml`. Not ported (issue.ts only): `editYaml`.
+//! package). Ported: `parse_yaml`, `stringify_yaml`, `edit_yaml` (a line patcher for block mappings, not an
+//! AST round trip; see its doc).
 //!
 //! Parsing is yaml-rust2 (duplicate keys and syntax errors are issues with a 1-based line);
 //! writing is a small emitter that follows the `yaml` package's string rules (plain unless the
 //! text would re-read as another type or needs quoting, `|-` blocks for multi-line text, double
 //! quotes by default, no line folding), checked against the package on a fuzz corpus.
 //!
-//! Owner: T4.5 (docs/plans/palette-3-plan.md).
+//! Owner: kh D1 (docs/plans/kh-cli-plan.md section 7).
 
 use std::cmp::Ordering;
 
@@ -567,6 +568,209 @@ pub fn stringify_yaml(value: &Value, key_order: &[&str]) -> String {
     out
 }
 
+/// One scalar edit for [`edit_yaml`]: a path of mapping keys and the new string value.
+pub struct YamlEdit<'a> {
+    pub path: &'a [&'a str],
+    pub value: &'a str,
+}
+
+fn indent_of(line: &str) -> usize {
+    line.len() - line.trim_start_matches(' ').len()
+}
+
+fn is_blank_or_comment(line: &str) -> bool {
+    let t = line.trim();
+    t.is_empty() || t.starts_with('#')
+}
+
+/// The key of a `key:` line at `indent`, and what follows the colon.
+fn split_key(line: &str, indent: usize) -> Option<(String, &str)> {
+    let rest = line.get(indent..)?;
+    let (key, after) = if let Some(q) = rest.strip_prefix('"') {
+        let mut esc = false;
+        let end = q.char_indices().find(|(_, c)| {
+            let hit = *c == '"' && !esc;
+            esc = *c == '\\' && !esc;
+            hit
+        })?;
+        let raw = &rest[..end.0 + 2];
+        let key: String = serde_json::from_str(raw).ok()?;
+        (key, &rest[end.0 + 2..])
+    } else if let Some(q) = rest.strip_prefix('\'') {
+        let mut key = String::new();
+        let mut it = q.char_indices().peekable();
+        let mut close = None;
+        while let Some((i, c)) = it.next() {
+            if c == '\'' {
+                if matches!(it.peek(), Some((_, '\''))) {
+                    key.push('\'');
+                    it.next();
+                } else {
+                    close = Some(i);
+                    break;
+                }
+            } else {
+                key.push(c);
+            }
+        }
+        (key, &rest[close? + 2..])
+    } else {
+        let end = rest.find(':')?;
+        (rest[..end].trim_end().to_string(), &rest[end..])
+    };
+    let after = after.strip_prefix(':')?;
+    (after.is_empty() || after.starts_with(' ')).then_some((key, after))
+}
+
+fn unsupported(why: &str) -> Vec<Issue> {
+    vec![Issue::new(
+        "",
+        format!("cannot edit this YAML in place: {why}"),
+    )]
+}
+
+/// Splits what follows `key:` into (leading space, scalar text, trailing comment incl. space).
+fn split_value(after: &str) -> Option<(&str, &str)> {
+    let v = after.trim_start_matches(' ');
+    if let Some(inner) = v.strip_prefix('"') {
+        let mut esc = false;
+        let end = inner.char_indices().find(|(_, c)| {
+            let hit = *c == '"' && !esc;
+            esc = *c == '\\' && !esc;
+            hit
+        })?;
+        let n = end.0 + 2;
+        Some((&v[..n], &v[n..]))
+    } else if let Some(q) = v.strip_prefix('\'') {
+        let mut i = 0;
+        let b = q.as_bytes();
+        while i < b.len() {
+            if b[i] == b'\'' {
+                if b.get(i + 1) == Some(&b'\'') {
+                    i += 2;
+                    continue;
+                }
+                let n = i + 2;
+                return Some((&v[..n], &v[n..]));
+            }
+            i += 1;
+        }
+        None
+    } else {
+        let end = v.find(" #").unwrap_or(v.len());
+        let text = v[..end].trim_end();
+        Some((text, &v[text.len()..]))
+    }
+}
+
+/// Sets scalar values in a file a person may have edited, keeping its comments, key order and
+/// quoting: an existing scalar keeps its quote style and only its value changes; a missing key is
+/// appended at the end of its mapping (and missing parents are created). The TS version
+/// round-trips through the `yaml` AST; this patches lines and so handles block mappings only
+/// (flow mappings, block scalars, anchors and multi-line scalars on the edited path are refused).
+pub fn edit_yaml(text: &str, edits: &[YamlEdit]) -> Res<String> {
+    parse_yaml(text)?;
+    let mut lines: Vec<String> = text.split('\n').map(str::to_string).collect();
+    if lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    if !text.is_empty() && !matches!(parse_yaml(text)?, Value::Object(_) | Value::Null) {
+        return Err(unsupported("the document is not a mapping"));
+    }
+    if text.contains('\r') {
+        return Err(unsupported("CRLF line endings"));
+    }
+    for edit in edits {
+        patch(&mut lines, edit)?;
+    }
+    let mut out = lines.join("\n");
+    out.push('\n');
+    Ok(out)
+}
+
+fn patch(lines: &mut Vec<String>, edit: &YamlEdit) -> Res<()> {
+    if edit.value.contains('\n') {
+        return Err(unsupported("multi-line value"));
+    }
+    let (mut start, mut end, mut indent) = (0usize, lines.len(), 0usize);
+    let depth = edit.path.len();
+    for (d, key) in edit.path.iter().enumerate() {
+        let last = d + 1 == depth;
+        // Indent of this mapping: its first content line.
+        if let Some(first) = lines[start..end].iter().find(|l| !is_blank_or_comment(l)) {
+            indent = indent_of(first);
+        }
+        let found = (start..end).find(|&i| {
+            !is_blank_or_comment(&lines[i])
+                && indent_of(&lines[i]) == indent
+                && split_key(&lines[i], indent).is_some_and(|(k, _)| k == *key)
+        });
+        match found {
+            Some(i) => {
+                let (_, after) = split_key(&lines[i], indent).expect("matched above");
+                let child_end = (i + 1..end)
+                    .find(|&j| !is_blank_or_comment(&lines[j]) && indent_of(&lines[j]) <= indent)
+                    .unwrap_or(end);
+                let has_children = (i + 1..child_end).any(|j| !is_blank_or_comment(&lines[j]));
+                if last {
+                    if has_children {
+                        return Err(unsupported("the target is not a scalar"));
+                    }
+                    let kpart = lines[i][..lines[i].len() - after.len()].to_string();
+                    let (old, comment) = if after.trim().is_empty() {
+                        ("", "")
+                    } else {
+                        split_value(after).ok_or_else(|| unsupported("multi-line scalar"))?
+                    };
+                    if old.starts_with(['|', '>', '[', '{', '&', '*', '!']) {
+                        return Err(unsupported("block, flow or anchored value"));
+                    }
+                    let new = if old.starts_with('"') {
+                        double_quoted(edit.value, "", false)
+                    } else if old.starts_with('\'') {
+                        single_quoted(edit.value, "", false)
+                    } else {
+                        string_scalar(edit.value, "", false)
+                    };
+                    let comment = comment.to_string();
+                    lines[i] = format!("{kpart} {new}{comment}");
+                    return Ok(());
+                }
+                if !has_children {
+                    return Err(unsupported("the parent is not a block mapping"));
+                }
+                start = i + 1;
+                end = child_end;
+                indent = 0;
+            }
+            None => {
+                // Append the rest of the path at the end of this mapping's content.
+                let at = (start..end)
+                    .rev()
+                    .find(|&j| !is_blank_or_comment(&lines[j]))
+                    .map_or(start, |j| j + 1);
+                let base = if d == 0 { 0 } else { indent };
+                let mut add = Vec::new();
+                for (n, k) in edit.path[d..].iter().enumerate() {
+                    let pad = " ".repeat(base + 2 * n);
+                    let key_text = string_scalar(k, "", true);
+                    if d + n + 1 == depth {
+                        add.push(format!(
+                            "{pad}{key_text}: {}",
+                            string_scalar(edit.value, "", false)
+                        ));
+                    } else {
+                        add.push(format!("{pad}{key_text}:"));
+                    }
+                }
+                lines.splice(at..at, add);
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::json;
@@ -805,5 +1009,51 @@ mod tests {
             cases.len(),
             bad.join("\n\n")
         );
+    }
+
+    fn edit(text: &str, path: &[&str], value: &str) -> Res<String> {
+        edit_yaml(text, &[YamlEdit { path, value }])
+    }
+
+    #[test]
+    fn edit_keeps_comments_quotes_and_order() {
+        let text = "# head\nname: Acme # c\nstage: active # since 2025\nq: \"x\" # k\ns: 'a'\nn:\n  a: 1\n";
+        assert_eq!(
+            edit(text, &["stage"], "past").unwrap(),
+            text.replace("stage: active #", "stage: past #")
+        );
+        assert_eq!(
+            edit(text, &["q"], "y").unwrap(),
+            text.replace("\"x\"", "\"y\"")
+        );
+        assert_eq!(edit(text, &["s"], "b").unwrap(), text.replace("'a'", "'b'"));
+        assert_eq!(
+            edit(text, &["n", "a"], "2").unwrap(),
+            text.replace("a: 1", "a: \"2\"")
+        );
+    }
+
+    #[test]
+    fn edit_nested_and_missing_keys() {
+        let text = "slug: w\nretainer:\n  amount: 5\n  next_date: 2026-10-01\nz: 1\n";
+        assert_eq!(
+            edit(text, &["retainer", "next_date"], "2026-11-01").unwrap(),
+            text.replace("2026-10-01", "2026-11-01")
+        );
+        assert_eq!(
+            edit(text, &["retainer", "note"], "hi").unwrap(),
+            "slug: w\nretainer:\n  amount: 5\n  next_date: 2026-10-01\n  note: hi\nz: 1\n"
+        );
+        assert_eq!(
+            edit(text, &["x", "y"], "1").unwrap(),
+            format!("{text}x:\n  y: \"1\"\n")
+        );
+        assert_eq!(edit("a: 1", &["b"], "v").unwrap(), "a: 1\nb: v\n");
+    }
+
+    #[test]
+    fn edit_refuses_broken_or_unsupported_files() {
+        assert!(edit("name: [", &["stage"], "past").is_err());
+        assert!(edit("a:\n  b: 1\n", &["a"], "x").is_err());
     }
 }

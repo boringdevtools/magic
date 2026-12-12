@@ -533,6 +533,7 @@ impl<E: Core> Host<E> {
                         row,
                         cell,
                         extend: false,
+                        count: 1,
                     },
                     now_ms,
                 )
@@ -1042,7 +1043,8 @@ mod tests {
                 Cmd::Click {
                     row: 2,
                     cell: 2,
-                    extend: false
+                    extend: false,
+                    count: 1
                 },
                 Cmd::Drag { row: 2, cell: 3 },
                 Cmd::Scroll(2),

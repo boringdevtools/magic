@@ -1,8 +1,15 @@
-//! Client actions (REF formats/business/actions/clients.ts). Ported: `add_client_todo`,
-//! `add_client_log` (the capture closure). Not ported: `slugifyName`, `createClient`,
-//! `createProject` (client/project forms of the console).
+//! Client actions (REF formats/business/actions/clients.ts): `slugify_name`, `create_client`,
+//! `create_project`, `add_client_todo`, `add_client_log`. All of clients.ts.
 //!
-//! Owner: T4.5 (docs/plans/palette-3-plan.md). `now` is Unix milliseconds.
+//! Owner: kh D1 (docs/plans/kh-cli-plan.md section 7). `now` is Unix milliseconds.
+
+use serde_json::Value;
+
+use crate::formats::business::ids::as_slug;
+use crate::formats::business::records::{Client, Project, RecordKind, key_order};
+use crate::formats::business::validate::{validate_client, validate_project};
+use crate::formats::business::yaml::stringify_yaml;
+use crate::formats::ideas::slugify_words;
 
 use crate::formats::action_log::{append_action, parse_action_log};
 use crate::formats::business::issue::{Action, ActionOutput, TextChanges, refuse};
@@ -12,6 +19,77 @@ use crate::formats::business::validate_kit::{Issue, js_trim};
 use crate::formats::entries::{
     ActionLogEntryInput, TodoEntry, add_action_log_entry, add_todo_entry, split_inline_tags,
 };
+
+/// The slug a client or project name suggests (the ideas rule), or `None` when the name has
+/// fewer than two letters or digits: the form then asks for a slug instead of inventing one.
+pub fn slugify_name(name: &str) -> Option<String> {
+    as_slug(&slugify_words(name))
+}
+
+/// `client.slug` is the folder, so it is not part of the file.
+fn without_slug<T: serde::Serialize>(record: &T) -> Value {
+    let mut v = serde_json::to_value(record).expect("records serialize");
+    if let Value::Object(m) = &mut v {
+        m.remove("slug");
+    }
+    v
+}
+
+pub fn create_client(repo: &BusinessRepo, client: &Client) -> Action {
+    if repo.clients.iter().any(|c| c.slug == client.slug) {
+        return Err(refuse(
+            "slug",
+            format!("A client \"{}\" already exists.", client.slug),
+        ));
+    }
+    let body = without_slug(client);
+    validate_client(&body, &client.slug)?;
+    Ok(ActionOutput {
+        changes: TextChanges::from([(
+            format!("{}/client.yaml", client_dir(&client.slug)),
+            Some(stringify_yaml(&body, &key_order(RecordKind::Client))),
+        )]),
+        message: format!("business: new client {}", client.slug),
+    })
+}
+
+pub fn create_project(repo: &BusinessRepo, project: &Project) -> Action {
+    if !repo.clients.iter().any(|c| c.slug == project.client) {
+        return Err(refuse(
+            "client",
+            format!("unknown client \"{}\"", project.client),
+        ));
+    }
+    if repo
+        .projects
+        .iter()
+        .any(|p| p.client == project.client && p.slug == project.slug)
+    {
+        return Err(refuse(
+            "slug",
+            format!(
+                "A project \"{}\" already exists for {}.",
+                project.slug, project.client
+            ),
+        ));
+    }
+    let body = without_slug(project);
+    validate_project(&body, &project.slug, &project.client)?;
+    Ok(ActionOutput {
+        changes: TextChanges::from([(
+            format!(
+                "{}/projects/{}.yaml",
+                client_dir(&project.client),
+                project.slug
+            ),
+            Some(stringify_yaml(&body, &key_order(RecordKind::Project))),
+        )]),
+        message: format!(
+            "business: new project {} for {}",
+            project.slug, project.client
+        ),
+    })
+}
 
 /// An existing file is kept byte for byte: re-serialising would drop headings, prose and blank
 /// lines.
@@ -245,5 +323,143 @@ mod tests {
             path_of(add_client_todo(&repo(), None, "acme-gmbh", "#only", now())),
             "text"
         );
+    }
+
+    fn new_client() -> Client {
+        use crate::formats::business::records::{Address, ClientContact};
+        Client {
+            slug: "neu-gmbh".into(),
+            name: "Neu GmbH".into(),
+            address: Address {
+                street: "Weg 1".into(),
+                postcode: "10115".into(),
+                city: "Berlin".into(),
+                country: "DE".into(),
+            },
+            vat_id: None,
+            buyer_reference: None,
+            leitweg_id: None,
+            electronic_address: None,
+            contacts: vec![ClientContact {
+                name: "Max".into(),
+                email: Some("max@neu.example".into()),
+                phone: None,
+                role: None,
+            }],
+            payment_terms_days: None,
+            language: None,
+            currency: None,
+            stage: "lead".into(),
+            tags: None,
+        }
+    }
+
+    fn new_project() -> Project {
+        use crate::formats::business::records::{Rate, Retainer};
+        Project {
+            slug: "relaunch".into(),
+            client: "acme-gmbh".into(),
+            name: "Relaunch".into(),
+            status: "active".into(),
+            rate: Some(Rate {
+                per_: "hour".into(),
+                amount: 9000,
+            }),
+            fixed_price: None,
+            budget_minutes: None,
+            budget_amount: None,
+            retainer: Some(Retainer {
+                amount: 50000,
+                interval: "monthly".into(),
+                next_date: "2026-12-01".into(),
+                description: "Care".into(),
+            }),
+        }
+    }
+
+    fn first_path(a: &Action) -> &str {
+        &a.as_ref().unwrap_err()[0].path
+    }
+
+    fn reloaded(out: &ActionOutput) -> BusinessRepo {
+        let mut files = fixture_repo();
+        for (k, v) in &out.changes {
+            if let Some(v) = v {
+                files.insert(k.clone(), v.clone());
+            }
+        }
+        load_business_repo(&files, &[])
+    }
+
+    #[test]
+    fn slugify_name_uses_the_ideas_rule() {
+        assert_eq!(
+            slugify_name("Müller & Söhne GmbH").as_deref(),
+            Some("muller-sohne-gmbh")
+        );
+        assert_eq!(slugify_name("!"), None);
+        assert_eq!(slugify_name(""), None);
+    }
+
+    #[test]
+    fn create_client_refuses_an_existing_slug_and_an_invalid_record() {
+        let existing = Client {
+            slug: "acme-gmbh".into(),
+            ..new_client()
+        };
+        assert_eq!(first_path(&create_client(&repo(), &existing)), "slug");
+        let nameless = Client {
+            name: String::new(),
+            ..new_client()
+        };
+        assert_eq!(first_path(&create_client(&repo(), &nameless)), "name");
+    }
+
+    #[test]
+    fn create_client_writes_yaml_that_loads_with_no_findings() {
+        let out = create_client(&repo(), &new_client()).unwrap();
+        assert_eq!(out.message, "business: new client neu-gmbh");
+        assert_eq!(
+            out.changes.keys().collect::<Vec<_>>(),
+            [&format!("{DIR}/neu-gmbh/client.yaml")]
+        );
+        let loaded = reloaded(&out);
+        let got = loaded.clients.iter().find(|c| c.slug == "neu-gmbh");
+        assert_eq!(got, Some(&new_client()));
+        assert_eq!(loaded.findings, repo().findings);
+    }
+
+    #[test]
+    fn create_project_writes_the_file_and_it_loads_again() {
+        let out = create_project(&repo(), &new_project()).unwrap();
+        assert_eq!(out.message, "business: new project relaunch for acme-gmbh");
+        assert_eq!(
+            out.changes.keys().collect::<Vec<_>>(),
+            [&format!("{DIR}/acme-gmbh/projects/relaunch.yaml")]
+        );
+        let loaded = reloaded(&out);
+        let got = loaded.projects.iter().find(|p| p.slug == "relaunch");
+        assert_eq!(got, Some(&new_project()));
+        assert_eq!(loaded.findings, repo().findings);
+    }
+
+    #[test]
+    fn create_project_refuses_existing_slug_unknown_client_and_invalid_record() {
+        let r = repo();
+        let existing = r.projects[0].clone();
+        assert_eq!(first_path(&create_project(&r, &existing)), "slug");
+        let nobody = Project {
+            client: "nobody".into(),
+            ..new_project()
+        };
+        assert_eq!(first_path(&create_project(&r, &nobody)), "client");
+        let bad = Project {
+            rate: Some(crate::formats::business::records::Rate {
+                per_: "hour".into(),
+                amount: -1,
+            }),
+            ..new_project()
+        };
+        assert!(create_project(&r, &bad).is_err());
     }
 }

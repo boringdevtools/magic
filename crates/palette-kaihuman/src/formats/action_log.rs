@@ -128,10 +128,8 @@ pub fn serialize_action_log(data: &ActionLogFile) -> String {
     lines.join("\n")
 }
 
-/// `YYYY-MM-DD HH:mm:ss` in the system time zone for `now_ms` (Unix ms).
-fn local_timestamp(now_ms: i64) -> String {
-    let ts = Timestamp::from_millisecond(now_ms).unwrap_or(Timestamp::UNIX_EPOCH);
-    let z = ts.to_zoned(TimeZone::system());
+/// `YYYY-MM-DD HH:mm:ss` of a zoned time.
+fn stamp_of(z: &jiff::Zoned) -> String {
     format!(
         "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
         z.year(),
@@ -143,6 +141,12 @@ fn local_timestamp(now_ms: i64) -> String {
     )
 }
 
+/// `YYYY-MM-DD HH:mm:ss` in the system time zone for `now_ms` (Unix ms).
+fn local_timestamp(now_ms: i64) -> String {
+    let ts = Timestamp::from_millisecond(now_ms).unwrap_or(Timestamp::UNIX_EPOCH);
+    stamp_of(&ts.to_zoned(TimeZone::system()))
+}
+
 /// Appends an entry stamped with local `now_ms`; `tags` not already typed into the description
 /// (`#tag` substring) are appended to it.
 pub fn append_action(
@@ -150,6 +154,25 @@ pub fn append_action(
     description: &str,
     tags: &[String],
     now_ms: i64,
+) -> ActionLogFile {
+    append_with_stamp(data, description, tags, local_timestamp(now_ms))
+}
+
+/// [`append_action`] stamped with the wall clock of `now` in its own zone (kh: `KH_NOW`).
+pub fn append_action_zoned(
+    data: &ActionLogFile,
+    description: &str,
+    tags: &[String],
+    now: &jiff::Zoned,
+) -> ActionLogFile {
+    append_with_stamp(data, description, tags, stamp_of(now))
+}
+
+fn append_with_stamp(
+    data: &ActionLogFile,
+    description: &str,
+    tags: &[String],
+    timestamp: String,
 ) -> ActionLogFile {
     let mut all_tags: Vec<String> = Vec::new();
     for tag in tags.iter().cloned().chain(hash_tags(description)) {
@@ -169,7 +192,7 @@ pub fn append_action(
     };
     let mut next = data.clone();
     next.entries.push(ActionLogEntry {
-        timestamp: local_timestamp(now_ms),
+        timestamp,
         description: full,
         tags: all_tags,
     });
@@ -236,5 +259,17 @@ mod tests {
         assert_eq!(e.timestamp, "2026-09-24 07:05:03");
         assert_eq!(e.description, "Shipped #work it #release");
         assert_eq!(e.tags, vec!["release", "work"]);
+    }
+
+    #[test]
+    fn zoned_append_uses_the_zone_of_now() {
+        let now = jiff::civil::date(2026, 12, 12)
+            .at(9, 5, 7, 0)
+            .to_zoned(TimeZone::UTC)
+            .unwrap();
+        let next = append_action_zoned(&ActionLogFile::default(), "Ran #a", &["b".into()], &now);
+        assert_eq!(next.entries[0].timestamp, "2026-12-12 09:05:07");
+        assert_eq!(next.entries[0].description, "Ran #a #b");
+        assert_eq!(next.entries[0].tags, ["b", "a"]);
     }
 }
