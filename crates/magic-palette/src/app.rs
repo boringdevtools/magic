@@ -1179,6 +1179,11 @@ impl App {
                 rows: o.items.iter().map(item_row).collect(),
                 selected: Some(o.selected),
             }),
+            title: b.host.title().to_string(),
+            unsaved: b.host.unsaved(),
+            line: b.host.position().0,
+            col: b.host.position().1,
+            words: b.host.word_count(),
         };
         doc.apply(&frame, &chrome);
         if let Some((row, cell)) = frame

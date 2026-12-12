@@ -160,6 +160,8 @@ pub struct Host<E: Core = Editor> {
     /// Last press: time, cell, click count (double/triple click detection).
     last_click: Option<(u64, (usize, usize), u8)>,
     closed: bool,
+    /// `(rev, words)` of the last [`Host::word_count`].
+    words: std::cell::Cell<Option<(u64, usize)>>,
 }
 
 impl Host<Editor> {
@@ -198,6 +200,7 @@ impl<E: Core> Host<E> {
             button_down: false,
             last_click: None,
             closed: false,
+            words: std::cell::Cell::new(None),
         }
     }
 
@@ -227,6 +230,30 @@ impl<E: Core> Host<E> {
 
     pub fn overlay(&self) -> Option<&Overlay> {
         self.overlay.as_ref()
+    }
+
+    /// Edited since the text last went to the plugin (`●` in the footer).
+    pub fn unsaved(&self) -> bool {
+        self.ed.rev() != self.sent_rev
+    }
+
+    /// Caret as 1-based `(line, column in chars)`.
+    pub fn position(&self) -> (usize, usize) {
+        let (l, c) = self.ed.cursor_chars();
+        (l + 1, c + 1)
+    }
+
+    /// Whitespace-separated words of the text (cached per revision).
+    pub fn word_count(&self) -> usize {
+        let rev = self.ed.rev();
+        match self.words.get() {
+            Some((r, n)) if r == rev => n,
+            _ => {
+                let n = self.ed.text().split_whitespace().count();
+                self.words.set(Some((rev, n)));
+                n
+            }
+        }
     }
 
     pub fn find_open(&self) -> bool {
