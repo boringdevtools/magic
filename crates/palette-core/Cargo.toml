@@ -22,6 +22,7 @@ sha2 = "0.10"
 nucleo-matcher = "=0.3.1"
 ureq = "3"
 jiff = "0.2"
+magic-sys = { path = "../magic-sys" }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal", "fs", "process", "user"] }

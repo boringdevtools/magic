@@ -3478,6 +3478,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "jiff",
+ "magic-sys",
  "nix 0.31.4",
  "nucleo-matcher",
  "secret-service",
