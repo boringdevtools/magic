@@ -24,6 +24,11 @@ pub struct UiModel {
     /// Mode chip / status line (e.g. `Bookmarks`, `3 of 120`).
     pub status: Option<String>,
     pub toast: Option<Toast>,
+    /// Index of `rows[0]` among all listed items, and their count (the bar's `2 of 7`).
+    #[serde(default)]
+    pub first: usize,
+    #[serde(default)]
+    pub total: usize,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -64,6 +69,10 @@ pub struct Row {
     pub tone: Option<Tone>,
     /// Hint for the default action (`↵ open`, `↵ copy`).
     pub hint: Option<String>,
+    /// An engine note (`No matches.`, an error), not an item: front ends may draw it as the
+    /// empty state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

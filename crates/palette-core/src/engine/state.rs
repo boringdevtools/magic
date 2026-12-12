@@ -306,6 +306,7 @@ fn row_of(item: &Item) -> Row {
         matched: Vec::new(),
         tone: None,
         hint: hint_of(item),
+        note: false,
     }
 }
 
@@ -2201,6 +2202,7 @@ impl Engine {
             .enumerate()
             .map(|(i, e)| {
                 let mut r = e.row.clone();
+                r.note = matches!(e.target, Target::Note);
                 if i == 0 && r.section.is_none() {
                     // first visible row names its section even when scrolled
                     r.section = self.entries[..self.offset + 1]
@@ -2243,6 +2245,8 @@ impl Engine {
             selected,
             status,
             toast: self.toast.clone(),
+            first: self.offset,
+            total: self.entries.len(),
         }
     }
 
