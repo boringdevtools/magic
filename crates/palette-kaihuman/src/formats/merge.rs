@@ -8,6 +8,9 @@
 use std::collections::{HashMap, HashSet};
 
 use super::action_log::{ActionLogEntry, ActionLogFile, parse_action_log, serialize_action_log};
+use super::read_later::{
+    ReadItLaterConfig, ReadItem, parse_read_it_later, serialize_read_it_later,
+};
 use super::sheet::merge::{merge_sheet_csv, merge_sheet_meta};
 use super::todos::{Milestone, TodoData, TodoItem, parse_todos, serialize_todos};
 
@@ -22,13 +25,19 @@ pub enum StructuralMergeResult {
 pub type StructuralMergeFn = fn(&str, &str, &str) -> Option<StructuralMergeResult>;
 
 /// Lower-case path suffixes that have a structural merger.
-pub const STRUCTURAL_SUFFIXES: [&str; 4] =
-    [".todos.md", ".actionlog.md", ".sheet.csv", ".sheet.json"];
+pub const STRUCTURAL_SUFFIXES: [&str; 5] = [
+    ".todos.md",
+    ".readitlater.json",
+    ".actionlog.md",
+    ".sheet.csv",
+    ".sheet.json",
+];
 
 /// The merger registered for a lower-case path suffix (`.todos.md`, ...).
 pub fn structural_merger(suffix: &str) -> Option<StructuralMergeFn> {
     Some(match suffix {
         ".todos.md" => |b, l, r| to_result(merge_todos(b, l, r)),
+        ".readitlater.json" => |b, l, r| to_result(merge_read_it_later(b, l, r)),
         ".actionlog.md" => |b, l, r| to_result(merge_action_log(b, l, r)),
         ".sheet.csv" => merge_sheet_csv,
         ".sheet.json" => merge_sheet_meta,
@@ -255,6 +264,25 @@ fn is_chronological(entries: &[ActionLogEntry]) -> bool {
     entries.windows(2).all(|w| w[0].timestamp <= w[1].timestamp)
 }
 
+fn merge_read_it_later(base: &str, local: &str, remote: &str) -> Outcome<String> {
+    let Some([b, l, r]) = parse_all(
+        parse_read_it_later_text,
+        serialize_read_it_later,
+        [base, local, remote],
+    ) else {
+        return Unsupported;
+    };
+    match merge_list(&b.items, &l.items, &r.items, &|i: &ReadItem| i.id.clone()) {
+        Merged(items) => Merged(serialize_read_it_later(&ReadItLaterConfig { items })),
+        Conflict => Conflict,
+        Unsupported => Unsupported,
+    }
+}
+
+fn parse_read_it_later_text(text: &str) -> ReadItLaterConfig {
+    parse_read_it_later(Some(text))
+}
+
 fn merge_action_log(base: &str, local: &str, remote: &str) -> Outcome<String> {
     let Some([b, l, r]) = parse_all(
         parse_action_log,
@@ -287,6 +315,130 @@ fn merge_action_log(base: &str, local: &str, remote: &str) -> Outcome<String> {
     }))
 }
 
+/// One side's change against the base: base lines `start..end` become `lines`.
+struct Hunk<'a> {
+    start: usize,
+    end: usize,
+    lines: Vec<&'a str>,
+}
+
+/// LCS-based hunks of `side` against `base`.
+fn hunks<'a>(base: &[&str], side: &[&'a str]) -> Vec<Hunk<'a>> {
+    let pre = base.iter().zip(side).take_while(|(a, b)| a == b).count();
+    let suf = base[pre..]
+        .iter()
+        .rev()
+        .zip(side[pre..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (b, s) = (&base[pre..base.len() - suf], &side[pre..side.len() - suf]);
+    let (n, m) = (b.len(), s.len());
+    let mut lcs = vec![vec![0u32; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            lcs[i][j] = if b[i] == s[j] {
+                lcs[i + 1][j + 1] + 1
+            } else {
+                lcs[i + 1][j].max(lcs[i][j + 1])
+            };
+        }
+    }
+    let mut out = Vec::new();
+    let (mut i, mut j) = (0, 0);
+    let (mut hi, mut hj) = (0, 0);
+    let flush = |hi: usize, i: usize, hj: usize, j: usize, out: &mut Vec<Hunk<'a>>| {
+        if i > hi || j > hj {
+            out.push(Hunk {
+                start: pre + hi,
+                end: pre + i,
+                lines: side[pre + hj..pre + j].to_vec(),
+            });
+        }
+    };
+    while i < n && j < m {
+        if b[i] == s[j] {
+            flush(hi, i, hj, j, &mut out);
+            i += 1;
+            j += 1;
+            (hi, hj) = (i, j);
+        } else if lcs[i + 1][j] >= lcs[i][j + 1] {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    flush(hi, n, hj, m, &mut out);
+    out
+}
+
+fn overlaps(a: &Hunk, b: &Hunk) -> bool {
+    a.start == b.start || (a.start < b.end && b.start < a.end)
+}
+
+/// Line-level 3-way merge (diff3): `None` on overlapping, different changes.
+pub fn merge_lines(base: &str, local: &str, remote: &str) -> Option<String> {
+    let split = |t: &'_ str| -> Vec<String> { t.split_inclusive('\n').map(String::from).collect() };
+    let (b, l, r) = (split(base), split(local), split(remote));
+    fn view(v: &[String]) -> Vec<&str> {
+        v.iter().map(String::as_str).collect()
+    }
+    let (bv, lv, rv) = (view(&b), view(&l), view(&r));
+    let (hl, hr) = (hunks(&bv, &lv), hunks(&bv, &rv));
+    let (mut i, mut j, mut pos) = (0, 0, 0);
+    let mut out = String::new();
+    while i < hl.len() || j < hr.len() {
+        let take_left = match (hl.get(i), hr.get(j)) {
+            (Some(a), Some(b)) => {
+                if overlaps(a, b) {
+                    if a.start != b.start || a.end != b.end || a.lines != b.lines {
+                        return None;
+                    }
+                    j += 1;
+                    true
+                } else {
+                    a.start < b.start
+                }
+            }
+            (Some(_), None) => true,
+            _ => false,
+        };
+        let h = if take_left {
+            i += 1;
+            &hl[i - 1]
+        } else {
+            j += 1;
+            &hr[j - 1]
+        };
+        for line in &bv[pos..h.start] {
+            out.push_str(line);
+        }
+        for line in &h.lines {
+            out.push_str(line);
+        }
+        pos = h.end;
+    }
+    for line in &bv[pos..] {
+        out.push_str(line);
+    }
+    Some(out)
+}
+
+/// 3-way merge by file kind: the structural merger for the path's suffix, else a line merge.
+/// `Err(())` = conflict.
+pub fn merge_for_path(path: &str, base: &str, local: &str, remote: &str) -> Result<String, ()> {
+    let lower = path.to_lowercase();
+    let structural = STRUCTURAL_SUFFIXES
+        .iter()
+        .find(|s| lower.ends_with(*s))
+        .and_then(|s| structural_merger(s))
+        .and_then(|f| f(base, local, remote));
+    match structural {
+        Some(StructuralMergeResult::Clean(t)) => Ok(t),
+        Some(StructuralMergeResult::Conflict) => Err(()),
+        None => merge_lines(base, local, remote).ok_or(()),
+    }
+}
+
 fn to_result(outcome: Outcome<String>) -> Option<StructuralMergeResult> {
     match outcome {
         Merged(content) => Some(StructuralMergeResult::Clean(content)),
@@ -313,6 +465,133 @@ mod tests {
         match r {
             Some(StructuralMergeResult::Clean(s)) => s,
             other => panic!("expected clean, got {other:?}"),
+        }
+    }
+
+    mod lines {
+        use super::*;
+
+        #[test]
+        fn disjoint_edits_merge() {
+            let b = "a\nb\nc\nd\n";
+            assert_eq!(
+                merge_lines(b, "A\nb\nc\nd\n", "a\nb\nc\nD\n").unwrap(),
+                "A\nb\nc\nD\n"
+            );
+        }
+        #[test]
+        fn insertions_on_both_ends_merge() {
+            let b = "a\nb\n";
+            assert_eq!(
+                merge_lines(b, "x\na\nb\n", "a\nb\ny\n").unwrap(),
+                "x\na\nb\ny\n"
+            );
+        }
+        #[test]
+        fn same_change_applies_once() {
+            assert_eq!(merge_lines("a\nb\n", "a\nX\n", "a\nX\n").unwrap(), "a\nX\n");
+        }
+        #[test]
+        fn clashing_change_conflicts() {
+            assert_eq!(merge_lines("a\nb\n", "a\nX\n", "a\nY\n"), None);
+        }
+        #[test]
+        fn delete_and_edit_elsewhere() {
+            assert_eq!(
+                merge_lines("a\nb\nc\n", "b\nc\n", "a\nb\nC\n").unwrap(),
+                "b\nC\n"
+            );
+        }
+        #[test]
+        fn path_uses_structural_merger_then_lines() {
+            let r = merge_for_path(
+                "x/a.readitlater.json",
+                "{",
+                "{\"items\": []}",
+                "{ \"items\": [] }",
+            );
+            assert_eq!(r, Err(()), "declined structural, clashing lines");
+            assert_eq!(
+                merge_for_path("n.md", "a\n", "a\nb\n", "z\na\n").unwrap(),
+                "z\na\nb\n"
+            );
+        }
+    }
+
+    mod read_it_later {
+        use super::*;
+        use serde_json::json;
+
+        fn item(id: &str, name: &str) -> ReadItem {
+            ReadItem {
+                id: id.into(),
+                url: json!(format!("https://example.com/{id}")),
+                name: Some(json!(name)),
+                status: Some("new".into()),
+                tags: Some(json!([])),
+                created_at: Some(1.into()),
+                updated_at: Some(1.into()),
+                ..Default::default()
+            }
+        }
+        fn ser(items: Vec<ReadItem>) -> String {
+            serialize_read_it_later(&ReadItLaterConfig { items })
+        }
+        fn ids(text: &str) -> Vec<String> {
+            parse_read_it_later(Some(text))
+                .items
+                .into_iter()
+                .map(|i| i.id)
+                .collect()
+        }
+        fn base_items() -> Vec<ReadItem> {
+            vec![item("1", "one"), item("2", "two"), item("3", "three")]
+        }
+        const SUFFIX: &str = ".readitlater.json";
+
+        #[test]
+        fn keeps_items_added_on_both_sides() {
+            let mut l = base_items();
+            l.push(item("L", "local"));
+            let mut r = base_items();
+            r.push(item("R", "remote"));
+            let out = clean(merge_file(SUFFIX, &ser(base_items()), &ser(l), &ser(r)));
+            assert_eq!(ids(&out), ["1", "2", "3", "R", "L"]);
+        }
+
+        #[test]
+        fn read_mark_merges_with_delete_of_another() {
+            let mut l = base_items();
+            l[0].status = Some("read".into());
+            l[0].updated_at = Some(99.into());
+            let r = vec![item("1", "one"), item("3", "three")];
+            let out = clean(merge_file(
+                SUFFIX,
+                &ser(base_items()),
+                &ser(l.clone()),
+                &ser(r),
+            ));
+            let got = parse_read_it_later(Some(&out)).items;
+            assert_eq!(got, vec![l[0].clone(), item("3", "three")]);
+        }
+
+        #[test]
+        fn delete_vs_modify_conflicts() {
+            let mut l = base_items();
+            l[1].status = Some("read".into());
+            let r = vec![item("1", "one"), item("3", "three")];
+            assert_eq!(
+                merge_file(SUFFIX, &ser(base_items()), &ser(l), &ser(r)),
+                Some(StructuralMergeResult::Conflict)
+            );
+        }
+
+        #[test]
+        fn invalid_json_declines() {
+            assert_eq!(
+                merge_file(SUFFIX, "{", "{\"items\": []}", "{ \"items\": [] }"),
+                None
+            );
         }
     }
 
@@ -470,11 +749,8 @@ mod tests {
         }
     }
 
-    // TODO: read-later (`.readitlater.json`) cases are not ported: `read_later.rs` is still a
-    // stub, so the merger is not registered.
     #[test]
-    fn read_later_is_not_registered_yet() {
-        assert!(structural_merger(".readitlater.json").is_none());
+    fn unknown_suffix_has_no_merger() {
         assert!(structural_merger(".unknown").is_none());
     }
 
