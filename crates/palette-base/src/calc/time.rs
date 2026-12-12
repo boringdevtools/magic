@@ -148,7 +148,7 @@ pub(super) fn time_items(text: &str) -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
-    use crate::convert::tests::values;
+    use crate::calc::tests::values;
 
     #[test]
     fn ten_digits_seconds_thirteen_milliseconds() {

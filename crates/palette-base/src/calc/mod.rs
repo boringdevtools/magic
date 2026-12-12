@@ -4,10 +4,13 @@
 //! units (and pixels) answer in the main search when the text is clearly a conversion; behind
 //! `>k` plain integers, Lorem ipsum and letter case join. Enter copies (`copy` = title).
 
-pub mod calc;
 pub mod color;
+pub mod generators;
+pub mod math;
+pub mod percent;
 pub mod text;
 pub mod time;
+pub mod tz;
 pub mod units;
 
 use palette_core::proto::Item;
@@ -44,10 +47,13 @@ pub fn conversion_items(query: &str, all: bool) -> Vec<Item> {
         return Vec::new();
     }
     let mut read = Vec::new();
+    read.extend(grouped("Generate", generators::generator_items(text)));
     read.extend(grouped("Color", color::color_items(text)));
-    read.extend(grouped("Math", calc::math_items(text)));
-    read.extend(grouped("Number", calc::number_items(text, all)));
+    read.extend(grouped("Math", percent::percent_items(text)));
+    read.extend(grouped("Math", math::math_items(text)));
+    read.extend(grouped("Number", math::number_items(text, all)));
     read.extend(grouped("Time", time::time_items(text)));
+    read.extend(grouped("Time", tz::tz_items(text)));
     read.extend(grouped("Units", units::unit_items(text)));
     if all {
         read.extend(grouped("Lorem ipsum", text::lorem_items(text)));

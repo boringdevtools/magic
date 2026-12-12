@@ -4,9 +4,9 @@
 
 pub mod apps;
 pub mod ask;
+pub mod calc;
 pub mod claude_code;
 pub mod clipboard;
-pub mod convert;
 pub mod emoji;
 pub mod files;
 pub mod system;
@@ -63,7 +63,7 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
                 "A color, number, sum, date, quantity (5 km) or text: Enter copies",
             )
         },
-        convert::new,
+        calc::new,
     );
     add(
         meta(

@@ -2871,6 +2871,7 @@ dependencies = [
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
  "wayland-protocols",
+ "wayland-protocols-wlr",
  "winit",
 ]
 
@@ -3465,10 +3466,13 @@ dependencies = [
 name = "palette-base"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.4.3",
  "jiff",
  "magic-sys",
  "palette-core",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "ureq",
 ]

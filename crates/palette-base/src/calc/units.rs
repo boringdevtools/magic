@@ -508,7 +508,7 @@ pub(super) fn unit_items(text: &str) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::convert::{conversion_items, tests::values};
+    use crate::calc::{conversion_items, tests::values};
 
     #[test]
     fn table_is_complete() {
