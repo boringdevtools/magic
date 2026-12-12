@@ -10,10 +10,10 @@ use std::sync::{Arc, Mutex};
 use anyhow::{Result, bail};
 use palette_core::paths::Paths;
 use palette_core::settings::Settings;
-use palette_core::sock::{self, Bound, Reply};
+use palette_core::sock::{self, Bound, Cmd, Reply};
 
-use crate::app::{App, AppConfig, Fx, Queue, Report};
-use crate::shell::{self, Kind, NullShell, SHELL_ENV, Shell};
+use crate::app::{App, AppConfig, Fx, Queue, Report, Waits, load_edit_file};
+use crate::shell::{self, Kind, NullShell, SHELL_ENV, Shell, Wake};
 
 /// Effects through `palette_core::fx`. `run_background` runs on its own thread (the shell thread
 /// never waits on a command); with a `rid` the app answers `{code, last_stderr}` from that thread.
@@ -131,24 +131,53 @@ fn winit() -> Result<Box<dyn Shell>> {
     Ok(Box::new(shell::winit::WinitShell::new(false)?))
 }
 
+/// Queue one socket request for the shell thread. `edit`: the file is checked here so the
+/// client gets the reason (too large, not UTF-8); with `wait` the reply comes when the editor
+/// window of that file closes.
+fn request(req: sock::Request, queue: &Queue, waker: &dyn Wake, waits: &Waits) -> Reply {
+    let mut rx = None;
+    if let Cmd::Edit { path, wait, .. } = &req.cmd {
+        let p = std::path::PathBuf::from(path);
+        if let Err(e) = load_edit_file(&p) {
+            return Reply::Err(e);
+        }
+        if *wait {
+            let (tx, r) = std::sync::mpsc::channel();
+            waits.lock().unwrap().entry(p).or_default().push(tx);
+            rx = Some(r);
+        }
+    }
+    queue.lock().unwrap().push_back(req);
+    waker.wake();
+    match rx {
+        Some(rx) => rx
+            .recv()
+            .unwrap_or_else(|_| Reply::Err("the palette daemon quit".into())),
+        None => Reply::Ok,
+    }
+}
+
 /// Socket thread + shell loop; returns what the app measured.
 pub fn serve(shell: &mut dyn Shell, listener: UnixListener, cfg: AppConfig) -> Result<Report> {
     let queue: Queue = Arc::new(Mutex::new(VecDeque::new()));
+    let waits = Waits::default();
     let waker = shell.waker();
     {
-        let (queue, waker) = (queue.clone(), waker.clone());
+        let (queue, waker, waits) = (queue.clone(), waker.clone(), waits.clone());
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                let _ = sock::handle(stream, |req| {
-                    queue.lock().unwrap().push_back(req);
-                    waker.wake();
-                    Reply::Ok
+                // One thread per connection: `edit --wait` holds its connection until the
+                // window closes.
+                let (queue, waker, waits) = (queue.clone(), waker.clone(), waits.clone());
+                std::thread::spawn(move || {
+                    let _ = sock::handle(stream, |req| request(req, &queue, &*waker, &waits));
                 });
             }
         });
     }
     let mut app = App::new(cfg, waker, queue)?;
+    app.set_waits(waits);
     let r = shell.run(&mut app);
     app.shutdown();
     r.map(|_| app.report.clone())
@@ -296,5 +325,54 @@ mod tests {
         assert_eq!(sh.frames.len(), n, "no change, no frame");
         a.event(&mut sh, ShellEvent::Text("x".into()));
         assert!(sh.frames.len() > n);
+    }
+
+    /// One request line, reply read without a timeout (as `magic palette edit --wait` does).
+    fn send_line(sockp: &std::path::Path, cmd: &Cmd) -> Reply {
+        use std::io::{BufRead, BufReader, Write};
+        let mut s = std::os::unix::net::UnixStream::connect(sockp).unwrap();
+        s.write_all(cmd.line(sock::now_ms()).as_bytes()).unwrap();
+        let mut line = String::new();
+        BufReader::new(&s).read_line(&mut line).unwrap();
+        Reply::parse(&line)
+    }
+
+    #[test]
+    fn daemon_edit_file_wait_and_refusal() {
+        let tmp = tempfile::tempdir().unwrap();
+        let p = paths(&tmp);
+        let sockp = p.socket();
+        let Bound::Listener(l) = sock::bind(&sockp).unwrap() else {
+            panic!("bind");
+        };
+        let p2 = p.clone();
+        let t = std::thread::spawn(move || {
+            let mut sh = NullShell::default();
+            serve(&mut sh, l, cfg(&p2, RecordFx::default())).unwrap();
+            sh.toplevel().cloned()
+        });
+        let edit = |f: &std::path::Path, wait: bool| Cmd::Edit {
+            path: f.display().to_string(),
+            title: None,
+            wait,
+        };
+        let bin = tmp.path().join("bin");
+        std::fs::write(&bin, [0xff, 0x00]).unwrap();
+        match send_line(&sockp, &edit(&bin, true)) {
+            Reply::Err(e) => assert!(e.contains("not UTF-8"), "{e}"),
+            r => panic!("{r:?}"),
+        }
+        // `--wait` blocks until that window closes: here another `edit` replaces it.
+        let a = tmp.path().join("a.txt");
+        let (sp, ap) = (sockp.clone(), a.clone());
+        let waiter = std::thread::spawn(move || send_line(&sp, &edit(&ap, true)));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!waiter.is_finished(), "edit --wait returned early");
+        let b = tmp.path().join("b.txt");
+        assert_eq!(send_line(&sockp, &edit(&b, false)), Reply::Ok);
+        assert_eq!(waiter.join().unwrap(), Reply::Ok);
+        assert_eq!(sock::send(&sockp, &Cmd::Quit).unwrap(), Reply::Ok);
+        let top = t.join().unwrap().expect("b.txt still open");
+        assert_eq!(top.title, "b.txt");
     }
 }
