@@ -1,14 +1,14 @@
 //! Use cases `settings`: the repo's `.kh/command-palette.settings.json` (engines, assistants,
 //! tools): show, check and add / remove / move of entries.
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::settings::{
-    add_link, add_tool, move_link, move_tool, palette_settings_problems, read_palette_settings,
-    remove_link, remove_tool, serialize_palette_settings_sparse, LinkList, LinkParam,
-    PaletteToolSetting, RepoPaletteSettings, SearchEngineSetting, PALETTE_SETTINGS_PATH,
+    LinkList, LinkParam, PALETTE_SETTINGS_PATH, PaletteToolSetting, RepoPaletteSettings,
+    SearchEngineSetting, add_link, add_tool, move_link, move_tool, palette_settings_problems,
+    read_palette_settings, remove_link, remove_tool, serialize_palette_settings_over,
 };
 
 fn current(cx: &Ctx) -> Result<(Option<String>, RepoPaletteSettings, Option<String>), KhError> {
@@ -150,7 +150,7 @@ pub fn edit(cx: &Ctx, section: Section, edit: Edit) -> Result<Outcome, KhError> 
                 KhError::Invalid(m)
             }
         })?;
-        Ok(serialize_palette_settings_sparse(&settings).into_bytes())
+        Ok(serialize_palette_settings_over(text, &settings).into_bytes())
     })?;
     Ok(Outcome::new(format!("settings.{}.{verb}", section.noun()))
         .path(PALETTE_SETTINGS_PATH)

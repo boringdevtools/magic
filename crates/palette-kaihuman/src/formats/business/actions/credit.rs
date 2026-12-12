@@ -85,7 +85,7 @@ pub fn credit_invoice(repo: &BusinessRepo, number: &str, id: &str, today: &str) 
 mod tests {
     use serde_json::to_value;
 
-    use crate::formats::business::issue::ActionOutput;
+    use crate::formats::business::issue::{ActionOutput, IssueContext, issue};
     use crate::formats::business::repo::{LoadedIssued, fixture::fixture_repo, load_business_repo};
     use crate::formats::business::validate::validate_draft;
     use crate::formats::business::yaml::parse_yaml;
@@ -162,11 +162,37 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs issue port"]
     fn draft_issues_as_the_next_number_of_the_invoice_series_with_type_code_381() {
-        // credit.test.ts: issue() with existing numbers RE-2026-0001, RE-2026-0042 gives
-        // RE-2026-0043, type_code 381, corrects RE-2026-0001.
-        unimplemented!("issue() is not ported yet");
+        let r = repo();
+        let client = r.clients.iter().find(|c| c.slug == "acme-gmbh").unwrap();
+        let ms = jiff::civil::date(2026, 11, 2)
+            .at(9, 0, 0, 0)
+            .to_zoned(jiff::tz::TimeZone::system())
+            .unwrap()
+            .timestamp()
+            .as_millisecond();
+        // The Rust fixture invoice has no service period (the TS one has), and the de rules
+        // refuse a document without one, so the draft gets the fixture draft's October period.
+        let draft = Draft {
+            service_period: r.drafts[0].service_period.clone(),
+            ..credit_note_draft(&invoice(), ID)
+        };
+        let out = issue(&IssueContext {
+            draft,
+            profile: r.profile.clone().unwrap(),
+            client: client.clone(),
+            existing_numbers: vec!["RE-2026-0001".into(), "RE-2026-0042".into()],
+            credit_note_numbers: vec![],
+            issue_date: "2026-11-02".into(),
+            time_files: Default::default(),
+            client_log: None,
+            now_ms: ms,
+            project: None,
+        })
+        .unwrap();
+        assert_eq!(out.document.number, "RE-2026-0043");
+        assert_eq!(out.document.type_code, Some(381));
+        assert_eq!(out.document.corrects.as_deref(), Some("RE-2026-0001"));
     }
 
     #[test]

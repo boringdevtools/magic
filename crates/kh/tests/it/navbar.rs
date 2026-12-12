@@ -1,6 +1,6 @@
 //! `kh navbar` tests. Owner: B2.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const CFG_PATH: &str = ".kh/.dashboard.config.json";
 

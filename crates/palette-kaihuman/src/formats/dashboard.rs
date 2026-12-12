@@ -1024,14 +1024,16 @@ mod tests {
         };
         assert!(error(Some(&c), &[add("x", "  ")]).contains("name"));
         assert!(error(Some(&c), &[add("fin", "F")]).contains("exists"));
-        assert!(error(
-            Some(&c),
-            &[DashboardEdit::RenameDashboard {
-                id: "nope".into(),
-                name: "F".into()
-            }]
-        )
-        .contains("no longer"));
+        assert!(
+            error(
+                Some(&c),
+                &[DashboardEdit::RenameDashboard {
+                    id: "nope".into(),
+                    name: "F".into()
+                }]
+            )
+            .contains("no longer")
+        );
         let del = |id: &str| DashboardEdit::DeleteDashboard { id: id.into() };
         assert!(error(Some(&c), &[del("fin"), del("main")]).contains("last"));
     }
@@ -1234,15 +1236,21 @@ mod tests {
         assert_eq!(v["future"], json!({"keep": true}));
         // The key keeps its slot in the file.
         assert!(out.find("\"navbar\"").unwrap() < out.find("\"files\": {").unwrap());
-        assert!(set_navbar(None, &strings(&["dashboard"]))
-            .unwrap()
-            .contains("\"navbar\""));
-        assert!(set_navbar(None, &strings(&["nope"]))
-            .unwrap_err()
-            .contains("Unknown"));
-        assert!(set_navbar(None, &strings(&["files", "files"]))
-            .unwrap_err()
-            .contains("twice"));
+        assert!(
+            set_navbar(None, &strings(&["dashboard"]))
+                .unwrap()
+                .contains("\"navbar\"")
+        );
+        assert!(
+            set_navbar(None, &strings(&["nope"]))
+                .unwrap_err()
+                .contains("Unknown")
+        );
+        assert!(
+            set_navbar(None, &strings(&["files", "files"]))
+                .unwrap_err()
+                .contains("twice")
+        );
         assert!(set_navbar(None, &[]).is_err());
         assert!(set_navbar(Some("{x"), &strings(&["files"])).is_err());
     }

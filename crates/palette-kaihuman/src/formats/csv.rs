@@ -339,6 +339,7 @@ pub struct CsvPage {
 }
 
 pub fn page_csv_rows(rows: &[Vec<String>], page: usize, size: usize) -> CsvPage {
+    let size = size.max(1);
     let total_pages = rows.len().div_ceil(size).max(1);
     let safe = page.min(total_pages - 1);
     let from = (safe * size).min(rows.len());

@@ -117,3 +117,50 @@ fn github_backend_set() {
         "item,cost\nrent,5\nfood,200\ntotal,=SUM(B2:B3)\n"
     );
 }
+
+#[test]
+fn hostile_arguments_are_usage_errors() {
+    let (kh, d) = local();
+    for a in [
+        &["sheet", "col", "rm", F, "ZZZZZZZZZZZZZZZZZZZZ", "--yes"][..],
+        &[
+            "sheet",
+            "row",
+            "add",
+            F,
+            "--at",
+            "1",
+            "--count",
+            "4000000000",
+        ],
+        &[
+            "sheet",
+            "row",
+            "rm",
+            F,
+            "2",
+            "--count",
+            "18446744073709551615",
+            "--yes",
+        ],
+        &[
+            "sheet", "format", F, "B", "--as", "number", "--width", "nan",
+        ],
+        &["sheet", "row", "add", F],
+        &["sheet", "col", "add", F],
+    ] {
+        assert_eq!(run(&kh, &d, a).code, 2, "{a:?}");
+    }
+    assert_eq!(
+        run(
+            &kh,
+            &d,
+            &["sheet", "row", "rm", "nope.sheet.csv", "1", "--yes"]
+        )
+        .code,
+        5
+    );
+    assert!(!d.join("nope.sheet.csv").exists());
+    let r = run(&kh, &d, &["sheet", "show", F, "--range", "A1:XFD1048576"]).ok();
+    assert_eq!(r.lines().len(), 8);
+}

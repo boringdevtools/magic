@@ -1,6 +1,6 @@
 //! `kh settings` tests. Owner: B2.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const PATH: &str = ".kh/command-palette.settings.json";
 const FILE: &str = r#"{"searchEngines":[{"name":"Mine","url":"https://m.test/?q={query}","params":[]}],"tools":[{"prefix":"j","name":"Kibana","url":"https://k.test/?q={query}","params":[]}]}"#;
@@ -154,4 +154,23 @@ fn local_creates_the_file_and_refuses_broken_json() {
     assert_eq!(kh.run(&["settings", "tool", "rm", "l"]).code, 6);
     assert_eq!(read(&dir.join(PATH)), "{nope");
     assert_eq!(kh.run(&["settings", "check"]).code, 6);
+}
+
+#[test]
+fn non_object_json_is_refused_and_unknown_keys_survive() {
+    let kh = Kh::new();
+    kh.gh.put_file(PATH, "[1]");
+    assert_eq!(kh.run(&["settings", "tool", "rm", "l"]).code, 6);
+    assert_eq!(kh.gh.file(PATH).unwrap(), "[1]");
+    kh.gh.put_file(PATH, r#"{"theme":"x","tools":[]}"#);
+    kh.run(&[
+        "settings",
+        "tool",
+        "add",
+        "z",
+        "K",
+        "https://k.test/{query}",
+    ])
+    .ok();
+    assert_eq!(saved(&kh)["theme"], "x");
 }

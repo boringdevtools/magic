@@ -176,3 +176,11 @@ fn unreadable_file_is_not_overwritten() {
     assert_eq!(e.run(&["vacation", "add", F, "X"]).code, 6);
     assert_eq!(e.file(F).unwrap(), "{oops");
 }
+
+#[test]
+fn non_object_json_is_not_overwritten() {
+    let e = Env::new(true);
+    e.put(F, "[1]");
+    assert_eq!(e.run(&["vacation", "add", F, "X"]).code, 6);
+    assert_eq!(e.file(F).unwrap(), "[1]");
+}
