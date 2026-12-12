@@ -11,3 +11,16 @@
   copied and the toast says so.
 - System: lock, suspend, power profile switch; reboot / power off / log out only after the
   confirm question.
+
+## Lane E (moved modes, secrets, CLI)
+
+- `>u` usage: with a real `claude-usage.conf` rows appear, a stale cache refreshes on the next
+  query; an old `~/.config/kaihuman/claude-usage.conf` is still found.
+- Translate: first use asks for the DeepL key, it is saved in the OS keyring (service
+  `magic-palette/translate`, user `deepl-api-key`) and not asked again.
+- Masked prompt step: the IME / on-screen keyboard shows a password field (no suggestions).
+- Files: preview of a markdown and a plain file (cut at 64 KiB), "Copy path", "Reveal" in the
+  file manager. Network: VPN up/down rows with a real NetworkManager VPN.
+- Quicklinks: `[[quicklink]]` rows open the URL in the browser with the query percent-encoded.
+- `magic palette marketplace add <url> --name N --ref R` against a real host; `magic palette
+  query --plugins=all` with a real exec plugin.
