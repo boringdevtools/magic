@@ -166,7 +166,12 @@ fn strip_yes(args: Vec<String>) -> (Vec<String>, bool) {
     (out, yes)
 }
 
-pub fn run(args: Vec<String>) -> Result<()> {
+pub fn run(mut args: Vec<String>) -> Result<()> {
+    // `magic palette --debug <cmd>`: latency and auto-start lines on stderr (client commands).
+    let debug = args.first().is_some_and(|a| a == "--debug");
+    if debug {
+        args.remove(0);
+    }
     let (args, yes) = strip_yes(args);
     match parse(&args) {
         Ok(Action::Help) => {
@@ -186,6 +191,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
             | Action::PluginLint(_)
             | Action::PluginRun { .. }),
         ) => market::finish(market::dispatch(a, yes)),
+        Ok(a) if client::handles(&a) => {
+            let code = client::run(&a, debug)?;
+            std::process::exit(code);
+        }
         Ok(a) => {
             eprintln!("palette: {a:?} is not implemented yet");
             std::process::exit(1);
