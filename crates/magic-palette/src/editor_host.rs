@@ -627,15 +627,49 @@ impl<E: Core> Host<E> {
             return;
         };
         if let Some(dir) = p.parent()
-            && std::fs::create_dir_all(dir).is_err()
+            && !make_private_dir(dir)
         {
             return;
         }
-        let tmp = p.with_extension("md.tmp");
-        if std::fs::write(&tmp, self.ed.text()).is_ok() && std::fs::rename(&tmp, &p).is_ok() {
+        if write_private(&p, self.ed.text().as_bytes()).is_ok() {
             self.recovery = true;
         }
     }
+}
+
+fn make_private_dir(dir: &std::path::Path) -> bool {
+    use std::os::unix::fs::DirBuilderExt;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+        .is_ok()
+}
+
+/// Unique temp (0600, `create_new`, so no symlink is followed) then rename over `p`.
+fn write_private(p: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.subsec_nanos());
+    let name = p.file_name().map(|n| n.to_string_lossy().into_owned());
+    let tmp = p.with_file_name(format!(
+        ".{}.{}-{nanos}.tmp",
+        name.unwrap_or_default(),
+        std::process::id()
+    ));
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    let done = f.write_all(bytes);
+    drop(f);
+    done.and_then(|_| std::fs::rename(&tmp, p))
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&tmp);
+        })
 }
 
 fn edit_syntax(s: Syntax) -> palette_edit::Syntax {
@@ -654,6 +688,27 @@ fn norm_key(k: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn private_write_mode_and_replace() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("editor");
+        assert!(make_private_dir(&dir));
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        let p = dir.join("v.md");
+        write_private(&p, b"a").unwrap();
+        write_private(&p, b"b").unwrap();
+        assert_eq!(std::fs::read(&p).unwrap(), b"b");
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+
     use super::*;
     use palette_core::proto::Item;
 

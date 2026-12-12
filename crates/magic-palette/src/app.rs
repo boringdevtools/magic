@@ -123,23 +123,42 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
         name.unwrap_or_default(),
         std::process::id()
     ));
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+    let mode = std::fs::metadata(&path).map_or(0o600, |m| m.permissions().mode() & 0o7777);
     let mut f = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
+        .mode(mode)
         .open(&tmp)?;
-    let done = f.write_all(text.as_bytes()).and_then(|_| f.sync_all());
+    // The umask may have cut bits off the creation mode: set the exact one before any text.
+    let done = f
+        .set_permissions(std::fs::Permissions::from_mode(mode))
+        .and_then(|_| f.write_all(text.as_bytes()))
+        .and_then(|_| f.sync_all());
     drop(f);
     if let Err(e) = done {
         let _ = std::fs::remove_file(&tmp);
         return Err(e);
     }
-    if let Ok(m) = std::fs::metadata(&path) {
-        let _ = std::fs::set_permissions(&tmp, m.permissions());
-    }
     std::fs::rename(&tmp, &path).inspect_err(|_| {
         let _ = std::fs::remove_file(&tmp);
     })
 }
+
+/// (mtime, len) of a file on disk; `None` = missing.
+type Stamp = Option<(std::time::SystemTime, u64)>;
+
+fn disk_stamp(path: &Path) -> Stamp {
+    let m = std::fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// The file changed behind our back: it exists now and differs from what we last saw.
+fn changed_on_disk(recorded: Stamp, now: Stamp) -> bool {
+    now.is_some() && now != recorded
+}
+
+const CHANGED_MSG: &str = "changed on disk; not saved (reopen to reload)";
 
 /// The editor's `\n` text with the file's own line ends.
 fn line_ends(text: &str, crlf: bool) -> String {
@@ -294,6 +313,8 @@ enum Owner {
         waiters: Vec<Sender<Reply>>,
         /// The last save failed (status line; `--wait` gets it).
         error: Option<String>,
+        /// The file's stamp at load / after our last save.
+        stamp: Stamp,
     },
 }
 
@@ -877,6 +898,7 @@ impl App {
             crlf: text.contains("\r\n"),
             waiters: Vec::new(),
             error: None,
+            stamp: disk_stamp(path),
         };
         if let Err(e) = self.open_builtin(shell, &spec, cfg, owner, &text) {
             let e = format!("cannot open the editor window: {e:#}");
@@ -912,6 +934,7 @@ impl App {
                         saved,
                         crlf,
                         error,
+                        stamp,
                         ..
                     } => {
                         if let HostMsg::Editor {
@@ -922,8 +945,14 @@ impl App {
                             && *event != EditorEvent::Open
                             && t != saved
                         {
-                            match write_atomic(path, &line_ends(t, *crlf)) {
+                            let res = if changed_on_disk(*stamp, disk_stamp(path)) {
+                                Err(std::io::Error::other(CHANGED_MSG))
+                            } else {
+                                write_atomic(path, &line_ends(t, *crlf))
+                            };
+                            match res {
                                 Ok(()) => {
+                                    *stamp = disk_stamp(path);
                                     *saved = t.clone();
                                     if error.take().is_some() {
                                         b.host.plugin(&file_status(path, ""), 0);
@@ -933,7 +962,11 @@ impl App {
                                     }
                                 }
                                 Err(e) => {
-                                    let e = format!("not saved: {e}");
+                                    let e = if e.to_string() == CHANGED_MSG {
+                                        CHANGED_MSG.to_string()
+                                    } else {
+                                        format!("not saved: {e}")
+                                    };
                                     eprintln!("magic-palette: {}: {e}", path.display());
                                     // Shown in the status line; `--wait` gets it as the error.
                                     b.host.plugin(&file_status(path, &e), 0);
@@ -991,11 +1024,16 @@ impl App {
                             saved,
                             crlf,
                             waiters,
+                            stamp,
                             ..
                         } => {
-                            // Save, then the file itself in `$EDITOR`.
+                            // Save, then the file itself in `$EDITOR` (which may change it).
                             if text != saved
-                                && let Err(e) = write_atomic(&path, &line_ends(&text, crlf))
+                                && let Err(e) = if changed_on_disk(stamp, disk_stamp(&path)) {
+                                    Err(std::io::Error::other(CHANGED_MSG))
+                                } else {
+                                    write_atomic(&path, &line_ends(&text, crlf))
+                                }
                             {
                                 let e = format!("{}: not saved: {e}", path.display());
                                 eprintln!("magic-palette: {e}");
@@ -1304,6 +1342,50 @@ pub fn key(s: &str) -> ShellEvent {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn changed_on_disk_decision() {
+        let t = std::time::SystemTime::UNIX_EPOCH;
+        assert!(!changed_on_disk(None, None));
+        assert!(!changed_on_disk(Some((t, 1)), Some((t, 1))));
+        assert!(!changed_on_disk(Some((t, 1)), None));
+        assert!(changed_on_disk(Some((t, 1)), Some((t, 2))));
+        assert!(changed_on_disk(None, Some((t, 0))));
+    }
+
+    #[test]
+    fn write_atomic_keeps_private_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("s");
+        std::fs::write(&f, "a").unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        write_atomic(&f, "bb").unwrap();
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "bb");
+        assert_eq!(
+            std::fs::metadata(&f).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let n = d.path().join("new");
+        write_atomic(&n, "x").unwrap();
+        assert_eq!(
+            std::fs::metadata(&n).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    #[test]
+    fn autosave_refuses_outside_change() {
+        let mut t = app(EditorChoice::Builtin);
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("n.txt");
+        std::fs::write(&f, "one").unwrap();
+        t.a.edit_file(&mut t.sh, &f, None, 1);
+        std::fs::write(&f, "outside change").unwrap();
+        t.top(ShellEvent::Text("x".into()));
+        t.top(key("esc"));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "outside change");
+    }
+
     use super::*;
     use crate::shell::NullShell;
     use palette_core::paths::Env;
