@@ -121,7 +121,12 @@ pub fn scan_nested(b: &[u8], mut i: usize, open: u8, close: u8, err: Open) -> Re
     let mut depth = 1;
     while i < b.len() {
         let c = b[i];
+        let word_start = matches!(b[i - 1], b' ' | b'\t' | b'\n' | b';' | b'|' | b'&' | b'(');
         i = match c {
+            b'#' if open == b'(' && word_start => b[i..]
+                .iter()
+                .position(|&c| c == b'\n')
+                .map_or(b.len(), |p| i + p),
             b'\\' => escape(b, i)?,
             b'\'' => scan_single(b, i + 1)?,
             b'"' => scan_double(b, i + 1)?,

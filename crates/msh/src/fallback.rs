@@ -75,19 +75,22 @@ pub fn scan(src: &str, toks: &[Tok]) -> Scan {
                     "if" | "then" | "elif" | "else" | "do" | "while" | "until" | "!" | "{"
                 );
             }
+            Kind::Word if cmd_pos => {} // assignment prefix: the next word is still the command
             Kind::Word => cmd_pos = false,
             Kind::Newline => cmd_pos = true,
             Kind::Op => {
                 let prev = k.checked_sub(1).map(|p| toks[p]);
                 match text {
                     "(" => {
-                        stack.push(b'(');
                         let pw = prev.filter(|p| p.kind == Kind::Word);
+                        let fn_def =
+                            pw.is_some() && toks.get(k + 1).is_some_and(|n| n.text(src) == ")");
+                        if cmd_pos || fn_def {
+                            stack.push(b'(');
+                        }
                         if pw.is_some_and(|p| p.end == t.start && p.text(src).ends_with('=')) {
                             hit(&mut out, Reason::Redirect);
-                        } else if pw.is_some()
-                            && toks.get(k + 1).is_some_and(|n| n.text(src) == ")")
-                        {
+                        } else if fn_def {
                             hit(&mut out, Reason::Group);
                         } else {
                             hit(&mut out, Reason::Subshell);
@@ -159,6 +162,9 @@ mod tests {
             ("set -e", Some(ShBuiltin)),
             ("x && read y", Some(ShBuiltin)),
             ("export -f f", Some(ShBuiltin)),
+            ("A=1 set -e", Some(ShBuiltin)),
+            ("A=1 {", Some(Group)),
+            ("A=1 for x in a", Some(Keyword)),
             ("echo for if", None),
             ("echo \"if\"", None),
             ("FOO=1 cmd > out 2>&1 < in 2>> log", None),
@@ -181,5 +187,7 @@ mod tests {
         assert_eq!(d("(a"), 1);
         assert_eq!(d("{ a;"), 1);
         assert_eq!(d("echo done fi"), 0);
+        assert_eq!(d("A=1 if x; then"), 1);
+        assert_eq!(d("echo ("), 0);
     }
 }

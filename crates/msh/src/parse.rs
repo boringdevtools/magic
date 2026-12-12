@@ -368,7 +368,7 @@ fn dollar(s: &str, i: usize, at: usize, out: &mut Vec<Part>) -> R<usize> {
             out.push(Part::Special(c as char));
             Ok(i + 2)
         }
-        Some(b'*' | b'!' | b'-' | b'\'') => Err(Fail::Fb(Reason::Param)),
+        Some(b'*' | b'!' | b'-' | b'\'' | b'"') => Err(Fail::Fb(Reason::Param)),
         Some(c) if c.is_ascii_alphabetic() || c == b'_' => {
             let n = b[i + 1..]
                 .iter()
@@ -548,6 +548,18 @@ mod tests {
         assert_eq!(w[1], Word(vec![Dq(vec![Subst(list)])]));
         assert_eq!(fb("echo $(for x in a; do y; done)"), Reason::Keyword);
         assert_eq!(parse_line("echo $(| x)").unwrap_err().pos, 7);
+        let sub = words("echo $(a # it's )\n)").remove(1);
+        assert_eq!(
+            sub,
+            Word(vec![Subst(List(vec![(
+                AndOr {
+                    first: pl(&["a"]),
+                    rest: vec![]
+                },
+                Sep::Seq
+            )]))])
+        );
+        assert!(!incomplete("echo $(a # it's\n)"));
     }
 
     #[test]
@@ -630,6 +642,7 @@ mod tests {
             ("echo ${x:+y}", Param),
             ("echo $* $!", Param),
             ("echo $'a\\n'", Param),
+            ("echo $\"a\"", Param),
             ("echo hi >&2", Redirect),
             ("set -e", ShBuiltin),
         ];
