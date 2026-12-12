@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::paths::Paths;
-use crate::proto::{DetailFormat, Effect, Item, PluginMsg, PromptStep};
+use crate::proto::{DetailFormat, Effect, Item, LinkEntry, PluginMsg, PromptStep};
 
 /// What the engine knows about a mode before it is queried.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -197,6 +197,20 @@ pub trait Mode: Send {
         let _ = a;
         sink.done(None);
     }
+
+    /// The merged link lists changed (settings reload, a plugin `ready.contribute`).
+    fn links_changed(&mut self, links: &Links) {
+        let _ = links;
+    }
+}
+
+/// Engines, assistants and link tools after merging built-in < `palette.toml` < plugin
+/// `contribute` (T1.2 `settings`/`link`). The caller merges; `search`, `ask` and `tools` render them.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Links {
+    pub engines: Vec<LinkEntry>,
+    pub assistants: Vec<LinkEntry>,
+    pub tools: Vec<LinkEntry>,
 }
 
 /// What a built-in mode gets at construction. Adding a field is a contract change (plan rule 2).
@@ -204,6 +218,7 @@ pub trait Mode: Send {
 pub struct Ctx {
     pub meta: ModeMeta,
     pub paths: Paths,
+    pub links: Links,
 }
 
 /// A built-in whose task has not landed yet: answers every query with an empty list.
@@ -371,13 +386,14 @@ pub fn reserved_prefixes() -> Vec<String> {
 }
 
 /// Construct every built-in.
-pub fn builtins(paths: &Paths) -> Vec<Box<dyn Mode>> {
+pub fn builtins(paths: &Paths, links: &Links) -> Vec<Box<dyn Mode>> {
     table()
         .iter()
         .map(|b| {
             (b.new)(Ctx {
                 meta: meta_of(b),
                 paths: paths.clone(),
+                links: links.clone(),
             })
         })
         .collect()
@@ -407,7 +423,7 @@ mod tests {
         }
         assert_eq!(ids, want);
         let paths = crate::paths::Paths::from(&Env::default());
-        let modes = builtins(&paths);
+        let modes = builtins(&paths, &Links::default());
         assert_eq!(modes.len(), want.len());
         for (m, id) in modes.iter().zip(&want) {
             assert_eq!(m.meta().id, *id);
