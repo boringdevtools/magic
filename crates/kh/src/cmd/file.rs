@@ -28,7 +28,12 @@ enum Verb {
     /// The kinds, their filename suffix and what `new` writes
     Kinds,
     /// Print a file (`--json`: path, sha, content)
-    Cat { path: String },
+    Cat {
+        path: String,
+        /// `.enc` files: print the stored ciphertext instead of decrypting (`KH_PASSPHRASE`)
+        #[arg(long)]
+        raw: bool,
+    },
     /// The console link of a file
     Url { path: String },
     /// Create a file with its kind's empty template (never overwrites)
@@ -50,6 +55,14 @@ enum Verb {
         /// The sha `cat --json` showed: a changed file is a conflict (exit 4)
         #[arg(long)]
         sha: Option<String>,
+        /// Local file holding the version your content was edited from: a changed stored file
+        /// is merged three-way (structural for todos/read-later/actionlog/sheets, else lines);
+        /// a clash is a conflict (exit 4)
+        #[arg(long, value_name = "FILE", conflicts_with = "sha")]
+        base: Option<String>,
+        /// `.enc` files: write the content as given (already ciphertext)
+        #[arg(long)]
+        raw: bool,
     },
     /// Edit a file in $EDITOR (terminal only)
     Edit { path: String },
@@ -84,17 +97,23 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
             cx.out.list(&items, &["kind", "path", "size"]);
             Ok(())
         }
-        Verb::Cat { path } => {
+        Verb::Cat { path, raw } => {
             let store = cx.store()?;
             let f = files::cat(&*store, &path)?;
+            let bytes = match pass_for(cx, &path, raw)? {
+                Some(p) => files::decrypt_file(&f.bytes, &p)?.into_bytes(),
+                None => f.bytes.clone(),
+            };
             if cx.g.json {
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|_| KhError::Invalid("file is not UTF-8 text".into()))?;
                 cx.out.object(&serde_json::json!({
-                    "kind": kinds::kind_of(&path), "path": path, "sha": f.sha, "content": f.text()?,
+                    "kind": kinds::kind_of(&path), "path": path, "sha": f.sha, "content": text,
                 }));
             } else {
                 use std::io::Write;
                 let mut o = std::io::stdout().lock();
-                o.write_all(&f.bytes)?;
+                o.write_all(&bytes)?;
             }
             Ok(())
         }
@@ -120,6 +139,8 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
             stdin,
             from,
             sha,
+            base,
+            raw,
         } => {
             let bytes = match from {
                 Some(f) => std::fs::read(cx.cwd.join(&f))
@@ -131,8 +152,23 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
                 }
                 None => return Err(KhError::Usage("put needs --stdin or --from <file>".into())),
             };
+            let pass = pass_for(cx, &path, raw)?;
             let store = cx.store()?;
-            let o = files::put(&cx.op(&*store)?, &path, bytes, sha.as_deref())?;
+            let o = if let Some(b) = base {
+                let base = std::fs::read(cx.cwd.join(&b))
+                    .map_err(|e| KhError::Usage(format!("{b}: {e}")))?;
+                files::put_merged(&cx.op(&*store)?, &path, bytes, base, pass.as_deref())?
+            } else {
+                let bytes = match &pass {
+                    Some(p) => {
+                        let text = String::from_utf8(bytes)
+                            .map_err(|_| KhError::Invalid("content is not UTF-8 text".into()))?;
+                        palette_kaihuman::formats::enc::encrypt(&text, p).into_bytes()
+                    }
+                    None => bytes,
+                };
+                files::put(&cx.op(&*store)?, &path, bytes, sha.as_deref())?
+            };
             cx.out.outcome(&o);
             Ok(())
         }
@@ -202,4 +238,16 @@ fn edit(cx: &Ctx, path: &str) -> Result<(), KhError> {
     cx.out
         .outcome(&files::put(&cx.op(&*store)?, path, bytes, Some(&old.sha))?);
     Ok(())
+}
+
+/// The passphrase for an `.enc` path (`KH_PASSPHRASE`; missing = auth error, exit 3); `None`
+/// for other paths or `--raw`.
+fn pass_for(cx: &Ctx, path: &str, raw: bool) -> Result<Option<String>, KhError> {
+    if raw || !files::is_enc(path) {
+        return Ok(None);
+    }
+    cx.var("KH_PASSPHRASE")
+        .filter(|p| !p.is_empty())
+        .map(Some)
+        .ok_or_else(|| KhError::Auth(format!("{path}: set KH_PASSPHRASE (or use --raw)")))
 }

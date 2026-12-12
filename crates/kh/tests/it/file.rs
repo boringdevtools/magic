@@ -242,3 +242,100 @@ fn local_clone_mv_and_dry_run() {
         "no GitHub call for a local clone"
     );
 }
+
+#[test]
+fn put_base_merges_lines_and_conflicts_with_exit_4() {
+    let kh = Kh::new();
+    kh.gh.put_file("n.md", "a\nB\nc\n"); // remote moved on from "a\nb\nc\n"
+    std::fs::write(kh.home.path().join("base.md"), "a\nb\nc\n").unwrap();
+    let r = kh
+        .run_stdin(
+            &["file", "put", "n.md", "--stdin", "--base", "base.md"],
+            Some("A\nb\nc\n"),
+        )
+        .ok()
+        .json();
+    assert_eq!(r["merged"], true);
+    assert_eq!(kh.gh.file("n.md").unwrap(), "A\nB\nc\n");
+    let r = kh.run_stdin(
+        &["file", "put", "n.md", "--stdin", "--base", "base.md"],
+        Some("a\nX\nc\n"),
+    );
+    assert_eq!(r.code, 4, "{r:?}");
+}
+
+#[test]
+fn put_base_uses_the_read_later_merger() {
+    let kh = Kh::new();
+    // canonical text: the console's field order, pretty JSON
+    let ser = |ids: &[&str]| {
+        let items: Vec<String> = ids
+            .iter()
+            .map(|i| {
+                format!(
+                    "    {{\n      \"id\": \"{i}\",\n      \"url\": \"https://e.com/{i}\",\n      \"status\": \"new\"\n    }}"
+                )
+            })
+            .collect();
+        format!("{{\n  \"items\": [\n{}\n  ]\n}}", items.join(",\n"))
+    };
+    kh.gh.put_file("l.readitlater.json", &ser(&["1", "R"]));
+    std::fs::write(kh.home.path().join("base.json"), ser(&["1"])).unwrap();
+    kh.run_stdin(
+        &[
+            "file",
+            "put",
+            "l.readitlater.json",
+            "--stdin",
+            "--base",
+            "base.json",
+        ],
+        Some(&ser(&["1", "L"])),
+    )
+    .ok();
+    let got: serde_json::Value =
+        serde_json::from_str(&kh.gh.file("l.readitlater.json").unwrap()).unwrap();
+    let ids: Vec<_> = got["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["1", "R", "L"]);
+}
+
+#[test]
+fn enc_files_need_the_passphrase() {
+    let mut kh = Kh::new();
+    // no passphrase: exit 3, nothing written
+    let r = kh.run_stdin(&["file", "put", "s.md.enc", "--stdin"], Some("secret\n"));
+    assert_eq!(r.code, 3, "{r:?}");
+    assert!(kh.gh.file("s.md.enc").is_none());
+    kh.set("KH_PASSPHRASE", "pw");
+    kh.run_stdin(&["file", "put", "s.md.enc", "--stdin"], Some("secret\n"))
+        .ok();
+    let stored = kh.gh.file("s.md.enc").unwrap();
+    assert!(!stored.contains("secret"));
+    assert_eq!(kh.run(&["file", "cat", "s.md.enc"]).ok().stdout, "secret\n");
+    assert_eq!(
+        kh.run(&["file", "cat", "s.md.enc", "--raw"]).ok().stdout,
+        stored
+    );
+    let mut bad = Kh::new();
+    bad.gh.put_file("s.md.enc", &stored);
+    bad.set("KH_PASSPHRASE", "nope");
+    assert_eq!(bad.run(&["file", "cat", "s.md.enc"]).code, 3);
+    let mut none = Kh::new();
+    none.gh.put_file("s.md.enc", &stored);
+    assert_eq!(none.run(&["file", "cat", "s.md.enc"]).code, 3);
+    // merge on plaintext
+    std::fs::write(kh.home.path().join("b.txt"), "a\nb\n").unwrap();
+    kh.run_stdin(&["file", "put", "s.md.enc", "--stdin"], Some("a\nB\n"))
+        .ok();
+    kh.run_stdin(
+        &["file", "put", "s.md.enc", "--stdin", "--base", "b.txt"],
+        Some("A\nb\n"),
+    )
+    .ok();
+    assert_eq!(kh.run(&["file", "cat", "s.md.enc"]).ok().stdout, "A\nB\n");
+}

@@ -9,7 +9,9 @@ use serde_json::Value;
 use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::business::paths::{ArtifactDoc, BusinessPath, classify_business_path};
+use crate::formats::dashboard::{dashboard_config_path, retarget_tiles};
 use crate::formats::kinds;
+use crate::formats::merge::merge_for_path;
 use crate::store::{Base, Change, Entry, File, Store};
 
 pub const FROZEN_MESSAGE: &str =
@@ -54,7 +56,8 @@ pub fn app_folder(tree: &[Entry]) -> &'static str {
 }
 
 pub fn config_path(tree: &[Entry]) -> String {
-    format!("{}/.dashboard.config.json", app_folder(tree))
+    let paths: Vec<String> = tree.iter().map(|e| e.path.clone()).collect();
+    dashboard_config_path(&paths)
 }
 
 /// The console reads legacy `.lifeos/` paths as `.kh/`.
@@ -69,14 +72,9 @@ fn same(a: &str, b: &str) -> bool {
     kh_path(a) == kh_path(b)
 }
 
-/// Rewrites the paths in a dashboard config: `map(path)` = new path, or `None` to drop the
-/// reference. Other keys stay (their order is alphabetical on rewrite). `None` when nothing
-/// changes or the file is not a JSON object (never overwritten).
-pub fn retarget_config(
-    old: Option<&File>,
-    map: &dyn Fn(&str) -> Option<Option<String>>,
-) -> Option<Vec<u8>> {
-    let text = std::str::from_utf8(&old?.bytes).ok()?;
+/// Rewrites the paths in the dashboard config's `files.*` lists: `map(path)` = new path, or
+/// `None` to drop the reference. `None` when nothing changes or the text is not a JSON object.
+fn retarget_file_lists(text: &str, map: &dyn Fn(&str) -> Option<Option<String>>) -> Option<String> {
     let before: Value = serde_json::from_str(text).ok()?;
     let mut v = before.clone();
     let root = v.as_object_mut()?;
@@ -84,20 +82,6 @@ pub fn retarget_config(
         None => Some(p.to_string()),
         Some(r) => r,
     };
-    if let Some(Value::Array(entries)) = root.get_mut("entries") {
-        entries.retain_mut(|e| {
-            let Some(p) = e.get("path").and_then(Value::as_str).map(String::from) else {
-                return true;
-            };
-            match fix(&p) {
-                Some(np) => {
-                    e["path"] = Value::String(np);
-                    true
-                }
-                None => false,
-            }
-        });
-    }
     if let Some(Value::Object(files)) = root.get_mut("files") {
         for key in ["recentlyOpened", "quickNotes", "opened"] {
             if let Some(Value::Array(list)) = files.get_mut(key) {
@@ -125,11 +109,25 @@ pub fn retarget_config(
             }
         }
     }
-    (v != before).then(|| {
-        serde_json::to_string_pretty(&v)
-            .unwrap_or_default()
-            .into_bytes()
-    })
+    (v != before).then(|| serde_json::to_string_pretty(&v).unwrap_or_default())
+}
+
+/// Fixes the dashboard config for a rename (`to` = new path) or delete (`None`) of `from`
+/// (a file, or a folder: everything below it): tiles through `dashboard::retarget_tiles`, the
+/// `files.*` lists through `map`. `None` when nothing changes or the file is not a JSON object
+/// (never overwritten).
+pub fn retarget_config(
+    old: Option<&File>,
+    from: &str,
+    to: Option<&str>,
+    map: &dyn Fn(&str) -> Option<Option<String>>,
+) -> Option<Vec<u8>> {
+    let text = std::str::from_utf8(&old?.bytes).ok()?;
+    serde_json::from_str::<Value>(text).ok()?.as_object()?;
+    let tiles = retarget_tiles(text, from, to);
+    let cur = tiles.as_deref().unwrap_or(text);
+    let lists = retarget_file_lists(cur, map);
+    lists.or(tiles).map(String::into_bytes)
 }
 
 fn clean(path: &str) -> &str {
@@ -220,6 +218,79 @@ pub fn put(cx: &Ctx, path: &str, bytes: Vec<u8>, base: Option<&str>) -> Result<O
         .with("size", size))
 }
 
+/// Whether `path` is an `.enc` file (the body is ciphertext).
+pub fn is_enc(path: &str) -> bool {
+    path.to_lowercase().ends_with(".enc")
+}
+
+fn enc_err(e: crate::formats::enc::EncError) -> KhError {
+    match e {
+        crate::formats::enc::EncError::Wrong => KhError::Auth(e.to_string()),
+        crate::formats::enc::EncError::Format(_) => KhError::Invalid(e.to_string()),
+    }
+}
+
+/// An `.enc` file's text. Wrong passphrase = auth error (exit 3).
+pub fn decrypt_file(bytes: &[u8], pass: &str) -> Result<String, KhError> {
+    let body = std::str::from_utf8(bytes)
+        .map_err(|_| KhError::Invalid("not an .enc file (not UTF-8)".into()))?;
+    crate::formats::enc::decrypt(body.trim(), pass).map_err(enc_err)
+}
+
+/// `kh file put --base`: three-way merge of `local` (what the caller edited) with the stored
+/// file, `base` being the version `local` was edited from. A stored file equal to `base` is
+/// replaced; otherwise the structural merger for its suffix (else a line merge) combines both,
+/// and a clash is a conflict (exit 4). Re-applied on a concurrent write. With `pass` (an `.enc`
+/// path) all three sides are plaintext and the result is encrypted again.
+pub fn put_merged(
+    cx: &Ctx,
+    path: &str,
+    local: Vec<u8>,
+    base: Vec<u8>,
+    pass: Option<&str>,
+) -> Result<Outcome, KhError> {
+    if is_frozen(path) {
+        return Err(KhError::Invalid(format!("{path}: {FROZEN_MESSAGE}")));
+    }
+    let utf8 = |b: &[u8]| {
+        std::str::from_utf8(b)
+            .map(String::from)
+            .map_err(|_| KhError::Invalid("merging needs UTF-8 text".into()))
+    };
+    let (local, base) = (utf8(&local)?, utf8(&base)?);
+    let merged = std::cell::Cell::new(false);
+    let seal = |text: &str| match pass {
+        Some(p) => crate::formats::enc::encrypt(text, p).into_bytes(),
+        None => text.as_bytes().to_vec(),
+    };
+    let message = cx.message(format!("kh: file put {path}"));
+    let c = cx.store.edit(path, &message, &|old| {
+        merged.set(false);
+        let Some(old) = old else {
+            return Ok(seal(&local));
+        };
+        let remote = match pass {
+            Some(p) => decrypt_file(old, p)?,
+            None => utf8(old)?,
+        };
+        if remote == base || remote == local {
+            return Ok(if remote == local {
+                old.to_vec()
+            } else {
+                seal(&local)
+            });
+        }
+        merged.set(true);
+        merge_for_path(path, &base, &local, &remote)
+            .map(|t| seal(&t))
+            .map_err(|()| KhError::Conflict(format!("{path}: changes clash with the stored file")))
+    })?;
+    Ok(Outcome::new("file.put")
+        .committed(&c)
+        .path(path)
+        .with("merged", merged.get()))
+}
+
 /// `kh file mv`: one commit with the delete, the new file and the dashboard fix-up.
 pub fn mv(cx: &Ctx, from: &str, to: &str) -> Result<Outcome, KhError> {
     let (from, to) = (clean(from), clean(to));
@@ -248,7 +319,7 @@ pub fn mv(cx: &Ctx, from: &str, to: &str) -> Result<Outcome, KhError> {
                 (to.to_string(), Some(src.bytes.clone())),
             ];
             let map = |p: &str| same(p, from).then(|| Some(to.to_string()));
-            if let Some(new) = retarget_config(files[1].as_ref(), &map) {
+            if let Some(new) = retarget_config(files[1].as_ref(), from, Some(to), &map) {
                 out.push((cfg.clone(), Some(new)));
             }
             Ok(out)
@@ -311,7 +382,8 @@ pub fn mvdir(cx: &Ctx, from: &str, to: &str) -> Result<Outcome, KhError> {
                     .strip_prefix(&prefix)
                     .map(|rest| Some(format!("{to}/{rest}")))
             };
-            if let Some(new) = retarget_config(files[sources.len()].as_ref(), &map) {
+            if let Some(new) = retarget_config(files[sources.len()].as_ref(), from, Some(to), &map)
+            {
                 out.push((cfg.clone(), Some(new)));
             }
             Ok(out)
@@ -342,7 +414,7 @@ pub fn rm(cx: &Ctx, path: &str) -> Result<Outcome, KhError> {
             }
             let mut out = vec![(path.to_string(), None)];
             let map = |p: &str| same(p, path).then_some(None);
-            if let Some(new) = retarget_config(files[1].as_ref(), &map) {
+            if let Some(new) = retarget_config(files[1].as_ref(), path, None, &map) {
                 out.push((cfg.clone(), Some(new)));
             }
             Ok(out)
@@ -358,6 +430,61 @@ mod tests {
 
     fn cx(s: &MemStore) -> Ctx<'_> {
         Ctx::new(s, "2026-03-04T10:00:00+00:00[UTC]".parse().unwrap())
+    }
+
+    #[test]
+    fn put_merged_merges_structurally_and_by_lines_and_conflicts() {
+        let s = MemStore::with(&[("n.md", "a\nb\nc\n")]);
+        // remote changed line 3 meanwhile; local edited line 1 from the old base
+        s.commit(&[Change::put("n.md", "a\nb\nC\n", Base::Any)], "remote")
+            .unwrap();
+        let o = put_merged(
+            &cx(&s),
+            "n.md",
+            b"A\nb\nc\n".to_vec(),
+            b"a\nb\nc\n".to_vec(),
+            None,
+        )
+        .unwrap();
+        assert_eq!(o.data["merged"], true);
+        assert_eq!(s.read("n.md").unwrap().unwrap().bytes, b"A\nb\nC\n");
+        let e = put_merged(
+            &cx(&s),
+            "n.md",
+            b"X\nb\nC\n".to_vec(),
+            b"a\nb\nc\n".to_vec(),
+            None,
+        )
+        .unwrap_err();
+        assert!(matches!(e, KhError::Conflict(_)), "{e:?}");
+    }
+
+    #[test]
+    fn put_merged_plain_replace_when_base_is_current() {
+        let s = MemStore::with(&[("n.md", "a\n")]);
+        let o = put_merged(&cx(&s), "n.md", b"b\n".to_vec(), b"a\n".to_vec(), None).unwrap();
+        assert_eq!(o.data["merged"], false);
+        assert_eq!(s.read("n.md").unwrap().unwrap().bytes, b"b\n");
+    }
+
+    #[test]
+    fn put_merged_enc_merges_plaintext() {
+        let enc = |t: &str| crate::formats::enc::encrypt(t, "pw");
+        let s = MemStore::with(&[("s.md.enc", &enc("a\nb\nC\n"))]);
+        put_merged(
+            &cx(&s),
+            "s.md.enc",
+            b"A\nb\nc\n".to_vec(),
+            b"a\nb\nc\n".to_vec(),
+            Some("pw"),
+        )
+        .unwrap();
+        let stored = s.read("s.md.enc").unwrap().unwrap();
+        assert_eq!(decrypt_file(&stored.bytes, "pw").unwrap(), "A\nb\nC\n");
+        assert!(matches!(
+            decrypt_file(&stored.bytes, "no"),
+            Err(KhError::Auth(_))
+        ));
     }
 
     #[test]
