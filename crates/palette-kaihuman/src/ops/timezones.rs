@@ -6,7 +6,7 @@ use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::timezones::{
     TimezoneData, TimezoneEntry, available, current_time_in_zone, format_offset, parse_timezones,
-    serialize_timezones, zone,
+    parse_timezones_strict, serialize_timezones, zone,
 };
 
 pub const SUFFIX: &str = ".timezones.json";
@@ -106,7 +106,7 @@ pub fn add(cx: &Ctx, path: &str, name: &str, label: Option<&str>) -> Result<Outc
             Some(b) => text(b)?,
             None => String::new(),
         };
-        let mut data = parse_timezones(&old);
+        let mut data = parse_timezones_strict(&old).map_err(KhError::Invalid)?;
         if let Some(e) = data.timezones.iter().find(|e| e.name == canonical) {
             *existing.borrow_mut() = Some(e.id.clone());
             return Ok(old.into_bytes());
@@ -139,7 +139,7 @@ pub fn rm(cx: &Ctx, path: &str, key: &str) -> Result<Outcome, KhError> {
         let Some(old) = old else {
             return Err(KhError::NotFound(format!("{path}: no such file")));
         };
-        let mut data = parse_timezones(&text(old)?);
+        let mut data = parse_timezones_strict(&text(old)?).map_err(KhError::Invalid)?;
         let Some(i) = data
             .timezones
             .iter()

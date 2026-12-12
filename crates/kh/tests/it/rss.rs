@@ -135,3 +135,24 @@ fn fetch_failures_are_reported_per_feed() {
     assert_eq!(kh.run(&["rss", "fetch", "missing.rss.json"]).code, 5);
     assert_eq!(kh.run(&["rss", "read", "f.rss.json", "k"]).code, 2);
 }
+
+#[test]
+fn broken_json_is_refused_and_unknown_keys_survive() {
+    let kh = Kh::new();
+    kh.gh.put_file("b.rss.json", "{oops");
+    for args in [
+        vec!["rss", "add", "b.rss.json", "https://x.test/feed"],
+        vec!["--yes", "rss", "rm", "b.rss.json", "k"],
+        vec!["rss", "read", "b.rss.json", "k"],
+    ] {
+        assert_eq!(kh.run(&args).code, 6, "{args:?}");
+    }
+    assert_eq!(kh.gh.file("b.rss.json").unwrap(), "{oops");
+    kh.gh.put_file(
+        "k.rss.json",
+        r#"{"feedOptions":[],"readLater":[],"theme":"dark"}"#,
+    );
+    kh.run(&["rss", "add", "k.rss.json", "https://x.test/feed"])
+        .ok();
+    assert!(kh.gh.file("k.rss.json").unwrap().contains("\"theme\""));
+}
