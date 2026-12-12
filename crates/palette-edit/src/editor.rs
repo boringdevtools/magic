@@ -52,10 +52,12 @@ pub enum Cmd {
         cursor: Option<usize>,
     },
     /// Pointer press on visual row `row` (from the top of the frame), display cell `cell`.
+    /// `count`: 1 = caret, 2 = select word, 3 = select line.
     Click {
         row: usize,
         cell: usize,
         extend: bool,
+        count: u8,
     },
     /// Pointer moved with the button down.
     Drag {
