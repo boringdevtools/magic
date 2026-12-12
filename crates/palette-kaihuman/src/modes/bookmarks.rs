@@ -199,6 +199,24 @@ fn load(cx: &Cx, gh: Client) -> Result<Vec<Bookmark>, String> {
     Ok(stamped.value)
 }
 
+/// For the main search: the cache when it is for this repo (stale = refreshed behind), else
+/// nothing now and a fetch on a background thread for the next keystroke.
+fn load_main(cx: &Cx, gh: Client) -> Vec<Bookmark> {
+    let file = cx.env.cache_file(CACHE_FILE);
+    let usable = crate::cache::read_json::<Stamped<Vec<Bookmark>>>(&file)
+        .is_some_and(|c| c.is_for(gh.repo()));
+    if usable {
+        return load(cx, gh).unwrap_or_default();
+    }
+    let cx = cx.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = load(&cx, gh) {
+            eprintln!("bookmark fetch failed: {e}");
+        }
+    });
+    Vec::new()
+}
+
 struct Bookmarks;
 
 /// Dispatch entry (`plugin::modes_table`).
@@ -208,14 +226,22 @@ pub fn new() -> Box<dyn KMode> {
 
 impl KMode for Bookmarks {
     fn query(&self, cx: &Cx, req: &Req, q: &Query) -> Result<(), String> {
-        let gh = cx.gh()?;
         let typed = q.text.trim();
         // The unprefixed search without text has nothing to rank.
         if q.main && typed.is_empty() {
             req.items(Vec::new(), false);
             return Ok(());
         }
-        let all = load(cx, gh)?;
+        let all = if q.main {
+            // Main search: never an error row, never a wait on GitHub.
+            let Ok(gh) = cx.gh() else {
+                req.items(Vec::new(), false);
+                return Ok(());
+            };
+            load_main(cx, gh)
+        } else {
+            load(cx, cx.gh()?)?
+        };
         let mut items = Vec::new();
         if q.main {
             items.push(search_offer(typed));

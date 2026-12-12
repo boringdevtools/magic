@@ -41,6 +41,14 @@ impl KMode for Echo {
                 req.done(Some(format!("saved {}", v.unwrap_or_default())));
             }
             "nothing" => {}
+            "serial" => {
+                let log = self.0.clone();
+                let v = cx.on_serial_wait(Duration::from_secs(5), move |_| {
+                    log.lock().unwrap().push("serial ran".into());
+                    7
+                })?;
+                req.done(Some(format!("serial {v}")));
+            }
             "repo" => {
                 let gh = cx.gh()?;
                 let Read::Found { content, .. } = gh.read("x.md", None)? else {
@@ -310,5 +318,19 @@ fn real_table_answers_every_mode() {
         let m = p.ask(json!({"type":"query","id":id,"mode":mode,"text":""}));
         assert!(m.last().unwrap().is_terminal(), "{mode}: {m:?}");
     }
+    assert_eq!(p.shutdown(), 0);
+}
+
+#[test]
+fn on_serial_runs_after_queued_editor_events() {
+    let kit = Kit::new();
+    let (p, log) = start(&kit);
+    p.send(json!({"type":"editor","view":"braindump","event":"changed","text":"a"}));
+    let m = p.ask(json!({"type":"query","id":1,"mode":"echo","text":"serial"}));
+    assert_eq!(toast(&m[0]), "serial 7");
+    assert_eq!(
+        *log.lock().unwrap(),
+        ["editor Changed Some(\"a\")", "serial ran"]
+    );
     assert_eq!(p.shutdown(), 0);
 }
