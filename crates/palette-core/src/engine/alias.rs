@@ -102,21 +102,30 @@ pub fn plan(
             ));
             continue;
         }
-        if !p.is_empty() {
-            for (other, op) in cur.iter_mut() {
-                if other != id && op == p {
-                    problems.push(problem(
-                        format!(
-                            "prefix \"{p}\" for \"{id}\" is also used by \"{other}\"; \"{other}\" loses it"
-                        ),
-                        &[id, other],
-                    ));
-                    op.clear();
-                }
-            }
-        }
         if let Some(c) = cur.iter_mut().find(|(m, _)| m == id) {
             c.1 = p.clone();
+        }
+    }
+    // Clashes once every override is in: a mode keeping its own prefix loses it to the user's.
+    for (id, p) in prefix {
+        if p.is_empty()
+            || cur
+                .iter()
+                .find(|(m, _)| m == id)
+                .is_none_or(|(_, q)| q != p)
+        {
+            continue;
+        }
+        for (other, op) in cur.iter_mut() {
+            if other != id && op == p {
+                problems.push(problem(
+                    format!(
+                        "prefix \"{p}\" for \"{id}\" is also used by \"{other}\"; \"{other}\" loses it"
+                    ),
+                    &[id, other],
+                ));
+                op.clear();
+            }
         }
     }
     // [alias]

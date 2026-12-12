@@ -95,3 +95,39 @@ fn perf_key_to_model_le_0_3ms() {
     eprintln!("key -> UiModel (500 items) median {m:?}");
     assert!(m <= Duration::from_micros(300), "{m:?}");
 }
+
+#[test]
+#[ignore = "release perf budget"]
+fn perf_root_2k_rows() {
+    use palette_core::engine::rank::bonus;
+    use palette_core::engine::root::{self, Cand};
+    let titles: Vec<String> = (0..2_000).map(words).collect();
+    let cands: Vec<Cand> = titles
+        .iter()
+        .enumerate()
+        .map(|(i, t)| Cand {
+            title: t,
+            bonus: bonus((i % 7) as f64),
+            max_tier: if i % 2 == 0 {
+                root::SUBSTRING
+            } else {
+                root::FUZZY
+            },
+        })
+        .collect();
+    let mut r = Ranker::default();
+    let mut runs = Vec::new();
+    for q in ["cmt", "alpha", "kl nov", "zzz", "pap os"]
+        .iter()
+        .cycle()
+        .take(50)
+    {
+        let t = Instant::now();
+        let hits = root::rank(&mut r, &cands, q);
+        runs.push(t.elapsed());
+        std::hint::black_box(hits);
+    }
+    let m = median(runs);
+    eprintln!("root 2k median {m:?}");
+    assert!(m <= Duration::from_micros(500), "{m:?}");
+}
