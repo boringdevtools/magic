@@ -1,13 +1,35 @@
 //! Business document numbering patterns (REF formats/business/numbering.ts). Ported: the default
-//! patterns, `format_number`, `parse_number`, `is_valid_pattern`. Not ported (issue.ts only):
-//! `seriesOf`, `nextNumber`, `findGaps`.
+//! patterns, `DEFAULT_NUMBERING`, `format_number`, `parse_number`, `is_valid_pattern`,
+//! `series_of`, `next_number`, `find_gaps`. All of numbering.ts.
 //!
-//! Owner: T4.5 (docs/plans/palette-3-plan.md).
+//! Owner: kh D1 (docs/plans/kh-cli-plan.md section 7).
 
-use super::paths::is_issued_number;
+use std::collections::BTreeSet;
+
+use super::paths::{Series, is_issued_number};
 
 pub const DEFAULT_INVOICE: &str = "RE-{yyyy}-{nnnn}";
 pub const DEFAULT_OFFER: &str = "AN-{yyyy}-{nnn}";
+
+/// The TS `DEFAULT_NUMBERING` object.
+pub struct DefaultNumbering {
+    pub invoice: &'static str,
+    pub offer: &'static str,
+}
+
+pub const DEFAULT_NUMBERING: DefaultNumbering = DefaultNumbering {
+    invoice: DEFAULT_INVOICE,
+    offer: DEFAULT_OFFER,
+};
+
+/// Credit notes share the invoice series, so the numbers stay gap-free per series.
+pub fn series_of(kind: &str) -> Series {
+    if kind == "offer" {
+        Series::Offer
+    } else {
+        Series::Invoice
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Token {
@@ -126,9 +148,71 @@ pub fn is_valid_pattern(pattern: &str) -> bool {
     years == 1 && seqs == 1 && literal_ok && is_issued_number(&format_number(pattern, 2026, 1))
 }
 
+fn sequences_of(pattern: &str, year: u32, existing: &[&str]) -> Vec<u64> {
+    existing
+        .iter()
+        .filter_map(|n| parse_number(pattern, n))
+        .filter(|(y, _)| *y == year)
+        .map(|(_, s)| s)
+        .collect()
+}
+
+/// Highest number of that year plus one; other years and foreign formats are ignored.
+pub fn next_number(pattern: &str, year: u32, existing: &[&str]) -> String {
+    let max = sequences_of(pattern, year, existing)
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    format_number(pattern, year, max + 1)
+}
+
+/// Sequence numbers missing between 1 and the highest one of that year.
+pub fn find_gaps(pattern: &str, year: u32, existing: &[&str]) -> Vec<u64> {
+    let seqs: BTreeSet<u64> = sequences_of(pattern, year, existing).into_iter().collect();
+    let max = seqs.last().copied().unwrap_or(0);
+    (1..=max).filter(|s| !seqs.contains(s)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const RE: &str = DEFAULT_NUMBERING.invoice;
+
+    #[test]
+    fn takes_highest_plus_one_per_year() {
+        assert_eq!(
+            next_number(RE, 2026, &["RE-2026-0001", "RE-2026-0002"]),
+            "RE-2026-0003"
+        );
+        assert_eq!(next_number(RE, 2027, &["RE-2026-0042"]), "RE-2027-0001");
+        assert_eq!(next_number(RE, 2026, &[]), "RE-2026-0001");
+        assert_eq!(
+            next_number(RE, 2026, &["RE-2026-42", "RE-2026-0001"]),
+            "RE-2026-0043"
+        );
+        assert_eq!(
+            next_number(RE, 2026, &["RE-2026-0001", "RE-2026-0005"]),
+            "RE-2026-0006"
+        );
+    }
+
+    #[test]
+    fn finds_gaps_between_1_and_the_maximum() {
+        assert_eq!(find_gaps(RE, 2026, &["RE-2026-0001", "RE-2026-0003"]), [2]);
+        assert_eq!(
+            find_gaps(RE, 2026, &["RE-2026-0003", "RE-2025-0009"]),
+            [1, 2]
+        );
+        assert!(find_gaps(RE, 2026, &[]).is_empty());
+    }
+
+    #[test]
+    fn credit_notes_are_in_the_invoice_series() {
+        assert_eq!(series_of("credit-note"), Series::Invoice);
+        assert_eq!(series_of("invoice"), Series::Invoice);
+        assert_eq!(series_of("offer"), Series::Offer);
+    }
 
     #[test]
     fn formats_with_a_minimum_width_and_grows_past_it() {

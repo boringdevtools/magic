@@ -2,7 +2,7 @@
 
 use jiff::civil::DateTime;
 use palette_kaihuman::error::KhError;
-use palette_kaihuman::formats::stocks::{parse_timestamp, StockPeriod};
+use palette_kaihuman::formats::stocks::{StockPeriod, parse_timestamp};
 use palette_kaihuman::ops::stocks as ops;
 
 use crate::ctx::Ctx;

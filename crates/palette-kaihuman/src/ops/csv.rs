@@ -1,12 +1,12 @@
 //! Use cases `csv`: show (filter, sort, page) and add rows of any `*.csv`.
 
-use serde_json::{json, Map, Value};
+use serde_json::{Map, Value, json};
 
 use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::csv::{
-    csv_table_rows, detect_separator, page_csv_rows, parse_csv_table, serialize_row, CsvFilters,
-    CsvSort, Direction, CSV_PAGE_SIZE,
+    CSV_PAGE_SIZE, CsvFilters, CsvSort, Direction, csv_table_rows, detect_separator, page_csv_rows,
+    parse_csv_table, serialize_row,
 };
 
 /// What `kh csv show` asks for. Columns are 1-based numbers or header names.

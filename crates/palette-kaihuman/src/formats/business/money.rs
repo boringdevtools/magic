@@ -1,5 +1,5 @@
 //! Business money: exact decimals and integer minor units (REF formats/business/money.ts).
-//! `formatMinor` (issue.ts only) is not ported.
+//! `format_minor` is ported (kh D1).
 //!
 //! Owner: T4.5 (docs/plans/palette-3-plan.md). Deviation: TS uses unbounded `bigint`; here
 //! `i128`, so a decimal with more than ~38 digits is "not a decimal" and an overflow is an error.
@@ -43,6 +43,15 @@ pub fn format_decimal(d: Decimal) -> String {
         format!("{}.{}", &digits[..cut], &digits[cut..])
     };
     if negative { format!("-{body}") } else { body }
+}
+
+/// Minor units as a decimal with two places (`12500` -> `125.00`); `_currency` is not read yet
+/// (REF `formatMinor`, added by kh D1 for the payment action message).
+pub fn format_minor(minor: i64, _currency: &str) -> String {
+    format_decimal(Decimal {
+        units: i128::from(minor),
+        scale: 2,
+    })
 }
 
 /// `numerator / denominator` rounded half up, away from zero.
@@ -89,6 +98,13 @@ pub fn percent_of_minor(minor: i64, rate: Decimal) -> Result<i64, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn format_minor_has_two_places() {
+        assert_eq!(format_minor(12500, "EUR"), "125.00");
+        assert_eq!(format_minor(5, "EUR"), "0.05");
+        assert_eq!(format_minor(-12505, "EUR"), "-125.05");
+    }
 
     fn dec(text: &str) -> Decimal {
         parse_decimal(text).unwrap_or_else(|| panic!("not a decimal: {text}"))

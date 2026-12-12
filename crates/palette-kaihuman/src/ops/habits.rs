@@ -3,13 +3,13 @@
 use std::cell::RefCell;
 
 use jiff::civil::Date;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::dates::local_date;
 use crate::formats::habits::{
-    calculate_stats, check_in, is_checked_in, parse_habit_data, uncheck, HabitStats,
+    HabitStats, calculate_stats, check_in, is_checked_in, parse_habit_data, uncheck,
 };
 
 pub const SUFFIX: &str = ".habit.csv";

@@ -1,6 +1,6 @@
 //! `kh event` tests. Owner: B1.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const FILE: &str = "name;type;start iso date;end iso date\nOffsite;general;2026-09-25;2026-09-26\nOver;general;2026-09-01;2026-09-02\nAnna;birthday;1990-09-24;1990-09-24\n";
 

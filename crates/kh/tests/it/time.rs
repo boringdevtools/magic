@@ -1,6 +1,6 @@
 //! `kh time` tests. Owner: B1.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const FILE: &str =
     "iso date;time\n2026-09-22;08:00,17:00\n2026-09-21;09:00,10:00\n2026-09-14;09:00,10:00\n";
@@ -40,11 +40,12 @@ fn start_stop_round_trip_on_github() {
     assert_eq!(st["minutes"], 0);
 
     kh.run(&["time", "stop", "w.timetracking.csv"]).ok();
-    assert!(kh
-        .gh
-        .file("w.timetracking.csv")
-        .unwrap()
-        .contains("2026-09-23;10:30,10:30\n"));
+    assert!(
+        kh.gh
+            .file("w.timetracking.csv")
+            .unwrap()
+            .contains("2026-09-23;10:30,10:30\n")
+    );
     assert_eq!(kh.run(&["time", "stop", "w.timetracking.csv"]).code, 6);
 }
 

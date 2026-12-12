@@ -1,6 +1,6 @@
 //! `kh habit` tests. Owner: B1.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const NOW: &str = "2026-09-23T10:30:00Z";
 const CSV: &str = "iso date;goal reached\n2026-09-19;x\n2026-09-21;x\n2026-09-22;x";
