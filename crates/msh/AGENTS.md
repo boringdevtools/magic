@@ -6,7 +6,7 @@ Interactive shell crate (`msh` binary). Plan: `docs/plans/shell-3-plan.md`; deci
   (`parse_args`) is complete; other modes panic until their task. `#![allow(dead_code)]` in `main.rs` stays until T10.
 - Scripts always `-p msh`, never `--workspace`. Tests: `cargo nextest run -p msh` (CI) or `cargo test -p msh`.
 - `ReadCx` / `Msg::Git` field is `generation`, not `gen` (`gen` is a reserved word in edition 2024).
-- `ast.rs` has no derives yet (T3 adds `Debug`/`PartialEq`, per plan).
+- T3 parser: `ast.rs` derives `Debug`/`PartialEq`; `Part::Glob` holds only pattern pieces (`*`, `?`, `[ab]`), literal rest stays `Lit`; `${1:-x}` = `VarDefault("1", …)`, `${1}` = `Special`; `ParseError.pos` = byte offset; `lex::lex` (spans + `Open`) and `fallback::scan` (`reason`, `depth`) are reusable by completion.
 - Tests: units beside pure files; `tests/it/` is one binary (`script`, `pty`, `vt`). `tests/it/vt.rs` (VT
   screen model) is also included by `src/editor/render.rs` tests via `#[path]`, so its own tests run twice.
 - `pty.rs`: `Pty::spawn(args, env, rows, cols)` (msh) / `spawn_cmd(prog, ...)`, `send`, `expect`, `resize`,
