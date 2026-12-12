@@ -106,8 +106,13 @@ impl Wake for PingWake {
 /// One shm buffer with what it already holds.
 pub(super) struct Slot {
     buffer: Buffer,
-    /// Backdrop already filled.
-    dimmed: bool,
+    /// Backdrop already filled, for this (scaled panel rect, scale).
+    dimmed: Option<(Rect, f64)>,
+}
+
+/// A slot needs the full backdrop fill unless it was filled for the same panel and scale.
+fn needs_full_fill(dimmed: Option<(Rect, f64)>, panel: Rect, scale: f64) -> bool {
+    dimmed != Some((panel, scale))
 }
 
 /// The mapped palette surface (exists only while shown).
@@ -281,7 +286,7 @@ impl LayerShell {
                     .context("shm buffer")?;
                 surf.slots.push(Slot {
                     buffer,
-                    dimmed: false,
+                    dimmed: None,
                 });
                 surf.slots.len() - 1
             }
@@ -290,7 +295,7 @@ impl LayerShell {
         };
         let slot = &mut surf.slots[idx];
         let canvas = surf.pool.canvas(&slot.buffer).expect("slot is free");
-        let full = !slot.dimmed;
+        let full = needs_full_fill(slot.dimmed, panel, scale);
         if full {
             buffers::fill(
                 canvas,
@@ -303,7 +308,7 @@ impl LayerShell {
                 },
                 DIM,
             );
-            slot.dimmed = true;
+            slot.dimmed = Some((panel, scale));
         }
         if let Some(doc) = handler.document(Surface::Palette) {
             if buffers::set_viewport(doc, panel.w, panel.h, scale) {
@@ -784,3 +789,22 @@ impl Dispatch2<WpViewport, State> for Ud {
 
 delegate_registry!(State);
 smithay_client_toolkit::delegate_dispatch2!(State);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn full_fill_when_panel_or_scale_differ() {
+        let r = |w| Rect {
+            x: 1,
+            y: 2,
+            w,
+            h: 3,
+        };
+        assert!(needs_full_fill(None, r(10), 2.0));
+        assert!(!needs_full_fill(Some((r(10), 2.0)), r(10), 2.0));
+        assert!(needs_full_fill(Some((r(10), 2.0)), r(12), 2.0));
+        assert!(needs_full_fill(Some((r(10), 2.0)), r(10), 1.5));
+    }
+}
