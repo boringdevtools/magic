@@ -501,11 +501,13 @@ impl App {
                 title: w.title.clone(),
                 width: w.width,
                 height: w.height,
+                min: (0, 0),
             },
             None => Toplevel {
                 title: format!("{plugin}-{view}"),
                 width: EDITOR_W,
                 height: EDITOR_H,
+                min: (0, 0),
             },
         };
         let env = |k: &str| std::env::var(k).ok();

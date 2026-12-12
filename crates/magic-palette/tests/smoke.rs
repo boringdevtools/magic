@@ -744,6 +744,7 @@ mod smoke {
                 title: "kaihuman-braindump".into(),
                 width: 760,
                 height: 520,
+                min: (0, 0),
             };
             let editor = format!("sh {}", fake.display());
             let mut argv = vec![

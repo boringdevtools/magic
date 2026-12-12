@@ -71,7 +71,8 @@ pub enum ShellEvent {
     Outside,
     /// The [`Wake`] handle was called (socket command, plugin answer, timer).
     Wake,
-    /// Logical size and scale of the palette surface changed.
+    /// Logical size and scale of the surface changed (palette via `event`, the editor toplevel
+    /// via `toplevel_event`).
     Resized {
         width: u32,
         height: u32,
@@ -106,7 +107,16 @@ pub trait Handler {
     fn event(&mut self, shell: &mut dyn Shell, ev: ShellEvent) -> Flow;
     /// The resolved document to paint for `surface` (`None`: nothing to paint there).
     fn document(&mut self, surface: Surface) -> Option<&mut blitz_dom::BaseDocument>;
+    /// Input and lifecycle events of the built-in editor toplevel (focused there). Palette
+    /// events keep going to [`Handler::event`]; `ToplevelClosed` and `Wake` stay there too.
+    fn toplevel_event(&mut self, shell: &mut dyn Shell, ev: ShellEvent) -> Flow {
+        let _ = (shell, ev);
+        Flow::Continue
+    }
 }
+
+/// Smallest editor toplevel a shell allows (`xdg_toplevel.set_min_size`, winit min size).
+pub const TOPLEVEL_MIN: (u32, u32) = (320, 200);
 
 /// The editor window (plan section 7: xdg_toplevel through SCTK on layer compositors, winit
 /// window elsewhere; title from the manifest so WM float rules match).
@@ -115,6 +125,18 @@ pub struct Toplevel {
     pub title: String,
     pub width: u32,
     pub height: u32,
+    /// Minimum logical size ([`TOPLEVEL_MIN`] for the built-in editor; `(0, 0)` = none).
+    pub min: (u32, u32),
+}
+
+/// IME caret rectangle in logical px relative to a surface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ImeRect {
+    pub surface: Surface,
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
 }
 
 pub trait Shell {
@@ -128,6 +150,16 @@ pub trait Shell {
     fn waker(&self) -> Arc<dyn Wake>;
     fn open_toplevel(&mut self, spec: &Toplevel) -> Result<()>;
     fn close_toplevel(&mut self);
+    /// Where the IME popup should anchor (text-input `set_cursor_rectangle`, winit
+    /// `set_ime_cursor_area`). Default: ignored.
+    fn ime_rect(&mut self, rect: ImeRect) {
+        let _ = rect;
+    }
+    /// Retitle the open editor toplevel (the built-in editor's own toplevel only; the external
+    /// editor's terminal keeps its title). Default: ignored.
+    fn set_toplevel_title(&mut self, title: &str) {
+        let _ = title;
+    }
     /// Run the event loop until the handler returns [`Flow::Exit`].
     fn run(&mut self, handler: &mut dyn Handler) -> Result<()>;
 }
@@ -137,8 +169,10 @@ pub trait Shell {
 pub struct NullShell {
     visible: bool,
     toplevel: Option<Toplevel>,
-    /// Surfaces redrawn so far, in order.
+    /// Surfaces redrawn so far, in order (palette and toplevel frames).
     pub frames: Vec<Surface>,
+    /// `ime_rect` calls, in order.
+    pub ime_rects: Vec<ImeRect>,
     tx: Sender<()>,
     rx: Receiver<()>,
 }
@@ -158,6 +192,7 @@ impl Default for NullShell {
             visible: false,
             toplevel: None,
             frames: Vec::new(),
+            ime_rects: Vec::new(),
             tx,
             rx,
         }
@@ -199,6 +234,16 @@ impl Shell for NullShell {
 
     fn close_toplevel(&mut self) {
         self.toplevel = None;
+    }
+
+    fn ime_rect(&mut self, rect: ImeRect) {
+        self.ime_rects.push(rect);
+    }
+
+    fn set_toplevel_title(&mut self, title: &str) {
+        if let Some(t) = &mut self.toplevel {
+            t.title = title.to_string();
+        }
     }
 
     fn run(&mut self, handler: &mut dyn Handler) -> Result<()> {
@@ -280,8 +325,29 @@ mod tests {
             title: "kaihuman-braindump".into(),
             width: 760,
             height: 520,
+            min: TOPLEVEL_MIN,
         })
         .unwrap();
         assert_eq!(s.toplevel().unwrap().width, 760);
+        s.set_toplevel_title("draft");
+        assert_eq!(s.toplevel().unwrap().title, "draft");
+        let r = ImeRect {
+            surface: Surface::Toplevel,
+            x: 10,
+            y: 20,
+            w: 1,
+            h: 18,
+        };
+        s.ime_rect(r);
+        assert_eq!(s.ime_rects, vec![r]);
+        s.redraw(Surface::Toplevel);
+        assert_eq!(s.frames.last(), Some(&Surface::Toplevel));
+        // Default `toplevel_event` ignores events.
+        let mut h = Counter(0);
+        let flow = h.toplevel_event(&mut s, ShellEvent::Text("x".into()));
+        assert_eq!((flow, h.0), (Flow::Continue, 0));
+        s.close_toplevel();
+        s.set_toplevel_title("gone");
+        assert!(s.toplevel().is_none());
     }
 }

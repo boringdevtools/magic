@@ -281,6 +281,7 @@ mod tests {
             title: "kaihuman-braindump".into(),
             width: 760,
             height: 520,
+            min: (0, 0),
         }
     }
 
