@@ -82,10 +82,40 @@ impl Recents {
 
     /// Missing or unreadable file = no recents (a failure only means there are none to show).
     pub fn load(path: &Path) -> Recents {
-        std::fs::read_to_string(path)
+        let mut r: Recents = std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        r.apply_idmap();
+        r
+    }
+
+    /// Moved mode ids (`kaihuman.usage` -> `usage`, [`super::idmap`]): global recents and the
+    /// per-mode lists are renamed (an existing list under the new id keeps its newer ids first);
+    /// the file is rewritten on the next save.
+    fn apply_idmap(&mut self) {
+        for r in &mut self.global {
+            super::idmap::rewrite_recent(r);
+        }
+        let old: Vec<String> = self
+            .modes
+            .keys()
+            .filter(|k| super::idmap::canonical(k) != k.as_str())
+            .cloned()
+            .collect();
+        for k in old {
+            let ids = self.modes.remove(&k).unwrap_or_default();
+            let slot = self
+                .modes
+                .entry(super::idmap::canonical(&k).to_string())
+                .or_default();
+            for id in ids {
+                if !slot.contains(&id) {
+                    slot.push(id);
+                }
+            }
+            slot.truncate(LIMIT);
+        }
     }
 
     /// Atomic write: `<file>.tmp` in the same dir, fsync, rename.
@@ -180,5 +210,22 @@ mod tests {
         assert_eq!(left.len(), 1, "no tmp file left: {left:?}");
         std::fs::write(&path, "{not json").unwrap();
         assert_eq!(Recents::load(&path), Recents::default());
+    }
+
+    #[test]
+    fn load_applies_the_idmap() {
+        let dir = std::env::temp_dir().join(format!("magic-recents-idmap-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("recents.json");
+        std::fs::write(
+            &f,
+            r#"{"global":[{"mode":"kaihuman.usage","title":"Usage"}],"modes":{"kaihuman.usage":["a"],"usage":["b"]}}"#,
+        )
+        .unwrap();
+        let r = Recents::load(&f);
+        assert_eq!(r.global[0].mode, "usage");
+        assert_eq!(r.mode("usage"), ["b", "a"]);
+        assert!(r.mode("kaihuman.usage").is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

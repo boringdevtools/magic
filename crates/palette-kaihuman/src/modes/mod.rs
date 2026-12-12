@@ -12,7 +12,6 @@ pub mod github;
 pub mod ideas;
 pub mod prompts;
 pub mod repos;
-pub mod usage;
 pub mod work;
 
 use crate::error::KhError;

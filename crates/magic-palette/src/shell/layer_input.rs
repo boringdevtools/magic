@@ -87,6 +87,8 @@ pub struct Input {
     kb_focus: Option<WlSurface>,
     /// Last IME caret rects from `Shell::ime_rect` (palette, toplevel).
     ime_rects: [Option<ImeRect>; 2],
+    /// The current prompt step is masked (password field).
+    masked: bool,
 }
 
 impl Input {
@@ -106,6 +108,7 @@ impl Input {
             pressed_top: false,
             kb_focus: None,
             ime_rects: [None, None],
+            masked: false,
         }
     }
 
@@ -129,6 +132,16 @@ impl Input {
                 ti.commit();
             }
         }
+    }
+}
+
+/// Text-input content purpose: a masked prompt step is a password field (no suggestions, no
+/// learning).
+pub(super) fn purpose(masked: bool) -> ContentPurpose {
+    if masked {
+        ContentPurpose::Password
+    } else {
+        ContentPurpose::Normal
     }
 }
 
@@ -178,6 +191,20 @@ impl State {
             Some(Mapped::Text(t)) => self.emit(to, ShellEvent::Text(t)),
             Some(Mapped::Paste) => self.paste(to),
             None => {}
+        }
+    }
+
+    /// The prompt step became (un)masked: update the content purpose now if text input is on.
+    pub(super) fn set_masked(&mut self, masked: bool) {
+        if self.input.masked == masked {
+            return;
+        }
+        self.input.masked = masked;
+        if self.input.ime.active
+            && let Some(ti) = &self.input.text_input
+        {
+            ti.set_content_type(ContentHint::None, purpose(masked));
+            ti.commit();
         }
     }
 
@@ -540,7 +567,7 @@ impl Dispatch2<ZwpTextInputV3, State> for Ud {
                 st.input.ime.active = true;
                 st.input.ime.target = Some(to);
                 ti.enable();
-                ti.set_content_type(ContentHint::None, ContentPurpose::Normal);
+                ti.set_content_type(ContentHint::None, purpose(st.input.masked));
                 match (st.input.ime_rects[slot(to)], to, &st.surf) {
                     (Some(r), _, _) => ti.set_cursor_rectangle(r.x, r.y, r.w.max(1), r.h.max(1)),
                     // Candidate window near the input row at the top of the panel.

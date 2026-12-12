@@ -334,3 +334,14 @@ fn on_serial_runs_after_queued_editor_events() {
     );
     assert_eq!(p.shutdown(), 0);
 }
+
+/// `usage` moved to palette-base (group `claude`): neither the manifest nor the dispatch table
+/// has it, and the `u` prefix is not declared by kaihuman any more.
+#[test]
+fn kaihuman_manifest_has_no_usage() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/kaihuman/plugin.toml");
+    let m = palette_core::manifest::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    assert!(m.modes.iter().all(|d| d.id != "usage" && d.prefix != "u"));
+    assert!(!MODE_IDS.contains(&"usage"));
+}

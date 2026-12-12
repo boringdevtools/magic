@@ -443,6 +443,11 @@ impl Shell for LayerShell {
         self.conn.flush().ok();
     }
 
+    fn set_input_masked(&mut self, masked: bool) {
+        self.state.set_masked(masked);
+        self.conn.flush().ok();
+    }
+
     fn run(&mut self, handler: &mut dyn Handler) -> Result<()> {
         let mut key_at: Option<Instant> = None;
         let mut pal_key_at: Option<Instant> = None;

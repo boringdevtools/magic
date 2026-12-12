@@ -5,7 +5,7 @@
 pub mod apps;
 pub mod ask;
 pub mod calc;
-pub mod claude_code;
+pub mod claude;
 pub mod clipboard;
 pub mod emoji;
 pub mod files;
@@ -29,6 +29,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("translate", "t"),
     ("wifi", "w"),
     ("claude_code", "c"),
+    ("usage", "u"),
     ("windows", "h"),
     ("system", "z"),
     ("clipboard", "v"),
@@ -104,7 +105,16 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
             "Claude Code",
             "Repository for a Claude Code session",
         ),
-        claude_code::new,
+        claude::code::new,
+    );
+    add(
+        meta(
+            "usage",
+            "u",
+            "Claude usage",
+            "Rate-limit windows per account",
+        ),
+        claude::usage::new,
     );
     // Lane C (plan palette-7): apps (no prefix), windows `h`, system `z`.
     add(
@@ -184,6 +194,7 @@ mod tests {
             "files",
             "translate",
             "claude_code",
+            "usage",
             "apps",
             "windows",
             "system",

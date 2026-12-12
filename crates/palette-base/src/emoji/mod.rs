@@ -122,6 +122,7 @@ fn emoji_item(e: &Emoji) -> Item {
         title: format!("{}  {}", e.ch, e.name),
         subtitle: (!e.keywords.is_empty()).then(|| e.keywords.to_string()),
         section: Some(e.group.to_string()),
+        copy: Some(e.ch.to_string()),
         children: e.parent.is_none() && emoji().iter().any(|c| c.parent == Some(e.ch)),
         actions: vec![
             ItemAction {

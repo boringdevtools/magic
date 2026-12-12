@@ -160,6 +160,11 @@ pub trait Shell {
     fn ime_rect(&mut self, rect: ImeRect) {
         let _ = rect;
     }
+    /// The palette input is a masked prompt step (text-input content purpose `password`).
+    /// Default: ignored.
+    fn set_input_masked(&mut self, masked: bool) {
+        let _ = masked;
+    }
     /// Retitle the open editor toplevel (the built-in editor's own toplevel only; the external
     /// editor's terminal keeps its title). Default: ignored.
     fn set_toplevel_title(&mut self, title: &str) {

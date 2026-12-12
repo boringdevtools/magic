@@ -83,12 +83,6 @@ prefix = "id"
 title = "Ideas"
 placeholder = "Search ideas, slug: text logs an entry"
 
-[[mode]]
-id = "usage"
-prefix = "u"
-title = "Claude usage"
-placeholder = "Rate-limit windows per account"
-
 [[action]]
 id = "note"
 title = "Add a note..."

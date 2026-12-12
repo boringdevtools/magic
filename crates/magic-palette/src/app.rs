@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use palette_core::engine::state::{Engine, GlobalAction, Out};
+use palette_core::engine::state::{Engine, Out};
 use palette_core::host::registry;
 use palette_core::host::{Host, HostConfig};
 use palette_core::model::{Key, PaletteKey, UiModel};
@@ -533,16 +533,7 @@ impl App {
             for v in &m.views {
                 self.views.insert(format!("{}.{}", m.name, v.id), v.clone());
             }
-            if let Some(first) = m.modes.first() {
-                for a in &m.actions {
-                    actions.push(GlobalAction {
-                        mode: format!("{}.{}", m.name, first.id),
-                        id: a.id.clone(),
-                        title: a.title.clone(),
-                        subtitle: None,
-                    });
-                }
-            }
+            actions.extend(registry::global_actions(m));
         }
         let mut cfg = HostConfig::new(self.paths.clone());
         cfg.bundled_exe = self.exe.clone();
@@ -638,6 +629,9 @@ impl App {
     fn render(&mut self, shell: &mut dyn Shell, force: bool) {
         let m = self.engine.model();
         if force || m != self.model || self.doc.due(Instant::now()) {
+            if m.input.masked != self.model.input.masked {
+                shell.set_input_masked(m.input.masked);
+            }
             self.doc.apply(&m);
             self.model = m;
             if shell.visible() {
@@ -652,6 +646,14 @@ impl App {
             Cmd::Toggle | Cmd::Show => self.show(shell, Some(r.sent_at_ms)),
             Cmd::Hide => self.hide(shell),
             Cmd::Quit => return Flow::Exit,
+            // A moved mode id (`kaihuman.usage` -> `usage`, palette_core idmap) opens that mode.
+            Cmd::Open(view) if palette_core::engine::idmap::canonical(&view) != view => {
+                if self.engine.open_mode(&view) {
+                    self.show(shell, Some(r.sent_at_ms));
+                } else {
+                    self.open_view(&view);
+                }
+            }
             Cmd::Open(view) => self.open_view(&view),
             Cmd::Edit { path, title, .. } => {
                 self.edit_file(shell, Path::new(&path), title, r.sent_at_ms)

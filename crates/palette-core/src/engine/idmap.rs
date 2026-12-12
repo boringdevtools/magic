@@ -1,5 +1,6 @@
 //! Mode id aliases: ids that moved (plan palette-7 lane 0 task 4). Old ids in recents, `open <id>`
-//! and mock scripts keep working. No user yet; lane E (claude usage) wires it in.
+//! and mock scripts keep working: `Recents::load` renames stored ids, `Engine::open_mode` (and the
+//! `open` command) map the old id.
 
 use super::recents::Recent;
 

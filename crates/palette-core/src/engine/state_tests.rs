@@ -1318,3 +1318,21 @@ fn engine_main_requery_append_answer_drops_placeholder_rows() {
         "{titles:?}"
     );
 }
+
+#[test]
+fn open_kaihuman_usage_still_works() {
+    let log = Log::default();
+    let mut t = T::new(vec![
+        kh(&log),
+        Fake::new(meta("usage", "u", "Claude usage"), vec![], &log),
+    ]);
+    t.key("esc");
+    assert!(!t.e.is_open());
+    // The old view id maps to the moved mode: the palette opens inside it.
+    assert!(t.e.open_mode("kaihuman.usage"));
+    assert!(t.e.is_open());
+    let m = t.e.model();
+    assert_eq!(m.input.prefix, "u");
+    assert_eq!(m.status.as_deref(), Some("Claude usage"));
+    assert!(!t.e.open_mode("kaihuman.nope"));
+}

@@ -282,7 +282,6 @@ fn with_history_action(mut i: Item) -> Item {
     let kind = i.id.strip_prefix("convert:").unwrap_or("");
     if matches!(kind, "math" | "percent" | "currency" | "tz") {
         i.id = format!("{}={}", i.id, i.title);
-        i.copy = None;
         i.actions = vec![ItemAction {
             id: "copy".into(),
             title: "Copy".into(),
@@ -354,7 +353,7 @@ impl Mode for Convert {
             keep: false,
             secret: false,
         });
-        sink.done(Some("Copied".into()));
+        sink.done(None);
     }
 }
 

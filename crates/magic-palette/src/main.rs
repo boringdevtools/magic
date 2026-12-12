@@ -5,7 +5,7 @@
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: magic-palette daemon [--debug] | query [--mode m] [--json] <text> | --plugin <name> | chrome-extension://<id>/
+    "usage: magic-palette daemon [--debug] | query [--mode m] [--json] [--plugins[=all]] <text> | --plugin <name> | chrome-extension://<id>/
        magic-palette --mock [--theme <name>] [--script <file>] [--keep] [--debug]   (offline demo)
 Normally started by `magic palette toggle`.";
 
@@ -20,6 +20,7 @@ enum Run {
     Query {
         mode: Option<String>,
         json: bool,
+        plugins: magic_palette::query::Plugins,
         text: String,
     },
     Mock(magic_palette::mock::Options),
@@ -36,8 +37,13 @@ fn parse(args: &[String]) -> Result<Run, String> {
             _ => Err(format!("unexpected: {}", rest.join(" "))),
         },
         [q, rest @ ..] if q == "query" => {
-            let (mode, json, text) = magic_palette::query::parse_args(rest)?;
-            Ok(Run::Query { mode, json, text })
+            let (mode, json, plugins, text) = magic_palette::query::parse_args(rest)?;
+            Ok(Run::Query {
+                mode,
+                json,
+                plugins,
+                text,
+            })
         }
         [p, name] if p == "--plugin" => Ok(Run::Plugin(name.clone())),
         [m, rest @ ..] if m == "--mock" || m == "demo" => {
@@ -78,9 +84,17 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
-        Ok(Run::Query { mode, json, text }) => {
-            exit(magic_palette::query::run(mode.as_deref(), json, &text))
-        }
+        Ok(Run::Query {
+            mode,
+            json,
+            plugins,
+            text,
+        }) => exit(magic_palette::query::run(
+            mode.as_deref(),
+            json,
+            plugins,
+            &text,
+        )),
         Ok(Run::Mock(o)) => exit(magic_palette::mock::run(o)),
         Ok(Run::NativeHost(origin)) => exit(palette_kaihuman::native_host::run(&origin)),
         Err(e) => {
@@ -115,6 +129,7 @@ mod tests {
             Ok(Run::Query {
                 mode: Some("k".into()),
                 json: true,
+                plugins: magic_palette::query::Plugins::Off,
                 text: "5 km".into()
             })
         );
@@ -123,6 +138,7 @@ mod tests {
             Ok(Run::Query {
                 mode: None,
                 json: false,
+                plugins: magic_palette::query::Plugins::Off,
                 text: "--json".into()
             })
         );

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use palette_core::host::hash::dir_sha256;
-use palette_core::host::registry::{self, Installed, Lock, LockEntry, lock_key};
+use palette_core::host::registry::{self, Installed, Lock, LockEntry, MarketLock, lock_key};
 use palette_core::manifest::{self, Manifest};
 use palette_core::paths::Paths;
 use serde::Deserialize;
@@ -410,9 +410,18 @@ fn derive_name(url: &str) -> String {
         .collect()
 }
 
-fn market_add(url: &str, yes: bool, paths: &Paths) -> Result<()> {
+fn market_add(
+    url: &str,
+    name: Option<&str>,
+    git_ref: Option<&str>,
+    yes: bool,
+    paths: &Paths,
+) -> Result<()> {
     let url = normalize_url(url, allow_file()).map_err(|e| coded(1, e.to_string()))?;
-    let name = derive_name(&url);
+    let name = name.map_or_else(|| derive_name(&url), str::to_string);
+    if let Some(r) = git_ref {
+        check_ref(r).map_err(|e| coded(1, e.to_string()))?;
+    }
     check_market_name(&name).map_err(|e| coded(1, e.to_string()))?;
     let mut settings = load_settings(paths)?;
     let mut list = configured(&settings)?;
@@ -422,7 +431,7 @@ fn market_add(url: &str, yes: bool, paths: &Paths) -> Result<()> {
     let m = Marketplace {
         name: name.clone(),
         url,
-        git_ref: None,
+        git_ref: git_ref.map(String::from),
     };
     let co = match fetch(paths, &m) {
         Ok(c) => c,
@@ -438,8 +447,9 @@ fn market_add(url: &str, yes: bool, paths: &Paths) -> Result<()> {
         .map(|p| escape_controls(&p.name))
         .collect();
     eprintln!(
-        "marketplace {name}\n  url     {}\n  commit  {}\n  index   {}\n  plugins {}",
+        "marketplace {name}\n  url     {}\n  ref     {}\n  commit  {}\n  index   {}\n  plugins {}",
         m.url,
+        m.git_ref.as_deref().unwrap_or("HEAD"),
         co.sha,
         escape_controls(&co.index.name),
         names.join(", ")
@@ -448,9 +458,19 @@ fn market_add(url: &str, yes: bool, paths: &Paths) -> Result<()> {
         let _ = fs::remove_dir_all(paths.market_src(&name));
         return Err(e);
     }
+    let mut lock = lock_read(paths)?;
+    lock.market.insert(
+        name.clone(),
+        MarketLock {
+            url: m.url.clone(),
+            git_ref: m.git_ref.clone(),
+            commit: co.sha.clone(),
+        },
+    );
     list.push(m);
     set_configured(&mut settings, &list)?;
     save_settings(paths, &settings)?;
+    lock_write(paths, &lock)?;
     eprintln!("added marketplace {name}");
     Ok(())
 }
@@ -487,6 +507,11 @@ fn market_remove(name: &str, paths: &Paths) -> Result<()> {
         set_configured(&mut settings, &list)?;
     }
     save_settings(paths, &settings)?;
+    if let Ok(mut lock) = lock_read(paths)
+        && lock.market.remove(name).is_some()
+    {
+        lock_write(paths, &lock)?;
+    }
     let _ = fs::remove_dir_all(paths.market_src(name));
     eprintln!("removed marketplace {name}; installed plugins stay (magic palette plugin remove)");
     Ok(())
@@ -762,7 +787,9 @@ pub fn resolve_installed(paths: &Paths, spec: &str) -> Result<Installed> {
 pub fn dispatch(a: Action, yes: bool) -> Result<()> {
     let paths = Paths::from_env();
     match a {
-        Action::MarketAdd(u) => market_add(&u, yes, &paths),
+        Action::MarketAdd { url, name, git_ref } => {
+            market_add(&url, name.as_deref(), git_ref.as_deref(), yes, &paths)
+        }
         Action::MarketList => market_list(&paths),
         Action::MarketRemove(n) => market_remove(&n, &paths),
         Action::PluginInstall(s) => install(&s, yes, &paths),
