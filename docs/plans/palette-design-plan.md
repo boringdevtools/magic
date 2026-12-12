@@ -260,6 +260,13 @@ nodes for non-selected rows from the pool (keep one shared hint node set).
 
 ## 5. Open points / unverified
 
+T0 spike result (pinned Blitz 0.3.0-beta.6, vello_cpu; scratch test with one PNG per feature,
+not merged): `text-overflow: ellipsis` is **not** painted (identical to clip: fallback = clip,
+as today); `letter-spacing` works; `border-radius` on a flex child works; an absolutely positioned
+child (the selection bar) and `::before` with `content:''` both paint (implementation uses a real
+`<span class="bar">`: no pseudo-element in the pool); an absolutely positioned overlay over the
+list with an alpha fill (`#rrggbbaa`) works; `min()` and `calc()` of custom properties work.
+
 - Mockups were rendered with Chromium + Inter; Blitz output will differ (T0 decides fallbacks).
 - Whether the pinned Blitz supports `text-overflow`, `letter-spacing` and absolutely positioned
   overlays is not checked in this round.

@@ -75,6 +75,75 @@ fn alpha(c: [u8; 4], a: f32) -> String {
     hex([c[0], c[1], c[2], (f32::from(c[3]) * a).round() as u8])
 }
 
+/// WCAG 2.1 relative luminance of an sRGB color (alpha ignored).
+pub fn luminance(c: [u8; 4]) -> f64 {
+    let ch = |v: u8| {
+        let x = f64::from(v) / 255.0;
+        if x <= 0.039_28 {
+            x / 12.92
+        } else {
+            ((x + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2])
+}
+
+/// WCAG 2.1 contrast ratio (1..21).
+pub fn ratio(a: [u8; 4], b: [u8; 4]) -> f64 {
+    let (la, lb) = (luminance(a), luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Linear sRGB-space mix: `t = 0` is `a`, `t = 1` is `b` (opaque result).
+pub fn mix(a: [u8; 4], b: [u8; 4], t: f64) -> [u8; 4] {
+    let m = |x: u8, y: u8| (f64::from(x) + (f64::from(y) - f64::from(x)) * t).round() as u8;
+    [m(a[0], b[0]), m(a[1], b[1]), m(a[2], b[2]), 255]
+}
+
+/// `c` mixed toward `toward` in 5 % steps until its ratio against every color in `on` reaches
+/// `min`; if `toward` itself is not enough, the stronger of black/white is used instead.
+pub fn ensure(c: [u8; 4], toward: [u8; 4], on: &[[u8; 4]], min: f64) -> [u8; 4] {
+    let ok = |x: [u8; 4]| on.iter().all(|o| ratio(x, *o) >= min);
+    let steps = |to: [u8; 4]| (0..=20).map(move |i| mix(c, to, f64::from(i) * 0.05));
+    if let Some(x) = steps(toward).find(|x| ok(*x)) {
+        return x;
+    }
+    let (black, white) = ([0, 0, 0, 255], [255, 255, 255, 255]);
+    let worst = |x: [u8; 4]| on.iter().map(|o| ratio(x, *o)).fold(f64::MAX, f64::min);
+    let far = if worst(black) >= worst(white) {
+        black
+    } else {
+        white
+    };
+    steps(far).find(|x| ok(*x)).unwrap_or(far)
+}
+
+/// Colors derived from the 15 roles (design plan 2.3): readable variants of the roles used as
+/// text, the selection mark and the hover fill. Pure; computed after overrides.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Derived {
+    /// Accent as text on `bg` / on `selection`.
+    pub accent_t: [u8; 4],
+    pub accent_ts: [u8; 4],
+    /// Muted text on `selection` / on `surface2` (keycaps, badges, icon tiles).
+    pub dim_s: [u8; 4],
+    pub dim_k: [u8; 4],
+    /// Muted text on `bg` and on `surface` (footer) at once.
+    pub dim: [u8; 4],
+    /// Tone text on `surface2` and `bg`: success, warning, danger, info.
+    pub ok_t: [u8; 4],
+    pub warn_t: [u8; 4],
+    pub bad_t: [u8; 4],
+    pub info_t: [u8; 4],
+    /// Selection bar and caret: ≥ 3:1 against `bg` and `selection`.
+    pub mark: [u8; 4],
+    pub hov: [u8; 4],
+}
+
+/// Minimum ratios of the contrast contract.
+pub const AA_TEXT: f64 = 4.5;
+pub const AA_UI: f64 = 3.0;
+
 impl Theme {
     /// Every theme name, cascivo order.
     pub fn names() -> impl Iterator<Item = &'static str> {
@@ -142,11 +211,38 @@ impl Theme {
             .map(|i| self.colors[i])
     }
 
+    /// Derived tokens (design plan 2.3).
+    pub fn derived(&self) -> Derived {
+        let c = |t: &str| self.color(t).unwrap_or([0, 0, 0, 255]);
+        let (bg, sel, fg, s1, s2) = (
+            c("bg"),
+            c("selection"),
+            c("fg"),
+            c("surface"),
+            c("surface2"),
+        );
+        let tone = |t: &str| ensure(c(t), fg, &[s2, bg, s1], AA_TEXT);
+        Derived {
+            accent_t: ensure(c("accent"), fg, &[bg, s2], AA_TEXT),
+            accent_ts: ensure(c("accent"), fg, &[sel], AA_TEXT),
+            dim_s: ensure(c("muted"), fg, &[sel], AA_TEXT),
+            dim_k: ensure(c("muted"), fg, &[s2], AA_TEXT),
+            dim: ensure(c("muted"), fg, &[bg, s1], AA_TEXT),
+            ok_t: tone("success"),
+            warn_t: tone("warning"),
+            bad_t: tone("danger"),
+            info_t: tone("info"),
+            mark: ensure(c("focus"), fg, &[bg, sel], AA_UI),
+            hov: mix(bg, fg, 0.06),
+        }
+    }
+
     /// `:root` custom properties: one per color token (`--c-<token>`), the short names the rules
     /// use, and the style tokens.
     pub fn vars(&self) -> String {
         let c = |t: &str| self.color(t).unwrap_or([0, 0, 0, 255]);
-        let mut v = String::with_capacity(900);
+        let d = self.derived();
+        let mut v = String::with_capacity(1400);
         for t in COLOR_TOKENS {
             v.push_str(&format!("--c-{}:{};", t.replace('_', "-"), hex(c(t))));
         }
@@ -164,7 +260,7 @@ impl Theme {
             hex(c("surface2")),
             hex(c("selection")),
             hex(c("fg")),
-            hex(c("muted")),
+            hex(d.dim),
             hex(c("border")),
             hex(c("accent")),
             hex(c("accent_fg")),
@@ -178,6 +274,23 @@ impl Theme {
             self.radius,
             self.font,
             self.font_size,
+        ));
+        v.push_str(&format!(
+            "--accent-t:{};--accent-ts:{};--dim-s:{};--dim-k:{};--ok-t:{};--warn-t:{};--bad-t:{};\
+--info-t:{};--mark:{};--edge:{};--hov:{};--scrim:{};--foot-bg:{};",
+            hex(d.accent_t),
+            hex(d.accent_ts),
+            hex(d.dim_s),
+            hex(d.dim_k),
+            hex(d.ok_t),
+            hex(d.warn_t),
+            hex(d.bad_t),
+            hex(d.info_t),
+            hex(d.mark),
+            hex(c("border_strong")),
+            hex(d.hov),
+            alpha(c("bg"), 0.55),
+            hex(c("surface")),
         ));
         v
     }
@@ -268,6 +381,102 @@ mod tests {
         assert!(dark >= 3 && dark < Theme::names().count(), "{dark}");
         assert!(Theme::dark().dark && !Theme::light().dark);
         assert_eq!(Theme::default(), Theme::dark());
+    }
+
+    /// Every text pair the CSS uses, per theme (design plan 2.3 contract).
+    fn contract(t: &Theme) -> Vec<String> {
+        let c = |n: &str| t.color(n).unwrap();
+        let d = t.derived();
+        let (bg, sel, s1, s2, fg) = (
+            c("bg"),
+            c("selection"),
+            c("surface"),
+            c("surface2"),
+            c("fg"),
+        );
+        let text = [
+            ("fg/bg", fg, bg),
+            ("fg/sel", fg, sel),
+            ("fg/surface", fg, s1),
+            ("fg/bg2", fg, s2),
+            ("dim/bg", d.dim, bg),
+            ("dim/surface", d.dim, s1),
+            ("dim-s/sel", d.dim_s, sel),
+            ("dim-k/bg2", d.dim_k, s2),
+            ("accent-t/bg", d.accent_t, bg),
+            ("accent-t/bg2", d.accent_t, s2),
+            ("accent-ts/sel", d.accent_ts, sel),
+            ("ok-t/bg2", d.ok_t, s2),
+            ("warn-t/bg2", d.warn_t, s2),
+            ("bad-t/bg2", d.bad_t, s2),
+            ("info-t/bg2", d.info_t, s2),
+            ("ok-t/surface", d.ok_t, s1),
+            ("warn-t/surface", d.warn_t, s1),
+            ("bad-t/surface", d.bad_t, s1),
+            ("info-t/surface", d.info_t, s1),
+            ("bad-t/bg", d.bad_t, bg),
+            ("info-t/bg", d.info_t, bg),
+            ("ok-t/bg", d.ok_t, bg),
+        ];
+        let ui = [("mark/bg", d.mark, bg), ("mark/sel", d.mark, sel)];
+        let mut bad = Vec::new();
+        for (n, a, b) in text {
+            let r = ratio(a, b);
+            if r < AA_TEXT {
+                bad.push(format!("{} {n} {r:.2}", t.name));
+            }
+        }
+        for (n, a, b) in ui {
+            let r = ratio(a, b);
+            if r < AA_UI {
+                bad.push(format!("{} {n} {r:.2}", t.name));
+            }
+        }
+        bad
+    }
+
+    #[test]
+    fn wcag_ratio_mix_ensure_table() {
+        let (k, w) = ([0, 0, 0, 255], [255, 255, 255, 255]);
+        assert!((ratio(k, w) - 21.0).abs() < 1e-9);
+        assert!((ratio(w, w) - 1.0).abs() < 1e-9);
+        assert!((ratio([0x77, 0x77, 0x77, 255], w) - 4.48).abs() < 0.01);
+        assert_eq!(mix(k, w, 0.0), k);
+        assert_eq!(mix(k, w, 1.0), w);
+        assert_eq!(mix(k, w, 0.5), [128, 128, 128, 255]);
+        // Already readable: unchanged. Yellow on white: darkened toward black text.
+        assert_eq!(ensure(k, k, &[w], 4.5), k);
+        let y = ensure([0xeb, 0xdd, 0, 255], k, &[w], 4.5);
+        assert!(ratio(y, w) >= 4.5 && y != [0xeb, 0xdd, 0, 255], "{y:?}");
+        // `toward` too weak: falls back to the stronger of black/white.
+        let g = ensure([0x80, 0x80, 0x80, 255], [0x90, 0x90, 0x90, 255], &[k], 4.5);
+        assert!(ratio(g, k) >= 4.5, "{g:?}");
+    }
+
+    #[test]
+    fn contrast_contract_all_themes() {
+        let mut bad = Vec::new();
+        for n in Theme::names() {
+            bad.extend(contract(&Theme::named(n).unwrap()));
+        }
+        // An override that fails as text is made readable too.
+        let (t, p) = from(
+            "[theme]\nname = \"light\"\n[theme.overrides]\naccent = \"#ffff00\"\nselection = \"#ffe0f0\"\nmuted = \"#cccccc\"\n",
+        );
+        assert!(p.is_empty(), "{p:?}");
+        bad.extend(contract(&t));
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn vars_carry_derived_tokens() {
+        let v = Theme::named("brutalist").unwrap().vars();
+        for name in palette_core::theme::DERIVED_TOKENS {
+            assert!(v.contains(&format!("--{name}:#")), "{name}: {v}");
+        }
+        // Brutalist yellow accent is not readable on cream: the text variant differs.
+        assert!(!v.contains("--accent-t:#ebdd00"), "{v}");
+        assert!(v.contains("--accent:#ebdd00"), "{v}");
     }
 
     #[test]
