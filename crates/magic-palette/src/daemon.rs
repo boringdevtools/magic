@@ -231,9 +231,10 @@ pub fn serve(shell: &mut dyn Shell, listener: UnixListener, cfg: AppConfig) -> R
         });
     }
     let debug = cfg.debug;
-    crate::theme_live::watch(cfg.paths.settings_file(), queue.clone(), waker.clone());
+    let gate = crate::theme_live::watch(cfg.paths.settings_file(), queue.clone(), waker.clone());
     let mut app = App::new(cfg, waker, queue)?;
     app.set_waits(waits);
+    app.set_theme_gate(gate);
     app.prewarm();
     if debug {
         eprintln!("magic-palette: ready");

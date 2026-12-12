@@ -2,12 +2,13 @@
 //! dark/light probe for `theme = "auto"`, and the watcher that asks for a `reload` when
 //! `palette.toml` changes (or, with `auto`, when the system scheme flips). Owner: L2 theming.
 //!
-//! The watcher polls (mtime + length, 1 s; the scheme every 30 s and only with `auto`): no
-//! inotify dependency, and nothing runs on the shell thread, so toggle → frame is unaffected.
+//! The watcher polls (mtime + length, 1 s; the scheme every 30 s and only with `auto`) only
+//! while the palette is visible ([`Gate`]); a hidden daemon has no timer at all (0 wakeups),
+//! and every show checks once at once. No inotify dependency, nothing on the shell thread.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use palette_core::settings::Settings;
@@ -99,8 +100,43 @@ pub fn should_reload(
     prev != now || scheme_was != scheme
 }
 
-/// Poll `path`; on a change queue `reload` and wake the shell. Runs for the daemon's life.
-pub fn watch(path: PathBuf, queue: Queue, waker: Arc<dyn Wake>) {
+/// Visibility switch for the watcher: it blocks (no timeout) while closed.
+#[derive(Default)]
+pub struct Gate {
+    open: Mutex<bool>,
+    cv: Condvar,
+}
+
+impl Gate {
+    /// Open on show, close on hide; opening wakes the watcher for an immediate check.
+    pub fn set(&self, open: bool) {
+        let mut o = self.open.lock().unwrap();
+        if *o != open {
+            *o = open;
+            self.cv.notify_all();
+        }
+    }
+
+    /// Block until open, then up to `tick` more (or until closed/reopened). Returns at once
+    /// with `true` when it had to wait for opening (the caller checks right away).
+    fn wait(&self, tick: Duration) -> bool {
+        let mut o = self.open.lock().unwrap();
+        if !*o {
+            while !*o {
+                o = self.cv.wait(o).unwrap();
+            }
+            return true;
+        }
+        let _ = self.cv.wait_timeout(o, tick).unwrap();
+        false
+    }
+}
+
+/// Poll `path` while `gate` is open; on a change queue `reload` and wake the shell. Runs for
+/// the daemon's life; the returned gate starts closed (hidden).
+pub fn watch(path: PathBuf, queue: Queue, waker: Arc<dyn Wake>) -> Arc<Gate> {
+    let gate = Arc::new(Gate::default());
+    let g = gate.clone();
     std::thread::spawn(move || {
         let is_auto = |p: &Path| {
             read_settings(p)
@@ -112,7 +148,7 @@ pub fn watch(path: PathBuf, queue: Queue, waker: Arc<dyn Wake>) {
         let mut scheme = if auto { system_dark() } else { None };
         let mut asked = Instant::now();
         loop {
-            std::thread::sleep(Duration::from_secs(1));
+            g.wait(Duration::from_secs(1));
             let now = stamp(&path);
             let mut next_scheme = scheme;
             if now != last {
@@ -134,6 +170,7 @@ pub fn watch(path: PathBuf, queue: Queue, waker: Arc<dyn Wake>) {
             }
         }
     });
+    gate
 }
 
 #[cfg(test)]
@@ -151,6 +188,26 @@ mod tests {
             should_reload(a, a, Some(true), Some(false)),
             "scheme flipped"
         );
+    }
+
+    #[test]
+    fn gate_blocks_while_closed() {
+        let g = Arc::new(Gate::default());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let g2 = g.clone();
+        std::thread::spawn(move || {
+            let opened = g2.wait(Duration::from_millis(10));
+            tx.send(opened).unwrap();
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_millis(200)).is_err(),
+            "closed = blocked"
+        );
+        g.set(true);
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)), Ok(true));
+        let t = Instant::now();
+        assert!(!g.wait(Duration::from_millis(20)), "open = tick");
+        assert!(t.elapsed() >= Duration::from_millis(15));
     }
 
     #[test]

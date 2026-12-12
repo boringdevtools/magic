@@ -287,6 +287,8 @@ pub struct App {
     edit_doc: Option<EditDoc>,
     clock: Clock,
     waits: Waits,
+    /// Opened while visible: the `palette.toml` watcher polls only then.
+    theme_gate: Option<Arc<crate::theme_live::Gate>>,
     /// `[[view]]` of every enabled plugin, by `plugin.view`: the editor window's title
     /// (compositor float rules match it), size, keys and syntax.
     views: HashMap<String, palette_core::manifest::ViewDecl>,
@@ -391,6 +393,7 @@ impl App {
                 fake: None,
             },
             waits: Waits::default(),
+            theme_gate: None,
             views: Default::default(),
             #[cfg(test)]
             sent: Vec::new(),
@@ -469,6 +472,16 @@ impl App {
     /// `edit --wait` clients (the daemon's socket thread registers them).
     pub fn set_waits(&mut self, waits: Waits) {
         self.waits = waits;
+    }
+
+    pub fn set_theme_gate(&mut self, gate: Arc<crate::theme_live::Gate>) {
+        self.theme_gate = Some(gate);
+    }
+
+    fn gate(&self, open: bool) {
+        if let Some(g) = &self.theme_gate {
+            g.set(open);
+        }
     }
 
     pub fn model(&self) -> &UiModel {
@@ -565,6 +578,7 @@ impl App {
         }
         shell.redraw(Surface::Palette);
         self.report.show_local.push(t.elapsed());
+        self.gate(true);
         if let Some(s) = sent_at_ms {
             let ms = palette_core::sock::now_ms().saturating_sub(s);
             self.report.show_ms.push(ms);
@@ -605,6 +619,7 @@ impl App {
             self.engine.hide();
         }
         shell.hide();
+        self.gate(false);
         self.broadcast(EventName::Hide);
     }
 
