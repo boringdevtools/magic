@@ -46,6 +46,15 @@ pub fn topics(engines: &[&str]) -> Vec<(String, String)> {
                 "Each prefix lists the last {LIMIT} entries you chose in it first, while nothing is typed"
             ),
         ),
+        (
+            "Alt+1 … Alt+9",
+            "Choose row 1 to 9 of what is shown; in a choice a plain digit picks".to_string(),
+        ),
+        (
+            "Alt+P",
+            "Pin or unpin the selected entry — pins lead the list while nothing is typed"
+                .to_string(),
+        ),
     ]
     .into_iter()
     .map(|(t, s)| (t.to_string(), s))
@@ -59,7 +68,7 @@ mod tests {
     #[test]
     fn engine_help_topics() {
         let t = topics(&["Google", "DuckDuckGo"]);
-        assert_eq!(t.len(), 7);
+        assert_eq!(t.len(), 9);
         assert!(t[1].1.contains("Google, DuckDuckGo"));
         assert!(topics(&[])[1].1.starts_with("No search engines"));
         assert!(t[6].1.contains("last 10"));
