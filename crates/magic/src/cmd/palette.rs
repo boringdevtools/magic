@@ -9,7 +9,6 @@ mod consent;
 pub(crate) mod doctor;
 mod market;
 mod plugin_cli;
-mod query;
 
 use anyhow::Result;
 
@@ -178,7 +177,9 @@ pub fn run(mut args: Vec<String>) -> Result<()> {
             println!("{USAGE}");
             Ok(())
         }
-        Ok(Action::Query { mode, json, text }) => query::run(mode.as_deref(), json, &text),
+        Ok(Action::Query { mode, json, text }) => {
+            std::process::exit(client::query(mode.as_deref(), json, &text))
+        }
         Ok(
             a @ (Action::MarketAdd(_)
             | Action::MarketList

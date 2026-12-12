@@ -3,14 +3,14 @@
 //! answers (≤ 5 s) and prints every row: `--json` = one JSON array of `Row`s, else plain lines.
 //! `--mode` takes a mode id or prefix: a prefixed mode is entered as `>p text` (a submit mode is
 //! submitted); a prefix-less main mode (e.g. `search`) is queried alone as the main search.
-//! Plugins are not loaded here yet (plugin host: T3.1).
+//! Plugins are not loaded here (built-ins only).
 //!
-//! Owner: T1.8 (docs/plans/palette-3-plan.md).
+//! `magic palette query` execs `magic-palette query` (this), so the built-in modes are not linked
+//! into `magic` (plan section 8: `magic` growth ≤ 1 MB). Owner: T1.8, moved in T5.2.
 
 use std::io::Write;
 use std::time::Duration;
 
-use anyhow::Result;
 use palette_core::engine::state::Engine;
 use palette_core::model::Row;
 use palette_core::modes::{Mode, builtins};
@@ -96,7 +96,8 @@ pub fn rows(
     (e.all_rows(), ok)
 }
 
-pub fn run(mode: Option<&str>, json: bool, text: &str) -> Result<()> {
+/// Exit code: 0 ok, 1 a mode did not answer in time, 2 usage (unknown mode).
+pub fn run(mode: Option<&str>, json: bool, text: &str) -> i32 {
     let paths = Paths::from_env();
     let s = settings(&paths);
     let links = s.links(&[]);
@@ -108,12 +109,12 @@ pub fn run(mode: Option<&str>, json: bool, text: &str) -> Result<()> {
         Ok(p) => p,
         Err(e) => {
             eprintln!("palette: {e}");
-            std::process::exit(2);
+            return 2;
         }
     };
     let (rows, ok) = rows(modes, &typed, &links);
     let out = if json {
-        serde_json::to_string(&rows)? + "\n"
+        serde_json::to_string(&rows).unwrap_or_default() + "\n"
     } else {
         plain(&rows)
     };
@@ -123,9 +124,26 @@ pub fn run(mode: Option<&str>, json: bool, text: &str) -> Result<()> {
             "palette: some modes did not answer within {}s",
             TIMEOUT.as_secs()
         );
-        std::process::exit(1);
+        return 1;
     }
-    Ok(())
+    0
+}
+
+/// `query [--mode m] [--json] [--] <text…>` after the word `query`.
+pub fn parse_args(args: &[String]) -> Result<(Option<String>, bool, String), String> {
+    let (mut mode, mut json, mut text) = (None, false, Vec::new());
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--json" if text.is_empty() => json = true,
+            "--mode" if text.is_empty() => {
+                mode = Some(it.next().ok_or("--mode needs a mode id or prefix")?.clone())
+            }
+            "--" if text.is_empty() => text.extend(it.by_ref().cloned()),
+            _ => text.push(a.clone()),
+        }
+    }
+    Ok((mode, json, text.join(" ")))
 }
 
 #[cfg(test)]

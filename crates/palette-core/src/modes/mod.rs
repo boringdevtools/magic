@@ -372,18 +372,21 @@ const PLATFORM_PREFIXES: &[&str] = &["w"];
 /// Prefixes no plugin may claim: built-in prefixes plus [`TOOL_PREFIXES`] and
 /// platform-only prefixes (`w`, wifi).
 pub fn reserved_prefixes() -> Vec<String> {
-    let mut p: Vec<String> = table()
+    // A plain list, not `table()`: the table's constructors would link every built-in mode into
+    // `magic` (plugin lint/install only need the prefixes). `prefixes_unique` keeps it in sync.
+    let mut p: Vec<String> = BUILTIN_PREFIXES
         .iter()
-        .map(|b| b.prefix)
-        .chain(TOOL_PREFIXES.iter().copied())
-        .chain(PLATFORM_PREFIXES.iter().copied())
-        .filter(|p| !p.is_empty())
-        .map(String::from)
+        .chain(TOOL_PREFIXES)
+        .chain(PLATFORM_PREFIXES)
+        .map(|s| s.to_string())
         .collect();
     p.sort();
     p.dedup();
     p
 }
+
+/// The non-empty prefixes of [`table`] on every platform (checked by a test).
+const BUILTIN_PREFIXES: &[&str] = &["a", "c", "k", "o", "s", "t"];
 
 /// Construct every built-in.
 pub fn builtins(paths: &Paths, links: &Links) -> Vec<Box<dyn Mode>> {
@@ -443,6 +446,22 @@ mod tests {
         uniq.dedup();
         assert_eq!(uniq.len(), builtin.len(), "{builtin:?}");
         assert!(p.contains(&"w".to_string()), "wifi reserved on every OS");
+        let mut listed: Vec<String> = BUILTIN_PREFIXES
+            .iter()
+            .chain(PLATFORM_PREFIXES)
+            .map(|s| s.to_string())
+            .collect();
+        listed.sort();
+        listed.dedup();
+        let mut table_p: Vec<String> = table()
+            .iter()
+            .map(|b| b.prefix.to_string())
+            .chain(PLATFORM_PREFIXES.iter().map(|s| s.to_string()))
+            .filter(|p| !p.is_empty())
+            .collect();
+        table_p.sort();
+        table_p.dedup();
+        assert_eq!(listed, table_p, "BUILTIN_PREFIXES out of sync with table()");
         assert!(p.contains(&"k".to_string()) && p.contains(&"m".to_string()));
     }
 

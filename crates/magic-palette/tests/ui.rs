@@ -288,3 +288,77 @@ fn ui_perf_apply_50_rows() {
         .unwrap_or(1.0);
     assert!(per <= 0.5 * factor, "{per} ms");
 }
+
+/// `magic-palette query` (what `magic palette query` runs): no window, built-in modes only.
+mod query {
+    use std::fs;
+    use std::process::{Command, Output};
+
+    fn run(tmp: &tempfile::TempDir, args: &[&str]) -> Output {
+        let p = tmp.path();
+        for d in ["home", "config", "data", "state", "cache"] {
+            fs::create_dir_all(p.join(d)).unwrap();
+        }
+        Command::new(env!("CARGO_BIN_EXE_magic-palette"))
+            .arg("query")
+            .args(args)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .env("HOME", p.join("home"))
+            .env("XDG_CONFIG_HOME", p.join("config"))
+            .env("XDG_DATA_HOME", p.join("data"))
+            .env("XDG_STATE_HOME", p.join("state"))
+            .env("XDG_CACHE_HOME", p.join("cache"))
+            .output()
+            .unwrap()
+    }
+
+    fn out(o: &Output) -> String {
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    }
+
+    fn err(o: &Output) -> String {
+        String::from_utf8_lossy(&o.stderr).into_owned()
+    }
+
+    #[test]
+    fn json_is_a_row_array_and_plain_is_not() {
+        let tmp = tempfile::tempdir().unwrap();
+        let o = run(&tmp, &["--json", "hello world"]);
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+        let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+        for r in v.as_array().unwrap() {
+            assert!(r["title"].is_string(), "{r}");
+        }
+        let o = run(&tmp, &["--mode", "search", "hello"]);
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+        assert!(!out(&o).starts_with('['));
+        // a computed row is kept even though it does not fuzzy-match the query
+        let o = run(&tmp, &["--mode", "k", "--json", "5 km"]);
+        assert!(out(&o).contains(" mi"), "{}", out(&o));
+    }
+
+    #[test]
+    fn mode_errors_are_usage() {
+        let tmp = tempfile::tempdir().unwrap();
+        let o = run(&tmp, &["--mode", "nope", "x"]);
+        assert_eq!(o.status.code(), Some(2));
+        assert!(err(&o).contains("unknown mode \"nope\""), "{}", err(&o));
+        let o = run(&tmp, &["--mode", "runner", "x"]);
+        assert_eq!(o.status.code(), Some(2));
+    }
+
+    #[test]
+    fn bad_settings_warn_and_use_defaults() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("config/magic/palette")).unwrap();
+        fs::write(
+            tmp.path().join("config/magic/palette/palette.toml"),
+            "this is = = not toml",
+        )
+        .unwrap();
+        let o = run(&tmp, &["--json", "x"]);
+        assert_eq!(o.status.code(), Some(0), "{}", err(&o));
+        assert!(err(&o).contains("using defaults"), "{}", err(&o));
+    }
+}

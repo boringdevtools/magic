@@ -1,18 +1,25 @@
-//! `magic-palette`: `daemon` | `--plugin <name>` | `chrome-extension://…` (native host).
+//! `magic-palette`: `daemon` | `query …` | `--plugin <name>` | `chrome-extension://…` (native host).
 //! Owner: T1.7 (argv dispatch bodies), T4.9 (native host).
 
 use std::process::ExitCode;
 
 const USAGE: &str =
-    "usage: magic-palette daemon [--debug] | --plugin <name> | chrome-extension://<id>/
+    "usage: magic-palette daemon [--debug] | query [--mode m] [--json] <text> | --plugin <name> | chrome-extension://<id>/
 Normally started by `magic palette toggle`.";
 
 /// What argv asks for.
 #[derive(Debug, PartialEq, Eq)]
 enum Run {
-    Daemon { debug: bool },
+    Daemon {
+        debug: bool,
+    },
     Plugin(String),
     NativeHost(String),
+    Query {
+        mode: Option<String>,
+        json: bool,
+        text: String,
+    },
     Help,
 }
 
@@ -25,6 +32,10 @@ fn parse(args: &[String]) -> Result<Run, String> {
             [f] if f == "--debug" => Ok(Run::Daemon { debug: true }),
             _ => Err(format!("unexpected: {}", rest.join(" "))),
         },
+        [q, rest @ ..] if q == "query" => {
+            let (mode, json, text) = magic_palette::query::parse_args(rest)?;
+            Ok(Run::Query { mode, json, text })
+        }
         [p, name] if p == "--plugin" => Ok(Run::Plugin(name.clone())),
         // Chrome starts native hosts with the extension origin (and on Windows a window handle).
         [origin, ..] if origin.starts_with("chrome-extension://") => {
@@ -61,6 +72,9 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         },
+        Ok(Run::Query { mode, json, text }) => {
+            exit(magic_palette::query::run(mode.as_deref(), json, &text))
+        }
         Ok(Run::NativeHost(origin)) => exit(palette_kaihuman::native_host::run(&origin)),
         Err(e) => {
             eprintln!("magic-palette: {e}\n{USAGE}");
@@ -89,6 +103,23 @@ mod tests {
             p(&["chrome-extension://abc/", "0"]),
             Ok(Run::NativeHost(_))
         ));
+        assert_eq!(
+            p(&["query", "--mode", "k", "--json", "5", "km"]),
+            Ok(Run::Query {
+                mode: Some("k".into()),
+                json: true,
+                text: "5 km".into()
+            })
+        );
+        assert_eq!(
+            p(&["query", "--", "--json"]),
+            Ok(Run::Query {
+                mode: None,
+                json: false,
+                text: "--json".into()
+            })
+        );
+        assert!(p(&["query", "--mode"]).is_err());
         assert!(p(&[]).is_err());
         assert!(p(&["daemon", "-x"]).is_err());
         assert!(p(&["frobnicate"]).is_err());

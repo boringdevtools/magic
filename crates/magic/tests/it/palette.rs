@@ -1,4 +1,4 @@
-//! Integration tests: `magic palette query`, the palette section of `magic doctor`.
+//! Integration tests: the palette section of `magic doctor` (`query` lives in magic-palette).
 //!
 //! Owner: T1.8 (docs/plans/palette-3-plan.md).
 
@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 
 use tempfile::TempDir;
 
-use crate::common::{code, err, out};
+use crate::common::out;
 
 fn magic(tmp: &TempDir, args: &[&str]) -> Output {
     let p = tmp.path();
@@ -25,46 +25,6 @@ fn magic(tmp: &TempDir, args: &[&str]) -> Output {
         .env("XDG_CACHE_HOME", p.join("cache"))
         .output()
         .unwrap()
-}
-
-#[test]
-fn palette_query_json_is_a_row_array() {
-    let tmp = tempfile::tempdir().unwrap();
-    let o = magic(&tmp, &["palette", "query", "--json", "hello world"]);
-    assert_eq!(code(&o), 0, "{}", err(&o));
-    let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
-    let rows = v.as_array().unwrap();
-    for r in rows {
-        assert!(r["title"].is_string(), "{r}");
-    }
-    // the plain form prints the same rows without JSON
-    let o = magic(&tmp, &["pal", "query", "--mode", "search", "hello"]);
-    assert_eq!(code(&o), 0, "{}", err(&o));
-    assert!(!out(&o).starts_with('['));
-}
-
-#[test]
-fn palette_query_mode_errors_are_usage() {
-    let tmp = tempfile::tempdir().unwrap();
-    let o = magic(&tmp, &["palette", "query", "--mode", "nope", "x"]);
-    assert_eq!(code(&o), 2);
-    assert!(err(&o).contains("unknown mode \"nope\""), "{}", err(&o));
-    let o = magic(&tmp, &["palette", "query", "--mode", "runner", "x"]);
-    assert_eq!(code(&o), 2);
-}
-
-#[test]
-fn palette_query_bad_settings_warn_and_use_defaults() {
-    let tmp = tempfile::tempdir().unwrap();
-    fs::create_dir_all(tmp.path().join("config/magic/palette")).unwrap();
-    fs::write(
-        tmp.path().join("config/magic/palette/palette.toml"),
-        "this is = = not toml",
-    )
-    .unwrap();
-    let o = magic(&tmp, &["palette", "query", "--json", "x"]);
-    assert_eq!(code(&o), 0, "{}", err(&o));
-    assert!(err(&o).contains("using defaults"), "{}", err(&o));
 }
 
 #[test]

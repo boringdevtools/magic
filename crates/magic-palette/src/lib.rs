@@ -4,5 +4,6 @@
 
 pub mod app;
 pub mod daemon;
+pub mod query;
 pub mod shell;
 pub mod ui;
