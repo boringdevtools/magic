@@ -350,6 +350,7 @@ fn hit_item(hit: &Hit, home: &str, contents: bool) -> Item {
         .collect::<Vec<_>>()
         .join(" · ");
     item.subtitle = (!sub.is_empty()).then_some(sub);
+    item.score = Some(0.0);
     if contents {
         // Headings only tell the two searches apart.
         item.section = Some(

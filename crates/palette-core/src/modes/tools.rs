@@ -43,6 +43,7 @@ pub fn row(tool: &LinkEntry, term: &str) -> Item {
     );
     i.subtitle = Some(tool.description.clone().unwrap_or_default());
     i.url = Some(build_link_url(tool, term));
+    i.score = Some(0.0);
     i
 }
 

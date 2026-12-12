@@ -20,6 +20,8 @@ fn item(id: &str, value: String, subtitle: String) -> Item {
         id: format!("convert:{id}"),
         subtitle: Some(subtitle),
         copy: Some(value.clone()),
+        // Computed from the query: keep it, the host must not fuzzy-filter it away.
+        score: Some(0.0),
         ..Item::new(format!("convert:{id}"), value)
     }
 }

@@ -16,8 +16,8 @@ use crate::app::{App, AppConfig, Fx, Queue, Report};
 use crate::shell::{self, Kind, NullShell, SHELL_ENV, Shell};
 
 /// Effects through `palette_core::fx`. `run_background` runs on its own thread (the shell thread
-/// never waits on a command): its `effect_result` is `ok` with no value, the outcome goes to the
-/// notification. `secret_set` needs a host masked prompt (not wired yet): error.
+/// never waits on a command); with a `rid` the app answers `{code, last_stderr}` from that thread.
+/// `secret_set` needs a host masked prompt (not wired yet): error.
 pub struct CoreFx {
     /// `palette.toml` `terminal`.
     pub terminal: Option<String>,
@@ -25,6 +25,10 @@ pub struct CoreFx {
 }
 
 impl Fx for CoreFx {
+    fn answers_background(&self) -> bool {
+        true
+    }
+
     fn run(
         &mut self,
         mode: &str,

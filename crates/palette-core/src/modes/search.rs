@@ -29,6 +29,7 @@ pub fn rows(links: &Links, query: &str) -> Vec<Item> {
             );
             i.subtitle = Some(url.clone());
             i.url = Some(url);
+            i.score = Some(0.0);
             i
         })
         .collect()

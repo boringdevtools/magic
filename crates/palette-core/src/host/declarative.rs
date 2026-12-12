@@ -6,63 +6,9 @@ use crate::manifest::{self, Manifest, ModeDecl, Permissions};
 use crate::modes::{ActionReq, Mode, ModeMeta, Query, Sink};
 use crate::proto::{Effect, Item, LinkParam};
 
-/// `encodeURIComponent` (path part of a link).
-fn enc_component(s: &str) -> String {
-    let mut o = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
-            o.push(b as char);
-        } else {
-            o.push_str(&format!("%{b:02X}"));
-        }
-    }
-    o
-}
-
-/// `application/x-www-form-urlencoded` (URLSearchParams): space → `+`.
-fn enc_form(s: &str) -> String {
-    let mut o = String::new();
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || b"*-._".contains(&b) {
-            o.push(b as char);
-        } else if b == b' ' {
-            o.push('+');
-        } else {
-            o.push_str(&format!("%{b:02X}"));
-        }
-    }
-    o
-}
-
-/// REF `buildLinkUrl` (kaihuman `formats/palette-settings.ts`): `{query}` → `%20` in the path,
-/// `+` in the query string; params appended form-encoded, `empty` used for an empty term.
-/// Kept local so declarative plugins do not wait on T1.2; same cases as `link.rs`.
+/// Link URL for a declarative item: same rules as built-in links ([`crate::link::build_link_url`]).
 pub fn build_url(url: &str, params: &[LinkParam], query: &str) -> String {
-    const Q: &str = "{query}";
-    let term = query.trim();
-    let (path, search) = match url.find('?') {
-        Some(i) => url.split_at(i),
-        None => (url, ""),
-    };
-    let u = path.replace(Q, &enc_component(term)) + &search.replace(Q, &enc_form(term));
-    if params.is_empty() {
-        return u;
-    }
-    let ps: Vec<String> = params
-        .iter()
-        .map(|p| {
-            let v = match (&p.empty, term.is_empty()) {
-                (Some(e), true) => e.clone(),
-                _ => p.value.replace(Q, term),
-            };
-            format!("{}={}", enc_form(&p.key), enc_form(&v))
-        })
-        .collect();
-    format!(
-        "{u}{}{}",
-        if u.contains('?') { '&' } else { '?' },
-        ps.join("&")
-    )
+    crate::link::build_link_url(url, params, query)
 }
 
 struct Static {

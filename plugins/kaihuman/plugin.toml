@@ -83,7 +83,7 @@ title = "Claude usage"
 placeholder = "Rate-limit windows per account"
 
 [[action]]
-id = "add-note"
+id = "note"
 title = "Add a note..."
 
 [[action]]

@@ -627,6 +627,8 @@ impl Sup {
             return;
         };
         o.seen = Instant::now();
+        // It answered: the "not answering" row is only for silent requests.
+        o.warned = true;
         let msg = match msg {
             PluginMsg::Items {
                 id,
@@ -946,6 +948,16 @@ mod tests {
         t.p.shutdown();
         // stopping ends the id with one terminal message
         assert!(next(&rx).is_terminal());
+    }
+
+    #[test]
+    fn answered_request_gets_no_slow_row() {
+        // A login waits minutes after its first row: that plugin is answering.
+        let t = cfg_with(&[], |_| {});
+        let rx = ask(&t, 1, "partial");
+        assert_eq!(title(&next(&rx)), "wait");
+        assert!(rx.recv_timeout(Duration::from_millis(600)).is_err());
+        t.p.shutdown();
     }
 
     #[test]

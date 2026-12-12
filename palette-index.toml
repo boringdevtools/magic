@@ -7,7 +7,7 @@ path = "plugins/kaihuman"
 runtime = "bundled"
 summary = "kaihuman notes, bookmarks, ideas and braindumps from GitHub"
 version = "0.1.0"
-sha256 = "ad5ca37198783a84a091c9c33f941fcfe43e00840c7c98226ce02d842f0aaaef"
+sha256 = "23bf3522be12e694210d3f46058a8bd71e5103caae05ca18ef925875b401bd74"
 
 [[plugin]]
 name = "links-example"

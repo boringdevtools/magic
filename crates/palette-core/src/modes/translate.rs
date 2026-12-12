@@ -190,6 +190,47 @@ impl KeyStore for NoKeyring {
     }
 }
 
+/// The OS keyring through [`crate::fx::secret`] (feature `keyring`; `magic` builds without it).
+/// Reads `magic-palette`/`deepl-api-key`, then kaihuman's `kaihuman-palette` / `lifosy-palette`
+/// entries; writes only the first. An empty stored value counts as no key.
+pub struct OsKeys;
+
+const KEY_USER: &str = "deepl-api-key";
+const KEY_SERVICES: &[&str] = &["magic-palette", "kaihuman-palette", "lifosy-palette"];
+
+impl KeyStore for OsKeys {
+    fn get(&self) -> Result<Option<String>, String> {
+        let Some(store) = crate::fx::secret::os_store() else {
+            return Ok(None);
+        };
+        let mut first_err = None;
+        for svc in KEY_SERVICES {
+            match store.get(svc, KEY_USER) {
+                Ok(Some(v)) if !v.trim().is_empty() => return Ok(Some(v.trim().to_string())),
+                Ok(_) => {}
+                Err(e) => first_err = first_err.or(Some(e)),
+            }
+        }
+        first_err.map_or(Ok(None), Err)
+    }
+
+    fn set(&self, key: &str) -> Result<(), String> {
+        match crate::fx::secret::os_store() {
+            Some(store) => store.set(KEY_SERVICES[0], KEY_USER, key.trim()),
+            None => NoKeyring.set(key),
+        }
+    }
+}
+
+/// The real keyring when this build has one, else [`NoKeyring`].
+fn default_keys() -> Arc<dyn KeyStore> {
+    if crate::fx::secret::os_store().is_some() {
+        Arc::new(OsKeys)
+    } else {
+        Arc::new(NoKeyring)
+    }
+}
+
 /// Everything the mode reads from outside, injectable.
 #[derive(Clone)]
 pub struct Cfg {
@@ -215,7 +256,7 @@ impl Cfg {
             env_file: config.join("envvars/deepl.env"),
             history_file: ctx.paths.state.join("translations.json"),
             url: var("MAGIC_PALETTE_DEEPL_URL"),
-            keys: Arc::new(NoKeyring),
+            keys: default_keys(),
         }
     }
 
@@ -357,6 +398,7 @@ impl Mode for Translate {
                             i.subtitle =
                                 Some(format!("{} → {} · ⏎ copies", t.detected_source, t.target));
                             i.copy = Some(t.text);
+                            i.score = Some(0.0);
                             i
                         })
                         .collect();

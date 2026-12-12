@@ -34,6 +34,10 @@ fn parse(args: &[String]) -> Result<Run, String> {
     }
 }
 
+fn exit(code: i32) -> ExitCode {
+    ExitCode::from(u8::try_from(code).unwrap_or(1))
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match parse(&args) {
@@ -50,10 +54,14 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Ok(run) => {
-            eprintln!("magic-palette: {run:?} is not implemented yet");
-            ExitCode::FAILURE
-        }
+        Ok(Run::Plugin(name)) => match name.as_str() {
+            "kaihuman" => exit(palette_kaihuman::plugin::run()),
+            _ => {
+                eprintln!("magic-palette: no bundled plugin named {name:?} (bundled: kaihuman)");
+                ExitCode::from(2)
+            }
+        },
+        Ok(Run::NativeHost(origin)) => exit(palette_kaihuman::native_host::run(&origin)),
         Err(e) => {
             eprintln!("magic-palette: {e}\n{USAGE}");
             ExitCode::from(2)

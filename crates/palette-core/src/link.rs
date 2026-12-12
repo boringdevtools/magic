@@ -37,14 +37,20 @@ fn form(s: &str) -> String {
 /// A `+` in a path is a plus, not a space: the path gets `%20`, the query string the form's `+`.
 pub fn build_link_url(url: &str, params: &[LinkParam], query: &str) -> String {
     let term = query.trim();
+    // A `#fragment` stays last: parameters go before it.
+    let (url, fragment) = match url.find('#') {
+        Some(i) => (&url[..i], &url[i..]),
+        None => (url, ""),
+    };
     let (path, search) = match url.find('?') {
         Some(i) => (&url[..i], &url[i..]),
         None => (url, ""),
     };
     let mut out = path.replace(QUERY_PLACEHOLDER, &component(term))
         + &search.replace(QUERY_PLACEHOLDER, &form(term));
+    let fragment = fragment.replace(QUERY_PLACEHOLDER, &component(term));
     if params.is_empty() {
-        return out;
+        return out + &fragment;
     }
     let pairs: Vec<String> = params
         .iter()
@@ -58,7 +64,7 @@ pub fn build_link_url(url: &str, params: &[LinkParam], query: &str) -> String {
         .collect();
     out.push(if out.contains('?') { '&' } else { '?' });
     out.push_str(&pairs.join("&"));
-    out
+    out + &fragment
 }
 
 /// [`build_link_url`] for an entry.
@@ -218,6 +224,23 @@ mod tests {
         for (name, url) in want {
             assert_eq!(build(&engine(name), "rust book"), url, "{name}");
         }
+    }
+
+    #[test]
+    fn params_go_before_a_fragment() {
+        let p = [LinkParam {
+            key: "k".into(),
+            value: "{query}".into(),
+            empty: None,
+        }];
+        assert_eq!(
+            build_link_url("https://x.example/#/s", &p, "a b"),
+            "https://x.example/?k=a+b#/s"
+        );
+        assert_eq!(
+            build_link_url("https://x.example/#/s/{query}", &[], "a b"),
+            "https://x.example/#/s/a%20b"
+        );
     }
 
     #[test]

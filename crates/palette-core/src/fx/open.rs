@@ -1,4 +1,4 @@
-//! `open_url`: xdg-open / open / start.
+//! `open_url`: xdg-open / open / rundll32.
 
 use super::{FxResult, spawn_detached};
 
@@ -28,7 +28,8 @@ pub fn opener_argv(os: &str, url: &str) -> Vec<String> {
     };
     match os {
         "macos" => v(&["open"]),
-        "windows" => v(&["cmd", "/c", "start", ""]),
+        // Not `cmd /c start`: cmd would read `&`, `|` and `^` in the URL.
+        "windows" => v(&["rundll32", "url.dll,FileProtocolHandler"]),
         _ => v(&["xdg-open"]),
     }
 }
@@ -68,7 +69,10 @@ mod tests {
         }
         assert_eq!(opener_argv("linux", "https://x"), ["xdg-open", "https://x"]);
         assert_eq!(opener_argv("macos", "https://x"), ["open", "https://x"]);
-        assert_eq!(opener_argv("windows", "u"), ["cmd", "/c", "start", "", "u"]);
+        assert_eq!(
+            opener_argv("windows", "u"),
+            ["rundll32", "url.dll,FileProtocolHandler", "u"]
+        );
         assert!(open_url("file:///x").is_err());
     }
 }

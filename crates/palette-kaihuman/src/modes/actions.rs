@@ -9,7 +9,7 @@
 //!   `default` → a prompt (the widget's own for an entry file, else one `Note` line), answered by
 //!   `note-add`.
 //! - `switch-repo` → items `repo:<owner/name>`; Enter = `default` sets it.
-//! - `sync-now`, `open-console`.
+//! - `sync-now`, `open-console`, `login` (console login, URL row first).
 //!
 //! Not ported (browser only): pinned tab groups, importing the browser's bookmarks. The DeepL key
 //! is T2.6's.
@@ -167,6 +167,13 @@ impl KMode for Actions {
                     url: CONSOLE_URL.into(),
                 });
                 req.done(Some("Opening the console".into()));
+                Ok(())
+            }
+            ("login", _) => {
+                // Waits for the console callback (minutes); the host exempts nothing here, so
+                // the first row (the URL) goes out at once and keeps the request alive.
+                let toast = crate::auth::login::console_login_req(cx, req)?;
+                req.done(Some(toast));
                 Ok(())
             }
             _ => Err(format!("unknown action {}", act.action)),

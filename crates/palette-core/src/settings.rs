@@ -163,6 +163,10 @@ pub fn engine_problem(e: &LinkEntry, kind: &str) -> Option<String> {
     if e.name.trim().is_empty() {
         return Some(format!("{kind} needs a name"));
     }
+    // Row ids are `<kind>:<name>:<query>`: a `:` in the name would split wrong.
+    if e.name.contains(':') {
+        return Some(format!("{}: a name cannot contain ':'", e.name));
+    }
     if !is_web_url(&e.url) {
         return Some(format!(
             "{}: the URL must start with https:// or http://",
@@ -406,6 +410,18 @@ mod tests {
             params: vec![],
             description: None,
         }
+    }
+
+    #[test]
+    fn a_colon_in_a_name_is_a_problem() {
+        let e = LinkEntry {
+            name: "a:b".into(),
+            url: "https://x.example/?q={query}".into(),
+            prefix: None,
+            params: Vec::new(),
+            description: None,
+        };
+        assert!(engine_problem(&e, "An assistant").unwrap().contains("':'"));
     }
 
     #[test]

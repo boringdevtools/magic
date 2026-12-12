@@ -33,6 +33,11 @@ use crate::ui::theme::Theme;
 /// Runs an effect; `Ok(value)` becomes `effect_result{ok:true, value}` when the effect had a `rid`.
 pub trait Fx {
     fn run(&mut self, mode: &str, effect: &Effect) -> Result<Option<serde_json::Value>, String>;
+    /// `run_background` with a `rid`: the app runs it on a thread and answers `{code, last_stderr}`
+    /// itself (real effects only; recorders keep the default).
+    fn answers_background(&self) -> bool {
+        false
+    }
 }
 
 /// Records effects instead of running them (tests, `--dry`).
@@ -356,6 +361,36 @@ impl App {
             for o in outs {
                 match o {
                     Out::Hide => self.hide(shell),
+                    Out::Effect {
+                        mode,
+                        rid: Some(rid),
+                        effect: Effect::RunBackground { argv, notify },
+                    } if self.fx.answers_background()
+                        && let Some(p) = self.host.as_ref().and_then(|h| h.plugin(&mode)) =>
+                    {
+                        // The plugin waits for the outcome: answer from the worker thread.
+                        let p = p.clone();
+                        std::thread::spawn(move || {
+                            let msg = match palette_core::fx::bg::run_background(&argv, notify) {
+                                Ok(o) => HostMsg::EffectResult {
+                                    rid,
+                                    ok: true,
+                                    value: Some(serde_json::json!({
+                                        "code": o.code,
+                                        "last_stderr": o.last_stderr,
+                                    })),
+                                    error: None,
+                                },
+                                Err(e) => HostMsg::EffectResult {
+                                    rid,
+                                    ok: false,
+                                    value: None,
+                                    error: Some(e),
+                                },
+                            };
+                            p.send(msg);
+                        });
+                    }
                     Out::Effect { mode, rid, effect } => {
                         let r = self.fx.run(&mode, &effect);
                         if let Err(e) = &r {

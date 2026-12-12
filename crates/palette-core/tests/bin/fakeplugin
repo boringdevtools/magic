@@ -27,6 +27,7 @@ while IFS= read -r line; do
     text=$(field_text "$line")
     case "$text" in
     slow) ;;
+    partial) printf '{"type":"items","id":%s,"items":[{"id":"r","title":"wait"}],"more":true}\n' "$id" ;;
     crash) exit 3 ;;
     big)
       printf '{"type":"items","id":%s,"items":[{"id":"x","title":"' "$id"

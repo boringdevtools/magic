@@ -27,6 +27,7 @@ fn rows(links: &Links, question: &str) -> Vec<Item> {
                 },
             );
             i.subtitle = Some(build_link_url(a, q));
+            i.score = Some(0.0);
             i
         })
         .collect()

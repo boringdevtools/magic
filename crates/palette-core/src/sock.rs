@@ -156,7 +156,7 @@ pub use unix::*;
 mod unix {
     use std::fs;
     use std::io::{BufRead, BufReader, Read, Write};
-    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::time::Duration;
 
@@ -180,8 +180,16 @@ mod unix {
                 .recursive(true)
                 .mode(0o700)
                 .create(dir)?;
+            // A dir someone else made first (e.g. /tmp/magic-<uid>), or a symlink: refuse.
+            let meta = fs::symlink_metadata(dir)?;
+            if !meta.is_dir() || meta.uid() != nix::unistd::geteuid().as_raw() {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    format!("{} is not a directory owned by you", dir.display()),
+                ));
+            }
             // An existing dir (e.g. /tmp/magic-<uid>) must not stay open to others.
-            let mode = fs::metadata(dir)?.permissions().mode() & 0o777;
+            let mode = meta.permissions().mode() & 0o777;
             if mode & 0o077 != 0 && dir.starts_with(std::env::temp_dir()) {
                 fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
             }
@@ -362,6 +370,15 @@ mod tests {
                 |p: &std::path::Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
             assert_eq!(mode(p.parent().unwrap()), 0o700);
             assert_eq!(mode(&p), 0o600);
+        }
+
+        #[test]
+        fn symlinked_dir_is_refused() {
+            let t = tempfile::tempdir().unwrap();
+            std::fs::create_dir(t.path().join("real")).unwrap();
+            std::os::unix::fs::symlink(t.path().join("real"), t.path().join("link")).unwrap();
+            let e = bind(&t.path().join("link/palette.sock")).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::PermissionDenied);
         }
 
         #[test]
