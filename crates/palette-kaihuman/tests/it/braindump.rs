@@ -318,3 +318,83 @@ fn keys_use_their_text_and_save_as_never_blocks_the_editor() {
     );
     p.close();
 }
+
+/// `editor` event with the built-in editor's `rev`.
+fn editor_rev(p: &Plugin, event: &str, text: Option<&str>, rev: u64) {
+    let mut v = json!({"type": "editor", "view": "braindump", "event": event, "rev": rev});
+    if let Some(t) = text {
+        v["text"] = t.into();
+    }
+    p.send(v);
+}
+
+fn base_rev(m: &PluginMsg) -> Option<u64> {
+    match m {
+        PluginMsg::Editor { ext, .. } => ext.base_rev,
+        _ => None,
+    }
+}
+
+/// E6 (palette-editor-plan): with cap `editor_builtin`, `save` (Ctrl+S) saves and syncs now,
+/// and pushed text names the buffer revision it was made for.
+#[test]
+fn builtin_editor_save_syncs_now_and_text_carries_base_rev() {
+    let kit = Kit::new();
+    let p = Plugin::start(kit.setup());
+    p.hello(&["editor", "save_as", "editor_builtin"]);
+    editor_rev(&p, "open", Some(""), 5);
+    let m = wait_for(&p, "editor text", |m| {
+        matches!(m, PluginMsg::Editor { text: Some(_), .. })
+    });
+    assert_eq!(base_rev(&m), Some(5), "{m:?}");
+
+    editor_rev(&p, "save", Some("# Saved\nnow"), 7);
+    wait_for(&p, "synced", |m| {
+        editor_status(m).is_some_and(|s| s.starts_with("synced "))
+    });
+    let dir = kit.env.braindumps_dir().join("o/r");
+    let id = std::fs::read_dir(&dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().into_string().unwrap())
+        .find_map(|n| n.strip_suffix(".md").map(String::from))
+        .expect("saved here");
+    assert_eq!(
+        kit.gh.file(&format!(".kh/braindumps/{id}.md")).as_deref(),
+        Some("# Saved\nnow"),
+        "synced at once, not after the idle delay"
+    );
+    assert_eq!(p.shutdown(), 0);
+}
+
+/// Without `editor_builtin` the messages stay as the external editor knows them.
+#[test]
+fn braindump_without_builtin_cap_sends_no_base_rev() {
+    let kit = Kit::new();
+    let p = start(&kit);
+    editor_rev(&p, "open", None, 5);
+    let m = wait_for(&p, "editor text", |m| {
+        matches!(m, PluginMsg::Editor { text: Some(_), .. })
+    });
+    assert!(
+        matches!(&m, PluginMsg::Editor { ext, .. } if *ext == Default::default()),
+        "{m:?}"
+    );
+    assert_eq!(p.shutdown(), 0);
+}
+
+/// The manifest routes Ctrl+S to the built-in editor's `save` and keeps Ctrl+Shift+S (save as)
+/// for the plugin; braindumps are markdown.
+#[test]
+fn braindump_view_manifest_keys_and_syntax() {
+    let path =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/kaihuman/plugin.toml");
+    let m = palette_core::manifest::parse(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let v = m.views.iter().find(|v| v.id == "braindump").unwrap();
+    assert_eq!(
+        v.keys,
+        ["ctrl+n", "ctrl+o", "ctrl+enter", "ctrl+i", "ctrl+shift+s"]
+    );
+    assert_eq!(v.syntax, palette_core::proto::Syntax::Markdown);
+    assert_eq!(v.window.title, "kaihuman-braindump");
+}

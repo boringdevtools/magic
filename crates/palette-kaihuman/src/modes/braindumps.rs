@@ -62,6 +62,16 @@ fn store(cx: &Cx) -> Result<Store, String> {
     Store::new(&cx.env.braindumps_dir(), &cx.repo()?)
 }
 
+/// Buffer revision of the built-in editor's last event (`u64::MAX` = none / external editor):
+/// text the plugin pushes carries it as `base_rev`, so the host never overwrites typing it has
+/// not reported yet. One editor view per plugin process.
+static HOST_REV: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+
+fn base_rev() -> Option<u64> {
+    let r = HOST_REV.load(std::sync::atomic::Ordering::SeqCst);
+    (r != u64::MAX).then_some(r)
+}
+
 /// The world around the editor: local store, GitHub, host effects.
 pub struct LivePort<'a> {
     pub cx: &'a Cx,
@@ -118,13 +128,17 @@ impl Port for LivePort<'_> {
     }
 
     fn show(&mut self, s: Shown) {
+        let has_text = s.text.is_some();
         self.cx.send(&PluginMsg::Editor {
             view: VIEW.into(),
             text: s.text,
             status: s.status,
             title: s.title,
             list: s.list,
-            ext: Default::default(),
+            ext: palette_core::proto::EditorExt {
+                base_rev: has_text.then(base_rev).flatten(),
+                ..Default::default()
+            },
         });
     }
 }
@@ -410,6 +424,10 @@ impl KMode for Braindumps {
             return;
         }
         let now = cx.now_ms();
+        if cx.has_cap(palette_core::proto::CAP_EDITOR_BUILTIN) {
+            let r = ev.rev.unwrap_or(u64::MAX);
+            HOST_REV.store(r, std::sync::atomic::Ordering::SeqCst);
+        }
         let mut port = LivePort { cx };
         let mut sh = lock(&self.0);
         let pending = if matches!(ev.event, palette_core::proto::EditorEvent::Open) {
@@ -435,8 +453,9 @@ impl KMode for Braindumps {
                 Some(id) => w.open(&mut port, id.as_deref(), now),
                 None => w.show(&mut port, now),
             },
-            // Built-in editor `save`: E6 (palette-editor-plan) adds save + sync now.
-            E::Changed | E::Save => w.changed(&mut port, ev.text.as_deref().unwrap_or(""), now),
+            E::Changed => w.changed(&mut port, ev.text.as_deref().unwrap_or(""), now),
+            // Built-in editor Ctrl+S: save and sync now, as when leaving (the window stays).
+            E::Save => w.hidden(&mut port, ev.text.as_deref(), now),
             E::Key => match ev.key.as_deref().unwrap_or("") {
                 // The save-as dialog can take minutes: never on the serial thread.
                 "ctrl+s" | "ctrl+shift+s" if !w.text.trim().is_empty() => {

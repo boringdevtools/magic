@@ -105,7 +105,8 @@ title = "Log in with the kaihuman console"
 [[view]]
 id = "braindump"
 kind = "editor"
-keys = ["ctrl+n", "ctrl+o", "ctrl+enter", "ctrl+i", "ctrl+s"]
+keys = ["ctrl+n", "ctrl+o", "ctrl+enter", "ctrl+i", "ctrl+shift+s"]
+syntax = "markdown"
 window = { title = "kaihuman-braindump", width = 760, height = 520 }
 
 [cli]
