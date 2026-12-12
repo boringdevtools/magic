@@ -1,0 +1,25 @@
+[package]
+name = "kh"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "kh: agent-first CLI for a kaihuman repository (GitHub or local clone)"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kh"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+jiff = "0.2"
+palette-kaihuman = { path = "../palette-kaihuman" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+base64 = "0.22"
+sha2 = "0.10"
+tempfile = "3"

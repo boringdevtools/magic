@@ -152,6 +152,20 @@ pub fn add_prompt(prompts: &[Prompt], title: &str, tags: &[String], body: &str) 
     next
 }
 
+/// The prompts without the one titled `title` (exact, else case-insensitive); `None` when no
+/// prompt has that title.
+pub fn remove_prompt(prompts: &[Prompt], title: &str) -> Option<Vec<Prompt>> {
+    let want = title.trim();
+    let at = prompts.iter().position(|p| p.title == want).or_else(|| {
+        prompts
+            .iter()
+            .position(|p| p.title.eq_ignore_ascii_case(want))
+    })?;
+    let mut next = prompts.to_vec();
+    next.remove(at);
+    Some(next)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +354,13 @@ mod tests {
     fn add_trims_blank_lines_keeps_indentation() {
         let got = add_prompt(&[], "T", &[], "\n\n  indented\n\n");
         assert_eq!(got[0].body, "  indented");
+    }
+
+    #[test]
+    fn removes_a_prompt_by_title() {
+        let all = vec![p("A", &["x"], "one"), p("B", &[], "two")];
+        assert_eq!(remove_prompt(&all, "b"), Some(vec![p("A", &["x"], "one")]));
+        assert_eq!(remove_prompt(&all, "A"), Some(vec![p("B", &[], "two")]));
+        assert_eq!(remove_prompt(&all, "C"), None);
     }
 }

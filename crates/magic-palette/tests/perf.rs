@@ -189,3 +189,207 @@ fn perf_toggle_and_idle_rss() {
         );
     }
 }
+
+// ---- built-in editor (docs/plans/palette-editor-plan.md, tasks E2.2) ----
+//
+// The spike's cases on the real stack: a 5k-line text, `Frame`s of its visible rows, patched
+// into `EditDoc` and painted through `Painter` (+ the layer shell's B/R swap). Run:
+// `cargo test --release -p magic-palette --test perf -- --ignored editor`.
+
+mod editor {
+    use std::time::Instant;
+
+    use magic_palette::shell::buffers::Painter;
+    use magic_palette::ui::edit_doc::{Chrome, EditDoc};
+    use magic_palette::ui::theme::Theme;
+    use palette_edit::{Frame, FrameRow, LineKind, SpanKind};
+
+    use super::{factor, p95};
+
+    const LINES: usize = 5_000;
+
+    fn line(i: usize) -> String {
+        // 75 bytes, a heading and a list marker now and then.
+        let body =
+            format!("line {i:05} the quick brown fox jumps over the lazy dog again and again");
+        let mut s = match i % 50 {
+            0 => format!("# {body}"),
+            1..=3 => format!("- {body}"),
+            _ => body,
+        };
+        s.truncate(75);
+        s
+    }
+
+    fn kind(i: usize) -> LineKind {
+        match i % 50 {
+            0 => LineKind::H1,
+            1..=3 => LineKind::List,
+            _ => LineKind::Plain,
+        }
+    }
+
+    /// `rows` rows starting at line `top`; `caret` = (row, byte), `select` = whole rows.
+    fn frame(
+        text: &[String],
+        top: usize,
+        rows: usize,
+        caret: Option<(usize, usize)>,
+        select: bool,
+    ) -> Frame {
+        let rows_v = (0..rows)
+            .map(|r| {
+                let i = top + r;
+                let t = text[i].clone();
+                let spans = vec![(
+                    if select {
+                        SpanKind::Selection
+                    } else {
+                        SpanKind::Text
+                    },
+                    t,
+                )];
+                FrameRow {
+                    spans,
+                    kind: kind(i),
+                    caret: caret.filter(|c| c.0 == r).map(|c| c.1),
+                    caret_cell: caret.filter(|c| c.0 == r).map(|c| c.1),
+                    line: i,
+                    continued: false,
+                }
+            })
+            .collect();
+        Frame {
+            rows: rows_v,
+            scroll: (top, LINES),
+            ..Frame::default()
+        }
+    }
+
+    struct Stat {
+        patch_ms: Vec<f64>,
+        total_ms: Vec<f64>,
+    }
+
+    fn avg(v: &[f64]) -> f64 {
+        v.iter().sum::<f64>() / v.len() as f64
+    }
+
+    fn p95f(v: &[f64]) -> f64 {
+        let mut u: Vec<u64> = v.iter().map(|x| (x * 1000.0) as u64).collect();
+        p95(&mut u) as f64 / 1000.0
+    }
+
+    /// 60 frames of `make(i)`: apply (patch + resolve), then paint + B/R swap.
+    fn run(w: u32, h: u32, scale: f32, make: &mut dyn FnMut(usize) -> Frame) -> Stat {
+        let mut d = EditDoc::new(Theme::Dark, w, h, scale).expect("document");
+        let (pw, ph) = ((w as f32 * scale) as u32, (h as f32 * scale) as u32);
+        let mut painter = Painter::default();
+        let chrome = Chrome {
+            status: "saved here".into(),
+            ..Chrome::default()
+        };
+        // warm up: first frame, first paint (font cache, renderer alloc)
+        d.apply(&make(0), &chrome);
+        painter.paint(d.document(), pw, ph, scale as f64);
+        let mut st = Stat {
+            patch_ms: Vec::new(),
+            total_ms: Vec::new(),
+        };
+        for i in 1..=60 {
+            let f = make(i);
+            let t = Instant::now();
+            d.apply(&f, &chrome);
+            let patch = t.elapsed();
+            let rgba = painter.paint(d.document(), pw, ph, scale as f64);
+            // The shm B/R swap of the layer shell, as a pass over the buffer.
+            let mut sink = 0u8;
+            let mut out = vec![0u8; rgba.len()];
+            for (o, s) in out.chunks_exact_mut(4).zip(rgba.chunks_exact(4)) {
+                o.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
+            }
+            sink ^= out[out.len() / 2];
+            std::hint::black_box(sink);
+            st.patch_ms.push(patch.as_secs_f64() * 1e3);
+            st.total_ms.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+        st
+    }
+
+    fn report(name: &str, s: &Stat) {
+        eprintln!(
+            "| editor {name} | patch avg {:.2} ms | key → pixels avg {:.2} ms, p95 {:.2} ms |",
+            avg(&s.patch_ms),
+            avg(&s.total_ms),
+            p95f(&s.total_ms)
+        );
+    }
+
+    fn text() -> Vec<String> {
+        (0..LINES).map(line).collect()
+    }
+
+    fn cases(w: u32, h: u32, rows: usize) -> (Stat, Stat, Stat) {
+        let t = text();
+        let typed = run(w, h, 2.0, &mut |i| {
+            let mut tt = t.clone();
+            tt[10].push_str(&"x".repeat(i % 3));
+            frame(&tt, 0, rows, Some((10, 5 + i % 20)), false)
+        });
+        let page = run(w, h, 2.0, &mut |i| {
+            frame(&t, (i % 100) * rows, rows, Some((0, 0)), false)
+        });
+        let select = run(w, h, 2.0, &mut |i| {
+            frame(&t, (i % 3) * rows, rows, None, i % 2 == 0)
+        });
+        (typed, page, select)
+    }
+
+    #[test]
+    #[ignore = "release perf run"]
+    fn perf_editor_760x520_at_2() {
+        let (typed, page, select) = cases(760, 520, 24);
+        report("760x520@2 type (1 row)", &typed);
+        report("760x520@2 page (all rows)", &page);
+        report("760x520@2 select all rows", &select);
+        if !cfg!(debug_assertions) {
+            let f = factor();
+            assert!(
+                avg(&typed.patch_ms) <= 0.5 * f,
+                "type patch {:.2}",
+                avg(&typed.patch_ms)
+            );
+            assert!(
+                avg(&page.patch_ms) <= 2.0 * f,
+                "page patch {:.2}",
+                avg(&page.patch_ms)
+            );
+            for (n, s) in [("type", &typed), ("page", &page), ("select", &select)] {
+                assert!(
+                    p95f(&s.total_ms) <= 16.0 * f,
+                    "{n} key → pixels p95 {:.2}",
+                    p95f(&s.total_ms)
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "release perf run"]
+    fn perf_editor_1100x800_at_2() {
+        let (typed, page, select) = cases(1100, 800, 38);
+        report("1100x800@2 type (1 row)", &typed);
+        report("1100x800@2 page (all rows)", &page);
+        report("1100x800@2 select all rows", &select);
+        if !cfg!(debug_assertions) {
+            let f = factor();
+            for (n, s) in [("type", &typed), ("page", &page), ("select", &select)] {
+                assert!(
+                    avg(&s.total_ms) <= 16.0 * f,
+                    "{n} key → pixels avg {:.2}",
+                    avg(&s.total_ms)
+                );
+            }
+        }
+    }
+}

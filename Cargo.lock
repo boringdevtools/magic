@@ -2644,6 +2644,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kh"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "clap",
+ "jiff",
+ "palette-kaihuman",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
 name = "kurbo"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3465,11 +3479,16 @@ dependencies = [
 name = "palette-kaihuman"
 version = "0.1.0"
 dependencies = [
+ "aes-gcm",
  "anyhow",
  "base64 0.22.1",
+ "crc32fast",
  "getrandom 0.4.3",
  "jiff",
  "palette-core",
+ "pbkdf2",
+ "quick-xml",
+ "regex",
  "secret-service",
  "security-framework",
  "serde",

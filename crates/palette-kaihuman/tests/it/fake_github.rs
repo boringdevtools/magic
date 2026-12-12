@@ -5,6 +5,9 @@
 //! ETag + `If-None-Match` (304) on contents, canned bodies for any other GET (`/search/code`,
 //! `/search/issues`, `/user/repos`, …), one-shot failures, a request log and a bearer token
 //! check (401). One thread per connection, `Connection: close`.
+//! Git data (kh T0): `git/ref/heads/main`, `git/commits/{sha}`, `git/trees/{sha}` (with sizes),
+//! `git/blobs` GET/POST, `git/trees` POST (`base_tree`, `sha: null` deletes), `git/commits` POST,
+//! `git/refs/heads/main` PATCH (422 unless a fast forward). Every write moves the head.
 
 #![allow(dead_code)]
 
@@ -48,6 +51,30 @@ struct State {
     canned: HashMap<String, (u16, String)>,
     fail: Vec<(String, String, u16)>,
     log: Vec<Seen>,
+    /// Head commit; `c<n>` after contents writes, the posted sha after a ref PATCH.
+    head: String,
+    head_tree: String,
+    generation: u64,
+    blobs: HashMap<String, String>,
+    trees: HashMap<String, BTreeMap<String, String>>,
+    /// commit sha -> (tree sha, parent sha)
+    commits: HashMap<String, (String, String)>,
+}
+
+impl State {
+    /// A contents write (or a test's `put_file`) made a new head.
+    fn bump(&mut self) {
+        self.generation += 1;
+        self.head = format!("c{}", self.generation);
+        self.head_tree = format!("t{}", self.generation);
+    }
+
+    fn tree_files(&self, sha: &str) -> Option<BTreeMap<String, String>> {
+        if sha == self.head_tree || sha == "HEAD" {
+            return Some(self.files.clone());
+        }
+        self.trees.get(sha).cloned()
+    }
 }
 
 #[derive(Clone)]
@@ -95,6 +122,8 @@ impl FakeGithub {
         let state = Arc::new(Mutex::new(State {
             token: token.into(),
             repo: repo.into(),
+            head: "c0".into(),
+            head_tree: "t0".into(),
             ..State::default()
         }));
         let s2 = state.clone();
@@ -114,12 +143,15 @@ impl FakeGithub {
     }
 
     pub fn put_file(&self, path: &str, content: &str) -> String {
-        self.state
-            .lock()
-            .unwrap()
-            .files
-            .insert(path.into(), content.into());
+        let mut st = self.state.lock().unwrap();
+        st.files.insert(path.into(), content.into());
+        st.bump();
         blob_sha(content)
+    }
+
+    /// The head commit sha.
+    pub fn head(&self) -> String {
+        self.state.lock().unwrap().head.clone()
     }
 
     pub fn file(&self, path: &str) -> Option<String> {
@@ -127,7 +159,9 @@ impl FakeGithub {
     }
 
     pub fn remove_file(&self, path: &str) {
-        self.state.lock().unwrap().files.remove(path);
+        let mut st = self.state.lock().unwrap();
+        st.files.remove(path);
+        st.bump();
     }
 
     pub fn files(&self) -> BTreeMap<String, String> {
@@ -256,6 +290,11 @@ fn answer(state: &Arc<Mutex<State>>, req: &Seen) -> (u16, String, String) {
     if req.method == "GET" && req.path == format!("{repo_root}/contents") {
         return contents_answer(&mut st, req, "");
     }
+    if let Some(rest) = req.path.strip_prefix(&format!("{repo_root}/git/"))
+        && let Some(a) = git_answer(&mut st, req, rest)
+    {
+        return a;
+    }
     if req.method == "GET" && req.path == format!("{repo_root}/git/trees/HEAD") {
         if st.files.is_empty() {
             return (
@@ -275,7 +314,9 @@ fn answer(state: &Arc<Mutex<State>>, req: &Seen) -> (u16, String, String) {
                 acc.push_str(part);
                 dirs.insert(acc.clone());
             }
-            tree.push(serde_json::json!({"path": p, "type": "blob", "sha": blob_sha(c)}));
+            tree.push(
+                serde_json::json!({"path": p, "type": "blob", "sha": blob_sha(c), "size": c.len()}),
+            );
         }
         for d in dirs {
             tree.push(serde_json::json!({"path": d, "type": "tree"}));
@@ -288,7 +329,7 @@ fn answer(state: &Arc<Mutex<State>>, req: &Seen) -> (u16, String, String) {
             return (*code, String::new(), body.clone());
         }
         if req.path == repo_root {
-            let body = serde_json::json!({"full_name": st.repo, "private": true});
+            let body = serde_json::json!({"full_name": st.repo, "private": true, "default_branch": "main"});
             return (200, String::new(), body.to_string());
         }
         if req.path.starts_with("/search/") {
@@ -384,9 +425,10 @@ fn contents_answer(st: &mut State, req: &Seen, path: &str) -> (u16, String, Stri
             let new_sha = blob_sha(&content);
             let created = !st.files.contains_key(path);
             st.files.insert(path.into(), content);
+            st.bump();
             let body = serde_json::json!({
                 "content": {"path": path, "sha": new_sha},
-                "commit": {"sha": "c"}
+                "commit": {"sha": st.head}
             });
             (
                 if created { 201 } else { 200 },
@@ -403,8 +445,122 @@ fn contents_answer(st: &mut State, req: &Seen, path: &str) -> (u16, String, Stri
                 return (409, String::new(), r#"{"message":"conflict"}"#.into());
             }
             st.files.remove(path);
-            (200, String::new(), r#"{"commit":{"sha":"c"}}"#.into())
+            st.bump();
+            let body = serde_json::json!({"commit": {"sha": st.head}});
+            (200, String::new(), body.to_string())
         }
         _ => (405, String::new(), "{}".into()),
+    }
+}
+
+/// `/repos/{r}/git/<rest>`; `None` = not handled here (`trees/HEAD` keeps its own answer).
+fn git_answer(st: &mut State, req: &Seen, rest: &str) -> Option<(u16, String, String)> {
+    let ok = |v: serde_json::Value| Some((200, String::new(), v.to_string()));
+    let created = |v: serde_json::Value| Some((201, String::new(), v.to_string()));
+    let bad = |code: u16, m: &str| {
+        Some((
+            code,
+            String::new(),
+            serde_json::json!({"message": m}).to_string(),
+        ))
+    };
+    match (req.method.as_str(), rest) {
+        ("GET", "ref/heads/main") if st.files.is_empty() && st.generation == 0 => {
+            bad(409, "Git Repository is empty.")
+        }
+        ("GET", "ref/heads/main") => ok(serde_json::json!({"object": {"sha": st.head}})),
+        ("GET", r) if r.starts_with("commits/") => {
+            let sha = &r["commits/".len()..];
+            if sha == st.head {
+                return ok(serde_json::json!({"sha": sha, "tree": {"sha": st.head_tree}}));
+            }
+            match st.commits.get(sha) {
+                Some((t, _)) => ok(serde_json::json!({"sha": sha, "tree": {"sha": t}})),
+                None => bad(404, "Not Found"),
+            }
+        }
+        ("GET", r) if r.starts_with("trees/") && r != "trees/HEAD" => {
+            let sha = &r["trees/".len()..];
+            let files = st.tree_files(sha)?;
+            let tree: Vec<_> = files
+                .iter()
+                .map(|(p, c)| serde_json::json!({"path": p, "type": "blob", "sha": blob_sha(c), "size": c.len()}))
+                .collect();
+            ok(serde_json::json!({"sha": sha, "tree": tree, "truncated": false}))
+        }
+        ("GET", r) if r.starts_with("blobs/") => {
+            let sha = &r["blobs/".len()..];
+            let content = st
+                .blobs
+                .get(sha)
+                .cloned()
+                .or_else(|| st.files.values().find(|c| blob_sha(c) == sha).cloned());
+            match content {
+                Some(c) => ok(
+                    serde_json::json!({"sha": sha, "encoding": "base64", "content": STANDARD.encode(c.as_bytes())}),
+                ),
+                None => bad(404, "Not Found"),
+            }
+        }
+        ("POST", "blobs") => {
+            let body = req.json();
+            let bytes = STANDARD
+                .decode(body["content"].as_str().unwrap_or_default())
+                .ok()?;
+            let content = String::from_utf8_lossy(&bytes).into_owned();
+            let sha = blob_sha(&content);
+            st.blobs.insert(sha.clone(), content);
+            created(serde_json::json!({"sha": sha}))
+        }
+        ("POST", "trees") => {
+            let body = req.json();
+            let base = body["base_tree"].as_str().unwrap_or_default();
+            let Some(mut files) = st.tree_files(base) else {
+                return bad(404, "base tree not found");
+            };
+            for e in body["tree"].as_array().cloned().unwrap_or_default() {
+                let path = e["path"].as_str().unwrap_or_default().to_string();
+                match e["sha"].as_str() {
+                    None => {
+                        if files.remove(&path).is_none() {
+                            return bad(422, "path does not exist");
+                        }
+                    }
+                    Some(sha) => {
+                        let Some(c) = st.blobs.get(sha).cloned() else {
+                            return bad(422, "blob not found");
+                        };
+                        files.insert(path, c);
+                    }
+                }
+            }
+            let sha = format!("tree{}", st.trees.len() + 1);
+            st.trees.insert(sha.clone(), files);
+            created(serde_json::json!({"sha": sha}))
+        }
+        ("POST", "commits") => {
+            let body = req.json();
+            let tree = body["tree"].as_str().unwrap_or_default().to_string();
+            let parent = body["parents"][0].as_str().unwrap_or_default().to_string();
+            let sha = format!("commit{}", st.commits.len() + 1);
+            st.commits.insert(sha.clone(), (tree, parent));
+            created(serde_json::json!({"sha": sha}))
+        }
+        ("PATCH", "refs/heads/main") => {
+            let body = req.json();
+            let sha = body["sha"].as_str().unwrap_or_default();
+            let Some((tree, parent)) = st.commits.get(sha).cloned() else {
+                return bad(422, "Object does not exist");
+            };
+            if parent != st.head && body["force"] != serde_json::Value::Bool(true) {
+                return bad(422, "Update is not a fast forward");
+            }
+            st.files = st.trees.get(&tree).cloned().unwrap_or_default();
+            st.generation += 1;
+            st.head = sha.to_string();
+            st.head_tree = tree;
+            ok(serde_json::json!({"object": {"sha": sha}}))
+        }
+        _ => None,
     }
 }
