@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
-use jiff::civil::Date;
 use jiff::Span;
+use jiff::civil::Date;
 use regex::Regex;
 use serde::Serialize;
 
@@ -204,11 +204,7 @@ fn to_display_date(iso: &str) -> String {
 /// Usage between two cumulative readings. A drop means the meter was replaced and the new one
 /// started at 0, so the new reading itself is the usage (never negative).
 pub fn reading_delta(prev: f64, curr: f64) -> f64 {
-    if curr < prev {
-        curr
-    } else {
-        curr - prev
-    }
+    if curr < prev { curr } else { curr - prev }
 }
 
 fn known(v: Option<&f64>) -> Option<f64> {
@@ -402,11 +398,7 @@ pub fn to_fixed3(v: f64) -> String {
         a
     };
     let s = format!("{a:.3}");
-    if v < 0.0 {
-        format!("-{s}")
-    } else {
-        s
-    }
+    if v < 0.0 { format!("-{s}") } else { s }
 }
 
 fn format_value(val: f64) -> String {
@@ -415,11 +407,7 @@ fn format_value(val: f64) -> String {
     }
     let r = (val + 0.5).floor();
     if (val - r).abs() < 0.0005 {
-        if r == 0.0 {
-            "0".into()
-        } else {
-            format!("{r}")
-        }
+        if r == 0.0 { "0".into() } else { format!("{r}") }
     } else {
         to_fixed3(val)
     }

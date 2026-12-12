@@ -1,0 +1,88 @@
+{
+  "number": "RE-2026-0004",
+  "draft_id": "01M5KA3Q00W16BGNTZ49EKRX00",
+  "type_code": 380,
+  "issue_date": "2026-10-28",
+  "due_date": "2026-11-11",
+  "jurisdiction": "de",
+  "kind": "invoice",
+  "client": "acme-gmbh",
+  "project": "website",
+  "currency": "EUR",
+  "language": "de",
+  "service_period": {
+    "start": "2026-10-01",
+    "end": "2026-10-25"
+  },
+  "lines": [
+    {
+      "description": "Consulting",
+      "quantity": "4.5",
+      "unit": "HUR",
+      "unit_price": 8000,
+      "vat_category": "E",
+      "vat_rate": "0"
+    },
+    {
+      "description": "Workshop & training <on site>",
+      "quantity": "1",
+      "unit": "C62",
+      "unit_price": 25000,
+      "vat_category": "E",
+      "vat_rate": "0"
+    }
+  ],
+  "seller": {
+    "name": "Kai Mustermann",
+    "address": {
+      "street": "Musterstrasse 1",
+      "postcode": "10115",
+      "city": "Berlin",
+      "country": "DE"
+    },
+    "contact": {
+      "name": "Kai Mustermann",
+      "email": "kai@example.com",
+      "phone": "+49 30 1234567"
+    },
+    "electronic_address": "kai@example.com",
+    "tax_number": "12/345/67890"
+  },
+  "buyer": {
+    "name": "Acme GmbH",
+    "address": {
+      "street": "Hauptstrasse 5",
+      "postcode": "80331",
+      "city": "Muenchen",
+      "country": "DE"
+    },
+    "vat_id": "DE987654321",
+    "electronic_address": "rechnung@acme.example"
+  },
+  "payment": {
+    "means_code": "58",
+    "iban": "DE89370400440532013000",
+    "bic": "COBADEFFXXX",
+    "reference": "RE-2026-0004"
+  },
+  "totals": {
+    "net": 61000,
+    "vat": 0,
+    "gross": 61000,
+    "breakdown": [
+      {
+        "category": "E",
+        "rate": "0",
+        "taxable": 61000,
+        "tax": 0,
+        "exemption_reason": "Kleinunternehmer gemäß § 19 UStG"
+      }
+    ]
+  },
+  "legal_notes": [
+    "Gemäß § 19 UStG wird keine Umsatzsteuer berechnet."
+  ],
+  "retain_until": "2034-12-31",
+  "time_entries": [],
+  "buyer_reference": "ORD-2026-17"
+}

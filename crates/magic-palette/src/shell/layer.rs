@@ -7,7 +7,8 @@
 //! [`buffers::panel_rect`], damage = the panel rect after the first frame; two buffers alternate.
 //! Scale: `wp_fractional_scale_v1` + `wp_viewporter` when offered, else integer
 //! `wl_surface.preferred_buffer_scale` / output scale.
-//! Input: `layer_input.rs`. Owner: T1.5 (docs/plans/palette-3-plan.md).
+//! Input: `layer_input.rs`; the built-in editor window: `toplevel_layer.rs`.
+//! Owner: T1.5 (docs/plans/palette-3-plan.md), E3.1 (docs/plans/palette-editor-plan.md).
 
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -38,6 +39,7 @@ use smithay_client_toolkit::{
             Anchor, KeyboardInteractivity, Layer, LayerShell as WlrLayerShell, LayerShellHandler,
             LayerSurface, LayerSurfaceConfigure,
         },
+        xdg::XdgShell,
     },
     shm::{
         Shm, ShmHandler,
@@ -54,7 +56,8 @@ use wayland_protocols::wp::viewporter::client::{
 
 use super::buffers::{self, DIM, Painter, Rect};
 use super::layer_input::Input;
-use super::{Flow, Handler, NAMESPACE, Shell, ShellEvent, Surface, Toplevel, Wake};
+use super::toplevel_layer::Top;
+use super::{Flow, Handler, ImeRect, NAMESPACE, Shell, ShellEvent, Surface, Toplevel, Wake};
 
 /// Timings the smoke / perf tests read (shared with the caller through [`LayerShell::stats`]).
 #[derive(Debug, Default, Clone)]
@@ -65,6 +68,12 @@ pub struct Stats {
     pub frames: u64,
     /// Last paint (resolve + paint + composite) duration.
     pub last_paint: Duration,
+    /// Editor toplevel: `open_toplevel` → first frame callback, per open.
+    pub top_open_to_frame: Vec<Duration>,
+    /// Editor toplevel frames committed since start.
+    pub top_frames: u64,
+    /// Last editor toplevel paint duration.
+    pub top_last_paint: Duration,
 }
 
 /// User data for the protocol objects SCTK does not wrap (dispatched via `Dispatch2`).
@@ -117,15 +126,21 @@ pub struct State {
     pub(super) compositor: CompositorState,
     pub(super) wlr: WlrLayerShell,
     pub(super) shm: Shm,
+    /// `xdg_wm_base` for the editor toplevel (`None`: no built-in editor window).
+    pub(super) xdg: Option<XdgShell>,
     fractional: Option<WpFractionalScaleManagerV1>,
     viewporter: Option<WpViewporter>,
     pub(super) input: Input,
     pub(super) surf: Option<Surf>,
+    /// The built-in editor window (`toplevel_layer.rs`).
+    pub(super) top: Option<Top>,
     /// Events for the handler, drained after each dispatch.
     pub(super) pending: Vec<ShellEvent>,
+    /// Events of the editor toplevel, for `Handler::toplevel_event`.
+    pub(super) top_pending: Vec<ShellEvent>,
     pub(super) needs_paint: bool,
     pub(super) handle: LoopHandle<'static, State>,
-    stats: Arc<Mutex<Stats>>,
+    pub(super) stats: Arc<Mutex<Stats>>,
 }
 
 /// The layer shell. Create with [`LayerShell::connect`], then [`Shell::run`].
@@ -135,6 +150,7 @@ pub struct LayerShell {
     state: State,
     ping: Ping,
     painter: Painter,
+    top_painter: Painter,
 }
 
 impl LayerShell {
@@ -171,6 +187,7 @@ impl LayerShell {
             "this compositor has no zwlr_layer_shell_v1 (use MAGIC_PALETTE_SHELL=winit)",
         )?;
         let shm = Shm::bind(&globals, &qh).context("wl_shm")?;
+        let xdg = XdgShell::bind(&globals, &qh).ok();
         let fractional = globals.bind(&qh, 1..=1, Ud).ok();
         let viewporter = globals.bind(&qh, 1..=1, Ud).ok();
         let input = Input::new(&globals, &qh);
@@ -180,11 +197,14 @@ impl LayerShell {
             compositor,
             wlr,
             shm,
+            xdg,
             fractional,
             viewporter,
             input,
             surf: None,
+            top: None,
             pending: Vec::new(),
+            top_pending: Vec::new(),
             needs_paint: false,
             handle,
             stats: Arc::default(),
@@ -195,6 +215,7 @@ impl LayerShell {
             state,
             ping,
             painter: Painter::default(),
+            top_painter: Painter::default(),
         })
     }
 
@@ -304,15 +325,7 @@ impl Shell for LayerShell {
         let qh = self.qh();
         let st = &mut self.state;
         let wl = st.compositor.create_surface(&qh);
-        // Fractional scale only with a viewport to size the buffer; else integer scale.
-        let fractional = match (&st.fractional, &st.viewporter) {
-            (Some(m), Some(_)) => Some(m.get_fractional_scale(&wl, &qh, Ud)),
-            _ => None,
-        };
-        let viewport = match (&fractional, &st.viewporter) {
-            (Some(_), Some(v)) => Some(v.get_viewport(&wl, &qh, Ud)),
-            _ => None,
-        };
+        let (fractional, viewport) = st.scalers(&wl, &qh);
         let layer = st
             .wlr
             .create_layer_surface(&qh, wl, Layer::Overlay, Some(NAMESPACE), None);
@@ -349,8 +362,14 @@ impl Shell for LayerShell {
     }
 
     fn redraw(&mut self, surface: Surface) {
-        if surface == Surface::Palette && self.state.surf.is_some() {
-            self.state.needs_paint = true;
+        match surface {
+            Surface::Palette if self.state.surf.is_some() => self.state.needs_paint = true,
+            Surface::Toplevel => {
+                if let Some(t) = self.state.top.as_mut() {
+                    t.needs_paint = true;
+                }
+            }
+            Surface::Palette => {}
         }
     }
 
@@ -359,18 +378,34 @@ impl Shell for LayerShell {
     }
 
     fn open_toplevel(&mut self, spec: &Toplevel) -> Result<()> {
-        super::toplevel::open(spec)
+        let res = self.state.open_top(spec);
+        self.conn.flush().ok();
+        res
     }
 
     fn close_toplevel(&mut self) {
-        super::toplevel::close();
+        self.state.close_top();
+        self.conn.flush().ok();
+    }
+
+    fn set_toplevel_title(&mut self, title: &str) {
+        if let Some(t) = &self.state.top {
+            t.window.set_title(title.to_string());
+            t.window.commit();
+            self.conn.flush().ok();
+        }
+    }
+
+    fn ime_rect(&mut self, rect: ImeRect) {
+        self.state.set_ime_rect(rect);
+        self.conn.flush().ok();
     }
 
     fn run(&mut self, handler: &mut dyn Handler) -> Result<()> {
         loop {
             // Pending work from the last round (e.g. a paint waiting for a free buffer) must
             // not block: poll, else sleep until an fd fires.
-            let timeout = if self.state.pending.is_empty() {
+            let timeout = if self.state.pending.is_empty() && self.state.top_pending.is_empty() {
                 None
             } else {
                 Some(Duration::ZERO)
@@ -382,6 +417,15 @@ impl Shell for LayerShell {
             for ev in events {
                 if handler.event(self, ev) == Flow::Exit {
                     self.hide();
+                    self.close_toplevel();
+                    return Ok(());
+                }
+            }
+            let events = std::mem::take(&mut self.state.top_pending);
+            for ev in events {
+                if handler.toplevel_event(self, ev) == Flow::Exit {
+                    self.hide();
+                    self.close_toplevel();
                     return Ok(());
                 }
             }
@@ -389,16 +433,38 @@ impl Shell for LayerShell {
             if let Err(e) = self.paint(handler) {
                 eprintln!("magic-palette: paint: {e:#}");
             }
+            if let Err(e) = self.state.paint_top(&mut self.top_painter, handler) {
+                eprintln!("magic-palette: paint editor: {e:#}");
+            }
             self.conn.flush().ok();
         }
     }
 }
 
 impl State {
+    /// Fractional scale + viewport for a new surface (fractional only with a viewport to size
+    /// the buffer; else integer scale).
+    pub(super) fn scalers(
+        &self,
+        wl: &wl_surface::WlSurface,
+        qh: &QueueHandle<State>,
+    ) -> (Option<WpFractionalScaleV1>, Option<WpViewport>) {
+        let fractional = match (&self.fractional, &self.viewporter) {
+            (Some(m), Some(_)) => Some(m.get_fractional_scale(wl, qh, Ud)),
+            _ => None,
+        };
+        let viewport = match (&fractional, &self.viewporter) {
+            (Some(_), Some(v)) => Some(v.get_viewport(wl, qh, Ud)),
+            _ => None,
+        };
+        (fractional, viewport)
+    }
+
     /// Destroy the palette surface and everything tied to it.
     fn teardown(&mut self) {
         if let Some(surf) = self.surf.take() {
-            self.input.surface_gone(surf.layer.wl_surface());
+            self.input
+                .surface_gone(surf.layer.wl_surface(), Surface::Palette);
             if let Some(f) = surf.fractional {
                 f.destroy();
             }
@@ -440,6 +506,10 @@ impl CompositorHandler for State {
         surface: &wl_surface::WlSurface,
         factor: i32,
     ) {
+        if self.top.as_ref().is_some_and(|t| t.surface() == surface) {
+            self.top_scale(Some(factor), None);
+            return;
+        }
         let Some(surf) = self.surf.as_mut() else {
             return;
         };
@@ -468,6 +538,10 @@ impl CompositorHandler for State {
         surface: &wl_surface::WlSurface,
         _: u32,
     ) {
+        if self.top.as_ref().is_some_and(|t| t.surface() == surface) {
+            self.top_frame();
+            return;
+        }
         let Some(surf) = self.surf.as_mut() else {
             return;
         };
@@ -580,6 +654,10 @@ impl Dispatch2<WpFractionalScaleV1, State> for Ud {
         let wp_fractional_scale_v1::Event::PreferredScale { scale } = ev else {
             return;
         };
+        if st.top.as_ref().is_some_and(|t| t.is_fractional(proxy)) {
+            st.top_scale(None, Some(scale as f64 / 120.0));
+            return;
+        }
         let Some(surf) = st.surf.as_mut() else {
             return;
         };

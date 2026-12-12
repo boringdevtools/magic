@@ -2,8 +2,8 @@
 //!
 //! Port of REF `formats/events.ts`: `parseEvents`, `serializeEvents` and `getUpcomingEvents`.
 
-use jiff::civil::Date;
 use jiff::Span;
+use jiff::civil::Date;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EventEntry {

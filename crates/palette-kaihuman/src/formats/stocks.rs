@@ -6,9 +6,9 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use jiff::Span;
 use jiff::civil::{Date, DateTime};
 use jiff::tz::TimeZone;
-use jiff::Span;
 use regex::Regex;
 use serde::Serialize;
 
@@ -628,7 +628,9 @@ mod tests {
 
     #[test]
     fn parse_accepts_iso_german_comments_and_sorts() {
-        let e = parse_stocks("# c\nzeitstempel,x,y\n11.02.2026 10:00:00,5,\n2026-01-01 08:30:00,1,2\nbad,1\n2026-01-02,x\n");
+        let e = parse_stocks(
+            "# c\nzeitstempel,x,y\n11.02.2026 10:00:00,5,\n2026-01-01 08:30:00,1,2\nbad,1\n2026-01-02,x\n",
+        );
         assert_eq!(e.len(), 2);
         assert_eq!(
             e[0].timestamp,
