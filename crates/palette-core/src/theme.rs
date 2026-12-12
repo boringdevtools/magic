@@ -64,6 +64,25 @@ pub struct ThemeTable {
     pub light: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub overrides: BTreeMap<String, toml::Value>,
+    /// Why the `theme` value could not be read (the default theme is used; one problem line).
+    #[serde(skip)]
+    pub invalid: Option<String>,
+}
+
+/// `palette.toml` `theme` without failing the file: a bad shape is kept as
+/// [`ThemeTable::invalid`].
+pub fn lenient<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<ThemeSetting>, D::Error> {
+    let v = toml::Value::deserialize(d)?;
+    Ok(Some(match v.try_into::<ThemeSetting>() {
+        Ok(s) => s,
+        Err(_) => ThemeSetting::Table(ThemeTable {
+            invalid: Some(
+                "theme: want a name, or [theme] with name, dark, light and [theme.overrides]"
+                    .into(),
+            ),
+            ..ThemeTable::default()
+        }),
+    }))
 }
 
 impl ThemeSetting {
@@ -240,6 +259,12 @@ pub fn pick_name(
         }
         Some(s) => check(s.name().unwrap_or(DEFAULT_DARK), DEFAULT_DARK),
     };
+    if let Some(ThemeSetting::Table(ThemeTable {
+        invalid: Some(why), ..
+    })) = setting
+    {
+        problems.push(format!("{why}; using {DEFAULT_DARK}"));
+    }
     (name, problems)
 }
 
@@ -296,7 +321,14 @@ mod tests {
         );
         assert!(t.is_auto());
         assert_eq!(t.overrides().unwrap().len(), 2);
-        assert!(Settings::parse("[theme]\nnmae = \"x\"").is_err(), "typo");
+        // A bad theme never fails the file: problem + default, the rest of the file stays.
+        for bad in ["[theme]\nnmae = \"x\"", "theme = 3"] {
+            let s = Settings::parse(&format!("terminal = \"foot\"\n{bad}")).unwrap();
+            assert_eq!(s.terminal.as_deref(), Some("foot"));
+            let (n, p) = pick_name(s.theme.as_ref(), KNOWN, || None);
+            assert_eq!(n, "dark");
+            assert!(p[0].contains("theme: want"), "{p:?}");
+        }
         // Round trip (the CLI rewrites palette.toml).
         let s = Settings::parse("[theme]\nname = \"pastel\"\n[theme.overrides]\nfg = \"#000\"\n")
             .unwrap();

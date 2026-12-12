@@ -32,7 +32,12 @@ pub struct Settings {
     #[serde(default)]
     pub modes: BTreeMap<String, bool>,
     /// `theme = "<name>|auto"` or `[theme]` + `[theme.overrides]` (see `crate::theme`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// A malformed value never fails the whole file: it becomes a problem (`ThemeTable::invalid`).
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "crate::theme::lenient"
+    )]
     pub theme: Option<crate::theme::ThemeSetting>,
     /// Terminal command for `run_terminal` (else `$TERMINAL`, ghostty, foot, kitty, alacritty).
     #[serde(default)]
