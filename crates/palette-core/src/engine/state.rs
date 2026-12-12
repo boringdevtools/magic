@@ -275,6 +275,11 @@ pub struct Engine {
     note: Option<String>,
     toast: Option<Toast>,
     out: Vec<Out>,
+    /// Lane A / lane B state (plan palette-7 seams); read once those lanes land.
+    #[allow(dead_code)]
+    a: seam_a::AState,
+    #[allow(dead_code)]
+    b: seam_b::BState,
 }
 
 fn ellipsis_free(s: &str) -> &str {
@@ -355,6 +360,8 @@ impl Engine {
             note: None,
             toast: None,
             out: Vec::new(),
+            a: seam_a::AState::default(),
+            b: seam_b::BState::default(),
         };
         e.rebuild();
         e
@@ -474,6 +481,8 @@ impl Engine {
         self.due.clear();
         self.reqs
             .retain(|_, r| matches!(r.kind, ReqKind::Action { .. }));
+        self.a_flush();
+        self.b_reset();
     }
 
     fn reset_view(&mut self) {
@@ -548,11 +557,18 @@ impl Engine {
             if let Some(p) = &mut self.prompt {
                 p.error = None;
             }
+            if self.a_prompt_text() {
+                return;
+            }
             self.selected = 0;
             self.rebuild();
             return;
         }
         if matches!(self.level, Level::Main) {
+            if let Some(r) = self.a_rewrite(&self.text) {
+                self.text = r.text;
+                self.cursor = self.char_len();
+            }
             let prefixes = self.prefixes();
             let refs: Vec<&str> = prefixes.iter().map(String::as_str).collect();
             match prefix::parse(&self.text, &refs) {
@@ -618,6 +634,9 @@ impl Engine {
     }
 
     fn command(&mut self, c: Command) -> bool {
+        if let Some(used) = self.b_key(c) {
+            return used;
+        }
         if self.detail.is_some() {
             if c == Command::Back {
                 self.detail = None;
@@ -680,7 +699,10 @@ impl Engine {
             }
             Command::Home => self.cursor = 0,
             Command::End => self.cursor = self.char_len(),
-            Command::Shortcut(k) => return self.shortcut(k),
+            Command::Shortcut(k) => {
+                // Item action keys first; lane A gets the keys nothing used (Alt+1..9, pin).
+                return self.shortcut(k) || self.a_key(c).unwrap_or(false);
+            }
         }
         true
     }
@@ -1035,6 +1057,7 @@ impl Engine {
                 self.query_level(false);
             }
         }
+        self.b_poll(now);
         self.pump();
     }
 
@@ -1044,7 +1067,7 @@ impl Engine {
 
     /// When the next debounced query is due.
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.due.iter().map(|d| d.at).min()
+        self.due.iter().map(|d| d.at).chain(self.b_deadline()).min()
     }
 
     /// Requests still waiting for a terminal message (plus debounced ones).
@@ -1145,6 +1168,10 @@ impl Engine {
 
     fn apply(&mut self, a: Answer) {
         let msg = a.msg;
+        if let PluginMsg::Preview { id, .. } = &msg {
+            let id = *id;
+            return self.b_preview_answer(id, msg);
+        }
         match msg {
             PluginMsg::Effect { rid, effect } => return self.effect(a.mode, rid, effect),
             PluginMsg::Editor { .. } => {
@@ -1442,6 +1469,9 @@ impl Engine {
                 let Some(r) = self.recents.global.get(i).cloned() else {
                     return;
                 };
+                if self.a_recent(&r) {
+                    return;
+                }
                 self.recents.remember(r.clone());
                 self.save_recents();
                 if let Some(url) = r.url {
@@ -1508,6 +1538,9 @@ impl Engine {
 
     /// REF `chooseItem`: remember, then url → open + hide, copy → copy + hide, else ask the mode.
     fn choose_item(&mut self, mode: usize, item: Item) {
+        if self.a_confirm(mode, &item, "default") {
+            return;
+        }
         let children_only =
             item.children && item.url.is_none() && item.copy.is_none() && item.actions.is_empty();
         let meta = self.modes[mode].meta().clone();
@@ -1537,9 +1570,14 @@ impl Engine {
                 self.out.push(Out::Effect {
                     mode: meta.id,
                     rid: None,
-                    effect: Effect::Copy { text, keep: false },
+                    effect: Effect::Copy {
+                        text,
+                        keep: false,
+                        secret: false,
+                    },
                 });
             }
+            self.a_chosen(mode, &item);
             self.out.push(Out::Hide);
             self.hide();
             return;
@@ -1565,6 +1603,8 @@ impl Engine {
             item: Some(item.id.clone()),
             inputs: BTreeMap::new(),
         };
+        // Before the dispatch only because `send_action` takes the title by value.
+        self.a_chosen(mode, &item);
         self.send_action(mode, item.title, a);
     }
 
@@ -1597,6 +1637,10 @@ impl Engine {
             inputs: BTreeMap::new(),
         };
         let title = act.title.clone();
+        if self.a_confirm(mode, &item, &a.action) {
+            return true;
+        }
+        self.a_chosen(mode, &item);
         self.send_action(mode, title, a);
         true
     }
@@ -1684,6 +1728,9 @@ impl Engine {
             return;
         }
         let Some(p) = self.prompt.take() else { return };
+        if self.a_prompt_done(&p) {
+            return;
+        }
         let inputs: BTreeMap<String, String> = p
             .steps
             .iter()
@@ -1730,7 +1777,8 @@ impl Engine {
 
     /// Ranked rows for a slot's items, with highlights and sections from `item.section`.
     fn item_entries(&mut self, mode: usize, items: &[Item], query: &str) -> Vec<Entry> {
-        let ranked = self.ranker.rank(items, query);
+        let bonus: Vec<f32> = items.iter().map(|i| self.a_bonus(mode, i)).collect();
+        let ranked = self.ranker.rank_bonus(items, query, &bonus);
         ranked
             .into_iter()
             .take(MAX_ITEMS)
@@ -1801,10 +1849,17 @@ impl Engine {
                 }
             }
         }
+        self.b_selection_changed();
     }
 
     fn rebuild_main(&mut self) {
-        let q = self.text.trim().to_lowercase();
+        let typed = self.text.trim().to_string();
+        let mut root = Vec::new();
+        if typed.is_empty() {
+            self.a_root_empty(&mut root);
+        }
+        self.push_section("", root);
+        let q = typed.to_lowercase();
         let has = |s: &str| s.to_lowercase().contains(&q);
         // Recent (global)
         let recent: Vec<Entry> = self
@@ -1822,6 +1877,11 @@ impl Engine {
             })
             .collect();
         self.push_section("Recent", recent);
+        if !typed.is_empty() {
+            let mut root = Vec::new();
+            self.a_root_rows(&typed, &mut root);
+            self.push_section("", root);
+        }
         let order: Vec<usize> = {
             let mut first: Vec<usize> = Vec::new();
             for (i, m) in self.modes.iter().enumerate() {
@@ -1847,7 +1907,11 @@ impl Engine {
             })
             .collect();
         self.push_section("Actions", acts);
+        let fallback = self.a_fallback(&typed);
         for id in [CONVERT, SEARCH] {
+            if id == SEARCH && fallback.is_some() {
+                continue;
+            }
             if let Some(i) = self.mode_index(id)
                 && self.modes[i].meta().main
             {
@@ -1855,8 +1919,9 @@ impl Engine {
             }
         }
         // Offers: what is typed, to each mode that submits.
-        let typed = self.text.trim().to_string();
-        if !typed.is_empty() {
+        if let Some(rows) = fallback {
+            self.push_section("", rows);
+        } else if !typed.is_empty() {
             let offers: Vec<Entry> = self
                 .modes
                 .iter()
@@ -2264,6 +2329,12 @@ impl Engine {
             .map(|d| (d.title.as_str(), d.text.as_str(), d.format))
     }
 }
+
+// Plan palette-7 seams: lane A and lane B hooks (children, so they see the private state).
+#[path = "seam_a.rs"]
+mod seam_a;
+#[path = "seam_b.rs"]
+mod seam_b;
 
 #[cfg(test)]
 #[path = "state_tests.rs"]

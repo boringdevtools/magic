@@ -143,6 +143,7 @@ impl KMode for Prompts {
         cx.effect(Effect::Copy {
             text: body,
             keep: false,
+            secret: false,
         });
         req.done(Some("Copied".into()));
         Ok(())

@@ -4,9 +4,9 @@
 //!
 //! Owner: T2.1 (docs/plans/palette-3-plan.md).
 
-use super::{Ctx, Links, Mode, ModeMeta, Query, Sink};
-use crate::link::build as build_link_url;
-use crate::proto::{Item, LinkEntry};
+use palette_core::link::build as build_link_url;
+use palette_core::modes::{Ctx, Links, Mode, ModeMeta, Query, Sink};
+use palette_core::proto::{Item, LinkEntry};
 
 pub struct Tools {
     meta: ModeMeta,
@@ -75,7 +75,7 @@ pub fn new(ctx: Ctx) -> Box<dyn Mode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proto::PluginMsg;
+    use palette_core::proto::PluginMsg;
 
     fn tool(p: &str, name: &str, url: &str) -> LinkEntry {
         LinkEntry {
@@ -114,7 +114,7 @@ mod tests {
         };
         assert_eq!(prefixes(&links), vec!["ki", "i"]);
         let mut m = Tools {
-            meta: crate::modes::builtin_metas()
+            meta: crate::metas()
                 .into_iter()
                 .find(|m| m.id == "tools")
                 .unwrap(),

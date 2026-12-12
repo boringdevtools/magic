@@ -9,8 +9,8 @@
 use std::ffi::OsString;
 use std::process::{Command, Stdio};
 
-use super::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
-use crate::proto::{Badge, Effect, Item, PromptStep, StepKind, Tone};
+use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
+use palette_core::proto::{Badge, Effect, Item, PromptStep, StepKind, Tone};
 
 /// How long a connection may take before `nmcli` gives up; its own default is 90 s.
 const CONNECT_WAIT_SECONDS: &str = "30";
@@ -389,9 +389,9 @@ fn finish_connect(nm: &Nmcli, ssid: &str, password: Option<&str>, sink: &Sink) {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use crate::modes::{Answer, Links};
-    use crate::paths::{Env, Paths};
-    use crate::proto::PluginMsg;
+    use palette_core::modes::{Answer, Links};
+    use palette_core::paths::{Env, Paths};
+    use palette_core::proto::PluginMsg;
     use std::path::{Path, PathBuf};
     use std::sync::mpsc::Receiver;
     use std::time::Duration;
@@ -445,10 +445,7 @@ esac
             }
         }
         fn mode(&self) -> Wifi {
-            let meta = crate::modes::builtin_metas()
-                .into_iter()
-                .find(|m| m.id == "wifi")
-                .unwrap();
+            let meta = crate::metas().into_iter().find(|m| m.id == "wifi").unwrap();
             let built = new(Ctx {
                 meta: meta.clone(),
                 paths: Paths::from(&Env::default()),

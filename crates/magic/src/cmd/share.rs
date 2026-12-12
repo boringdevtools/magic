@@ -16,7 +16,7 @@ mod portal;
 mod server;
 mod state;
 pub(crate) mod wlinput;
-pub(crate) mod wm;
+pub use magic_sys::wm;
 
 use anyhow::{Context, Result, anyhow, bail};
 use args::{Action, Backend, Opts};
@@ -75,7 +75,7 @@ fn pick_target(mut o: Opts) -> Result<Option<Opts>> {
     let listed = wm.clients().and_then(|c| Ok((c, wm.monitors()?)));
     let (clients, monitors) = match listed {
         Ok(l) => l,
-        Err(e) if o.pick => return Err(e),
+        Err(e) if o.pick => return Err(e.into()),
         Err(e) => {
             eprintln!("share: picker unavailable ({e}); using the default target");
             return Ok(Some(o));
@@ -478,6 +478,17 @@ fn open_browser(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wm_reexport_compiles() {
+        let w: crate::cmd::share::wm::Wm = crate::cmd::share::wm::Wm::Sway;
+        let t = crate::cmd::share::wlinput::tools_reason(
+            w,
+            |_| true,
+            &crate::cmd::share::wlinput::YdotoolSocket::NotUsable { tried: vec![] },
+        );
+        assert!(t.is_ok());
+    }
 
     #[test]
     fn tokens_differ() {

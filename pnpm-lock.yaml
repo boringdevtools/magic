@@ -199,12 +199,20 @@ importers:
 
   crates/magic:
     dependencies:
+      '@boringdevtools/magic-sys':
+        specifier: workspace:*
+        version: link:../magic-sys
       '@boringdevtools/palette-core':
         specifier: workspace:*
         version: link:../palette-core
 
+  crates/magic-sys: {}
+
   crates/magic-palette:
     dependencies:
+      '@boringdevtools/palette-base':
+        specifier: workspace:*
+        version: link:../palette-base
       '@boringdevtools/palette-core':
         specifier: workspace:*
         version: link:../palette-core
@@ -214,6 +222,12 @@ importers:
       '@boringdevtools/palette-kaihuman':
         specifier: workspace:*
         version: link:../palette-kaihuman
+
+  crates/palette-base:
+    dependencies:
+      '@boringdevtools/palette-core':
+        specifier: workspace:*
+        version: link:../palette-core
 
   crates/palette-core: {}
 

@@ -104,6 +104,13 @@ impl Ranker {
         idx
     }
 
+    /// [`Ranker::rank`] plus a usage bonus per item (`bonus[i]` for `items[i]`, all 0 = none),
+    /// applied inside a tier by lane A (plan palette-7 U3). Until then the bonus is ignored.
+    pub fn rank_bonus(&mut self, items: &[Item], query: &str, bonus: &[f32]) -> Vec<Ranked> {
+        let _ = bonus;
+        self.rank(items, query)
+    }
+
     /// Rank a mode's items for `query`: plugin order when any item carries `score`, else the word
     /// tiers, then the fuzzy tier. Empty query = all items in order.
     pub fn rank(&mut self, items: &[Item], query: &str) -> Vec<Ranked> {

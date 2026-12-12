@@ -1,0 +1,222 @@
+//! magic palette built-in modes that are not engine plumbing (plan docs/plans/palette-7-plan.md,
+//! lane 0): `register` adds them to a core [`Registry`] in help order. Linked by `magic-palette`
+//! only; `magic` and `palette-kaihuman` never depend on this crate.
+
+pub mod ask;
+pub mod claude_code;
+pub mod convert;
+pub mod files;
+pub mod symbols;
+pub mod tools;
+pub mod translate;
+pub mod wifi;
+
+use palette_core::modes::{ModeMeta, Registry, meta};
+use palette_core::paths::Paths;
+use palette_core::settings::BaseCfg;
+
+/// Every (mode id, prefix) this crate can register, on every OS (`wifi` only runs on Linux but
+/// its prefix is reserved everywhere). Each prefix is in `palette_core::modes::RESERVED_PREFIXES`.
+pub const PREFIXES: &[(&str, &str)] = &[
+    ("ask", "a"),
+    ("convert", "k"),
+    ("symbols", "s"),
+    ("files", "o"),
+    ("translate", "t"),
+    ("wifi", "w"),
+    ("claude_code", "c"),
+];
+
+/// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
+/// line at the end.
+pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
+    let _ = paths; // for modes that scan at registration time (none yet)
+    let mut add = |m: ModeMeta, new| {
+        if !cfg.disable.contains(&m.id) {
+            reg.add(m, new);
+        }
+    };
+    add(meta("ask", "a", "Ask", "Ask an assistant"), ask::new);
+    add(
+        ModeMeta {
+            recents: false,
+            // Owns TOOL_PREFIXES and contributed tools; the engine expands them (T1.1, T2.1).
+            ..meta("tools", "", "Link tools", "")
+        },
+        tools::new,
+    );
+    add(
+        ModeMeta {
+            main: true,
+            recents: false,
+            ..meta(
+                "convert",
+                "k",
+                "Convert",
+                "A color, number, sum, date, quantity (5 km) or text: Enter copies",
+            )
+        },
+        convert::new,
+    );
+    add(
+        meta(
+            "symbols",
+            "s",
+            "Symbols",
+            "Search arrows, math, currency, emoji, kaomoji",
+        ),
+        symbols::new,
+    );
+    add(
+        ModeMeta {
+            submit: true,
+            ..meta("files", "o", "Local files", "File name, c: content, a: all")
+        },
+        files::new,
+    );
+    add(
+        ModeMeta {
+            submit: true,
+            history: true,
+            ..meta(
+                "translate",
+                "t",
+                "Translate",
+                "Text to translate (fr: for one language)",
+            )
+        },
+        translate::new,
+    );
+    if cfg!(target_os = "linux") {
+        add(meta("wifi", "w", "Wi-Fi", "Search networks"), wifi::new);
+    }
+    add(
+        meta(
+            "claude_code",
+            "c",
+            "Claude Code",
+            "Repository for a Claude Code session",
+        ),
+        claude_code::new,
+    );
+}
+
+/// `palette.toml: base.disable: unknown mode "x"` for each id that is not a base mode.
+pub fn problems(cfg: &BaseCfg) -> Vec<String> {
+    let known: Vec<String> = all().metas().into_iter().map(|m| m.id).collect();
+    cfg.disable
+        .iter()
+        .filter(|d| !known.contains(d))
+        .map(|d| format!("palette.toml: base.disable: unknown mode {d:?}"))
+        .collect()
+}
+
+/// Core and base built-ins with nothing disabled.
+fn all() -> Registry {
+    let mut r = Registry::new();
+    register(
+        &mut r,
+        &Paths::from(&palette_core::paths::Env::default()),
+        &BaseCfg::default(),
+    );
+    r
+}
+
+/// Metadata of every built-in, nothing disabled (tests of the modes look their own up here).
+pub fn metas() -> Vec<ModeMeta> {
+    all().metas()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use palette_core::modes::{Links, RESERVED_PREFIXES, TOOL_PREFIXES};
+    use palette_core::paths::Env;
+
+    #[test]
+    fn registry_lists_every_builtin() {
+        let ids: Vec<String> = metas().into_iter().map(|m| m.id).collect();
+        let mut want = vec![
+            "search",
+            "ask",
+            "tools",
+            "convert",
+            "symbols",
+            "files",
+            "translate",
+            "claude_code",
+            "runner",
+        ];
+        if cfg!(target_os = "linux") {
+            want.insert(7, "wifi");
+        }
+        assert_eq!(ids, want);
+        let paths = Paths::from(&Env::default());
+        let modes = all().build(&paths, &Links::default());
+        assert_eq!(modes.len(), want.len());
+        for (m, id) in modes.iter().zip(&want) {
+            assert_eq!(m.meta().id, *id);
+        }
+    }
+
+    #[test]
+    fn prefixes_unique() {
+        let builtin: Vec<String> = metas()
+            .into_iter()
+            .map(|m| m.prefix)
+            .filter(|p| !p.is_empty())
+            .collect();
+        let mut uniq = builtin.clone();
+        uniq.sort();
+        uniq.dedup();
+        assert_eq!(uniq.len(), builtin.len(), "{builtin:?}");
+        for m in metas().into_iter().filter(|m| !m.prefix.is_empty()) {
+            assert!(
+                PREFIXES.contains(&(m.id.as_str(), m.prefix.as_str())),
+                "{} >{} missing from PREFIXES",
+                m.id,
+                m.prefix
+            );
+        }
+    }
+
+    #[test]
+    fn reserved_prefixes_match_base() {
+        let mut want: Vec<&str> = PREFIXES
+            .iter()
+            .map(|(_, p)| *p)
+            .chain(TOOL_PREFIXES.iter().copied())
+            .collect();
+        want.sort();
+        want.dedup();
+        assert_eq!(RESERVED_PREFIXES, want.as_slice());
+        assert!(
+            RESERVED_PREFIXES.contains(&"w"),
+            "wifi reserved on every OS"
+        );
+    }
+
+    #[test]
+    fn base_disable_removes_mode_and_prefix() {
+        let cfg = BaseCfg {
+            disable: vec!["wifi".into(), "symbols".into(), "nope".into()],
+        };
+        let mut r = Registry::new();
+        register(&mut r, &Paths::from(&Env::default()), &cfg);
+        let metas = r.metas();
+        assert!(metas.iter().all(|m| m.id != "symbols" && m.id != "wifi"));
+        assert!(metas.iter().all(|m| m.prefix != "s" && m.prefix != "w"));
+        assert!(metas.iter().any(|m| m.id == "ask"));
+        assert_eq!(
+            problems(&cfg),
+            ["palette.toml: base.disable: unknown mode \"nope\""]
+        );
+        // The engine no longer enters `>s`.
+        let paths = Paths::from(&Env::default());
+        let mut e =
+            palette_core::engine::state::Engine::new(r.build(&paths, &Links::default()), None);
+        e.show();
+        e.set_text(">s arrow");
+        assert!(e.all_rows().iter().all(|row| !row.title.contains('→')));
+    }
+}

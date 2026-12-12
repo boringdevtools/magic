@@ -13,13 +13,14 @@ use std::fmt;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
-pub use effect::{Effect, Perm};
+pub use effect::{Effect, Perm, TypeHow};
 pub use item::{
-    Badge, Choice, Contribute, Item, ItemAction, LinkEntry, LinkParam, PromptStep, StepKind, Tone,
+    Badge, Choice, Contribute, Item, ItemAction, ItemImage, LinkEntry, LinkParam, PromptStep,
+    StepKind, Tone,
 };
 pub use msg::{
     Cursor, DetailFormat, Dirs, EditorEvent, EditorExt, EventName, HostEditorExt, HostMsg,
-    PluginMsg, Stream, Syntax,
+    PluginMsg, PreviewFormat, Stream, Syntax,
 };
 
 /// The protocol version in `hello.v` / `ready.v` and the manifest's `protocol`.
@@ -40,6 +41,15 @@ pub const CAP_TERMINAL: &str = "terminal";
 pub const CAP_NOTIFY: &str = "notify";
 pub const CAP_CLIPBOARD: &str = "clipboard";
 pub const CAP_TTY: &str = "tty";
+/// Round-4 caps (plan palette-7 section 3): announced only once the host can serve them.
+pub const CAP_CONFIRM: &str = "confirm";
+pub const CAP_PREVIEW: &str = "preview";
+pub const CAP_TYPE_TEXT: &str = "type_text";
+pub const CAP_ROW_IMAGES: &str = "row_images";
+/// Caps the host adds to `hello.caps` only when usable (not in [`CAPS`]).
+pub const CAPS_OPTIONAL: &[&str] = &[CAP_CONFIRM, CAP_PREVIEW, CAP_TYPE_TEXT, CAP_ROW_IMAGES];
+/// Preview text cap (the host cuts longer text).
+pub const MAX_PREVIEW: usize = 64 * 1024;
 /// The host edits text itself (`editor` fields `rev`, `base_rev`, `keys`, …; event `save`).
 pub const CAP_EDITOR_BUILTIN: &str = "editor_builtin";
 /// Every capability a host may announce.
@@ -279,7 +289,7 @@ mod tests {
                 names.insert(effect.name());
             }
         }
-        assert_eq!(names.len(), 12, "{names:?}");
+        assert_eq!(names.len(), 13, "{names:?}");
     }
 
     #[test]
@@ -363,6 +373,75 @@ mod tests {
         assert_eq!(fl.pending().count(), 0, "every id ended");
     }
 
+    /// Every JSON line of plan palette-7 section 3 (effects in the v1 flat encoding).
+    const ADDITIONS: &[&str] = &[
+        r#"{"type":"items","id":1,"items":[{"id":"off","title":"Power off","confirm":"Power off now?","preview":true,"ephemeral":true,"image":{"name":"firefox"}}],"more":false,"replace":false}"#,
+        r#"{"type":"items","id":2,"items":[{"id":"a","title":"A","actions":[{"id":"rm","title":"Delete","key":"ctrl+d","confirm":"Delete entry?","destructive":true}],"image":{"path":"/abs/icon.png"}}],"more":false,"replace":false}"#,
+        r##"{"type":"preview","id":41,"item":"/home/u/a.md","title":"a.md","format":"md","text":"# A"}"##,
+        r#"{"type":"preview","id":42,"item":"firefox.desktop","format":"kv","text":"","kv":[["Exec","firefox %u"],["File","/usr/share/applications/firefox.desktop"]]}"#,
+        r#"{"type":"effect","rid":"r1","do":"type_text","text":"😀","how":"type"}"#,
+        r#"{"type":"effect","do":"type_text","text":"x","how":"paste"}"#,
+        r#"{"type":"effect","do":"copy","text":"hunter2","secret":true}"#,
+    ];
+
+    #[test]
+    fn proto_additions_roundtrip() {
+        for line in ADDITIONS {
+            let m = decode_plugin(line).unwrap_or_else(|e| panic!("{e}: {line}"));
+            assert_eq!(&encode(&m), line);
+        }
+        let host = r#"{"type":"preview","id":41,"mode":"files","item":"/home/u/a.md"}"#;
+        assert_eq!(encode(&decode_host(host).unwrap()), host);
+        // `how` defaults to type; the answer ends its id.
+        let m = decode_plugin(r#"{"type":"effect","do":"type_text","text":"x"}"#).unwrap();
+        assert!(matches!(
+            m,
+            PluginMsg::Effect {
+                effect: Effect::TypeText {
+                    how: TypeHow::Type,
+                    ..
+                },
+                ..
+            }
+        ));
+        let p = decode_plugin(ADDITIONS[2]).unwrap();
+        assert!(p.is_terminal() && p.id() == Some(41));
+        let mut fl = Inflight::default();
+        fl.open(&decode_host(host).unwrap());
+        assert_eq!(fl.accept(&p), Verdict::Accept);
+        assert_eq!(fl.pending().count(), 0);
+        for c in CAPS_OPTIONAL {
+            assert!(!CAPS.contains(c), "{c} is announced only when usable");
+        }
+    }
+
+    #[test]
+    fn old_lines_still_parse() {
+        // Every existing golden decodes and re-encodes unchanged with the new optional fields.
+        for e in std::fs::read_dir(fixtures()).unwrap() {
+            let name = e.unwrap().file_name().into_string().unwrap();
+            for line in lines(&name) {
+                let back = match name.split('-').next() {
+                    Some("host") => decode_host(&line).map(|m| encode(&m)),
+                    Some("plugin") => decode_plugin(&line).map(|m| encode(&m)),
+                    _ => continue,
+                };
+                assert_eq!(back.unwrap(), line, "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn effect_perm_type_text_needs_input() {
+        let t = Effect::TypeText {
+            text: "x".into(),
+            how: TypeHow::Paste,
+        };
+        assert_eq!(t.permission(), Some(Perm::Input));
+        assert_eq!(t.cap(), Some(CAP_TYPE_TEXT));
+        assert_eq!(t.name(), "type_text");
+    }
+
     #[test]
     fn effect_permissions() {
         let run = Effect::RunBackground {
@@ -421,6 +500,7 @@ mod tests {
             id: "x".into(),
             title: "X".into(),
             key: None,
+            ..ItemAction::default()
         });
         assert!(!i.host_enter());
     }

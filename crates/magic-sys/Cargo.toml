@@ -1,0 +1,12 @@
+[package]
+name = "magic-sys"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "System helpers shared by magic and the palette: compositor window lists (runs hyprctl/swaymsg), input tool plans, keysyms, .desktop parsing; no deps beyond serde_json"
+
+[lints]
+workspace = true
+
+[dependencies]
+serde_json = "1"

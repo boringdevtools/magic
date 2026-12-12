@@ -18,6 +18,7 @@ keyring = ["dep:secret-service", "dep:security-framework", "dep:tokio"]
 onepassword = []
 
 [dependencies]
+magic-sys = { path = "../magic-sys" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 cascivo-tui = "0.2"

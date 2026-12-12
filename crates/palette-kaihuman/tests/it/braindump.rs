@@ -213,7 +213,7 @@ fn save_as_goes_through_the_host_and_copy_is_an_effect() {
     assert_eq!(toast(&p.until_terminal(1)), "Saved to release-plan.md");
     let m = p.ask(json!({"type":"action","id":2,"action":"default","item":"braindumps:copy:5"}));
     assert!(
-        matches!(&m[0], PluginMsg::Effect { effect: Effect::Copy { text, keep: true }, .. } if text.starts_with("# Release"))
+        matches!(&m[0], PluginMsg::Effect { effect: Effect::Copy { text, keep: true , secret: false}, .. } if text.starts_with("# Release"))
     );
     assert_eq!(toast(&m), "Copied");
     p.close();

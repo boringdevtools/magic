@@ -2826,6 +2826,7 @@ dependencies = [
  "flate2",
  "getrandom 0.4.3",
  "linux-keyutils",
+ "magic-sys",
  "nix 0.31.4",
  "palette-core",
  "ratatui",
@@ -2859,6 +2860,7 @@ dependencies = [
  "cascivo-html",
  "cascivo-tui",
  "keyboard-types",
+ "palette-base",
  "palette-core",
  "palette-edit",
  "palette-kaihuman",
@@ -2870,6 +2872,13 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "wayland-protocols",
  "winit",
+]
+
+[[package]]
+name = "magic-sys"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]
@@ -3450,6 +3459,17 @@ dependencies = [
  "libm",
  "palette_derive",
  "palette_math",
+]
+
+[[package]]
+name = "palette-base"
+version = "0.1.0"
+dependencies = [
+ "jiff",
+ "palette-core",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]

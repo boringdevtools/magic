@@ -1,0 +1,14 @@
+{
+  "name": "@boringdevtools/palette-base",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "lint": "cargo clippy -p palette-base --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p palette-base --check",
+    "typecheck": "cargo check -p palette-base --all-targets",
+    "test": "cargo nextest run -p palette-base"
+  },
+  "dependencies": {
+    "@boringdevtools/palette-core": "workspace:*"
+  }
+}

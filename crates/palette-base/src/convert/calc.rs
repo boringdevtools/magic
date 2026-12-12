@@ -1,7 +1,7 @@
 //! Convert: number bases (`0x1f`, `0b101`, `0o17`, plain integers in `>k`) and arithmetic.
 
 use super::{item, js_num, time::is_iso_date, to_precision};
-use crate::proto::Item;
+use palette_core::proto::Item;
 
 /// Big unsigned integer, little-endian base 2^32 limbs.
 fn parse_radix(digits: &str, radix: u32) -> Option<Vec<u32>> {
@@ -283,7 +283,7 @@ pub(super) fn math_items(text: &str) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modes::convert::tests::{groups, values};
+    use crate::convert::tests::{groups, values};
 
     #[test]
     fn prefixed_numbers_into_the_other_bases() {

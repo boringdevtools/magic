@@ -10,6 +10,7 @@
     "test": "bash ../../scripts/palette-deps.sh && cargo nextest run -p magic-palette"
   },
   "dependencies": {
+    "@boringdevtools/palette-base": "workspace:*",
     "@boringdevtools/palette-core": "workspace:*",
     "@boringdevtools/palette-edit": "workspace:*",
     "@boringdevtools/palette-kaihuman": "workspace:*"

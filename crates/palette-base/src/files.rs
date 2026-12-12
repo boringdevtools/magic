@@ -14,8 +14,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use super::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
-use crate::proto::{Effect, Item};
+use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
+use palette_core::proto::{Effect, Item};
 
 /// Hits listed per kind of search; names and contents each get this many.
 const LIMIT: usize = 25;
@@ -517,9 +517,9 @@ impl Mode for Files {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modes::{Answer, Links};
-    use crate::paths::{Env, Paths};
-    use crate::proto::PluginMsg;
+    use palette_core::modes::{Answer, Links};
+    use palette_core::paths::{Env, Paths};
+    use palette_core::proto::PluginMsg;
     use std::sync::mpsc::Receiver;
 
     /// A home directory of its own per test (not hidden: `grep` skips those).
@@ -581,7 +581,7 @@ mod tests {
     }
 
     fn mode(tree: &Tree, tools: Tools) -> Files {
-        let meta = crate::modes::builtin_metas()
+        let meta = crate::metas()
             .into_iter()
             .find(|m| m.id == "files")
             .unwrap();
@@ -661,7 +661,7 @@ mod tests {
 
     #[test]
     fn is_o_and_submit() {
-        let meta = crate::modes::builtin_metas()
+        let meta = crate::metas()
             .into_iter()
             .find(|m| m.id == "files")
             .unwrap();

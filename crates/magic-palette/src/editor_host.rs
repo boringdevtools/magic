@@ -629,7 +629,11 @@ impl<E: Core> Host<E> {
             }
         }
         if let Some(text) = out.clipboard.take() {
-            res.push(Out::Effect(Effect::Copy { text, keep: true }));
+            res.push(Out::Effect(Effect::Copy {
+                text,
+                keep: true,
+                secret: false,
+            }));
         }
         res
     }
@@ -1060,7 +1064,8 @@ mod tests {
             o,
             vec![Out::Effect(Effect::Copy {
                 text: "sel".into(),
-                keep: true
+                keep: true,
+                secret: false
             })]
         );
     }

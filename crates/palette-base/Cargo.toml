@@ -1,0 +1,18 @@
+[package]
+name = "palette-base"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "magic palette built-in modes (ask, tools, convert, symbols, files, translate, wifi, claude_code); linked by magic-palette only"
+
+[lints]
+workspace = true
+
+[dependencies]
+palette-core = { path = "../palette-core" }
+serde_json = "1"
+ureq = "3"
+jiff = "0.2"
+
+[dev-dependencies]
+tempfile = "3"

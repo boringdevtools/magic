@@ -38,6 +38,7 @@ fn item(path: &str, index: usize, e: &CommandEntry) -> Item {
         id: id.into(),
         title: title.into(),
         key: None,
+        ..ItemAction::default()
     };
     Item {
         subtitle: Some(subtitle(&e.tags, &e.command)),
@@ -149,6 +150,7 @@ impl KMode for Commands {
                 cx.effect(Effect::Copy {
                     text: command,
                     keep: false,
+                    secret: false,
                 });
                 req.done(Some("Copied".into()));
             }

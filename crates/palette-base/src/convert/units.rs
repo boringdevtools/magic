@@ -4,7 +4,7 @@
 //! counterparts in table order).
 
 use super::{Cur, formatted, item, js_num, js_round};
-use crate::proto::Item;
+use palette_core::proto::Item;
 
 #[derive(PartialEq, Clone, Copy)]
 enum Dim {
@@ -508,7 +508,7 @@ pub(super) fn unit_items(text: &str) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modes::convert::{conversion_items, tests::values};
+    use crate::convert::{conversion_items, tests::values};
 
     #[test]
     fn table_is_complete() {

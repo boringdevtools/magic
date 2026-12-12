@@ -115,6 +115,7 @@ impl Mode for DeclMode {
                 sink.effect(Effect::Copy {
                     text: c.clone(),
                     keep: false,
+                    secret: false,
                 });
             }
             sink.done(None);

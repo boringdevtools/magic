@@ -121,6 +121,58 @@ within ± 5 % of the numbers recorded before task 1 (paste both); `perf_binary_s
 target yet). Docs: `crates/palette-base/AGENTS.md`, `crates/magic-sys/AGENTS.md`, crate graph in
 `project.md`. Unverified: none new.
 
+**Lane 0 result (done; deviations, read before starting a wave-1 lane).**
+
+- Registry: `palette_core::modes::Registry` (`new()` = `search` first, `runner` last; `add(meta,
+  ctor)`, `metas()` without construction, `build(paths, links)`); `modes::meta(id, prefix,
+  title, placeholder)` builds a default `ModeMeta`. `palette_base::register(reg, paths,
+  &settings.base)`, `palette_base::problems(&BaseCfg)` (the `base.disable` problem line, printed
+  by `app.rs`), `palette_base::metas()` (tests). `builtins()` / `builtin_metas()` are gone.
+  `reserved_prefixes()` stays as a wrapper over the const.
+- `[base]` and the other section 4 tables are `Settings` fields `alias`, `prefix`, `fallback`
+  (`FallbackCfg.order: Option<Vec>`), `quicklinks` (`[[quicklink]]`), `base` (`BaseCfg`),
+  `clipboard` (`ClipboardCfg`, all `Option`), `input` (`InputCfg.paste_key: Option<String>`, a
+  string so a bad value is a problem line). No validation yet (lanes A, C, D, E own it).
+- Wire: effects stay in the v1 flat encoding (`{"type":"effect","rid":"r1","do":"type_text",
+  "text":"😀","how":"type"}`), not the nested `"effect":{}` of section 3. Types:
+  `Effect::TypeText { text, how: TypeHow }`, `Effect::Copy { .., secret }`, `Perm::Input`,
+  `HostMsg::Preview { id, mode, item }`, `PluginMsg::Preview { id, item, title, format:
+  PreviewFormat, text, kv }` (terminal, has an id), `Item.{confirm, preview, ephemeral, image:
+  ItemImage}`, `ItemAction.{confirm, destructive}` (now `Default`), `CAP_{CONFIRM, PREVIEW,
+  TYPE_TEXT, ROW_IMAGES}`, `CAPS_OPTIONAL`, `MAX_PREVIEW`; manifest `min_palette`,
+  `ModeDecl.{preview, frecency}`, `ActionDecl.mode`, `Permissions.input`. Nothing announces or
+  acts on them: `type_text` gets the daemon's existing `type_text is not available yet` effect
+  error until lane C.
+- Seams: `engine/seam_a.rs`, `seam_b.rs` are child modules of `state.rs` (`#[path]`), so they see
+  the private fields, `Entry` and `Target`; lane state goes in `seam_a::AState` / `seam_b::BState`
+  (fields `Engine.a` / `Engine.b`). Hook signatures as in the table, with these details:
+  `a_rewrite(&self, text) -> Option<Rewrite { text }>` (cursor to the end; root only);
+  `a_bonus` is called per item before ranking and passed to the new
+  `Ranker::rank_bonus(items, query, &bonus)` (lane A owns `rank.rs`; bonus ignored until then);
+  `a_root_empty` rows lead the root (before Recent), `a_root_rows` follow Recent; `a_fallback`
+  replaces the `search` slot + offers (`convert` stays before it); `a_key` runs in the
+  `Command::Shortcut` arm only when no item action took the key; `a_chosen` runs just before `send_action` (it
+  takes the title by value) and on the host-enter path; `a_confirm(mode, &item, "default")` from `choose_item`, `a_confirm(mode, &item, action_id)` +
+  `a_chosen` from item-action shortcuts; extra hooks (review): `a_prompt_done(&PromptState) -> bool`
+  (last prompt step, before the `action` is sent; `true` = lane A's own confirm prompt handled it),
+  `a_prompt_text() -> bool` (text changed inside a prompt: plain digits), `a_recent(&Recent) ->
+  bool` (Enter on a global Recent row: record usage, `true` = confirm opened);
+  `b_preview_answer(id, msg)` gets every `PluginMsg::Preview` before other handling; `b_poll`
+  runs before `pump`; `next_deadline` = min(debounce, `b_deadline`).
+- Engine modules created empty: `engine/{alias,fallback,frecency,pins,root,panel,preview}.rs`,
+  `engine/idmap.rs` (`canonical`, `rewrite_recent`, `rewrite_open`).
+- magic-sys also holds `input.rs` (keysyms, `Button`, `Event`; `commands` needs them) and its own
+  small `Error`/`Result`/`Context` (no anyhow). Crates were created by copying the palette-edit
+  skeleton: `splice add rust-tool` refused (unrelated owned-file conflict on
+  `crates/magic/AGENTS.md`).
+- Perf (release, 4 vCPU; "before" on `6141063` ran while other builds loaded the CPU, so
+  "after" is lower): key → pixels p95 type @1 1.86 → 1.62 ms, @2 3.41 → 2.98 ms; scroll @2
+  3.36 → 2.92 ms; mode switch @2 1.93 → 1.77 ms. `perf_binary_size` 49.7 → 50.0 MB unstripped
+  (+0.3: palette-base split, `magic-sys`). `perf_toggle_and_idle_rss` and the e2e tests skipped
+  here (no sway/wtype in this container): unverified for lane 0.
+- `query_json_unchanged` lives in `magic-palette/src/query.rs` (golden
+  `fixtures/query-golden.jsonl`, 6 queries, `UPDATE_GOLDEN=1`).
+
 ## 3. Protocol v1 additions (exact shapes; all optional)
 
 ```jsonc

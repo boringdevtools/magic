@@ -178,6 +178,12 @@ pub enum HostMsg {
         id: u64,
     },
     Shutdown,
+    /// Sent when the selection settles on an item of a preview mode (cap `preview`).
+    Preview {
+        id: u64,
+        mode: String,
+        item: String,
+    },
 }
 
 impl HostMsg {
@@ -192,6 +198,7 @@ impl HostMsg {
         "event",
         "cancel",
         "shutdown",
+        "preview",
     ];
 
     /// The request id this message opens (`query`, `children`, `action`, `cli`).
@@ -200,7 +207,8 @@ impl HostMsg {
             HostMsg::Query { id, .. }
             | HostMsg::Children { id, .. }
             | HostMsg::Action { id, .. }
-            | HostMsg::Cli { id, .. } => Some(*id),
+            | HostMsg::Cli { id, .. }
+            | HostMsg::Preview { id, .. } => Some(*id),
             _ => None,
         }
     }
@@ -280,11 +288,34 @@ pub enum PluginMsg {
         id: Option<u64>,
         message: String,
     },
+    /// Terminal answer to `preview` `id`; dropped unless `id` and `item` are the pending ones.
+    Preview {
+        id: u64,
+        item: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+        format: PreviewFormat,
+        #[serde(default)]
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        kv: Vec<(String, String)>,
+    },
+}
+
+/// `preview.format`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewFormat {
+    Plain,
+    Md,
+    /// `kv` pairs as a table (`text` may add a paragraph).
+    Kv,
 }
 
 impl PluginMsg {
     pub const TYPES: &'static [&'static str] = &[
         "ready", "items", "prompt", "detail", "editor", "effect", "cli_out", "done", "error",
+        "preview",
     ];
 
     /// The request id this message answers, if any.
@@ -294,7 +325,8 @@ impl PluginMsg {
             | PluginMsg::Prompt { id, .. }
             | PluginMsg::Detail { id, .. }
             | PluginMsg::CliOut { id, .. }
-            | PluginMsg::Done { id, .. } => Some(*id),
+            | PluginMsg::Done { id, .. }
+            | PluginMsg::Preview { id, .. } => Some(*id),
             PluginMsg::Error { id, .. } => *id,
             _ => None,
         }
@@ -304,7 +336,10 @@ impl PluginMsg {
     pub fn is_terminal(&self) -> bool {
         match self {
             PluginMsg::Items { more, .. } => !more,
-            PluginMsg::Prompt { .. } | PluginMsg::Detail { .. } | PluginMsg::Done { .. } => true,
+            PluginMsg::Prompt { .. }
+            | PluginMsg::Detail { .. }
+            | PluginMsg::Done { .. }
+            | PluginMsg::Preview { .. } => true,
             PluginMsg::Error { id, .. } => id.is_some(),
             _ => false,
         }

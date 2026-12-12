@@ -52,6 +52,102 @@ pub struct Settings {
     pub assistants: Vec<LinkEntry>,
     #[serde(default, rename = "tool")]
     pub tools: Vec<LinkEntry>,
+    /// `[alias] ff = "apps:firefox.desktop"`: item (`mode:item`), mode id or URL with `{query}`
+    /// (lane A applies it; plan palette-7 section 4).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub alias: BTreeMap<String, String>,
+    /// `[prefix] wifi = "wf"`: a mode's prefix; `""` removes it (lane A).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub prefix: BTreeMap<String, String>,
+    /// `[fallback] order = [...]`; absent = today's order (lane A).
+    #[serde(default, skip_serializing_if = "FallbackCfg::is_empty")]
+    pub fallback: FallbackCfg,
+    /// `[[quicklink]]` rows in the root search (lane E).
+    #[serde(default, rename = "quicklink", skip_serializing_if = "Vec::is_empty")]
+    pub quicklinks: Vec<Quicklink>,
+    /// `[base] disable = ["wifi"]`: palette-base modes not registered.
+    #[serde(default, skip_serializing_if = "BaseCfg::is_empty")]
+    pub base: BaseCfg,
+    /// `[clipboard]` history (lane D validates `max` 1-1000).
+    #[serde(default, skip_serializing_if = "ClipboardCfg::is_empty")]
+    pub clipboard: ClipboardCfg,
+    /// `[input] paste_key` for `type_text` paste (lane C validates it).
+    #[serde(default, skip_serializing_if = "InputCfg::is_empty")]
+    pub input: InputCfg,
+}
+
+/// `[fallback]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct FallbackCfg {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub order: Option<Vec<String>>,
+}
+
+impl FallbackCfg {
+    pub fn is_empty(&self) -> bool {
+        *self == FallbackCfg::default()
+    }
+}
+
+/// One `[[quicklink]]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Quicklink {
+    pub name: String,
+    /// http(s), may contain `{query}`.
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+}
+
+/// `[base]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct BaseCfg {
+    /// Mode ids `palette_base::register` skips.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub disable: Vec<String>,
+}
+
+impl BaseCfg {
+    pub fn is_empty(&self) -> bool {
+        self.disable.is_empty()
+    }
+}
+
+/// `[clipboard]`; `None` = the lane's default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ClipboardCfg {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub days: Option<u32>,
+}
+
+impl ClipboardCfg {
+    pub fn is_empty(&self) -> bool {
+        *self == ClipboardCfg::default()
+    }
+}
+
+/// `[input]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputCfg {
+    /// `"ctrl+v"` or `"shift+insert"` (a string here so a bad value is a problem line, not a
+    /// parse error).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paste_key: Option<String>,
+}
+
+impl InputCfg {
+    pub fn is_empty(&self) -> bool {
+        *self == InputCfg::default()
+    }
 }
 
 /// `palette.toml` `editor`.
@@ -411,6 +507,57 @@ pub fn serialize_json(s: &JsonSettings) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn settings_new_tables() {
+        let text = r#"
+[alias]
+ff = "apps:firefox.desktop"
+[prefix]
+wifi = "wf"
+[fallback]
+order = ["search:google", "ask", "translate", "files", "run"]
+[[quicklink]]
+name = "GitHub search"
+url = "https://github.com/search?q={query}"
+alias = "gh"
+[base]
+disable = ["wifi"]
+[clipboard]
+history = true
+max = 200
+days = 7
+[input]
+paste_key = "ctrl+v"
+"#;
+        let s = Settings::parse(text).unwrap();
+        assert_eq!(s.alias["ff"], "apps:firefox.desktop");
+        assert_eq!(s.prefix["wifi"], "wf");
+        assert_eq!(s.fallback.order.as_ref().unwrap().len(), 5);
+        assert_eq!(s.quicklinks[0].alias.as_deref(), Some("gh"));
+        assert_eq!(s.base.disable, ["wifi"]);
+        assert_eq!(
+            (s.clipboard.history, s.clipboard.max, s.clipboard.days),
+            (Some(true), Some(200), Some(7))
+        );
+        assert_eq!(s.input.paste_key.as_deref(), Some("ctrl+v"));
+        // Round trip, and an empty file serialises none of the new tables.
+        let back = Settings::parse(&toml::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back, s);
+        let empty = toml::to_string(&Settings::new()).unwrap();
+        for t in [
+            "alias",
+            "prefix",
+            "fallback",
+            "quicklink",
+            "base",
+            "clipboard",
+            "input",
+        ] {
+            assert!(!empty.contains(t), "{t} in {empty}");
+        }
+        assert!(Settings::parse("[base]\nnope = 1").is_err());
+    }
+
     use super::*;
 
     fn tool(over: impl FnOnce(&mut LinkEntry)) -> LinkEntry {

@@ -109,6 +109,7 @@ impl Port for LivePort<'_> {
         self.cx.effect(Effect::Copy {
             text: text.into(),
             keep: true,
+            secret: false,
         });
     }
 
