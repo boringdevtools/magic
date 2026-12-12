@@ -1,8 +1,9 @@
+use crate::atuin::Pick;
 use crate::complete::Complete;
 use crate::history::{self, History};
 use crate::prompt::PromptText;
 use crate::prompt::git::GitCounts;
-use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind};
+use crossterm::event::{self, Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use std::io::{self, Write};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
@@ -29,16 +30,29 @@ pub enum Read {
     Interrupted,
 }
 
+/// Ctrl-R hand-off: buffer text → pick.
+pub type SearchFn<'a> = dyn FnMut(&str) -> Option<Pick> + 'a;
+
 pub struct ReadCx<'a> {
     pub prompt: &'a dyn Fn(u16) -> PromptText,
     pub history: &'a History,
     pub complete: &'a mut dyn Complete,
     pub rx: &'a Receiver<Msg>,
     pub generation: u64,
+    /// Ctrl-R hand-off (atuin): called with the buffer; `None` keeps the own search.
+    pub search: Option<&'a mut SearchFn<'a>>,
 }
 
 pub trait LineReader {
     fn read_line(&mut self, cx: &mut ReadCx<'_>) -> io::Result<Read>;
+    /// How long to wait for this prompt's git counts (0 = none pending).
+    fn set_git_wait(&mut self, _d: Duration) {}
+    /// Handler for worker messages (see `Editor::on_msg`).
+    fn set_on_msg(&mut self, _f: Box<dyn FnMut(Msg) -> bool>) {}
+    /// `MSH_EXIT_AT_PROMPT=1` was honoured: the `Eof` means "exit 0".
+    fn exit_at_prompt(&self) -> bool {
+        false
+    }
 }
 
 /// The raw-mode line editor (crossterm events, D8 loop).
@@ -182,9 +196,21 @@ fn wants_paint(ev: &Event) -> bool {
 }
 
 impl LineReader for Editor {
+    fn set_git_wait(&mut self, d: Duration) {
+        self.git_wait = d;
+    }
+
+    fn set_on_msg(&mut self, f: Box<dyn FnMut(Msg) -> bool>) {
+        self.on_msg = f;
+    }
+
+    fn exit_at_prompt(&self) -> bool {
+        self.exit_at_prompt
+    }
+
     fn read_line(&mut self, cx: &mut ReadCx<'_>) -> io::Result<Read> {
         let _raw = crate::term::RawGuard::new()?;
-        let mut err = io::stderr().lock();
+        let mut err = io::stderr();
         let width = crossterm::terminal::size().map_or(80, |s| s.0).max(2);
         let lines = cx.history.entries();
         let mut s = Session {
@@ -226,8 +252,11 @@ impl LineReader for Editor {
                 }
             }
             if repaint {
+                // flushed now: the read below may block until the next key
                 s.prompt = (cx.prompt)(s.width);
                 s.paint(&mut out, false);
+                err.write_all(std::mem::take(&mut out).as_bytes())?;
+                err.flush()?;
             }
             pending &= Instant::now() < deadline;
             let ev = if !pending || event::poll(Duration::from_millis(10))? {
@@ -257,6 +286,12 @@ impl LineReader for Editor {
                     s.frame = Frame::default();
                     None
                 }
+                Some(Event::Key(k))
+                    if is_ctrl_r(&k) && s.search.is_none() && cx.search.is_some() =>
+                {
+                    let f = cx.search.as_mut().expect("checked");
+                    atuin(&mut s, &mut out, &mut err, &mut **f)?
+                }
                 Some(Event::Key(k)) => key(&mut s, k, &mut out, cx.complete),
                 _ => None,
             };
@@ -280,7 +315,7 @@ impl LineReader for Editor {
                     err.flush()?;
                     break r;
                 }
-                None if got || repaint => {
+                None if got => {
                     s.paint(&mut out, false);
                     err.write_all(out.as_bytes())?;
                     err.flush()?;
@@ -291,6 +326,41 @@ impl LineReader for Editor {
         self.kill = std::mem::take(&mut s.buf.kill);
         Ok(result)
     }
+}
+
+fn is_ctrl_r(k: &KeyEvent) -> bool {
+    k.code == KeyCode::Char('r') && k.modifiers == KeyModifiers::CONTROL
+}
+
+/// Ctrl-R through atuin: erase the frame, run it in cooked mode, then repaint from scratch.
+fn atuin(
+    s: &mut Session<'_>,
+    out: &mut String,
+    err: &mut impl Write,
+    f: &mut SearchFn<'_>,
+) -> io::Result<Option<Read>> {
+    let up = render::rows_above(&s.frame, s.width);
+    out.push('\r');
+    if up > 0 {
+        out.push_str(&format!("\x1b[{up}A"));
+    }
+    out.push_str("\x1b[J");
+    err.write_all(std::mem::take(out).as_bytes())?;
+    err.flush()?;
+    let _ = crossterm::terminal::disable_raw_mode();
+    let pick = f(&s.buf.text);
+    crossterm::terminal::enable_raw_mode()?;
+    s.frame = Frame::default();
+    s.menu = None;
+    s.nav = None;
+    let (text, run) = match pick {
+        Some(Pick::Run(t)) => (t, true),
+        Some(Pick::Edit(t)) => (t, false),
+        None => return Ok(None),
+    };
+    s.buf.text = text;
+    s.buf.cursor = s.buf.text.len();
+    Ok(run.then(|| Read::Line(s.buf.text.clone())))
 }
 
 /// One key; `Some` ends the read.

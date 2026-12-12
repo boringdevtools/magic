@@ -1,4 +1,4 @@
-//! msh: small interactive shell for the magic toolbox. T0 skeleton: argv is complete, bodies are stubs.
+//! msh: small interactive shell for the magic toolbox: argv, mode select, config; the loop is in `ui`.
 #![allow(dead_code)] // stubs until their task lands; T10 removes this
 
 mod ast;
@@ -19,12 +19,12 @@ mod parse;
 mod prompt;
 mod stats;
 mod term;
+mod ui;
 
 use editor::Read;
 use exec::Shell;
 use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
-use std::sync::atomic::Ordering;
 
 const USAGE: &str = "usage: msh [-c <line> [name args...]] | --check | --stats | --version | -h";
 
@@ -88,28 +88,26 @@ fn main() -> ExitCode {
         Ok(Mode::Interactive) => {
             let tty = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
             let mut sh = Shell::new(tty, vec!["msh".into()]);
-            let cfg = configure(&mut sh);
+            let cfg = configure(&mut sh).unwrap_or_default();
             let exit_at_prompt = std::env::var_os("MSH_EXIT_AT_PROMPT").is_some_and(|v| v == "1");
             let st = if tty {
-                let hist = history::History::spawn_load(
-                    history_path(&sh.vars),
-                    cfg.map_or(10000, |c| c.history.size),
-                );
+                let hist = history::History::spawn_load(history_path(&sh.vars), cfg.history.size);
                 let mut ed = editor::Editor::default();
                 ed.exit_at_prompt = exit_at_prompt;
-                repl(&mut sh, &mut ed, &hist, true)
+                ui::repl(&mut sh, &mut ed, &hist, Some(cfg))
             } else {
-                repl(
-                    &mut sh,
-                    &mut CookedReader::default(),
-                    &history::History::new(vec![]),
-                    false,
-                )
+                let hist = history::History::new(vec![]);
+                ui::repl(&mut sh, &mut CookedReader::default(), &hist, None)
             };
             ExitCode::from(st as u8)
         }
         Ok(Mode::Check) => check(),
-        Ok(Mode::Stats) => unimplemented!("msh: --stats is T9"),
+        Ok(Mode::Stats) => {
+            let env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+            let text = std::fs::read_to_string(stats::path(&env)).unwrap_or_default();
+            print!("{}", stats::Counts::parse(&text).report());
+            ExitCode::SUCCESS
+        }
         Err(msg) => {
             eprintln!("msh: {msg}\n{USAGE}");
             ExitCode::from(2)
@@ -244,87 +242,6 @@ impl editor::LineReader for CookedReader {
         let p = (cx.prompt)(0);
         self.read(&p.lines.join("\n"))
     }
-}
-
-/// Read-eval loop. Lines are joined while `parse::incomplete` (D7; the editor joins them itself).
-/// Returns the exit status.
-fn repl(
-    sh: &mut Shell,
-    rd: &mut dyn editor::LineReader,
-    hist: &history::History,
-    tty: bool,
-) -> i32 {
-    let exit_at_prompt = std::env::var_os("MSH_EXIT_AT_PROMPT").is_some_and(|v| v == "1");
-    let (_tx, rx) = std::sync::mpsc::channel();
-    let mut generation = 0;
-    let mut completer = complete::Completer::new(config::CompleteCfg::default());
-    let dirs: Vec<std::path::PathBuf> =
-        std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()).collect();
-    completer.path_cmds = std::sync::Arc::new(complete::sources::scan_path(&dirs));
-    let mut buf = String::new();
-    loop {
-        if sh.jobs.hup.load(Ordering::Relaxed) {
-            break;
-        }
-        if buf.is_empty() {
-            sh.jobs.reap();
-        }
-        let p = match (tty, buf.is_empty()) {
-            (false, _) => "",
-            (true, true) => "msh❯ ",
-            (true, false) => "> ",
-        };
-        let prompt = |_w: u16| prompt::PromptText {
-            lines: vec![p.to_string()],
-            width_last: editor::render::visible_width(p),
-        };
-        generation += 1;
-        let r = rd.read_line(&mut editor::ReadCx {
-            prompt: &prompt,
-            history: hist,
-            complete: &mut completer,
-            rx: &rx,
-            generation,
-        });
-        if exit_at_prompt && tty {
-            return 0;
-        }
-        match r {
-            Ok(Read::Line(l)) => buf.push_str(&l),
-            Ok(Read::Interrupted) => {
-                buf.clear();
-                continue;
-            }
-            Ok(Read::Eof) | Err(_) => {
-                if !buf.is_empty() {
-                    let text = std::mem::take(&mut buf);
-                    sh.run_text(&text);
-                    if sh.exit.is_some() {
-                        break;
-                    }
-                }
-                if !tty || sh.jobs.may_exit() {
-                    break;
-                }
-                continue;
-            }
-        }
-        if parse::incomplete(&buf) {
-            continue;
-        }
-        let text = std::mem::take(&mut buf);
-        if text.split_whitespace().next() != Some("exit") {
-            sh.jobs.warned = false; // D10: warn again after any other command
-        }
-        let text = text.trim_end_matches('\n');
-        hist.add(text);
-        sh.run_text(text);
-        if sh.exit.is_some() {
-            break;
-        }
-    }
-    sh.jobs.hangup_all();
-    sh.exit.unwrap_or(sh.status)
 }
 
 #[cfg(test)]

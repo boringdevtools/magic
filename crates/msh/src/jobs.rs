@@ -206,13 +206,7 @@ impl Jobs {
 
     /// Reap finished background jobs; prints `[n]+ done  text` when interactive.
     pub fn reap(&mut self) {
-        let flags = WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED;
-        while let Ok(ws) = waitpid(Pid::from_raw(-1), Some(flags)) {
-            if ws == WaitStatus::StillAlive {
-                break;
-            }
-            self.record(ws);
-        }
+        self.poll(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED);
         let control = self.control;
         self.list.retain(|j| match j.state {
             State::Done(st) => {
@@ -290,12 +284,18 @@ impl Jobs {
     }
 
     fn reap_quiet(&mut self) {
-        let flags = WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED | WaitPidFlag::WCONTINUED;
-        while let Ok(ws) = waitpid(Pid::from_raw(-1), Some(flags)) {
-            if ws == WaitStatus::StillAlive {
-                break;
+        self.poll(WaitPidFlag::WNOHANG | WaitPidFlag::WUNTRACED | WaitPidFlag::WCONTINUED);
+    }
+
+    /// Non-blocking wait on each job pid; never `waitpid(-1)`, which would steal the children of
+    /// the git worker and the atuin recorder.
+    fn poll(&mut self, flags: WaitPidFlag) {
+        let pids: Vec<Pid> = self.list.iter().flat_map(|j| j.left.clone()).collect();
+        for p in pids {
+            match waitpid(p, Some(flags)) {
+                Ok(WaitStatus::StillAlive) | Err(_) => {}
+                Ok(ws) => self.record(ws),
             }
-            self.record(ws);
         }
     }
 

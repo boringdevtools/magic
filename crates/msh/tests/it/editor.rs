@@ -23,7 +23,7 @@ impl Ed {
             std::fs::write(dir.join("history"), lines.join("\n") + "\n").unwrap();
         }
         let env = [
-            ("MSH_CONFIG", "/dev/null"),
+            ("MSH_CONFIG", crate::pty::plain_config()),
             ("MSH_NO_ATUIN", "1"),
             ("TERM", "xterm"),
             ("XDG_STATE_HOME", state.path().to_str().unwrap()),
@@ -201,7 +201,7 @@ fn editor_jobs_get_cooked_termios() {
 #[test]
 fn editor_exit_at_prompt() {
     let env = [
-        ("MSH_CONFIG", "/dev/null"),
+        ("MSH_CONFIG", crate::pty::plain_config()),
         ("MSH_NO_ATUIN", "1"),
         ("MSH_EXIT_AT_PROMPT", "1"),
         ("XDG_STATE_HOME", "/nonexistent"),

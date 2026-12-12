@@ -143,6 +143,13 @@ pub fn load_file(path: &Path, size: usize) -> std::io::Result<Vec<String>> {
         tmp.push(".tmp");
         let mut body = all[start..].join("\n");
         body.push('\n');
+        let mut body = body.into_bytes();
+        // Keep lines another msh appended since our read.
+        if let Ok(now) = std::fs::read(path)
+            && now.len() > bytes.len()
+        {
+            body.extend_from_slice(&now[bytes.len()..]);
+        }
         std::fs::write(&tmp, body)?;
         std::fs::rename(&tmp, path)?;
     }
@@ -201,6 +208,8 @@ mod tests {
         let disk = std::fs::read_to_string(&p).unwrap();
         assert_eq!(disk.lines().count(), 10_000);
         assert_eq!(disk.lines().next(), Some("cmd 15000"));
+        assert_eq!(disk.lines().last(), Some("cmd 24999"));
+        assert!(!d.path().join("h.tmp").exists());
     }
 
     #[test]

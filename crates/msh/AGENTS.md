@@ -40,3 +40,23 @@ Interactive shell crate (`msh` binary). Plan: `docs/plans/shell-3-plan.md`; deci
   values (branch from `git::branch`, `counts` from `Msg::Git`, k8s raw context, alias applied in render). Fs-injected
   caches `ctx::{K8sCache, NodeCache}`, `gcloud_project`; worker `git::spawn_worker(program, timeout_ms, Sender<Msg>)`
   → `Sender<git::Request{generation,cwd}>`. Render ~2 µs release. T9 wires state gathering and `generation`.
+- T9 wiring: the loop lives in `src/ui.rs` (`repl`, `Ui::before_prompt`), not `main.rs` (main = argv, config, modes).
+  Per main prompt: `PromptState` (cwd, status, `duration_ms` of the last line, branch via `git::branch`, node/k8s
+  caches, gcloud) only for parts in `prompt.parts`; with a branch, one `git::Request` per `generation` and
+  `set_git_wait(git_timeout_ms)`, else 0. `LineReader` grew `set_git_wait`/`set_on_msg`/`exit_at_prompt` (defaults
+  no-op) and `ReadCx.search` (Ctrl-R hand-off). PATH scanned in a thread at start and whenever `$PATH` changed
+  (`Msg::Commands` → `Comp` wrapper → `Completer.path_cmds`); completer names = aliases + fns + builtins each prompt.
+  OSC 7 when the cwd changed, title `msh: <dir>` at the prompt and the first word while a line runs (stderr).
+- T9 atuin (`atuin.rs`): `history.atuin != "off"`, no `MSH_NO_ATUIN=1`, `atuin` on `$PATH` → recorder thread
+  (`uuid` once → `ATUIN_SESSION`, then `history start -- <line>` / `history end --exit N --duration=<ns> -- <id>`);
+  any failing call = one warning, disabled. Ctrl-R: raw mode off, `atuin search -i -- <buffer>` with stderr piped
+  (`__atuin_accept__:` = run), frame erased and repainted. Only in editor mode.
+- T9 stats (`stats.rs`): every complete line of `repl` (editor and piped stdin, not `-c`) counted after alias
+  expansion; flushed every 20 lines and at exit (flock on `stats.lock`, tmp + rename). `msh --stats` prints the report.
+- T9 fixes in other tasks' code: `jobs.rs` reaps job pids only (`waitpid(-1)` stole the exit status of git/atuin
+  children spawned by threads); editor writes the async repaint at once (it blocked in `event::read` until the next
+  key) and no longer holds the stderr lock while reading (thread warnings blocked); `Candidates.end` was never set
+  (every Tab was dropped); history trim re-reads the file before the rename; ee/eee accept `<` (stdin of `magic`)
+  and drop `MAGIC_SHELL` for the child. Pty tests use `pty::plain_config()` (prompt `msh❯ `, no OSC/title);
+  `tests/it/wiring.rs` holds the T9 pty/stats/check cases. Unverified: real atuin (`search -i` fd convention,
+  `ATUIN_SHELL_BASH`), title/OSC 7 in a real terminal and tmux; the atuin "≤ 15 ms" check asserts < 400 ms in debug.
