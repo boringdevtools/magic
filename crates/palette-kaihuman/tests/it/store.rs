@@ -157,3 +157,13 @@ fn bad_token_is_auth() {
     assert_eq!(s.tree().unwrap_err().exit_code(), 3);
     assert_eq!(s.read("a").unwrap_err().code(), "auth");
 }
+
+#[test]
+fn a_batch_into_an_empty_repo_is_invalid_not_a_conflict() {
+    let (_gh, s) = setup();
+    let changes = [
+        Change::put("a.md", "1", Base::Absent),
+        Change::put("b.md", "2", Base::Absent),
+    ];
+    assert_eq!(s.commit(&changes, "m").unwrap_err().code(), "invalid");
+}

@@ -465,6 +465,9 @@ fn git_answer(st: &mut State, req: &Seen, rest: &str) -> Option<(u16, String, St
         ))
     };
     match (req.method.as_str(), rest) {
+        ("GET", "ref/heads/main") if st.files.is_empty() && st.generation == 0 => {
+            bad(409, "Git Repository is empty.")
+        }
         ("GET", "ref/heads/main") => ok(serde_json::json!({"object": {"sha": st.head}})),
         ("GET", r) if r.starts_with("commits/") => {
             let sha = &r["commits/".len()..];

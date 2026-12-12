@@ -17,3 +17,7 @@ noun (`src/cmd/<noun>.rs`). All logic lives in `crates/palette-kaihuman` (`store
 - Tests: `tests/it/harness.rs` runs the real binary (`Kh::new()`), fake GitHub from
   `palette-kaihuman/tests/it/fake_github.rs` (`#[path]`), temp local dir. Never the real keyring:
   `KH_TEST_SECRETS=<file>` swaps it for a JSON file (tests only).
+- Global flags own `-y -m -q -V -h`: never reuse these shorts in a verb (clap panics in debug).
+- `--dry-run`: `cx.store()` returns one `DryRun` per run; its reads do not see its own held-back
+  writes, so ops that write then re-read preview from the old content. Verbs that write outside
+  the store (config, keyring) must skip the write or refuse `--dry-run`.

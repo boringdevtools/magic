@@ -38,11 +38,14 @@ fn flags_beat_env_beat_cwd_beat_palette_json() {
 
     kh.set("KH_DIR", dir.to_str().unwrap())
         .set("KH_COMMIT", "1");
-    let r = kh.run(&["--repo", "o/flag", "status"]).ok().json();
+    let r = kh.run(&["status"]).ok().json();
     assert_eq!(
         (r["source"].as_str(), r["commit"].as_bool()),
         (Some("KH_DIR"), Some(true))
     );
+    let r = kh.run(&["--repo", "o/flag", "status"]).ok().json();
+    assert_eq!(r["source"], "--repo", "a flag beats any env var");
+    assert_eq!(kh.run(&["--dir", ".", "--repo", "o/n", "status"]).code, 2);
     let r = kh.run(&["--dir", ".", "status", "--dry-run"]).ok().json();
     assert_eq!(
         (r["source"].as_str(), r["dry_run"].as_bool()),

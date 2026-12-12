@@ -59,16 +59,18 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
                 )));
             }
             if let Ok(client) = cx.client(&repo) {
-                client.can_read_repo().map_err(|e| {
-                    if e.starts_with("Could not reach") {
-                        KhError::Net(e)
-                    } else {
-                        KhError::NotFound(e)
-                    }
-                })?;
+                client
+                    .can_read_repo()
+                    .map_err(|e| match super::auth::login_error(e) {
+                        // the token works but cannot see this repository
+                        KhError::Auth(m) if m.contains("cannot see it") => KhError::NotFound(m),
+                        other => other,
+                    })?;
             }
             settings.use_repo(&repo, now_ms());
-            settings.save(&cx.env).map_err(KhError::Other)?;
+            if !cx.g.dry_run {
+                settings.save(&cx.env).map_err(KhError::Other)?;
+            }
             cx.out.outcome(&Outcome::new("repo.use").with("repo", repo));
             Ok(())
         }

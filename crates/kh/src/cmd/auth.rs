@@ -63,8 +63,13 @@ fn requested_repo(cx: &Ctx) -> Result<Option<String>, KhError> {
     }
 }
 
-fn login_error(e: String) -> KhError {
-    if e.contains("rejected the token") || e.contains("cannot see it") {
+/// Maps the String errors of `auth::login` / `Client::can_read_repo` to exit codes.
+pub fn login_error(e: String) -> KhError {
+    if e.contains("rejected the token")
+        || e.contains("cannot see it")
+        || e.contains("answered 401")
+        || e.contains("answered 403")
+    {
         KhError::Auth(e)
     } else if e.starts_with("Could not reach GitHub") {
         KhError::Net(e)
@@ -76,6 +81,9 @@ fn login_error(e: String) -> KhError {
 }
 
 pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
+    if cx.g.dry_run && !matches!(args.cmd, Verb::Status) {
+        return Err(KhError::Usage("auth login/logout have no --dry-run".into()));
+    }
     match args.cmd {
         Verb::Login { paste } => {
             let pcx = plugin_cx(cx);

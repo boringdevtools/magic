@@ -45,7 +45,7 @@ impl LocalStore {
                 if e.file_name() != ".git" {
                     self.walk(&p, out)?;
                 }
-            } else if ft.is_file() {
+            } else if ft.is_file() && !e.file_name().to_string_lossy().ends_with(".kh-tmp") {
                 let rel = p
                     .strip_prefix(&self.root)
                     .map_err(|e| KhError::Other(e.to_string()))?;
@@ -88,6 +88,27 @@ impl LocalStore {
             dir = d.parent();
         }
         Ok(())
+    }
+
+    /// `git add` + `git commit` of the paths git sees as changed (porcelain status); none
+    /// (same bytes as HEAD, ignored, untracked and deleted) = no commit, `None`.
+    fn git_commit_paths(&self, paths: &[String], message: &str) -> Result<Option<String>, KhError> {
+        let status = self.git(
+            &["status", "--porcelain", "-z", "--untracked-files=all", "--"],
+            paths,
+        )?;
+        let changed: Vec<String> = status
+            .split('\0')
+            .filter(|e| e.len() > 3)
+            .map(|e| e[3..].to_string())
+            .filter(|p| paths.contains(p))
+            .collect();
+        if changed.is_empty() {
+            return Ok(None);
+        }
+        self.git(&["add", "-A", "--"], &changed)?;
+        self.git(&["commit", "-q", "-m", message, "--"], &changed)?;
+        Ok(Some(self.git(&["rev-parse", "HEAD"], &[])?))
     }
 
     fn git(&self, args: &[&str], paths: &[String]) -> Result<String, KhError> {
@@ -160,9 +181,7 @@ impl Store for LocalStore {
         }
         let paths: Vec<String> = changes.iter().map(|c| c.path.clone()).collect();
         let sha = if self.git_commit {
-            self.git(&["add", "-A", "--"], &paths)?;
-            self.git(&["commit", "-q", "-m", message, "--"], &paths)?;
-            Some(self.git(&["rev-parse", "HEAD"], &[])?)
+            self.git_commit_paths(&paths, message)?
         } else {
             None
         };
@@ -237,5 +256,17 @@ mod tests {
         let log = run(&["log", "--format=%s", "--name-only"]);
         let log = String::from_utf8_lossy(&log.stdout);
         assert_eq!(log.trim(), "kh: two\n\na.md\nb.md");
+        // same bytes again, and deleting a file git never saw: no commit, no error
+        std::fs::write(d.path().join("loose.md"), "x").unwrap();
+        let none = s
+            .commit(
+                &[
+                    Change::put("a.md", "1", Base::Any),
+                    Change::delete("loose.md", Base::Any),
+                ],
+                "kh: noop",
+            )
+            .unwrap();
+        assert_eq!(none.sha, None);
     }
 }

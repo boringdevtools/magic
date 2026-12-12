@@ -593,13 +593,7 @@ impl Client {
 
     /// Head commit and its tree on the default branch (no cache: `getRef` is never stale).
     pub fn head(&self) -> Result<Head, KhError> {
-        let branch = self.default_branch()?;
-        let r = self.call(
-            "GET",
-            &self.repo_url(&format!("/git/ref/heads/{}", encode_path(&branch))),
-            None,
-        )?;
-        let commit = Self::ok_json::<RefResponse>(&r, "head ref")?.object.sha;
+        let commit = self.head_commit()?;
         let r = self.call(
             "GET",
             &self.repo_url(&format!("/git/commits/{commit}")),
@@ -607,6 +601,24 @@ impl Client {
         )?;
         let tree = Self::ok_json::<CommitResponse>(&r, "head commit")?.tree.sha;
         Ok(Head { commit, tree })
+    }
+
+    /// The head commit sha of the default branch; an empty repository is `Invalid` (the
+    /// git data API needs a first commit; a single-file write makes it).
+    pub fn head_commit(&self) -> Result<String, KhError> {
+        let branch = self.default_branch()?;
+        let r = self.call(
+            "GET",
+            &self.repo_url(&format!("/git/ref/heads/{}", encode_path(&branch))),
+            None,
+        )?;
+        if matches!(r.status, 404 | 409) {
+            return Err(KhError::Invalid(format!(
+                "{} is empty (no {branch} branch): write one file first",
+                self.repo
+            )));
+        }
+        Ok(Self::ok_json::<RefResponse>(&r, "head ref")?.object.sha)
     }
 
     /// Every blob and folder of tree `sha`, recursive (paths, blob shas, sizes).
@@ -688,8 +700,7 @@ impl Client {
         expected: &Head,
     ) -> Result<String, KhError> {
         let branch = self.default_branch()?;
-        let now = self.head()?;
-        if now.commit != expected.commit {
+        if self.head_commit()? != expected.commit {
             return Err(KhError::Conflict(format!(
                 "{branch} moved while writing: try again"
             )));
@@ -708,10 +719,11 @@ impl Client {
                 serde_json::json!({"path": c.path, "mode": "100644", "type": "blob", "sha": sha}),
             );
         }
-        let body = serde_json::json!({"base_tree": now.tree, "tree": tree});
+        let body = serde_json::json!({"base_tree": expected.tree, "tree": tree});
         let r = self.call("POST", &self.repo_url("/git/trees"), Some(&body))?;
         let tree = Self::ok_json::<ShaOnly>(&r, "tree")?.sha;
-        let body = serde_json::json!({"message": message, "tree": tree, "parents": [now.commit]});
+        let body =
+            serde_json::json!({"message": message, "tree": tree, "parents": [expected.commit]});
         let r = self.call("POST", &self.repo_url("/git/commits"), Some(&body))?;
         let commit = Self::ok_json::<ShaOnly>(&r, "commit")?.sha;
         let body = serde_json::json!({"sha": commit, "force": false});

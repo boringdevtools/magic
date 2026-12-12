@@ -2,7 +2,7 @@
 //! confirmation, clock. Commands get `&Ctx` and never read the process environment themselves.
 
 use std::io::{BufRead, IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use palette_kaihuman::auth::token::{self, SecretStore};
@@ -82,7 +82,7 @@ impl Ctx {
         self.g.commit || self.var("KH_COMMIT").as_deref() == Some("1")
     }
 
-    /// First match: `--dir`, `KH_DIR`, `--repo`, `KH_REPO`, cwd in a work tree with `.kh/`,
+    /// First match: `--dir` or `--repo` (both = usage error), `KH_DIR`, `KH_REPO`, cwd in a work tree with `.kh/`,
     /// palette.json's current repository. None: usage error.
     pub fn backend(&self) -> Result<Backend, KhError> {
         let local = |d: String, source| {
@@ -100,14 +100,16 @@ impl Ctx {
             }
             Ok(Backend::Github { repo, source })
         };
-        if let Some(d) = self.g.dir.clone() {
-            return local(d, "--dir");
+        match (self.g.dir.clone(), self.g.repo.clone()) {
+            (Some(_), Some(_)) => {
+                return Err(KhError::Usage("--dir and --repo exclude each other".into()));
+            }
+            (Some(d), None) => return local(d, "--dir"),
+            (None, Some(r)) => return github(r, "--repo"),
+            (None, None) => {}
         }
         if let Some(d) = self.var("KH_DIR") {
             return local(d, "KH_DIR");
-        }
-        if let Some(r) = self.g.repo.clone() {
-            return github(r, "--repo");
         }
         if let Some(r) = self.var("KH_REPO") {
             return github(r, "KH_REPO");
@@ -141,8 +143,13 @@ impl Ctx {
         Ok(Client::new(&self.env.api, &self.token()?, repo))
     }
 
-    /// The store of [`backend`](Self::backend), wrapped for `--dry-run`.
+    /// The store of [`backend`](Self::backend), wrapped for `--dry-run` (one `DryRun` per run,
+    /// so a second call keeps the first's changes). A dry run's reads never see its own
+    /// held-back writes: an op that writes and then re-reads previews from the old content.
     pub fn store(&self) -> Result<Arc<dyn Store>, KhError> {
+        if let Some(d) = self.dry.lock().ok().and_then(|d| d.clone()) {
+            return Ok(d);
+        }
         let inner: Box<dyn Store> = match self.backend()? {
             Backend::Local { dir, .. } => Box::new(LocalStore::new(dir, self.git_commit())),
             Backend::Github { repo, .. } => Box::new(GhStore::new(self.client(&repo)?)),
@@ -224,12 +231,15 @@ impl FileSecrets {
     }
 
     fn save(&self, m: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
-        write_private(&self.0, &serde_json::Value::Object(m.clone()).to_string())
+        let text = serde_json::Value::Object(m.clone()).to_string();
+        let mut o = std::fs::OpenOptions::new();
+        o.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+        o.open(&self.0)
+            .and_then(|mut f| f.write_all(text.as_bytes()))
+            .map_err(|e| e.to_string())
     }
-}
-
-fn write_private(path: &Path, text: &str) -> Result<(), String> {
-    std::fs::write(path, text).map_err(|e| e.to_string())
 }
 
 impl SecretStore for FileSecrets {
