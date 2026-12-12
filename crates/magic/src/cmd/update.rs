@@ -409,8 +409,14 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     let bin = extract_binary(&archive)?;
     replace_binary(&exe, &bin)?;
-    if let Some(msh) = extract_named(&archive, "msh")? {
-        replace_binary(&dir.join("msh"), &msh)?;
+    match extract_named(&archive, "msh") {
+        Ok(Some(msh)) => {
+            if let Err(e) = replace_binary(&dir.join("msh"), &msh) {
+                eprintln!("warning: msh not updated: {e:#}");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("warning: msh not updated: {e:#}"),
     }
     let made = refresh_links(&dir);
     eprintln!(

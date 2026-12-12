@@ -627,10 +627,11 @@ impl Shell {
         let stage = Stage { argv, env, redirs };
         let saved = self.capture.replace(w.into());
         let control = self.jobs.control && saved.is_none();
+        let before = self.jobs.pgids();
         let mut st = self.spawn(vec![stage], &text, false, control);
         self.capture = saved;
         // stopped while its stdout is ours: the reader would wait forever, so end it
-        if let Some(s) = self.jobs.kill_stopped(&text) {
+        if let Some(s) = self.jobs.kill_stopped(&text, &before) {
             st = s;
         }
         (st, reader.join().unwrap_or_default())

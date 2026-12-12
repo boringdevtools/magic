@@ -54,9 +54,17 @@ jobs:
       - name: Build
         run: |
           if [ "${{ matrix.cross }}" = true ]; then
-            cross build --release -p magic -p msh --target ${{ matrix.target }}
+            cross build --release -p magic --target ${{ matrix.target }}
           else
-            cargo build --release -p magic -p msh --target ${{ matrix.target }}
+            cargo build --release -p magic --target ${{ matrix.target }}
+          fi
+      - name: Build msh
+        continue-on-error: true
+        run: |
+          if [ "${{ matrix.cross }}" = true ]; then
+            cross build --release -p msh --target ${{ matrix.target }}
+          else
+            cargo build --release -p msh --target ${{ matrix.target }}
           fi
       - name: Package
         run: |
@@ -64,7 +72,7 @@ jobs:
           name="magic-${v}-${{ matrix.target }}"
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/magic" "$name/"
-          cp "target/${{ matrix.target }}/release/msh" "$name/"
+          if [ -f "target/${{ matrix.target }}/release/msh" ]; then cp "target/${{ matrix.target }}/release/msh" "$name/"; else echo "::warning::msh missing for ${{ matrix.target }}"; fi
           tar -czf "$name.tar.gz" "$name"
           if command -v sha256sum >/dev/null; then sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"; else shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"; fi
       - uses: actions/upload-artifact@v4

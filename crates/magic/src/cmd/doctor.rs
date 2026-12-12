@@ -275,7 +275,7 @@ pub fn msh_lines(
         v.push((
             Status::Warn,
             "msh config has no `rr` alias".into(),
-            "magic init msh >> $XDG_CONFIG_HOME/magic/msh.toml, then merge".into(),
+            "print with `magic init msh` and merge into msh.toml by hand".into(),
         ));
     }
     v

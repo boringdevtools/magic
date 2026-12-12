@@ -300,11 +300,15 @@ impl Jobs {
     }
 
     /// A stopped job named `text` (the newest): SIGKILL + SIGCONT and wait; its status.
-    pub fn kill_stopped(&mut self, text: &str) -> Option<i32> {
-        let i = self
-            .list
-            .iter()
-            .rposition(|j| j.state == State::Stopped && j.text == text.trim())?;
+    pub fn pgids(&self) -> Vec<Pid> {
+        self.list.iter().map(|j| j.pgid).collect()
+    }
+
+    /// Kill the stopped job with `text` that is not in `before` (a job this call did not create stays).
+    pub fn kill_stopped(&mut self, text: &str, before: &[Pid]) -> Option<i32> {
+        let i = self.list.iter().rposition(|j| {
+            j.state == State::Stopped && j.text == text.trim() && !before.contains(&j.pgid)
+        })?;
         let _ = killpg(self.list[i].pgid, Signal::SIGKILL);
         let _ = killpg(self.list[i].pgid, Signal::SIGCONT);
         Some(self.wait_fg(i))

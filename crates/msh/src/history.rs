@@ -150,7 +150,17 @@ pub fn load_file(path: &Path, size: usize) -> std::io::Result<Vec<String>> {
         {
             body.extend_from_slice(&now[bytes.len()..]);
         }
-        std::fs::write(&tmp, body)?;
+        {
+            use std::io::Write;
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.write_all(&body)?;
+        }
         std::fs::rename(&tmp, path)?;
     }
     Ok(all[start..].iter().map(|l| unescape(l)).collect())
@@ -168,6 +178,17 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn trim_keeps_mode_0600() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("h");
+        write_n(&p, 50);
+        load_file(&p, 10).unwrap();
+        let m = std::fs::metadata(&p).unwrap().permissions().mode();
+        assert_eq!(m & 0o777, 0o600);
+    }
 
     fn v(s: &[&str]) -> Vec<String> {
         s.iter().map(|x| x.to_string()).collect()
