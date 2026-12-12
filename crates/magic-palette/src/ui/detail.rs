@@ -96,6 +96,14 @@ fn inline(s: &str) -> String {
     out
 }
 
+/// `| a | b |` → trimmed cells; `None` unless the line starts and ends with `|` and has two or
+/// more cells.
+fn table_cells(line: &str) -> Option<Vec<&str>> {
+    let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
+    let cells: Vec<&str> = inner.split('|').map(str::trim).collect();
+    (cells.len() >= 2).then_some(cells)
+}
+
 pub fn md_to_html(src: &str) -> String {
     let mut out = String::new();
     let mut in_list = false;
@@ -124,6 +132,22 @@ pub fn md_to_html(src: &str) -> String {
         if in_list {
             out.push_str("</ul>");
             in_list = false;
+        }
+        if let Some(cells) = table_cells(t) {
+            flush(&mut out, &mut para);
+            if !cells
+                .iter()
+                .all(|c| !c.is_empty() && c.chars().all(|x| matches!(x, '-' | ':')))
+            {
+                let (k, v) = cells.split_first().expect("at least two cells");
+                let v: Vec<String> = v.iter().map(|c| inline(c)).collect();
+                out.push_str(&format!(
+                    "<div class=\"kv\"><span class=\"k\">{}</span><span class=\"v\">{}</span></div>",
+                    inline(k),
+                    v.join(" · ")
+                ));
+            }
+            continue;
         }
         let hashes = t.chars().take_while(|&c| c == '#').count();
         if (1..=3).contains(&hashes) && t[hashes..].starts_with(' ') {
@@ -173,6 +197,18 @@ mod tests {
             ("`open", "<p>`open</p>"),
             ("[no](", "<p>[no](</p>"),
             ("日本語 `コード`", "<p>日本語 <code>コード</code></p>"),
+            // Tables: key/value rows (first cell = key, the rest joined), separator skipped.
+            (
+                "| Key | Value |\n|---|:--|\n| plan | `max` |\n| a | b | c |",
+                "<div class=\"kv\"><span class=\"k\">Key</span><span class=\"v\">Value</span></div>\
+<div class=\"kv\"><span class=\"k\">plan</span><span class=\"v\"><code>max</code></span></div>\
+<div class=\"kv\"><span class=\"k\">a</span><span class=\"v\">b · c</span></div>",
+            ),
+            (
+                "text\n| k | v |",
+                "<p>text</p><div class=\"kv\"><span class=\"k\">k</span><span class=\"v\">v</span></div>",
+            ),
+            ("| lone", "<p>| lone</p>"),
         ];
         for (src, want) in cases {
             assert_eq!(md_to_html(src), *want, "{src:?}");

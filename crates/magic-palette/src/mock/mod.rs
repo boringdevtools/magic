@@ -146,7 +146,11 @@ pub fn parse_script(text: &str, base: &Path) -> Result<Vec<Step>, String> {
                     wait: false,
                 })
             }
-            "theme" => Step::Theme(need("a theme name")?),
+            "theme" => {
+                let t = need("a theme name or an inline table")?;
+                theme_value(&t).map_err(|e| err(&e))?;
+                Step::Theme(t)
+            }
             "wait" => Step::Wait(Duration::from_millis(
                 need("milliseconds")?
                     .parse()
@@ -185,6 +189,17 @@ fn write(path: &Path, text: &str) -> std::io::Result<()> {
         std::fs::create_dir_all(d)?;
     }
     std::fs::write(path, text)
+}
+
+/// Script `theme` argument: a name, or an inline table (`{ name = "dark", overrides = { density =
+/// "compact" } }`) written as `palette.toml`'s `theme`.
+pub fn theme_value(arg: &str) -> Result<toml::Value, String> {
+    if !arg.starts_with('{') {
+        return Ok(toml::Value::String(arg.to_string()));
+    }
+    let mut t: toml::Table =
+        toml::from_str(&format!("theme = {arg}")).map_err(|e| format!("theme table: {e}"))?;
+    t.remove("theme").ok_or_else(|| "theme table".to_string())
 }
 
 /// `palette.toml` of the mock: kaihuman on, optional theme.
@@ -382,7 +397,7 @@ impl Mock {
                     let p = self.settings_file();
                     let text = std::fs::read_to_string(&p).unwrap_or_default();
                     let mut t: toml::Table = toml::from_str(&text).map_err(|e| e.to_string())?;
-                    t.insert("theme".into(), toml::Value::String(name.clone()));
+                    t.insert("theme".into(), theme_value(name)?);
                     let tmp = p.with_extension("toml.tmp");
                     std::fs::write(&tmp, toml::to_string(&t).map_err(|e| e.to_string())?)
                         .and_then(|_| std::fs::rename(&tmp, &p))
@@ -661,9 +676,18 @@ mod tests {
             "grim",
             "latency x",
             "edit",
+            "theme { name = ",
         ] {
             assert!(parse_script(bad, Path::new("/")).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn theme_step_takes_a_name_or_an_inline_table() {
+        assert_eq!(theme_value("warm"), Ok(toml::Value::String("warm".into())));
+        let v = theme_value("{ name = \"dark\", overrides = { density = \"compact\" } }").unwrap();
+        assert_eq!(v["overrides"]["density"].as_str(), Some("compact"));
+        assert!(theme_value("{ name = ").is_err());
     }
 
     #[test]

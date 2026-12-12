@@ -123,6 +123,27 @@ MD
   echo "wait 2000"
   echo "grim $out/preview.png"
   clear
+  keys ">p zzqx"
+  echo "wait 1500"
+  echo "grim $out/empty.png"
+  clear
+  clear
+  echo "wait 500"
+  echo "key enter"
+  echo "wait 800"
+  echo "grim $out/prompt.png"
+  echo "key esc"
+  echo "key esc"
+  echo "wait 300"
+  clear
+  for o in 'density = "compact"' 'font_size = 20'; do
+    echo "theme { name = \"dark\", overrides = { $o } }"
+    echo "wait 800"
+    keys ">p"
+    echo "wait 1200"
+    case $o in density*) echo "grim $out/density-compact.png" ;; *) echo "grim $out/font-20.png" ;; esac
+    clear
+  done
   echo "latency 4000"
   keys ">id"
   echo "wait 300"
