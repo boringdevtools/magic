@@ -191,8 +191,9 @@ enum Target {
         mode: usize,
         item: Box<Item>,
     },
-    Recent(usize),
-    Action(usize),
+    /// Index plus identity (recents and actions can reorder across a refresh).
+    Recent(usize, String),
+    Action(usize, String),
     /// Submit offer / help prefix row: enter the mode (with text).
     Enter {
         prefix: String,
@@ -213,13 +214,23 @@ impl Entry {
     fn key(&self) -> Option<(u8, usize, String)> {
         match &self.target {
             Target::Item { mode, item } => Some((0, *mode, item.id.clone())),
-            Target::Recent(i) => Some((1, *i, String::new())),
-            Target::Action(i) => Some((2, *i, String::new())),
+            Target::Recent(_, id) => Some((1, 0, id.clone())),
+            Target::Action(_, id) => Some((2, 0, id.clone())),
             Target::Enter { prefix, text } => Some((3, 0, format!("{prefix}\0{text}"))),
             Target::Choice(id) => Some((4, 0, id.clone())),
             Target::Note => None,
         }
     }
+}
+
+fn recent_ident(r: &Recent) -> String {
+    format!(
+        "{}\0{}\0{}\0{}",
+        r.mode,
+        r.item.as_deref().unwrap_or(""),
+        r.action,
+        r.url.as_deref().unwrap_or("")
+    )
 }
 
 /// A query waiting for its mode's debounce.
@@ -1419,13 +1430,13 @@ impl Engine {
                     self.enter_prefix(&prefix, &text);
                 }
             }
-            Target::Action(i) => {
+            Target::Action(i, _) => {
                 let Some(a) = self.actions.get(i).cloned() else {
                     return;
                 };
                 self.run_global(&a);
             }
-            Target::Recent(i) => {
+            Target::Recent(i, _) => {
                 let Some(r) = self.recents.global.get(i).cloned() else {
                     return;
                 };
@@ -1805,7 +1816,7 @@ impl Engine {
                     hint: r.url.as_ref().map(|_| "↵ open".to_string()),
                     ..plain_row(r.title.clone(), r.subtitle.clone())
                 },
-                target: Target::Recent(i),
+                target: Target::Recent(i, recent_ident(r)),
             })
             .collect();
         self.push_section("Recent", recent);
@@ -1830,7 +1841,7 @@ impl Engine {
             .filter(|(_, a)| q.is_empty() || has(&a.title))
             .map(|(i, a)| Entry {
                 row: plain_row(a.title.clone(), a.subtitle.clone()),
-                target: Target::Action(i),
+                target: Target::Action(i, format!("{}\0{}", a.mode, a.id)),
             })
             .collect();
         self.push_section("Actions", acts);
@@ -1967,7 +1978,7 @@ impl Engine {
                     subtitle: a.subtitle.clone(),
                     ..Item::new(format!("help:action:{}", a.id), a.title.clone())
                 },
-                Target::Action(i),
+                Target::Action(i, format!("{}\0{}", a.mode, a.id)),
             ));
         }
         // The help keeps its sections in order rather than ranking across them.

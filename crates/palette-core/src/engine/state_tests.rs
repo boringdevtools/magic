@@ -1259,3 +1259,18 @@ fn engine_requery_append_answer_drops_placeholder_rows() {
     t.e.pump();
     assert_eq!(t.titles(), ["pal row", "pal row 2"], "later chunks append");
 }
+
+#[test]
+fn rebuild_keeping_follows_action_identity_not_index() {
+    let log = Log::default();
+    let mut t = with_actions(&log);
+    t.key("down");
+    assert_eq!(t.selected(), "Sync now");
+    let keep = t.e.entries[t.e.selected].key();
+    let mut acts = t.e.actions.clone();
+    acts.reverse();
+    t.e.actions = acts;
+    t.e.rebuild_keeping(keep);
+    assert_eq!(t.titles(), ["Sync now", "New bookmark…"]);
+    assert_eq!(t.selected(), "Sync now");
+}
