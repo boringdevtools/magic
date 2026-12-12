@@ -603,6 +603,7 @@ pub fn serve(input: impl BufRead, output: impl Write + Send + 'static, setup: Se
                 text,
                 key,
                 item,
+                ..
             } => {
                 let _ = stx.send(Serial::Editor(EditorMsg {
                     view,

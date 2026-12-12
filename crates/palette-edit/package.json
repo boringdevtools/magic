@@ -1,0 +1,11 @@
+{
+  "name": "@boringdevtools/palette-edit",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "lint": "cargo clippy -p palette-edit --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p palette-edit --check",
+    "typecheck": "cargo check -p palette-edit --all-targets",
+    "test": "cargo nextest run -p palette-edit"
+  }
+}

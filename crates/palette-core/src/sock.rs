@@ -21,6 +21,13 @@ pub enum Cmd {
     Quit,
     /// `<plugin>.<view>`.
     Open(String),
+    /// Edit a file in the built-in editor: absolute UTF-8 path, window title (empty = none),
+    /// `wait` = reply only when the window closes.
+    Edit {
+        path: String,
+        title: Option<String>,
+        wait: bool,
+    },
 }
 
 /// One parsed request.
@@ -53,6 +60,14 @@ impl Cmd {
             Cmd::Hide => format!("hide {sent_at_ms}\n"),
             Cmd::Quit => format!("quit {sent_at_ms}\n"),
             Cmd::Open(v) => format!("open {v} {sent_at_ms}\n"),
+            Cmd::Edit { path, title, wait } => {
+                let flags = if *wait { "w" } else { "-" };
+                let title = match title.as_deref() {
+                    Some(t) if !t.is_empty() => format!(" {}", escape(t)),
+                    _ => String::new(),
+                };
+                format!("edit {flags} {}{title} {sent_at_ms}\n", escape(path))
+            }
         }
     }
 }
@@ -87,6 +102,23 @@ pub fn parse_line(line: &str) -> Result<Request, String> {
             [v] => return Err(format!("bad view {v:?}")),
             _ => return Err("open wants one view".into()),
         },
+        "edit" => {
+            let (flags, path, title) = match args {
+                [f, p] => (*f, *p, None),
+                [f, p, t] => (*f, *p, Some(unescape(t)?).filter(|t| !t.is_empty())),
+                _ => return Err("edit wants flags, a path and an optional title".into()),
+            };
+            let wait = match flags {
+                "-" => false,
+                "w" => true,
+                _ => return Err(format!("bad edit flags {flags:?}")),
+            };
+            let path = unescape(path)?;
+            if !path.starts_with('/') {
+                return Err(format!("path {path:?} is not absolute"));
+            }
+            Cmd::Edit { path, title, wait }
+        }
         "" => return Err("empty request".into()),
         other => return Err(format!("unknown command {other:?}")),
     };
@@ -94,6 +126,41 @@ pub fn parse_line(line: &str) -> Result<Request, String> {
         cmd,
         sent_at_ms: ms,
     })
+}
+
+/// `%XX` for `%`, space and ASCII control bytes, so a field never contains a separator.
+/// Decoding takes exactly two hex digits (either case).
+fn escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        if c == '%' || c == ' ' || c.is_ascii_control() {
+            out.push_str(&format!("%{:02X}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn unescape(s: &str) -> Result<String, String> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let hex = s
+                .get(i + 1..i + 3)
+                .filter(|h| h.bytes().all(|c| c.is_ascii_hexdigit()))
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+                .ok_or_else(|| format!("bad escape in {s:?}"))?;
+            out.push(hex);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| format!("{s:?} is not UTF-8"))
 }
 
 /// `<plugin>.<view>`: `[a-z0-9-]+\.[a-z0-9-]+`.
@@ -282,11 +349,43 @@ mod tests {
                 Cmd::Open("kaihuman.braindump".into()),
                 "open kaihuman.braindump 5\n",
             ),
+            (
+                Cmd::Edit {
+                    path: "/tmp/notes.md".into(),
+                    title: None,
+                    wait: false,
+                },
+                "edit - /tmp/notes.md 5\n",
+            ),
+            (
+                Cmd::Edit {
+                    path: "/home/a b/100%\tx.md".into(),
+                    title: Some("Commit message".into()),
+                    wait: true,
+                },
+                "edit w /home/a%20b/100%25%09x.md Commit%20message 5\n",
+            ),
+            (
+                Cmd::Edit {
+                    path: "/ü/n\nl".into(),
+                    title: None,
+                    wait: false,
+                },
+                "edit - /ü/n%0Al 5\n",
+            ),
         ];
         for (cmd, line) in cases {
             assert_eq!(cmd.line(5), line);
             assert_eq!(parse_line(line), Ok(Request { cmd, sent_at_ms: 5 }));
         }
+        let empty = Cmd::Edit {
+            path: "/a".into(),
+            title: Some(String::new()),
+            wait: false,
+        };
+        assert_eq!(empty.line(1), "edit - /a 1\n", "empty title = none");
+        let double = parse_line("edit - /a  1").unwrap();
+        assert!(matches!(double.cmd, Cmd::Edit { title: None, .. }));
     }
 
     #[test]
@@ -303,6 +402,15 @@ mod tests {
             ("open nodot 1", "bad view \"nodot\""),
             ("open A.b 1", "bad view"),
             ("open a.b c.d 1", "open wants one view"),
+            ("edit 1", "edit wants"),
+            ("edit - 1", "edit wants"),
+            ("edit x /a 1", "bad edit flags"),
+            ("edit - rel/a 1", "absolute"),
+            ("edit - /a%2 1", "bad escape"),
+            ("edit - /a%zz 1", "bad escape"),
+            ("edit - /a%+f 1", "bad escape"),
+            ("edit - /a%ff 1", "not UTF-8"),
+            ("edit - /a t u 1", "edit wants"),
         ];
         for (line, want) in cases {
             let e = parse_line(line).unwrap_err();

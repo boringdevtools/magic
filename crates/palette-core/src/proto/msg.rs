@@ -26,6 +26,64 @@ pub enum EditorEvent {
     Pick,
     /// Carries the final text.
     Hidden,
+    /// `Ctrl+S` not declared by the plugin (built-in editor only).
+    Save,
+}
+
+/// Highlighting of the built-in editor (`editor.syntax`, manifest `[[view]] syntax`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Syntax {
+    #[default]
+    Plain,
+    /// Line-level: headings, list markers, quotes, fenced code.
+    Markdown,
+}
+
+/// A caret position: 0-based line, column in chars (not bytes).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Cursor {
+    pub line: u32,
+    pub col: u32,
+}
+
+/// Host → plugin `editor` fields of the built-in editor (cap `editor_builtin`); all optional,
+/// absent from the external editor's messages.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostEditorExt {
+    /// Buffer revision the `text` belongs to (+1 per edit).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rev: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Cursor>,
+}
+
+/// Plugin → host `editor` fields for the built-in editor; hosts without it ignore them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EditorExt {
+    /// Keys sent as `editor.key` for this open view (replaces the manifest `keys`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keys: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub syntax: Option<Syntax>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub read_only: bool,
+    /// Shown while the buffer is empty.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placeholder: Option<String>,
+    /// Apply `text` only if the buffer is still at this revision (else status `kept yours`).
+    /// Absent: only if not edited since the last event sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_rev: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cursor: Option<Cursor>,
+    /// Close the window; the host answers with `hidden`.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub close: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +152,8 @@ pub enum HostMsg {
         key: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         item: Option<String>,
+        #[serde(flatten)]
+        ext: HostEditorExt,
     },
     Cli {
         id: u64,
@@ -192,6 +252,8 @@ pub enum PluginMsg {
         title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         list: Option<Vec<Item>>,
+        #[serde(flatten)]
+        ext: EditorExt,
     },
     Effect {
         #[serde(default, skip_serializing_if = "Option::is_none")]

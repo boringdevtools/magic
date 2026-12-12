@@ -1,2 +1,6 @@
 {"type":"editor","view":"braindump","text":"hello","status":"saved 12:01","title":"kaihuman-braindump"}
 {"type":"editor","view":"braindump","list":[{"id":"dump:7","title":"Monday","subtitle":"2 min ago"}]}
+{"type":"editor","view":"braindump","text":"merged","base_rev":12,"cursor":{"line":1,"col":0}}
+{"type":"editor","view":"braindump","keys":["ctrl+n","ctrl+shift+s"],"syntax":"markdown","read_only":true,"placeholder":"Start typing"}
+{"type":"editor","view":"braindump","keys":[]}
+{"type":"editor","view":"braindump","close":true}

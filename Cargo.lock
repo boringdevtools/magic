@@ -2858,6 +2858,7 @@ dependencies = [
  "cascivo-html",
  "keyboard-types",
  "palette-core",
+ "palette-edit",
  "palette-kaihuman",
  "serde",
  "serde_json",
@@ -3464,6 +3465,14 @@ dependencies = [
  "tokio",
  "toml 1.2.3+spec-1.1.0",
  "ureq",
+]
+
+[[package]]
+name = "palette-edit"
+version = "0.1.0"
+dependencies = [
+ "unicode-segmentation",
+ "unicode-width",
 ]
 
 [[package]]

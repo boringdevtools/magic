@@ -356,6 +356,8 @@ impl App {
             Cmd::Hide => self.hide(shell),
             Cmd::Quit => return Flow::Exit,
             Cmd::Open(view) => self.open_view(&view),
+            // E7 wires it (palette-editor-plan).
+            Cmd::Edit { path, .. } => eprintln!("magic-palette: edit {path}: not supported yet"),
         }
         Flow::Continue
     }
@@ -456,6 +458,7 @@ impl App {
             text: None,
             key: None,
             item: None,
+            ext: Default::default(),
         };
         match view.split_once('.') {
             Some((plugin, v)) if h.plugin(plugin).is_some() => {
@@ -498,11 +501,13 @@ impl App {
                 title: w.title.clone(),
                 width: w.width,
                 height: w.height,
+                min: (0, 0),
             },
             None => Toplevel {
                 title: format!("{plugin}-{view}"),
                 width: EDITOR_W,
                 height: EDITOR_H,
+                min: (0, 0),
             },
         };
         let env = |k: &str| std::env::var(k).ok();
@@ -545,6 +550,7 @@ impl App {
                         text: Some(text),
                         key: None,
                         item: None,
+                        ext: Default::default(),
                     },
                 );
             }

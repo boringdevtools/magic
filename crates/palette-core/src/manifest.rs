@@ -10,7 +10,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::model::PaletteKey;
-use crate::proto::LinkParam;
+use crate::proto::{LinkParam, Syntax};
 
 pub const SCHEMA: u32 = 1;
 pub const MAX_BYTES: usize = 64 * 1024;
@@ -173,6 +173,24 @@ pub struct ViewDecl {
     #[serde(default)]
     pub keys: Vec<String>,
     pub window: WindowDecl,
+    /// Built-in editor highlighting (default plain).
+    #[serde(default, skip_serializing_if = "is_plain")]
+    pub syntax: Syntax,
+    /// Built-in editor soft wrap (default on).
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub wrap: bool,
+}
+
+fn is_plain(s: &Syntax) -> bool {
+    *s == Syntax::Plain
+}
+
+fn yes() -> bool {
+    true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -695,6 +713,7 @@ id = "braindump"
 kind = "editor"
 keys = ["ctrl+n", "ctrl+o", "ctrl+enter", "ctrl+i", "ctrl+s"]
 window = { title = "kaihuman-braindump", width = 760, height = 520 }
+syntax = "markdown"
 
 [cli]
 commands = ["login", "logout", "native-host"]
@@ -741,6 +760,8 @@ run = ["git", "status"]
         assert_eq!(m.modes[0].debounce_ms, 30);
         assert_eq!(m.modes[1].debounce_ms, 0);
         assert_eq!(m.views[0].window.width, 760);
+        assert_eq!(m.views[0].syntax, Syntax::Markdown);
+        assert!(m.views[0].wrap);
         let (m, w) = load(LINKS).unwrap_or_else(|e| panic!("{e:?}"));
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(m.modes[0].params[0].empty.as_deref(), Some("level:error"));
@@ -779,6 +800,13 @@ run = ["git", "status"]
             "title = \"Bookmarks\"\nicons = 1",
             "",
             "unknown field",
+        );
+        bad(
+            k,
+            "syntax = \"markdown\"",
+            "syntax = \"rich\"",
+            "",
+            "unknown variant",
         );
         bad(k, "schema = 1", "schema = 2", "schema", "not supported");
         bad(

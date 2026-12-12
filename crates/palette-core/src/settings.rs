@@ -37,6 +37,9 @@ pub struct Settings {
     /// Terminal command for `run_terminal` (else `$TERMINAL`, ghostty, foot, kitty, alacritty).
     #[serde(default)]
     pub terminal: Option<String>,
+    /// Plugin editor views: the built-in editor (default) or `$VISUAL`/`$EDITOR` in a terminal.
+    #[serde(default, skip_serializing_if = "EditorChoice::is_builtin")]
+    pub editor: EditorChoice,
     /// Extra search engines, assistants and link tools (override a built-in of the same name).
     #[serde(default, rename = "engine")]
     pub engines: Vec<LinkEntry>,
@@ -44,6 +47,21 @@ pub struct Settings {
     pub assistants: Vec<LinkEntry>,
     #[serde(default, rename = "tool")]
     pub tools: Vec<LinkEntry>,
+}
+
+/// `palette.toml` `editor`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorChoice {
+    #[default]
+    Builtin,
+    External,
+}
+
+impl EditorChoice {
+    pub fn is_builtin(&self) -> bool {
+        *self == EditorChoice::Builtin
+    }
 }
 
 fn yes() -> bool {
@@ -610,6 +628,7 @@ mod tests {
 default = false
 theme = "light"
 terminal = "foot"
+editor = "external"
 
 [[marketplace]]
 name = "mine"
@@ -637,6 +656,7 @@ url = "https://logs.test/?q={query}"
         assert!(s.plugin_enabled("kaihuman") && !s.plugin_enabled("x"));
         assert!(!s.mode_enabled("wifi") && s.mode_enabled("files"));
         assert_eq!(s.theme.as_deref(), Some("light"));
+        assert_eq!(s.editor, EditorChoice::External);
         let l = s.links(&[]);
         assert_eq!(l.engines.last().map(|e| e.name.as_str()), Some("Kagi"));
         assert_eq!(l.tools.last().and_then(|t| t.prefix.as_deref()), Some("l"));
@@ -646,6 +666,9 @@ url = "https://logs.test/?q={query}"
     fn palette_toml_defaults_and_errors() {
         let d = Settings::parse("").unwrap();
         assert!(d.default && d.marketplaces.is_empty() && d.mode_enabled("anything"));
+        assert_eq!(d.editor, EditorChoice::Builtin);
+        assert!(Settings::parse("editor = \"vim\"").is_err());
+        assert!(!toml::to_string(&d).unwrap().contains("editor"));
         assert_eq!(d.links(&[]).engines, default_engines());
         assert!(Settings::parse("defualt = true").is_err(), "unknown key");
         assert!(Settings::parse("[plugins]\nenabled = 3").is_err());

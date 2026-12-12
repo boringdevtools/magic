@@ -4,6 +4,8 @@
 
 pub mod detail;
 pub mod doc;
+pub mod edit_css;
+pub mod edit_doc;
 pub mod editor;
 pub mod list;
 pub mod prompt;

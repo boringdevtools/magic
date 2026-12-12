@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@boringdevtools/palette-core": "workspace:*",
+    "@boringdevtools/palette-edit": "workspace:*",
     "@boringdevtools/palette-kaihuman": "workspace:*"
   }
 }

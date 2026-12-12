@@ -8,3 +8,5 @@
 {"type":"ready","v":1}
 {"type":"ready","v":1,"contribute":{"tools":[{"name":"L","url":"https://l.example/s","params":[{"key":"q","value":"{query}","enc":"x"}],"icon":"x"}]}}
 {"type":"ready","v":1,"contribute":{"tools":[{"name":"L","url":"https://l.example/s","params":[{"key":"q","value":"{query}"}]}]}}
+{"type":"editor","view":"braindump","base_rev":3,"glow":true,"cursor":{"line":0,"col":1,"x":2}}
+{"type":"editor","view":"braindump","base_rev":3,"cursor":{"line":0,"col":1}}
