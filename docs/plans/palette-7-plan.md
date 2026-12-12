@@ -165,6 +165,11 @@ target yet). Docs: `crates/palette-base/AGENTS.md`, `crates/magic-sys/AGENTS.md`
   small `Error`/`Result`/`Context` (no anyhow). Crates were created by copying the palette-edit
   skeleton: `splice add rust-tool` refused (unrelated owned-file conflict on
   `crates/magic/AGENTS.md`).
+- Perf (release, 4 vCPU; "before" on `6141063` ran while other builds loaded the CPU, so
+  "after" is lower): key → pixels p95 type @1 1.86 → 1.62 ms, @2 3.41 → 2.98 ms; scroll @2
+  3.36 → 2.92 ms; mode switch @2 1.93 → 1.77 ms. `perf_binary_size` 49.7 → 50.0 MB unstripped
+  (+0.3: palette-base split, `magic-sys`). `perf_toggle_and_idle_rss` and the e2e tests skipped
+  here (no sway/wtype in this container): unverified for lane 0.
 - `query_json_unchanged` lives in `magic-palette/src/query.rs` (golden
   `fixtures/query-golden.jsonl`, 6 queries, `UPDATE_GOLDEN=1`).
 
