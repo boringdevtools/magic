@@ -14,6 +14,14 @@ case "$*" in
     echo "Lighthouse Guest:802-11-wireless"
     echo "Wired connection 1:802-3-ethernet"
     echo "lo:loopback" ;;
+  "-t -f NAME,TYPE,ACTIVE connection show")
+    vpn=$(cat "$S/vpn_active" 2>/dev/null || echo "")
+    a=no; [ "$vpn" = "Work VPN" ] && a=yes
+    echo "Harbor-5G:802-11-wireless:yes"
+    echo "Work VPN:vpn:$a"
+    echo "lo:loopback:yes" ;;
+  "connection up id "*) shift 3; echo "$*" > "$S/vpn_active" ;;
+  "connection down id "*) : > "$S/vpn_active" ;;
   "-t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list"*)
     for n in "Harbor-5G:88:WPA2" "Lighthouse Guest:61:WPA2" "Cafe Nimbus:47:WPA1 WPA2" "Open Meadow:35:--" "Studio\\:2.4:72:WPA3" "Dockside:22:WPA2"; do
       sec=${n##*:}; rest=${n%:*}; sig=${rest##*:}; ssid=${rest%:*}

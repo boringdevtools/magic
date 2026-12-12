@@ -356,6 +356,9 @@ impl App {
         for p in palette_base::problems(&cfg.settings.base) {
             eprintln!("{p}");
         }
+        for p in palette_base::quicklink_problems(&cfg.settings.quicklinks) {
+            eprintln!("{p}");
+        }
         if let Err(p) =
             palette_core::fx::type_text::PasteKey::parse(cfg.settings.input.paste_key.as_deref())
         {

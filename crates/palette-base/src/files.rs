@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
-use palette_core::proto::{Effect, Item};
+use palette_core::proto::{Effect, Item, ItemAction, MAX_PREVIEW, PreviewFormat};
 
 /// Hits listed per kind of search; names and contents each get this many.
 const LIMIT: usize = 25;
@@ -363,7 +363,59 @@ fn hit_item(hit: &Hit, home: &str, contents: bool) -> Item {
         );
     }
     item.children = true;
+    item.preview = !hit.folder;
+    item.actions = vec![
+        ItemAction {
+            id: "copy_path".into(),
+            title: "Copy path".into(),
+            ..Default::default()
+        },
+        ItemAction {
+            id: "reveal".into(),
+            title: "Reveal in the file manager".into(),
+            ..Default::default()
+        },
+    ];
     item
+}
+
+/// Text preview of a file: markdown for `.md`, else plain; at most [`MAX_PREVIEW`] bytes, cut
+/// at a character boundary with `…` after the cut. `None` for folders, unreadable or binary files.
+fn preview_of(path: &Path) -> Option<(PreviewFormat, String)> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_PREVIEW as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    let cut = bytes.len() > MAX_PREVIEW;
+    bytes.truncate(MAX_PREVIEW);
+    if bytes.contains(&0) {
+        return None;
+    }
+    let text = match std::str::from_utf8(&bytes) {
+        Ok(t) => t,
+        Err(e) if cut && e.error_len().is_none() => {
+            std::str::from_utf8(&bytes[..e.valid_up_to()]).ok()?
+        }
+        Err(_) => return None,
+    };
+    let md = path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("md") || e.eq_ignore_ascii_case("markdown"));
+    let mut text = text.to_string();
+    if cut {
+        text.push('…');
+    }
+    Some((
+        if md {
+            PreviewFormat::Md
+        } else {
+            PreviewFormat::Plain
+        },
+        text,
+    ))
 }
 
 fn children_of(path: &str, home: &str) -> Vec<Item> {
@@ -470,10 +522,46 @@ impl Mode for Files {
         }
     }
 
+    fn preview(&mut self, item: &str, sink: Sink) {
+        let Some(path) = item.strip_prefix("file:") else {
+            return sink.done(None);
+        };
+        match preview_of(Path::new(path)) {
+            Some((format, text)) => {
+                let (_, name) = split(path);
+                sink.preview(item, Some(name), format, text, Vec::new());
+            }
+            None => sink.done(None),
+        }
+    }
+
     fn action(&mut self, a: &ActionReq, sink: Sink) {
         let Some(id) = a.item.as_deref() else {
             return sink.done(None);
         };
+        if matches!(a.action.as_str(), "copy_path" | "reveal") {
+            let Some(path) = id
+                .strip_prefix("file:")
+                .filter(|p| Path::new(p).is_absolute())
+            else {
+                return sink.error(format!("unknown item {id}"));
+            };
+            if a.action == "copy_path" {
+                sink.effect(Effect::Copy {
+                    text: path.to_string(),
+                    keep: false,
+                    secret: false,
+                });
+            } else {
+                let parent = Path::new(path).parent().unwrap_or(Path::new("/"));
+                sink.effect(Effect::RunBackground {
+                    argv: vec![opener().to_string(), parent.to_string_lossy().into_owned()],
+                    notify: false,
+                });
+            }
+            sink.effect(Effect::Hide);
+            return sink.done(None);
+        }
         let (how, path) = if let Some(p) = id.strip_prefix("file:") {
             (How::App, p)
         } else if let Some(p) = id.strip_prefix("app:") {
@@ -699,7 +787,7 @@ mod tests {
         assert_eq!(b.title, "reports/");
         assert_eq!(b.subtitle.as_deref(), Some("~"));
         assert_eq!(a.section, None);
-        assert!(a.children && a.actions.is_empty());
+        assert!(a.children && a.actions.len() == 2);
     }
 
     #[test]
@@ -743,6 +831,84 @@ mod tests {
                 "Open ~/Documents in a terminal"
             ]
         );
+    }
+
+    #[test]
+    fn files_preview_cut() {
+        let tree = Tree::new(&[
+            ("a.md", "# hi"),
+            ("b.txt", &"é".repeat(MAX_PREVIEW)),
+            ("c.bin", "a\0b"),
+        ]);
+        let (f, t) = preview_of(Path::new(&tree.path("a.md"))).unwrap();
+        assert_eq!((f, t.as_str()), (PreviewFormat::Md, "# hi"));
+        let (f, t) = preview_of(Path::new(&tree.path("b.txt"))).unwrap();
+        assert_eq!(f, PreviewFormat::Plain);
+        assert!(t.ends_with('…') && t.len() <= MAX_PREVIEW + 3);
+        assert!(preview_of(Path::new(&tree.path("c.bin"))).is_none());
+        assert!(preview_of(&tree.root()).is_none());
+        let mut m = mode(&tree, bare_tools());
+        let (sink, rx) = Sink::pair(5, "files");
+        m.preview(&format!("file:{}", tree.path("a.md")), sink);
+        assert!(matches!(
+            rx.try_iter().next().unwrap().msg,
+            PluginMsg::Preview {
+                format: PreviewFormat::Md,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn files_actions() {
+        let tree = Tree::new(&[("dir/file.txt", "")]);
+        let mut m = mode(&tree, bare_tools());
+        let file = tree.path("dir/file.txt");
+        let run = |m: &mut Files, action: &str| {
+            let (sink, rx) = Sink::pair(2, "files");
+            m.action(
+                &ActionReq {
+                    id: 2,
+                    action: action.into(),
+                    item: Some(format!("file:{file}")),
+                    inputs: Default::default(),
+                },
+                sink,
+            );
+            rx.try_iter().map(|a| a.msg).collect::<Vec<_>>()
+        };
+        match &run(&mut m, "copy_path")[0] {
+            PluginMsg::Effect {
+                effect: Effect::Copy { text, .. },
+                ..
+            } => assert_eq!(text, &file),
+            e => panic!("{e:?}"),
+        }
+        match &run(&mut m, "reveal")[0] {
+            PluginMsg::Effect {
+                effect: Effect::RunBackground { argv, .. },
+                ..
+            } => {
+                assert_eq!(argv, &[opener().to_string(), tree.path("dir")])
+            }
+            e => panic!("{e:?}"),
+        }
+        let items = final_items(&drain(&{
+            let (sink, rx) = Sink::pair(3, "files");
+            sink.items(vec![hit_item(
+                &Hit {
+                    path: file.clone(),
+                    folder: false,
+                    line: None,
+                },
+                "",
+                false,
+            )]);
+            rx
+        }));
+        let ids: Vec<_> = items[0].actions.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, ["copy_path", "reveal"]);
+        assert!(items[0].preview);
     }
 
     #[test]
