@@ -109,18 +109,25 @@ impl Input {
         }
     }
 
-    /// A surface (palette or editor toplevel) is being destroyed.
-    pub(super) fn surface_gone(&mut self, surface: &WlSurface) {
+    /// Surface `which` (palette or editor toplevel) is being destroyed: reset its state only;
+    /// the other surface keeps its pointer press and IME.
+    pub(super) fn surface_gone(&mut self, surface: &WlSurface, which: Surface) {
         if self.kb_focus.as_ref() == Some(surface) {
             self.kb_focus = None;
         }
-        // The other surface's pointer / IME state stays; unknown target = reset all.
-        self.pressed_inside = false;
-        self.pressed_top = false;
-        self.ime = Ime::default();
-        if let Some(ti) = &self.text_input {
-            ti.disable();
-            ti.commit();
+        match which {
+            Surface::Palette => self.pressed_inside = false,
+            Surface::Toplevel => {
+                self.pressed_top = false;
+                self.ime_rects[slot(Surface::Toplevel)] = None;
+            }
+        }
+        if self.ime.target == Some(which) {
+            self.ime = Ime::default();
+            if let Some(ti) = &self.text_input {
+                ti.disable();
+                ti.commit();
+            }
         }
     }
 }

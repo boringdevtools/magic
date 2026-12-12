@@ -463,7 +463,8 @@ impl State {
     /// Destroy the palette surface and everything tied to it.
     fn teardown(&mut self) {
         if let Some(surf) = self.surf.take() {
-            self.input.surface_gone(surf.layer.wl_surface());
+            self.input
+                .surface_gone(surf.layer.wl_surface(), Surface::Palette);
             if let Some(f) = surf.fractional {
                 f.destroy();
             }
