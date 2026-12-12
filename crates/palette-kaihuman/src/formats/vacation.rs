@@ -190,7 +190,8 @@ pub fn to_amount(v: &str) -> Option<f64> {
 
 /// Non-blank text that is not JSON parses to an empty doc, so a save would overwrite it.
 pub fn is_unreadable_vacation(content: &str) -> bool {
-    !content.trim().is_empty() && serde_json::from_str::<Value>(content).is_err()
+    !content.trim().is_empty()
+        && !matches!(serde_json::from_str::<Value>(content), Ok(Value::Object(_)))
 }
 
 /// No trailing newline (as the TS `JSON.stringify(doc, null, 2)`).
@@ -269,7 +270,7 @@ pub fn move_destination(mut doc: VacationDoc, id: &str, delta: i64) -> VacationD
         return doc;
     };
     let last = doc.destinations.len() as i64 - 1;
-    let to = (from as i64 + delta).clamp(0, last) as usize;
+    let to = (from as i64).saturating_add(delta).clamp(0, last) as usize;
     if to != from {
         let item = doc.destinations.remove(from);
         doc.destinations.insert(to, item);

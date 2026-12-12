@@ -34,7 +34,36 @@ pub struct TimezoneData {
     pub extra: Map<String, Value>,
 }
 
-/// Empty, broken or mistyped input is an empty list.
+fn data_from(v: &Value, strict: bool) -> Result<TimezoneData, String> {
+    let Some(obj) = v.as_object() else {
+        return Ok(TimezoneData::default());
+    };
+    let Some(list) = obj.get("timezones").and_then(Value::as_array) else {
+        if strict && obj.contains_key("timezones") {
+            return Err("\"timezones\" is not a list".into());
+        }
+        return Ok(TimezoneData {
+            timezones: Vec::new(),
+            extra: if strict { obj.clone() } else { Map::new() },
+        });
+    };
+    let mut timezones = Vec::new();
+    for e in list {
+        match serde_json::from_value::<TimezoneEntry>(e.clone()) {
+            Ok(t) => timezones.push(t),
+            Err(_) if strict => return Err("a timezone entry cannot be read".into()),
+            Err(_) => {}
+        }
+    }
+    let extra = obj
+        .iter()
+        .filter(|(k, _)| k.as_str() != "timezones")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    Ok(TimezoneData { timezones, extra })
+}
+
+/// Empty, broken or mistyped input is an empty list; an unreadable entry is skipped.
 pub fn parse_timezones(json: &str) -> TimezoneData {
     if json.trim().is_empty() {
         return TimezoneData::default();
@@ -42,10 +71,18 @@ pub fn parse_timezones(json: &str) -> TimezoneData {
     let Ok(v) = serde_json::from_str::<Value>(json) else {
         return TimezoneData::default();
     };
-    if !v.get("timezones").is_some_and(Value::is_array) {
-        return TimezoneData::default();
+    data_from(&v, false).unwrap_or_default()
+}
+
+/// The write-path parse: invalid JSON or an unreadable entry is an error (the file must not be
+/// replaced); other valid JSON that is no zone file reads as empty, as before.
+pub fn parse_timezones_strict(json: &str) -> Result<TimezoneData, String> {
+    if json.trim().is_empty() {
+        return Ok(TimezoneData::default());
     }
-    serde_json::from_value(v).unwrap_or_default()
+    let v = serde_json::from_str::<Value>(json)
+        .map_err(|_| "the timezones file is not valid JSON".to_string())?;
+    data_from(&v, true)
 }
 
 /// `JSON.stringify(data, null, 2)`: no trailing newline.

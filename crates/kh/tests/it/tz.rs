@@ -97,3 +97,34 @@ fn now_and_errors_on_a_local_clone() {
     assert_eq!(kh.run(&["tz", "now"]).code, 2);
     assert_eq!(kh.run(&["tz", "list"]).code, 2);
 }
+
+#[test]
+fn broken_json_is_refused_and_bad_entries_do_not_empty_the_list() {
+    let kh = kh();
+    kh.gh.put_file("b.timezones.json", "{oops");
+    assert_eq!(
+        kh.run(&["tz", "add", "b.timezones.json", "Asia/Kolkata"])
+            .code,
+        6
+    );
+    assert_eq!(
+        kh.run(&["--yes", "tz", "rm", "b.timezones.json", "x"]).code,
+        6
+    );
+    assert_eq!(kh.gh.file("b.timezones.json").unwrap(), "{oops");
+    let mixed = r#"{"timezones":[{"id":"a","name":"UTC"},{"id":5,"name":[]}]}"#;
+    kh.gh.put_file("m.timezones.json", mixed);
+    assert_eq!(
+        kh.run(&["tz", "list", "m.timezones.json"])
+            .ok()
+            .lines()
+            .len(),
+        1
+    );
+    assert_eq!(
+        kh.run(&["tz", "add", "m.timezones.json", "Asia/Kolkata"])
+            .code,
+        6
+    );
+    assert_eq!(kh.gh.file("m.timezones.json").unwrap(), mixed);
+}

@@ -32,6 +32,9 @@ pub struct RssConfig {
     pub feed_options: Vec<RssFeedConfig>,
     #[serde(rename = "readLater")]
     pub read_later: Vec<Value>,
+    /// Unknown top-level keys; kept only by [`parse_rss_config_strict`] so writes do not lose them.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -90,13 +93,14 @@ fn feed_config(raw: &Value) -> Option<RssFeedConfig> {
     })
 }
 
-/// Hand-edited or older files miss fields; empty or broken input is the default config.
-pub fn parse_rss_config(content: &str) -> RssConfig {
-    if content.trim().is_empty() {
-        return RssConfig::default();
-    }
-    let Ok(parsed) = serde_json::from_str::<Value>(content) else {
-        return RssConfig::default();
+fn config_from(parsed: &Value, keep_extra: bool) -> RssConfig {
+    let extra = match parsed.as_object() {
+        Some(o) if keep_extra => o
+            .iter()
+            .filter(|(k, _)| !matches!(k.as_str(), "feedOptions" | "readLater"))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(),
+        _ => Map::new(),
     };
     RssConfig {
         feed_options: parsed
@@ -109,6 +113,30 @@ pub fn parse_rss_config(content: &str) -> RssConfig {
             .and_then(Value::as_array)
             .cloned()
             .unwrap_or_default(),
+        extra,
+    }
+}
+
+/// Hand-edited or older files miss fields; empty or broken input is the default config.
+pub fn parse_rss_config(content: &str) -> RssConfig {
+    if content.trim().is_empty() {
+        return RssConfig::default();
+    }
+    let Ok(parsed) = serde_json::from_str::<Value>(content) else {
+        return RssConfig::default();
+    };
+    config_from(&parsed, false)
+}
+
+/// The write-path parse: like [`parse_rss_config`] but invalid JSON is an error (the file must
+/// not be replaced) and unknown top-level keys are kept.
+pub fn parse_rss_config_strict(content: &str) -> Result<RssConfig, String> {
+    if content.trim().is_empty() {
+        return Ok(RssConfig::default());
+    }
+    match serde_json::from_str::<Value>(content) {
+        Ok(v) => Ok(config_from(&v, true)),
+        Err(_) => Err("the rss file is not valid JSON".into()),
     }
 }
 

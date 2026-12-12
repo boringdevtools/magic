@@ -228,7 +228,12 @@ pub fn read_palette_settings(content: Option<&str>) -> (RepoPaletteSettings, Opt
     };
     let parsed = match serde_json::from_str::<Value>(content) {
         Ok(v) if v.is_object() => v,
-        Ok(_) => Value::Null,
+        Ok(_) => {
+            return (
+                default_repo_settings(),
+                Some("The settings file is not a JSON object".into()),
+            );
+        }
         Err(_) => {
             return (
                 default_repo_settings(),
@@ -334,6 +339,33 @@ pub fn serialize_palette_settings_sparse(settings: &RepoPaletteSettings) -> Stri
     format!(
         "{}\n",
         serde_json::to_string_pretty(&out).expect("settings serialize")
+    )
+}
+
+/// Like [`serialize_palette_settings_sparse`] over the existing file text: keys other than the
+/// three lists are kept. Text that is not a JSON object is treated as empty.
+pub fn serialize_palette_settings_over(
+    old: Option<&str>,
+    settings: &RepoPaletteSettings,
+) -> String {
+    let mut obj = old
+        .and_then(|t| serde_json::from_str::<Value>(t).ok())
+        .and_then(|v| match v {
+            Value::Object(o) => Some(o),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let sparse: Value =
+        serde_json::from_str(&serialize_palette_settings_sparse(settings)).unwrap_or_default();
+    for key in ["searchEngines", "assistants", "tools"] {
+        obj.remove(key);
+    }
+    if let Value::Object(new) = sparse {
+        obj.extend(new);
+    }
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&Value::Object(obj)).expect("settings serialize")
     )
 }
 

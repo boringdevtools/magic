@@ -8,7 +8,7 @@ use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::rss::{
     RssConfig, RssItem, add_rss_feed, mark_rss_item_read, parse_feed_xml, parse_rss_config,
-    remove_rss_feed, serialize_rss_config,
+    parse_rss_config_strict, remove_rss_feed, serialize_rss_config,
 };
 use crate::formats::safe_url::to_safe_url;
 
@@ -26,6 +26,10 @@ fn load(cx: &Ctx, path: &str) -> Result<RssConfig, KhError> {
         Some(f) => Ok(parse_rss_config(&text(&f.bytes)?)),
         None => Err(KhError::NotFound(format!("{path}: no such file"))),
     }
+}
+
+fn load_strict(old: &str) -> Result<RssConfig, KhError> {
+    parse_rss_config_strict(old).map_err(KhError::Invalid)
 }
 
 fn uuid() -> String {
@@ -69,7 +73,7 @@ pub fn add(cx: &Ctx, path: &str, url: &str) -> Result<Outcome, KhError> {
             Some(b) => text(b)?,
             None => String::new(),
         };
-        let config = parse_rss_config(&old);
+        let config = load_strict(&old)?;
         if let Some(f) = config.feed_options.iter().find(|f| f.url == url) {
             *dup.borrow_mut() = Some(f.id.clone());
             return Ok(old.into_bytes());
@@ -93,7 +97,7 @@ pub fn rm(cx: &Ctx, path: &str, key: &str) -> Result<Outcome, KhError> {
         let Some(old) = old else {
             return Err(KhError::NotFound(format!("{path}: no such file")));
         };
-        let config = parse_rss_config(&text(old)?);
+        let config = load_strict(&text(old)?)?;
         let Some(feed) = config
             .feed_options
             .iter()
@@ -120,7 +124,7 @@ pub fn read(cx: &Ctx, path: &str, key: &str, feed: Option<&str>) -> Result<Outco
             return Err(KhError::NotFound(format!("{path}: no such file")));
         };
         let old = text(old)?;
-        let config = parse_rss_config(&old);
+        let config = load_strict(&old)?;
         let id = match feed {
             Some(f) => config
                 .feed_options
