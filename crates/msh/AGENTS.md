@@ -13,3 +13,11 @@ Interactive shell crate (`msh` binary). Plan: `docs/plans/shell-3-plan.md`; deci
   `screen`, `wait`; returns `None` (skip) when `setsid -c` is missing. Tests run as root.
 - Release profile: `[profile.release.package.msh]` in `.cargo/config.toml` (`opt-level = "z"`, `codegen-units = 1`,
   `strip = true`); `file target/release/msh` reports `stripped`, so no T10 workaround is needed.
+- T5 exec/jobs/builtins: `exec::Shell` owns vars (D1 env map, children get `env_clear` + it), `args` ($0…),
+  aliases, `config::FnDef` fns, fallback, `Jobs`. `$(…)` runs in-process with stdout on a pipe (`capture`), as a
+  subshell: vars, aliases, exit and cwd are restored; its children stay in the shell's group (a Ctrl-Z there
+  is answered with SIGCONT). ee/eee: own group + tty, stdout captured, applied via `envsrc` on exit 0; a stopped
+  one is killed (its pipe would block the reader). Builtins and native fns accept only `>`/`>>` (v1, status 2).
+  `CookedReader` reads fd 0 byte by byte (no read-ahead for scripts). Prompt in cooked mode: `msh❯ ` on stderr.
+  Loc over the plan table (exec ~590, jobs ~310, builtins ~230, main ~250 after rustfmt): T10 trims or notes.
+  Tests: `tests/it/script.rs` (piped stdin, `-c`, stub git/tmux), `tests/it/jobs.rs` (pty, spike list).

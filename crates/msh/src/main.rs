@@ -20,7 +20,11 @@ mod prompt;
 mod stats;
 mod term;
 
+use editor::Read;
+use exec::Shell;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
+use std::sync::atomic::Ordering;
 
 const USAGE: &str = "usage: msh [-c <line> [name args...]] | --check | --stats | --version | -h";
 
@@ -71,14 +75,200 @@ fn main() -> ExitCode {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }
-        Ok(Mode::Interactive | Mode::Command { .. } | Mode::Check | Mode::Stats) => {
-            unimplemented!("msh: mode not implemented yet")
+        Ok(Mode::Command { line, args }) => {
+            let mut args = args;
+            if args.is_empty() {
+                args.push("msh".into());
+            }
+            let mut sh = Shell::new(false, args);
+            configure(&mut sh);
+            let st = sh.run_text(&line);
+            ExitCode::from(sh.exit.unwrap_or(st) as u8)
         }
+        Ok(Mode::Interactive) => {
+            let tty = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
+            let mut sh = Shell::new(tty, vec!["msh".into()]);
+            configure(&mut sh);
+            ExitCode::from(repl(&mut sh, &mut CookedReader::default(), tty) as u8)
+        }
+        Ok(Mode::Check) => check(),
+        Ok(Mode::Stats) => unimplemented!("msh: --stats is T9"),
         Err(msg) => {
             eprintln!("msh: {msg}\n{USAGE}");
             ExitCode::from(2)
         }
     }
+}
+
+/// Config → shell state: `[env]`, `path`, aliases, fns, fallback. D6: errors only warn.
+fn configure(sh: &mut Shell) {
+    let path = config::config_path(&sh.vars);
+    let cfg = match config::Config::load(&path) {
+        Ok((cfg, warnings)) => {
+            for w in warnings {
+                eprintln!("msh: config: {}: warning: {w}", path.display());
+            }
+            cfg
+        }
+        Err(e) => return eprintln!("msh: config: {e}"),
+    };
+    match config::apply_env(&cfg, &sh.vars) {
+        Ok(kv) => sh.vars.extend(kv),
+        Err(e) => eprintln!("msh: config: {}: {e}", path.display()),
+    }
+    sh.aliases = cfg.alias;
+    sh.fns = cfg.fns;
+    sh.fallback = cfg.fallback;
+}
+
+/// `msh --check`: load the config, parse every alias and native fn body; 0 or 1.
+fn check() -> ExitCode {
+    let env: std::collections::BTreeMap<String, String> = std::env::vars().collect();
+    let path = config::config_path(&env);
+    let (cfg, warnings) = match config::Config::load(&path) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("msh: config: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    for w in warnings {
+        eprintln!("msh: config: {}: warning: {w}", path.display());
+    }
+    let mut ok = config::apply_env(&cfg, &env)
+        .map_err(|e| eprintln!("msh: config: {e}"))
+        .is_ok();
+    let bodies = cfg.alias.iter().map(|(k, v)| ("alias", k, v));
+    let fns = cfg.fns.iter().filter_map(|(k, f)| match f {
+        config::FnDef::Native(v) => Some(("fn", k, v)),
+        config::FnDef::Sh { .. } => None,
+    });
+    for (kind, name, body) in bodies.chain(fns) {
+        if let Err(e) = parse::parse_line(body) {
+            eprintln!(
+                "msh: config: {kind} {name}: parse error at {}: {}",
+                e.pos + 1,
+                e.msg
+            );
+            ok = false;
+        }
+    }
+    if ok {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    }
+}
+
+/// Cooked-mode line reader (stdin, no editor); used until T6 and when stdin is not a tty (C3).
+/// Reads fd 0 one byte at a time (no read-ahead), so a script's later lines stay on stdin for the
+/// commands it runs (`printf 'head -1\nfoo\n' | msh` gives `foo` to head, as in sh).
+pub struct CookedReader {
+    stdin: Option<std::fs::File>,
+}
+
+impl Default for CookedReader {
+    fn default() -> CookedReader {
+        use std::os::fd::AsFd;
+        let fd = std::io::stdin().as_fd().try_clone_to_owned().ok();
+        CookedReader {
+            stdin: fd.map(std::fs::File::from),
+        }
+    }
+}
+
+impl CookedReader {
+    /// Print `prompt` on stderr (when not empty) and read one line.
+    pub fn read(&mut self, prompt: &str) -> std::io::Result<Read> {
+        if !prompt.is_empty() {
+            eprint!("{prompt}");
+            std::io::stderr().flush()?;
+        }
+        use std::io::Read as _;
+        let Some(f) = self.stdin.as_mut() else {
+            return Ok(Read::Eof);
+        };
+        let (mut line, mut b) = (Vec::new(), [0u8]);
+        loop {
+            match f.read(&mut b) {
+                Ok(0) if line.is_empty() => return Ok(Read::Eof),
+                Ok(0) => break,
+                Ok(_) => {
+                    line.push(b[0]);
+                    if b[0] == b'\n' {
+                        break;
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                Err(e) if e.raw_os_error() == Some(5) => return Ok(Read::Eof), // EIO: tty gone
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(Read::Line(String::from_utf8_lossy(&line).into_owned()))
+    }
+}
+
+impl editor::LineReader for CookedReader {
+    fn read_line(&mut self, cx: &mut editor::ReadCx<'_>) -> std::io::Result<Read> {
+        let p = (cx.prompt)(0);
+        self.read(&p.lines.join("\n"))
+    }
+}
+
+/// Read-eval loop. Lines are joined while `parse::incomplete` (D7). Returns the exit status.
+fn repl(sh: &mut Shell, rd: &mut CookedReader, tty: bool) -> i32 {
+    let exit_at_prompt = std::env::var_os("MSH_EXIT_AT_PROMPT").is_some_and(|v| v == "1");
+    let mut buf = String::new();
+    loop {
+        if sh.jobs.hup.load(Ordering::Relaxed) {
+            break;
+        }
+        if buf.is_empty() {
+            sh.jobs.reap();
+        }
+        let prompt = match (tty, buf.is_empty()) {
+            (false, _) => "",
+            (true, true) => "msh❯ ",
+            (true, false) => "> ",
+        };
+        let r = rd.read(prompt);
+        if exit_at_prompt && tty {
+            return 0;
+        }
+        match r {
+            Ok(Read::Line(l)) => buf.push_str(&l),
+            Ok(Read::Interrupted) => {
+                buf.clear();
+                continue;
+            }
+            Ok(Read::Eof) | Err(_) => {
+                if !buf.is_empty() {
+                    let text = std::mem::take(&mut buf);
+                    sh.run_text(&text);
+                    if sh.exit.is_some() {
+                        break;
+                    }
+                }
+                if !tty || sh.jobs.may_exit() {
+                    break;
+                }
+                continue;
+            }
+        }
+        if parse::incomplete(&buf) {
+            continue;
+        }
+        let text = std::mem::take(&mut buf);
+        if text.split_whitespace().next() != Some("exit") {
+            sh.jobs.warned = false; // D10: warn again after any other command
+        }
+        sh.run_text(text.trim_end_matches('\n'));
+        if sh.exit.is_some() {
+            break;
+        }
+    }
+    sh.jobs.hangup_all();
+    sh.exit.unwrap_or(sh.status)
 }
 
 #[cfg(test)]
