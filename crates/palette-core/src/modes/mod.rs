@@ -346,8 +346,9 @@ pub fn meta(id: &str, prefix: &str, title: &str, placeholder: &str) -> ModeMeta 
 /// plugin that works on macOS does not clash with `w` wifi on Linux) plus [`TOOL_PREFIXES`].
 /// A static list so `magic` does not link the built-in modes; palette-base
 /// `reserved_prefixes_match_base` keeps it in sync (one line per new prefix).
-pub const RESERVED_PREFIXES: &[&str] =
-    &["a", "c", "h", "i", "k", "m", "n", "o", "s", "t", "w", "z"];
+pub const RESERVED_PREFIXES: &[&str] = &[
+    "a", "c", "h", "i", "k", "m", "n", "o", "s", "t", "v", "w", "z",
+];
 
 /// [`RESERVED_PREFIXES`] as owned strings.
 pub fn reserved_prefixes() -> Vec<String> {

@@ -5,6 +5,7 @@
 pub mod apps;
 pub mod ask;
 pub mod claude_code;
+pub mod clipboard;
 pub mod convert;
 pub mod emoji;
 pub mod files;
@@ -30,6 +31,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("claude_code", "c"),
     ("windows", "h"),
     ("system", "z"),
+    ("clipboard", "v"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -126,6 +128,16 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         ),
         system::new,
     );
+    // Lane D (plan palette-7): clipboard history `v` (emoji and calc are the old ids above).
+    add(
+        meta(
+            "clipboard",
+            "v",
+            "Clipboard",
+            "Search the clipboard history: Enter pastes",
+        ),
+        clipboard::new,
+    );
 }
 
 /// `palette.toml: base.disable: unknown mode "x"` for each id that is not a base mode.
@@ -175,6 +187,7 @@ mod tests {
             "apps",
             "windows",
             "system",
+            "clipboard",
             "runner",
         ];
         if cfg!(target_os = "linux") {
