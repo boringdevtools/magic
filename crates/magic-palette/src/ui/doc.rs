@@ -25,7 +25,8 @@ fn skeleton(theme: Theme) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>{css}</style></head><body>\
 <div id=\"panel\">\
-<div id=\"bar\"><span id=\"chip\" class=\"off\"></span><span id=\"pre\"></span><span id=\"caret\"></span>\
+<div id=\"bar\"><span id=\"chip\" class=\"off\"></span><span id=\"pre\"></span>\
+<span id=\"pe\" class=\"off\" style=\"text-decoration:underline\"></span><span id=\"caret\"></span>\
 <span id=\"post\"></span><span id=\"ph\"></span></div>\
 <div id=\"body\">\
 <div id=\"v-list\">{rows}</div>\
@@ -54,6 +55,8 @@ pub struct Snapshot {
     /// Text before the caret + after the caret, as drawn (dots when masked).
     pub input_before: String,
     pub input_after: String,
+    /// IME preedit drawn at the caret (empty: none).
+    pub preedit: String,
     pub placeholder: String,
     pub rows: Vec<RowSnap>,
     pub status: String,
@@ -83,6 +86,7 @@ pub struct PaletteDoc {
     doc: InteractiveDocument,
     chip: NodeId,
     pre: NodeId,
+    pe: NodeId,
     post: NodeId,
     ph: NodeId,
     status: NodeId,
@@ -123,6 +127,7 @@ impl PaletteDoc {
                 .ok_or_else(|| anyhow!("palette document: missing {s}"))
         };
         let (chip, pre, post, ph) = (q("#chip")?, q("#pre")?, q("#post")?, q("#ph")?);
+        let pe = q("#pe")?;
         let (status, toast) = (q("#status")?, q("#toast")?);
         let (v_list, v_prompt, v_detail) = (q("#v-list")?, q("#v-prompt")?, q("#v-detail")?);
         let list = ListNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: row pool"))?;
@@ -134,6 +139,7 @@ impl PaletteDoc {
             doc,
             chip,
             pre,
+            pe,
             post,
             ph,
             status,
@@ -177,15 +183,10 @@ impl PaletteDoc {
         dom.set_text(self.post, &text[at..]);
         dom.set_class(self.chip, "off", m.input.prefix.is_empty());
         dom.set_text(self.chip, &m.input.prefix);
-        dom.set_class(self.ph, "off", !m.input.text.is_empty());
-        dom.set_text(
-            self.ph,
-            if m.input.text.is_empty() {
-                &m.input.placeholder
-            } else {
-                ""
-            },
-        );
+        let composing = !dom.has_class(self.pe, "off");
+        let ph_on = m.input.text.is_empty() && !composing;
+        dom.set_class(self.ph, "off", !ph_on);
+        dom.set_text(self.ph, if ph_on { &m.input.placeholder } else { "" });
         // Body.
         let want = match &m.view {
             View::List | View::Editor(_) => Shown::List,
@@ -217,6 +218,24 @@ impl PaletteDoc {
         }
     }
 
+    /// IME preedit at the caret (empty clears it); call [`apply`](Self::apply) or
+    /// `document().resolve` after.
+    pub fn set_preedit(&mut self, text: &str) {
+        let mut dom = self.doc.dom();
+        dom.set_class(self.pe, "off", text.is_empty());
+        dom.set_text(self.pe, text);
+    }
+
+    /// The model row under panel point `(x, y)` (logical px), list view only.
+    pub fn row_at(&mut self, x: f32, y: f32) -> Option<usize> {
+        if self.shown != Shown::List {
+            return None;
+        }
+        let base: &blitz_dom::BaseDocument = &self.doc;
+        let hit = base.element_from_point(x, y)?;
+        self.list.row_of(base, hit)
+    }
+
     /// Row range of the model currently drawn (list view).
     pub fn visible(&self) -> (usize, usize) {
         self.list.visible()
@@ -240,6 +259,11 @@ impl PaletteDoc {
             },
             input_before: dom.text(self.pre),
             input_after: dom.text(self.post),
+            preedit: if off(self.pe) {
+                String::new()
+            } else {
+                dom.text(self.pe)
+            },
             placeholder: if off(self.ph) {
                 String::new()
             } else {

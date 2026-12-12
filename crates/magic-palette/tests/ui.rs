@@ -362,3 +362,74 @@ mod query {
         assert!(err(&o).contains("using defaults"), "{}", err(&o));
     }
 }
+
+#[test]
+fn ui_row_at_hit_tests_the_drawn_rows() {
+    let mut d = doc();
+    let rows: Vec<_> = (0..30).map(|i| row(&format!("r{i}"))).collect();
+    d.apply(&list(rows.clone(), Some(0)));
+    let hits = |d: &mut PaletteDoc| {
+        let mut seen: Vec<usize> = Vec::new();
+        for y in (0..460).step_by(4) {
+            if let Some(r) = d.row_at(360.0, y as f32)
+                && seen.last() != Some(&r)
+            {
+                seen.push(r);
+            }
+        }
+        seen
+    };
+    assert_eq!(hits(&mut d), (0..8).collect::<Vec<_>>());
+    assert_eq!(d.row_at(360.0, 2.0), None); // the input bar
+    // scrolled: model rows of the shown window
+    d.apply(&list(rows, Some(20)));
+    let (a, b) = d.visible();
+    assert_eq!(hits(&mut d), (a..b).collect::<Vec<_>>());
+    // other views: none
+    d.apply(&UiModel {
+        view: View::Detail(DetailView {
+            title: "t".into(),
+            text: "x".into(),
+            format: DetailFormat::Plain,
+        }),
+        ..UiModel::default()
+    });
+    assert_eq!(d.row_at(360.0, 100.0), None);
+}
+
+#[test]
+fn ui_preedit_at_the_caret_hides_the_placeholder() {
+    let mut d = doc();
+    let m = UiModel {
+        input: Input {
+            text: "ab".into(),
+            cursor: 1,
+            ..Input::default()
+        },
+        ..UiModel::default()
+    };
+    d.set_preedit("にほ");
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(
+        (
+            s.input_before.as_str(),
+            s.preedit.as_str(),
+            s.input_after.as_str()
+        ),
+        ("a", "にほ", "b")
+    );
+    let empty = UiModel {
+        input: Input {
+            placeholder: "Search".into(),
+            ..Input::default()
+        },
+        ..UiModel::default()
+    };
+    d.apply(&empty);
+    assert_eq!(d.snapshot().placeholder, "");
+    d.set_preedit("");
+    d.apply(&empty);
+    let s = d.snapshot();
+    assert_eq!((s.preedit.as_str(), s.placeholder.as_str()), ("", "Search"));
+}

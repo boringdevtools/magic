@@ -251,6 +251,8 @@ pub struct Report {
 }
 
 pub struct App {
+    /// IME preedit shown in the input bar.
+    preedit: String,
     engine: Engine,
     doc: PaletteDoc,
     model: UiModel,
@@ -391,6 +393,7 @@ impl App {
             #[cfg(test)]
             sent: Vec::new(),
             report: Report::default(),
+            preedit: String::new(),
         })
     }
 
@@ -538,7 +541,21 @@ impl App {
         }
     }
 
+    /// IME composition drawn at the caret until commit (`Text`) or hide.
+    fn set_preedit(&mut self, shell: &mut dyn Shell, text: &str) {
+        if self.preedit == text {
+            return;
+        }
+        self.preedit = text.to_string();
+        self.doc.set_preedit(text);
+        self.doc.apply(&self.model.clone());
+        if shell.visible() {
+            shell.redraw(Surface::Palette);
+        }
+    }
+
     fn hide(&mut self, shell: &mut dyn Shell) {
+        self.set_preedit(shell, "");
         if self.engine.is_open() {
             self.engine.hide();
         }
@@ -1226,7 +1243,10 @@ impl Handler for App {
             ShellEvent::Key(k) => {
                 self.engine.key(k);
             }
-            ShellEvent::Text(t) => self.engine.insert(&t),
+            ShellEvent::Text(t) => {
+                self.set_preedit(shell, "");
+                self.engine.insert(&t);
+            }
             ShellEvent::Scroll(lines) => {
                 let k = if lines > 0.0 { Key::Down } else { Key::Up };
                 for _ in 0..(lines.abs().round() as usize).max(1) {
@@ -1249,8 +1269,18 @@ impl Handler for App {
                     self.host_outs(shell, outs);
                 }
             }
-            // Mouse rows and IME preedit are drawn by the ui later; nothing in the engine.
-            ShellEvent::Pointer { .. } | ShellEvent::Preedit { .. } => {}
+            // REF: mousedown on a row chooses it (no hover selection).
+            ShellEvent::Pointer {
+                x,
+                y,
+                pressed: Some(true),
+            } => {
+                if let Some(r) = self.doc.row_at(x, y) {
+                    self.engine.click(r);
+                }
+            }
+            ShellEvent::Pointer { .. } => {}
+            ShellEvent::Preedit { text, .. } => self.set_preedit(shell, &text),
         }
         self.poll_editor(shell);
         self.editor_events(shell);
@@ -1482,6 +1512,47 @@ mod tests {
 
     fn ev(e: EditorEvent, t: &str) -> (EditorEvent, String) {
         (e, t.to_string())
+    }
+
+    #[test]
+    fn app_click_on_a_row_chooses_it() {
+        let mut t = app(EditorChoice::Builtin);
+        t.a.enqueue(Cmd::Show);
+        t.a.event(&mut t.sh, ShellEvent::Wake);
+        t.a.event(&mut t.sh, ShellEvent::Text(">s ".into()));
+        for _ in 0..400 {
+            t.a.event(&mut t.sh, ShellEvent::Wake);
+            if t.a.model().rows.len() > 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let rows = t.a.model().rows.clone();
+        assert!(rows.len() > 2, "{rows:?}");
+        // the input bar: nothing
+        t.a.event(
+            &mut t.sh,
+            ShellEvent::Pointer {
+                x: 360.0,
+                y: 2.0,
+                pressed: Some(true),
+            },
+        );
+        assert!(t.fx.0.lock().unwrap().is_empty());
+        // a row: hit-test the drawn list and choose (REF: mousedown runs it)
+        let y = (0..460)
+            .map(|y| y as f32)
+            .find(|y| t.a.doc.row_at(360.0, *y) == Some(1))
+            .expect("row 1 drawn");
+        t.a.event(
+            &mut t.sh,
+            ShellEvent::Pointer {
+                x: 360.0,
+                y: y + 4.0,
+                pressed: Some(true),
+            },
+        );
+        assert_eq!(t.fx.0.lock().unwrap().len(), 1, "one effect");
     }
 
     #[test]

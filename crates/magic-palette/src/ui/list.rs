@@ -36,6 +36,21 @@ impl ListNodes {
         (self.first, self.first + self.shown)
     }
 
+    /// Index into the model's rows of the shown row holding `node` (a hit-test result).
+    pub fn row_of(&self, doc: &blitz_dom::BaseDocument, node: NodeId) -> Option<usize> {
+        let mut n = Some(node);
+        while let Some(id) = n {
+            if let Some(slot) = self.pool.iter().position(|r| r.root == id) {
+                return (slot < self.shown).then_some(self.first + slot);
+            }
+            if id == self.root {
+                return None;
+            }
+            n = doc.get_node(id)?.parent;
+        }
+        None
+    }
+
     pub fn set(&mut self, dom: &mut Dom, rows: &[Row], selected: Option<usize>) {
         let rows = &rows[..rows.len().min(MAX_ROWS)];
         let (first, last) = window(rows, selected, self.first);
