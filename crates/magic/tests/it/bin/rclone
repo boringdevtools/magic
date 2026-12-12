@@ -19,6 +19,12 @@ obscure)
   ;;
 esac
 d=${FAKE_RCLONE_DIR:-/nonexistent}
+# `--dry-run` calls use <sub>.dryexit (when present) instead of <sub>.exit, without output.
+case " $* " in
+*" --dry-run "*)
+  if [ -f "$d/$sub.dryexit" ]; then exit "$(cat "$d/$sub.dryexit")"; fi
+  ;;
+esac
 if [ -f "$d/$sub.out" ]; then cat "$d/$sub.out"; fi
 if [ -f "$d/$sub.err" ]; then cat "$d/$sub.err" >&2; fi
 code=0

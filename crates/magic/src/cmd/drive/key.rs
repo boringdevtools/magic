@@ -278,6 +278,25 @@ mod tests {
         p
     }
 
+    /// `obscure` retried while exec fails with ETXTBSY: another test thread's fork can still hold
+    /// the just-written script open for writing.
+    fn obscure_t(bin: &Path, plain: &str) -> Result<String> {
+        for _ in 0..50 {
+            match obscure(bin, plain) {
+                Err(e)
+                    if e.chain().any(|c| {
+                        c.downcast_ref::<std::io::Error>()
+                            .is_some_and(|io| io.kind() == std::io::ErrorKind::ExecutableFileBusy)
+                    }) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(20))
+                }
+                r => return r,
+            }
+        }
+        obscure(bin, plain)
+    }
+
     #[test]
     fn obscure_uses_stdin_only() {
         let tmp = tempfile::tempdir().unwrap();
@@ -289,7 +308,7 @@ mod tests {
                 log.display()
             ),
         );
-        assert_eq!(obscure(&bin, A).unwrap(), format!("OBS-{A}"));
+        assert_eq!(obscure_t(&bin, A).unwrap(), format!("OBS-{A}"));
         assert_eq!(fs::read_to_string(&log).unwrap(), "obscure -\n");
     }
 
@@ -297,10 +316,10 @@ mod tests {
     fn obscure_errors() {
         let tmp = tempfile::tempdir().unwrap();
         let bin = fake(tmp.path(), "cat >/dev/null; exit 3");
-        let e = obscure(&bin, A).unwrap_err().to_string();
+        let e = obscure_t(&bin, A).unwrap_err().to_string();
         assert!(e.contains("failed") && !e.contains(A), "{e}");
         let bin = fake(tmp.path(), "cat >/dev/null");
-        assert!(obscure(&bin, A).is_err());
-        assert!(obscure(&tmp.path().join("none"), A).is_err());
+        assert!(obscure_t(&bin, A).is_err());
+        assert!(obscure_t(&tmp.path().join("none"), A).is_err());
     }
 }

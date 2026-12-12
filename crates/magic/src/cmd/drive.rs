@@ -580,8 +580,7 @@ fn cmd_init(cfg: &Config, a: Action) -> Result<(), Coded> {
         ..State::default()
     };
     if !o.ok() {
-        st.status = Status::Error;
-        save_state(&name, &st)?;
+        // No state: the config is not written, so a retry must start from scratch.
         return Err(coded(
             1,
             format!("init {name}: first sync failed (rclone exit {})", o.code),
@@ -671,7 +670,7 @@ fn once_one(
         Status::Blocked | Status::NeedsResync => {
             return status_result(name, st.status, st.last_exit);
         }
-        Status::Held if !force => return status_result(name, st.status, st.last_exit),
+        Status::Held if !force && !dry_run => return status_result(name, st.status, st.last_exit),
         _ => {}
     }
     let filters = plan::filters_text(d);
@@ -813,7 +812,10 @@ fn cmd_resync(cfg: &Config, a: Action) -> Result<(), Coded> {
         st.filters_sha256 = state::sha256_hex(&filters);
         st.conflicts = status::conflicts(&local_files(&d.local), &host);
     } else {
-        st.status = Status::NeedsResync;
+        st.status = match state::classify(o.code, &o.stderr, state::has_lst_err(&p.workdir)) {
+            Status::Blocked => Status::NeedsResync,
+            _ => Status::Error,
+        };
     }
     save_state(&name, &st)?;
     if o.ok() {

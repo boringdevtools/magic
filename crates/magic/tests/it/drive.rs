@@ -313,7 +313,7 @@ fn init_merge_shows_dry_run_then_needs_yes() {
 }
 
 #[test]
-fn init_failure_keeps_config_and_records_error() {
+fn init_failure_writes_no_state_and_retry_works() {
     let d = D::new();
     d.fake("bisync", "exit", "1");
     fs::write(d.local().join("a.txt"), "a").unwrap();
@@ -321,7 +321,56 @@ fn init_failure_keeps_config_and_records_error() {
     let o = d.run(&["init", "docs", local.to_str().unwrap(), "box:docs"]);
     assert_eq!(code(&o), 1, "{}", err(&o));
     assert!(!d.config_file().exists());
+    assert!(!d.t().join("state/magic/drive/docs.json").exists());
+
+    // A retry is a fresh init, not a held one.
+    d.unfake("bisync", "exit");
+    let o = d.run(&["init", "docs", local.to_str().unwrap(), "box:docs"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert_eq!(d.state("docs")["status"], "ok");
+}
+
+#[test]
+fn held_dry_run_runs_the_dry_bisync_without_lease_or_state() {
+    let d = D::new();
+    d.init_push();
+    d.fake("bisync", "exit", "1");
+    d.fake(
+        "bisync",
+        "err",
+        "ERROR : Safety abort: too many deletes (>25%, 9 of 10) on Path1\n",
+    );
+    let o = d.run(&["once", "docs"]);
+    assert_eq!(code(&o), 4, "{}", err(&o));
+    assert_eq!(d.state("docs")["status"], "held");
+    let before = d.state("docs");
+
+    d.clear_log();
+    d.unfake("bisync", "exit");
+    d.unfake("bisync", "err");
+    let o = d.run(&["once", "docs", "--dry-run"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert_eq!(d.bisync_lines().len(), 1, "{}", d.log());
+    assert!(d.bisync_lines()[0].contains("--dry-run"));
+    assert!(!d.subs().contains(&"touch".to_string()));
+    assert_eq!(d.state("docs"), before);
+}
+
+#[test]
+fn resync_failure_classified() {
+    let d = D::new();
+    d.init_push();
+    d.fake("bisync", "dryexit", "0");
+    d.fake("bisync", "exit", "1");
+    let o = d.run(&["resync", "docs", "--from", "local", "--yes"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
     assert_eq!(d.state("docs")["status"], "error");
+    assert!(d.subs().contains(&"deletefile".to_string()), "{}", d.log());
+
+    d.fake("bisync", "exit", "7");
+    let o = d.run(&["resync", "docs", "--from", "local", "--yes"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert_eq!(d.state("docs")["status"], "needs resync");
 }
 
 #[test]
@@ -476,6 +525,7 @@ fn other_failure_is_error_exit_1() {
     let o = d.run(&["once", "docs"]);
     assert_eq!(code(&o), 1, "{}", err(&o));
     assert_eq!(d.state("docs")["status"], "error");
+    assert!(d.subs().contains(&"deletefile".to_string()), "{}", d.log());
     // error does not block the next run
     d.unfake("bisync", "exit");
     let o = d.run(&["once", "docs"]);
