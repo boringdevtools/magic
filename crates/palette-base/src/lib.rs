@@ -6,8 +6,8 @@ pub mod apps;
 pub mod ask;
 pub mod claude_code;
 pub mod convert;
+pub mod emoji;
 pub mod files;
-pub mod symbols;
 pub mod system;
 pub mod tools;
 pub mod translate;
@@ -70,7 +70,7 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
             "Symbols",
             "Search arrows, math, currency, emoji, kaomoji",
         ),
-        symbols::new,
+        emoji::new,
     );
     add(
         ModeMeta {
