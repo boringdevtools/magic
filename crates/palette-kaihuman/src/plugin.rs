@@ -493,12 +493,24 @@ pub struct Setup {
     pub cli: CliFn,
 }
 
+/// Set by `magic-palette --mock`: the plugin never touches the OS keyring (in-memory store).
+pub const MOCK_ENV: &str = "MAGIC_PALETTE_MOCK";
+
+/// The keyring for this run: in memory under [`MOCK_ENV`], else the OS one.
+pub fn secrets_for(mock: bool) -> Arc<dyn SecretStore> {
+    if mock {
+        Arc::new(token::MemStore::with(&[]))
+    } else {
+        Arc::from(token::os_store())
+    }
+}
+
 impl Setup {
-    /// Real environment, OS keyring, wall clock, the full table.
+    /// Real environment, OS keyring (in memory under [`MOCK_ENV`]), wall clock, the full table.
     pub fn from_os() -> Self {
         Setup {
             env: Env::from_os(),
-            secrets: Arc::from(token::os_store()),
+            secrets: secrets_for(std::env::var_os(MOCK_ENV).is_some_and(|v| !v.is_empty())),
             clock: Arc::new(now_ms),
             modes: modes_table(),
             contribute: Box::new(modes::contribute::ready),
