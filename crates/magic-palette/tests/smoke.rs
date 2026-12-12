@@ -698,4 +698,111 @@ mod smoke {
             driver.join().expect("driver");
         }
     }
+
+    /// T3.3 gate: spawn → editor visible on headless sway (`foot` + a scripted editor), write →
+    /// `changed` ≤ 400 ms + poll, exit → `hidden`.
+    #[cfg(target_os = "linux")]
+    mod editor {
+        use super::*;
+        use magic_palette::shell::toplevel::{EditorWindow, editor_argv};
+        use magic_palette::shell::{Toplevel, Wake};
+        use magic_palette::ui::editor::Out;
+
+        struct Ping(std::sync::mpsc::Sender<()>);
+        impl Wake for Ping {
+            fn wake(&self) {
+                let _ = self.0.send(());
+            }
+        }
+
+        #[test]
+        fn foot_on_sway() {
+            if !have("foot") {
+                eprintln!("skip: foot not installed");
+                return;
+            }
+            let Some(sway) = Sway::start() else { return };
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("editor/kaihuman.braindump.md");
+            let mark = dir.path().join("go");
+            // "Editor": waits for the test's go, appends a line, waits, exits.
+            let fake = dir.path().join("fake-editor.sh");
+            std::fs::write(
+                &fake,
+                format!(
+                    "while [ ! -e {m} ]; do sleep 0.05; done\nprintf ' edited' >> \"$1\"\nsleep 1\n",
+                    m = mark.display()
+                ),
+            )
+            .unwrap();
+            let spec = Toplevel {
+                title: "kaihuman-braindump".into(),
+                width: 760,
+                height: 520,
+            };
+            let editor = format!("sh {}", fake.display());
+            let mut argv = vec![
+                "env".to_string(),
+                format!("XDG_RUNTIME_DIR={}", sway.runtime.path().display()),
+                format!(
+                    "WAYLAND_DISPLAY={}",
+                    sway.socket.file_name().unwrap().to_string_lossy()
+                ),
+            ];
+            argv.extend(editor_argv(&["foot".to_string()], &spec, &editor, &file));
+            let (tx, rx) = std::sync::mpsc::channel();
+            let t0 = Instant::now();
+            let ed = EditorWindow::open(
+                "kaihuman.braindump",
+                &spec,
+                &file,
+                "dump",
+                &argv,
+                Arc::new(Ping(tx)),
+            )
+            .expect("open editor");
+            // visible: sway's tree has a window with the manifest title
+            wait_for("editor window", Duration::from_secs(10), || {
+                let out = sway
+                    .cmd("swaymsg")
+                    .args(["-t", "get_tree"])
+                    .output()
+                    .unwrap();
+                String::from_utf8_lossy(&out.stdout).contains("\"name\": \"kaihuman-braindump\"")
+            });
+            eprintln!(
+                "spawn → visible: {:.0} ms",
+                t0.elapsed().as_secs_f64() * 1e3
+            );
+            std::fs::write(&mark, "").unwrap();
+            let t1 = Instant::now();
+            let mut got = Vec::new();
+            let mut changed_at = None;
+            while !matches!(got.last(), Some(Out::Hidden(_))) {
+                let _ = rx.recv_timeout(Duration::from_secs(10));
+                for o in ed.events() {
+                    if matches!(o, Out::Changed(_)) && changed_at.is_none() {
+                        changed_at = Some(t1.elapsed());
+                    }
+                    got.push(o);
+                }
+                assert!(t1.elapsed() < Duration::from_secs(15), "{got:?}");
+            }
+            let lat = changed_at.expect("changed");
+            eprintln!("write → changed: {:.0} ms", lat.as_secs_f64() * 1e3);
+            // 400 ms debounce + 200 ms poll + the fake editor's own 50 ms wait loop.
+            assert!(
+                lat <= Duration::from_millis(400 + 200 + 50 + 150),
+                "{lat:?}"
+            );
+            assert_eq!(
+                got,
+                [
+                    Out::Changed("dump edited".into()),
+                    Out::Hidden("dump edited".into())
+                ]
+            );
+            assert!(ed.done());
+        }
+    }
 }
