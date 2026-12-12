@@ -481,3 +481,17 @@ fn dry_run_writes_nothing() {
     kh.run(&["--dry-run", "todo", "done", "aaaaaaa1"]).ok();
     assert!(kh.gh.file(INBOX).unwrap().contains("- [ ] a"));
 }
+
+#[test]
+fn due_presets_follow_the_kh_now_zone_not_the_system_zone() {
+    let mut kh = Kh::new();
+    // 2026-03-04 02:00 in Kiritimati (UTC+14) is still 2026-03-03 in UTC
+    kh.set("KH_NOW", "2026-03-04T02:00:00+14:00[Pacific/Kiritimati]")
+        .set("TZ", "UTC");
+    let id = kh.run(&["todo", "add", "x"]).ok().json()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let r = kh.run(&["todo", "due", &id, "today"]).ok().json();
+    assert_eq!(r["due"], "2026-03-04", "{r}");
+}

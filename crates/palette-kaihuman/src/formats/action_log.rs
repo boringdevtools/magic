@@ -144,7 +144,7 @@ fn stamp_of(z: &jiff::Zoned) -> String {
 /// `YYYY-MM-DD HH:mm:ss` in the system time zone for `now_ms` (Unix ms).
 fn local_timestamp(now_ms: i64) -> String {
     let ts = Timestamp::from_millisecond(now_ms).unwrap_or(Timestamp::UNIX_EPOCH);
-    stamp_of(&ts.to_zoned(TimeZone::system()))
+    stamp_of(&ts.to_zoned(super::dates::zone()))
 }
 
 /// Appends an entry stamped with local `now_ms`; `tags` not already typed into the description

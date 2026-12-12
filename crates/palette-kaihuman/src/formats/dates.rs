@@ -7,6 +7,24 @@ pub fn local_date(date: Date) -> String {
     format!("{}-{:02}-{:02}", date.year(), date.month(), date.day())
 }
 
+static ZONE: std::sync::RwLock<Option<jiff::tz::TimeZone>> = std::sync::RwLock::new(None);
+
+/// Pins the "local" zone of every todo/log date function (`kh` sets it from `KH_NOW`, so a
+/// fixed clock keeps its own zone); `None` = the system zone again.
+pub fn set_zone(tz: Option<jiff::tz::TimeZone>) {
+    if let Ok(mut z) = ZONE.write() {
+        *z = tz;
+    }
+}
+
+/// The zone "local" dates are computed in: the pinned one, else the system zone.
+pub fn zone() -> jiff::tz::TimeZone {
+    ZONE.read()
+        .ok()
+        .and_then(|z| z.clone())
+        .unwrap_or_else(jiff::tz::TimeZone::system)
+}
+
 /// Today's local calendar day.
 pub fn today() -> String {
     local_date(jiff::Zoned::now().date())

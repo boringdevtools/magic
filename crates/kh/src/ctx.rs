@@ -177,13 +177,18 @@ impl Ctx {
     pub fn now(&self) -> Result<jiff::Zoned, KhError> {
         match self.var("KH_NOW") {
             None => Ok(jiff::Zoned::now()),
-            Some(s) => s
-                .parse::<jiff::Zoned>()
-                .or_else(|_| {
-                    s.parse::<jiff::Timestamp>()
-                        .map(|t| t.to_zoned(jiff::tz::TimeZone::UTC))
-                })
-                .map_err(|e| KhError::Usage(format!("KH_NOW={s}: {e}"))),
+            Some(s) => {
+                let now = s
+                    .parse::<jiff::Zoned>()
+                    .or_else(|_| {
+                        s.parse::<jiff::Timestamp>()
+                            .map(|t| t.to_zoned(jiff::tz::TimeZone::UTC))
+                    })
+                    .map_err(|e| KhError::Usage(format!("KH_NOW={s}: {e}")))?;
+                // a fixed clock brings its zone: due presets and log stamps follow it
+                palette_kaihuman::formats::dates::set_zone(Some(now.time_zone().clone()));
+                Ok(now)
+            }
         }
     }
 

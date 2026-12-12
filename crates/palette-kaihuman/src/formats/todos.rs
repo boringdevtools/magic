@@ -932,10 +932,10 @@ pub enum DueStatus {
 fn local_zoned(ms: i64) -> jiff::Zoned {
     Timestamp::from_millisecond(ms)
         .unwrap_or(Timestamp::UNIX_EPOCH)
-        .to_zoned(TimeZone::system())
+        .to_zoned(super::dates::zone())
 }
 
-/// Local calendar date of `ms` as `YYYY-MM-DD` (system time zone).
+/// Local calendar date of `ms` as `YYYY-MM-DD` (system time zone, or the one `dates::set_zone` pinned).
 pub fn local_date_string(ms: i64) -> String {
     let z = local_zoned(ms);
     format!("{}-{:02}-{:02}", z.year(), z.month(), z.day())
