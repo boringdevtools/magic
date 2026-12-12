@@ -1,6 +1,8 @@
 //! Built-in mode `k` (convert) and its inline offers for the main search.
 //!
-//! Owner: T2.2 (docs/plans/palette-3-plan.md). Module list frozen after M0.
+//! Port of REF `palette/convert.ts`. Colors, number bases, arithmetic, timestamps and metric/US
+//! units (and pixels) answer in the main search when the text is clearly a conversion; behind
+//! `>k` plain integers, Lorem ipsum and letter case join. Enter copies (`copy` = title).
 
 pub mod calc;
 pub mod color;
@@ -8,7 +10,382 @@ pub mod text;
 pub mod time;
 pub mod units;
 
-/// Registry constructor (signature frozen; body replaced by the owning task).
-pub fn new(ctx: super::Ctx) -> Box<dyn super::Mode> {
-    Box::new(super::Stub(ctx.meta))
+use crate::proto::Item;
+
+use super::{Ctx, Mode, ModeMeta, Query, Sink};
+
+/// One result row: title = value, subtitle = what it is, Enter copies the value.
+fn item(id: &str, value: String, subtitle: String) -> Item {
+    Item {
+        id: format!("convert:{id}"),
+        subtitle: Some(subtitle),
+        copy: Some(value.clone()),
+        ..Item::new(format!("convert:{id}"), value)
+    }
+}
+
+fn grouped(group: &str, items: Vec<Item>) -> Vec<Item> {
+    items
+        .into_iter()
+        .map(|mut i| {
+            i.section = Some(group.to_string());
+            i
+        })
+        .collect()
+}
+
+/// What the palette converts `query` into, by kind. `all` (for `>k`) adds plain decimal numbers,
+/// Lorem ipsum and, for text nothing else reads, letter case.
+pub fn conversion_items(query: &str, all: bool) -> Vec<Item> {
+    let text = query.trim();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut read = Vec::new();
+    read.extend(grouped("Color", color::color_items(text)));
+    read.extend(grouped("Math", calc::math_items(text)));
+    read.extend(grouped("Number", calc::number_items(text, all)));
+    read.extend(grouped("Time", time::time_items(text)));
+    read.extend(grouped("Units", units::unit_items(text)));
+    if all {
+        read.extend(grouped("Lorem ipsum", text::lorem_items(text)));
+    }
+    if read.is_empty() && all {
+        return grouped("Case", text::case_items(text));
+    }
+    read
+}
+
+/// JS `Number.prototype.toString` for a finite or special f64.
+pub(crate) fn js_num(v: f64) -> String {
+    if v.is_nan() {
+        return "NaN".into();
+    }
+    if v == 0.0 {
+        return "0".into();
+    }
+    if v.is_infinite() {
+        return if v < 0.0 { "-Infinity" } else { "Infinity" }.into();
+    }
+    let sign = if v < 0.0 { "-" } else { "" };
+    let sci = format!("{:e}", v.abs());
+    let (mant, exp) = sci.split_once('e').unwrap_or((&sci, "0"));
+    let digits: String = mant.chars().filter(|c| *c != '.').collect();
+    let e: i32 = exp.parse().unwrap_or(0);
+    let k = digits.len() as i32;
+    let n = e + 1;
+    let body = if k <= n && n <= 21 {
+        format!("{digits}{}", "0".repeat((n - k) as usize))
+    } else if 0 < n && n <= 21 {
+        format!("{}.{}", &digits[..n as usize], &digits[n as usize..])
+    } else if -6 < n && n <= 0 {
+        format!("0.{}{digits}", "0".repeat((-n) as usize))
+    } else {
+        let x = n - 1;
+        let sg = if x < 0 { '-' } else { '+' };
+        if k == 1 {
+            format!("{digits}e{sg}{}", x.abs())
+        } else {
+            format!("{}.{}e{sg}{}", &digits[..1], &digits[1..], x.abs())
+        }
+    };
+    format!("{sign}{body}")
+}
+
+/// JS `Number(v.toPrecision(p))`.
+pub(crate) fn to_precision(v: f64, p: usize) -> f64 {
+    if v == 0.0 || !v.is_finite() {
+        return v;
+    }
+    format!("{:.*e}", p - 1, v).parse().unwrap_or(v)
+}
+
+/// JS `Math.round` (ties toward +infinity).
+pub(crate) fn js_round(v: f64) -> f64 {
+    (v + 0.5).floor()
+}
+
+/// Five significant digits, never in exponent form: `3.1069`, `16404`.
+pub(crate) fn formatted(v: f64) -> String {
+    let v = to_precision(v, 5);
+    if v.is_nan() {
+        return "NaN".into();
+    }
+    if v.is_infinite() {
+        return if v < 0.0 { "-∞" } else { "∞" }.into();
+    }
+    let s = format!("{v}");
+    match s.split_once('.') {
+        Some((_, frac)) if frac.len() > 20 => {
+            let r = format!("{v:.20}");
+            r.trim_end_matches('0').trim_end_matches('.').to_string()
+        }
+        _ => s,
+    }
+}
+
+/// A character cursor for the small hand-written parsers.
+pub(crate) struct Cur {
+    c: Vec<char>,
+    pub i: usize,
+}
+
+impl Cur {
+    pub fn new(s: &str) -> Cur {
+        Cur {
+            c: s.chars().collect(),
+            i: 0,
+        }
+    }
+
+    pub fn peek(&self) -> Option<char> {
+        self.c.get(self.i).copied()
+    }
+
+    pub fn end(&self) -> bool {
+        self.i >= self.c.len()
+    }
+
+    pub fn eat(&mut self, ch: char) -> bool {
+        if self.peek() == Some(ch) {
+            self.i += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Case-insensitive literal.
+    pub fn lit(&mut self, s: &str) -> bool {
+        let n = s.chars().count();
+        if self.i + n > self.c.len() {
+            return false;
+        }
+        let ok = self.c[self.i..self.i + n]
+            .iter()
+            .zip(s.chars())
+            .all(|(a, b)| a.to_lowercase().eq(b.to_lowercase()));
+        if ok {
+            self.i += n;
+        }
+        ok
+    }
+
+    /// Skips whitespace; how many characters.
+    pub fn ws(&mut self) -> usize {
+        let s = self.i;
+        while self.peek().is_some_and(char::is_whitespace) {
+            self.i += 1;
+        }
+        self.i - s
+    }
+
+    /// `\s*[,\s]\s*`
+    pub fn sep(&mut self) -> bool {
+        let n = self.ws();
+        if self.eat(',') {
+            self.ws();
+            true
+        } else {
+            n > 0
+        }
+    }
+
+    pub fn digits(&mut self) -> String {
+        let s = self.i;
+        while self.peek().is_some_and(|c| c.is_ascii_digit()) {
+            self.i += 1;
+        }
+        self.c[s..self.i].iter().collect()
+    }
+
+    /// `\d+(?:\.\d+)?`
+    pub fn decimal(&mut self) -> Option<String> {
+        let mut t = self.digits();
+        if t.is_empty() {
+            return None;
+        }
+        if self.peek() == Some('.') && self.c.get(self.i + 1).is_some_and(char::is_ascii_digit) {
+            self.i += 1;
+            t.push('.');
+            t.push_str(&self.digits());
+        }
+        Some(t)
+    }
+
+    /// `\d+(?:[.,]\d+)?`
+    pub fn decimal_comma(&mut self) -> Option<String> {
+        let mut t = self.digits();
+        if t.is_empty() {
+            return None;
+        }
+        let sep = self.peek().filter(|c| *c == '.' || *c == ',');
+        if let Some(sep) = sep
+            && self.c.get(self.i + 1).is_some_and(char::is_ascii_digit)
+        {
+            self.i += 1;
+            t.push(sep);
+            t.push_str(&self.digits());
+        }
+        Some(t)
+    }
+
+    pub fn rest(&self) -> String {
+        self.c[self.i.min(self.c.len())..].iter().collect()
+    }
+}
+
+struct Convert {
+    meta: ModeMeta,
+}
+
+/// Registry constructor (signature frozen).
+pub fn new(ctx: Ctx) -> Box<dyn Mode> {
+    Box::new(Convert { meta: ctx.meta })
+}
+
+impl Mode for Convert {
+    fn meta(&self) -> &ModeMeta {
+        &self.meta
+    }
+
+    fn query(&mut self, q: &Query, sink: Sink) {
+        sink.items(conversion_items(&q.text, !q.main));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::modes::Answer;
+    use crate::paths::{Env, Paths};
+    use crate::proto::PluginMsg;
+
+    pub(crate) fn values(q: &str, all: bool) -> Vec<String> {
+        conversion_items(q, all)
+            .into_iter()
+            .map(|i| i.title)
+            .collect()
+    }
+
+    pub(crate) fn groups(q: &str, all: bool) -> Vec<String> {
+        let mut g: Vec<String> = Vec::new();
+        for i in conversion_items(q, all) {
+            let s = i.section.unwrap_or_default();
+            if !g.contains(&s) {
+                g.push(s);
+            }
+        }
+        g
+    }
+
+    #[test]
+    fn js_number_strings() {
+        let t = [
+            (0.3, "0.3"),
+            (84.0, "84"),
+            (-0.0, "0"),
+            (1e21, "1e+21"),
+            (1.5e-7, "1.5e-7"),
+            (123456789012345680000.0, "123456789012345680000"),
+            (0.000001, "0.000001"),
+            (1e-7, "1e-7"),
+            (-2.5, "-2.5"),
+            (100.0, "100"),
+            (f64::INFINITY, "Infinity"),
+        ];
+        for (v, s) in t {
+            assert_eq!(js_num(v), s, "{v}");
+        }
+        assert_eq!(js_num(to_precision(0.1 + 0.2, 12)), "0.3");
+        assert_eq!(js_num(to_precision(1.0 / 3.0, 12)), "0.333333333333");
+        assert_eq!(formatted(3.106856), "3.1069");
+        assert_eq!(formatted(16404.2), "16404");
+        assert_eq!(formatted(0.000012345678), "0.000012346");
+        assert_eq!(formatted(1.2345e25), "12345000000000000000000000");
+        assert_eq!(js_round(2.5), 3.0);
+        assert_eq!(js_round(-2.5), -2.0);
+    }
+
+    #[test]
+    fn mode_contract() {
+        let meta = ModeMeta {
+            id: "convert".into(),
+            ..Default::default()
+        };
+        let ctx = Ctx {
+            meta,
+            paths: Paths::from(&Env::default()),
+            links: Default::default(),
+        };
+        let mut m = new(ctx);
+        let (s, rx) = Sink::pair(3, "convert");
+        let q = Query {
+            id: 3,
+            text: " 5 km ".into(),
+            submit: false,
+            main: true,
+        };
+        m.query(&q, s);
+        let a: Vec<Answer> = rx.try_iter().collect();
+        assert_eq!(a.len(), 1);
+        let PluginMsg::Items { items, more, .. } = &a[0].msg else {
+            panic!("items expected");
+        };
+        assert!(!more);
+        assert_eq!(items[0].id, "convert:unit:mi");
+        assert_eq!(items[0].copy.as_deref(), Some("3.1069 mi"));
+        assert!(items[0].host_enter());
+        // `>k` (not main) also reads a plain integer; the main search does not.
+        let (s, rx) = Sink::pair(4, "convert");
+        m.query(
+            &Query {
+                id: 4,
+                text: "42".into(),
+                submit: false,
+                main: true,
+            },
+            s,
+        );
+        let PluginMsg::Items { items, .. } = rx.try_iter().next().unwrap().msg else {
+            panic!()
+        };
+        assert!(items.is_empty());
+        let (s, rx) = Sink::pair(5, "convert");
+        m.query(
+            &Query {
+                id: 5,
+                text: "42".into(),
+                submit: false,
+                main: false,
+            },
+            s,
+        );
+        let PluginMsg::Items { items, .. } = rx.try_iter().next().unwrap().msg else {
+            panic!()
+        };
+        assert_eq!(items.len(), 3);
+    }
+
+    #[test]
+    fn query_is_fast() {
+        let qs = [
+            "5 km",
+            "#ff8800",
+            "2 + 3 * 4",
+            "0x1f",
+            "1790208000",
+            "user profileId",
+            "10 cm to px",
+            "hello world",
+        ];
+        let t = std::time::Instant::now();
+        for _ in 0..50 {
+            for q in qs {
+                std::hint::black_box(conversion_items(q, true));
+            }
+        }
+        let per = t.elapsed().as_secs_f64() * 1000.0 / (50.0 * qs.len() as f64);
+        assert!(per < 2.0, "{per} ms per query");
+    }
 }
