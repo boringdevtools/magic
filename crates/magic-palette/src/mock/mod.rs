@@ -102,6 +102,11 @@ pub enum Step {
     Send(Cmd),
     Wait(Duration),
     Theme(String),
+    /// Delay every fake-server answer (ms; 0 = off).
+    Latency(u64),
+    /// `grim <png>` of the whole Wayland output (needs `grim` and a compositor, e.g. headless
+    /// sway with `scale 2`); `shot` paints only the panel at scale 1.
+    Grim(PathBuf),
 }
 
 /// Parse a script (relative `shot` paths resolve against `base`).
@@ -138,11 +143,20 @@ pub fn parse_script(text: &str, base: &Path) -> Result<Vec<Step>, String> {
                     .parse()
                     .map_err(|_| err("wait wants milliseconds"))?,
             )),
-            "shot" => {
+            "shot" | "grim" => {
                 let p = PathBuf::from(need("a file")?);
                 let p = if p.is_absolute() { p } else { base.join(p) };
-                Step::Send(Cmd::Shot(p.display().to_string()))
+                if cmd == "grim" {
+                    Step::Grim(p)
+                } else {
+                    Step::Send(Cmd::Shot(p.display().to_string()))
+                }
             }
+            "latency" => Step::Latency(
+                need("milliseconds")?
+                    .parse()
+                    .map_err(|_| err("latency wants milliseconds"))?,
+            ),
             _ => return Err(err("unknown command")),
         };
         out.push(step);
@@ -367,6 +381,17 @@ impl Mock {
                     self.send(&Cmd::Reload)?;
                 }
                 Step::Send(c) => self.send(c)?,
+                Step::Latency(ms) => self.server.set_latency(*ms),
+                Step::Grim(p) => {
+                    let st = std::process::Command::new("grim")
+                        .arg(p)
+                        .stdin(std::process::Stdio::null())
+                        .status()
+                        .map_err(|e| format!("grim: {e}"))?;
+                    if !st.success() {
+                        return Err(format!("grim {}: {st}", p.display()));
+                    }
+                }
             }
         }
         Ok(())
@@ -573,9 +598,28 @@ mod tests {
     }
 
     #[test]
+    fn bundled_manifest_declares_every_kaihuman_mode() {
+        let m: toml::Table = toml::from_str(PLUGIN_TOML).unwrap();
+        let mut ids: Vec<&str> = m["mode"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|t| t["id"].as_str().unwrap())
+            .collect();
+        ids.sort_unstable();
+        let mut want: Vec<&str> = palette_kaihuman::plugin::MODE_IDS
+            .iter()
+            .copied()
+            .filter(|id| *id != "actions")
+            .collect();
+        want.sort_unstable();
+        assert_eq!(ids, want);
+    }
+
+    #[test]
     fn script() {
         let steps = parse_script(
-            "# demo\nshow\nwait 200\ntype todo\nkey down\nkey ctrl+k\nshot out/a.png\ntheme midnight\nopen kaihuman.braindump\nquit\n",
+            "# demo\nshow\nwait 200\ntype todo\nkey down\nkey ctrl+k\nshot out/a.png\ngrim g.png\nlatency 900\ntheme midnight\nopen kaihuman.braindump\nquit\n",
             Path::new("/b"),
         )
         .unwrap();
@@ -588,12 +632,14 @@ mod tests {
                 Step::Send(Cmd::Key("down".into())),
                 Step::Send(Cmd::Key("ctrl+k".into())),
                 Step::Send(Cmd::Shot("/b/out/a.png".into())),
+                Step::Grim("/b/g.png".into()),
+                Step::Latency(900),
                 Step::Theme("midnight".into()),
                 Step::Send(Cmd::Open("kaihuman.braindump".into())),
                 Step::Send(Cmd::Quit),
             ]
         );
-        for bad in ["wait soon", "key", "frob", "shot"] {
+        for bad in ["wait soon", "key", "frob", "shot", "grim", "latency x"] {
             assert!(parse_script(bad, Path::new("/")).is_err(), "{bad}");
         }
     }

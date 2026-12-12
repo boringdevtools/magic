@@ -103,6 +103,8 @@ pub struct Server {
     addr: SocketAddr,
     state: Arc<Mutex<State>>,
     stop: Arc<AtomicBool>,
+    /// Milliseconds every answer waits (script `latency`, for a loading-state screenshot).
+    latency: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Server {
@@ -137,6 +139,8 @@ impl Server {
         let state = Arc::new(Mutex::new(st));
         let stop = Arc::new(AtomicBool::new(false));
         let (s2, stop2) = (state.clone(), stop.clone());
+        let latency = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let lat2 = latency.clone();
         thread::spawn(move || {
             for conn in listener.incoming() {
                 if stop2.load(Ordering::SeqCst) {
@@ -144,10 +148,26 @@ impl Server {
                 }
                 let Ok(conn) = conn else { continue };
                 let s = s2.clone();
-                thread::spawn(move || serve(conn, &s));
+                let ms = lat2.load(Ordering::SeqCst);
+                thread::spawn(move || {
+                    if ms > 0 {
+                        thread::sleep(std::time::Duration::from_millis(ms));
+                    }
+                    serve(conn, &s)
+                });
             }
         });
-        Ok(Server { addr, state, stop })
+        Ok(Server {
+            addr,
+            state,
+            stop,
+            latency,
+        })
+    }
+
+    /// Delay every later answer by `ms` (0 = off).
+    pub fn set_latency(&self, ms: u64) {
+        self.latency.store(ms, Ordering::SeqCst);
     }
 
     /// `http://127.0.0.1:PORT`.
