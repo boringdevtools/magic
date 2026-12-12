@@ -208,6 +208,11 @@ mod smoke {
         }
     }
 
+    /// T5.1: the daemon binary end to end (`cargo nextest run -p magic-palette -E 'test(/e2e/)'`).
+    #[cfg(target_os = "linux")]
+    #[path = "e2e.rs"]
+    mod e2e;
+
     #[cfg(target_os = "linux")]
     mod layer {
         use super::*;

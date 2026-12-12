@@ -138,6 +138,9 @@ pub struct App {
     debug: bool,
     /// The open editor view (T3.3: `$EDITOR` in a terminal), if any.
     editor: Option<OpenEditor>,
+    /// `[[view]] window` of every enabled plugin, by `plugin.view`: the editor window's title
+    /// (compositor float rules match it) and size.
+    windows: std::collections::HashMap<String, palette_core::manifest::WindowDecl>,
     pub report: Report,
 }
 
@@ -203,6 +206,7 @@ impl App {
             exe: cfg.exe,
             debug: cfg.debug,
             editor: None,
+            windows: Default::default(),
             report: Report::default(),
         })
     }
@@ -251,6 +255,10 @@ impl App {
         let mut actions = Vec::new();
         for e in &enabled {
             let m = &e.manifest;
+            for v in &m.views {
+                self.windows
+                    .insert(format!("{}.{}", m.name, v.id), v.window.clone());
+            }
             if let Some(first) = m.modes.first() {
                 for a in &m.actions {
                     actions.push(GlobalAction {
@@ -458,10 +466,7 @@ impl App {
     /// `status` and the switcher `list` have no place in a foreign editor (spike section 4:
     /// the `d` mode actions stand in for them).
     fn editor_msg(&mut self, shell: &mut dyn Shell, mode: &str, msg: PluginMsg) {
-        let PluginMsg::Editor {
-            view, text, title, ..
-        } = msg
-        else {
+        let PluginMsg::Editor { view, text, .. } = msg else {
             return;
         };
         let plugin = mode.split('.').next().unwrap_or(mode).to_string();
@@ -483,10 +488,19 @@ impl App {
         if let Some(old) = self.editor.take() {
             old.win.close();
         }
-        let spec = Toplevel {
-            title: title.unwrap_or_else(|| format!("{plugin}-{view}")),
-            width: EDITOR_W,
-            height: EDITOR_H,
+        // The manifest's window title, not the message's (that one names the text): float
+        // rules such as `title:^(kaihuman-braindump)$` match the window title.
+        let spec = match self.windows.get(&format!("{plugin}.{view}")) {
+            Some(w) => Toplevel {
+                title: w.title.clone(),
+                width: w.width,
+                height: w.height,
+            },
+            None => Toplevel {
+                title: format!("{plugin}-{view}"),
+                width: EDITOR_W,
+                height: EDITOR_H,
+            },
         };
         let env = |k: &str| std::env::var(k).ok();
         let term = palette_core::fx::term::terminal_argv(
