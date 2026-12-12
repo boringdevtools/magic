@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use super::prompts::{add_prompt, parse_prompts, serialize_prompts};
+use super::prompts::{add_prompt, parse_prompts, remove_prompt, serialize_prompts};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CommandEntry {
@@ -150,6 +150,17 @@ pub fn add_command(
     }
 }
 
+/// The file content without the command titled `title`; `None` when there is none. Rewrites the
+/// file in canonical form (`# Commands`, then one `## Title #tags` section each).
+pub fn remove_command(content: &str, title: &str) -> Option<String> {
+    let next = remove_prompt(&parse_prompts(content), title)?;
+    let text = serialize_prompts(&next);
+    Some(match text.strip_prefix("# Prompts\n") {
+        Some(rest) => format!("# Commands\n{rest}"),
+        None => text,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -241,5 +252,17 @@ mod tests {
         let got = parse_commands(&next);
         assert_eq!(got[0].command, "git pull");
         assert_eq!(got[0].note, "In the repo you are in.");
+    }
+
+    #[test]
+    fn removes_a_command_by_title() {
+        let file = add_command("# Commands\n", "Run", &[], "echo 1", "");
+        let file = add_command(&file, "Other", &s(&["t"]), "echo 2", "note");
+        let left = remove_command(&file, "run").unwrap();
+        assert!(left.starts_with("# Commands\n"));
+        let kept = parse_commands(&left);
+        assert_eq!(kept, vec![entry("Other", &["t"], "echo 2", "note")]);
+        assert_eq!(remove_command(&file, "Nope"), None);
+        assert_eq!(remove_command(&left, "Other").unwrap(), "# Commands\n");
     }
 }
