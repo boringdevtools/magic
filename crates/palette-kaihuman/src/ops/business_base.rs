@@ -1549,6 +1549,10 @@ pub fn timer_stop(cx: &Ctx, note: Option<&str>) -> Result<Outcome, KhError> {
             return Err(KhError::NotFound("no timer is running".into()));
         };
         let mut entry = timer_to_entry(timer, ms);
+        // the start day in the run's zone (KH_NOW / system), not the process zone
+        if let Ok(t) = timer.started_at.parse::<jiff::Timestamp>() {
+            entry.date = t.to_zoned(cx.now.time_zone().clone()).date().to_string();
+        }
         if let Some(n) = note.and_then(text_of) {
             entry.note = n;
         }
