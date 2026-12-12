@@ -1,6 +1,6 @@
 //! `kh settings` tests. Owner: B2.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const PATH: &str = ".kh/command-palette.settings.json";
 const FILE: &str = r#"{"searchEngines":[{"name":"Mine","url":"https://m.test/?q={query}","params":[]}],"tools":[{"prefix":"j","name":"Kibana","url":"https://k.test/?q={query}","params":[]}]}"#;

@@ -730,9 +730,11 @@ mod tests {
             remove_link(&mut s, LinkList::Assistants, "zz").unwrap_err(),
             "No entry named zz"
         );
-        assert!(remove_link(&mut s, LinkList::SearchEngines, "A")
-            .unwrap_err()
-            .contains("no such list"));
+        assert!(
+            remove_link(&mut s, LinkList::SearchEngines, "A")
+                .unwrap_err()
+                .contains("no such list")
+        );
     }
 
     #[test]

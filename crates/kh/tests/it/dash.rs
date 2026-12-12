@@ -1,6 +1,6 @@
 //! `kh dash` tests. Owner: B2.
 
-use crate::harness::{read, Kh};
+use crate::harness::{Kh, read};
 
 const CFG: &str = r#"{"version":1,"theme":"amethyst","files":{"recentlyOpened":[".kh/b.todos.md",".kh/a.todos.md"]},"dashboards":[{"id":"main","name":"Main"},{"id":"fin","name":"Finance"}],"entries":[{"path":".kh/a.todos.md","dashboard":"main"},{"path":".kh/b.todos.md","dashboard":"main","skipOnMobile":true},{"path":".kh/c.csv","dashboard":"fin"}]}"#;
 const NOW: &str = "2026-04-01T12:30:45+00:00[UTC]";

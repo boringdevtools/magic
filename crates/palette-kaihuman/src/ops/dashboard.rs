@@ -1,15 +1,15 @@
 //! Use cases `dashboard`: dashboards, tiles, recent files and the navbar, all in
 //! `<app>/.dashboard.config.json` (kh plan 5.1 and 9.3).
 
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 use super::{Ctx, Outcome};
 use crate::error::KhError;
 use crate::formats::business::paths::PROFILE_PATH;
 use crate::formats::dashboard::{
-    apply_dashboard_edits, check_navbar, dashboard_config_path, default_navbar, new_dashboard_id,
-    parse_dashboard_config, read_navbar, recent_files, resolve_dashboards, set_navbar,
-    DashboardEdit,
+    DashboardEdit, apply_dashboard_edits, check_navbar, dashboard_config_path, default_navbar,
+    new_dashboard_id, parse_dashboard_config, read_navbar, recent_files, resolve_dashboards,
+    set_navbar,
 };
 
 fn tree_paths(cx: &Ctx) -> Result<Vec<String>, KhError> {
