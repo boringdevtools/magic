@@ -20,12 +20,14 @@ use palette_core::host::{Host, HostConfig};
 use palette_core::model::{Key, PaletteKey, UiModel};
 use palette_core::modes::{Answer, Links, Mode, builtins};
 use palette_core::paths::Paths;
-use palette_core::proto::{Contribute, Effect, EventName, HostMsg, PluginMsg};
+use palette_core::proto::{Contribute, EditorEvent, Effect, EventName, HostMsg, PluginMsg};
 use palette_core::settings::Settings;
 use palette_core::sock::{Cmd, Request};
 
-use crate::shell::{Flow, Handler, Shell, ShellEvent, Surface, Wake};
+use crate::shell::toplevel::{EditorWindow, editor_argv, editor_command};
+use crate::shell::{Flow, Handler, Shell, ShellEvent, Surface, Toplevel, Wake};
 use crate::ui::doc::{PaletteDoc, Snapshot};
+use crate::ui::editor::{Out as EditorOut, file_for};
 use crate::ui::theme::Theme;
 
 /// Runs an effect; `Ok(value)` becomes `effect_result{ok:true, value}` when the effect had a `rid`.
@@ -129,8 +131,22 @@ pub struct App {
     load_pending: bool,
     exe: Option<std::path::PathBuf>,
     debug: bool,
+    /// The open editor view (T3.3: `$EDITOR` in a terminal), if any.
+    editor: Option<OpenEditor>,
     pub report: Report,
 }
+
+/// An editor view in a terminal and the plugin that owns it.
+struct OpenEditor {
+    /// Plugin name (editor messages are tagged with it).
+    plugin: String,
+    view: String,
+    win: EditorWindow,
+}
+
+/// Editor window size (kaihuman braindump window `inner_size(760.0, 520.0)`).
+const EDITOR_W: u32 = 760;
+const EDITOR_H: u32 = 520;
 
 /// Forward `rx` into `tx`, waking the shell after each answer.
 fn relay(rx: Receiver<Answer>, tx: Sender<Answer>, waker: Arc<dyn Wake>) {
@@ -181,6 +197,7 @@ impl App {
             load_pending: false,
             exe: cfg.exe,
             debug: cfg.debug,
+            editor: None,
             report: Report::default(),
         })
     }
@@ -325,8 +342,7 @@ impl App {
             Cmd::Toggle | Cmd::Show => self.show(shell, Some(r.sent_at_ms)),
             Cmd::Hide => self.hide(shell),
             Cmd::Quit => return Flow::Exit,
-            // Editor views: T3.3.
-            Cmd::Open(view) => eprintln!("magic-palette: open {view}: views are not available yet"),
+            Cmd::Open(view) => self.open_view(&view),
         }
         Flow::Continue
     }
@@ -361,10 +377,116 @@ impl App {
                             );
                         }
                     }
-                    // T3.3: editor views.
-                    Out::Editor { .. } | Out::OpenView { .. } => {}
+                    Out::OpenView { view } => self.open_view(&view),
+                    Out::Editor { mode, msg } => self.editor_msg(shell, &mode, msg),
                 }
             }
+        }
+    }
+
+    /// `open <view>` / `open_view`: ask the owner to open it (`editor.open`). `plugin.view`
+    /// goes to that plugin; a bare view to every plugin (plugins ignore views not theirs).
+    fn open_view(&mut self, view: &str) {
+        let Some(h) = &self.host else {
+            eprintln!("magic-palette: open {view}: no plugins loaded");
+            return;
+        };
+        let msg = |v: &str| HostMsg::Editor {
+            view: v.to_string(),
+            event: EditorEvent::Open,
+            text: None,
+            key: None,
+            item: None,
+        };
+        match view.split_once('.') {
+            Some((plugin, v)) if h.plugin(plugin).is_some() => {
+                h.send(plugin, msg(v));
+            }
+            _ => h.broadcast(&msg(view)),
+        }
+    }
+
+    /// Plugin `editor` message: open the editor with its text, or push new text into it.
+    /// `status` and the switcher `list` have no place in a foreign editor (spike section 4:
+    /// the `d` mode actions stand in for them).
+    fn editor_msg(&mut self, shell: &mut dyn Shell, mode: &str, msg: PluginMsg) {
+        let PluginMsg::Editor {
+            view, text, title, ..
+        } = msg
+        else {
+            return;
+        };
+        let plugin = mode.split('.').next().unwrap_or(mode).to_string();
+        if let Some(ed) = &self.editor
+            && ed.plugin == plugin
+            && ed.view == view
+            && !ed.win.done()
+        {
+            if let Some(t) = text {
+                match ed.win.set_text(&t) {
+                    Ok(Some(toast)) => eprintln!("magic-palette: {toast}"),
+                    Err(e) => eprintln!("magic-palette: editor: {e:#}"),
+                    Ok(None) => {}
+                }
+            }
+            return;
+        }
+        let Some(text) = text else { return };
+        if let Some(old) = self.editor.take() {
+            old.win.close();
+        }
+        let spec = Toplevel {
+            title: title.unwrap_or_else(|| format!("{plugin}-{view}")),
+            width: EDITOR_W,
+            height: EDITOR_H,
+        };
+        let env = |k: &str| std::env::var(k).ok();
+        let term = palette_core::fx::term::terminal_argv(
+            self.settings.terminal.as_deref(),
+            env("TERMINAL").as_deref(),
+            &palette_core::fx::term::on_path,
+        )
+        .unwrap_or_default();
+        let editor = editor_command(env("VISUAL").as_deref(), env("EDITOR").as_deref());
+        let file = file_for(&self.paths.state, &format!("{plugin}.{view}"));
+        let argv = editor_argv(&term, &spec, &editor, &file);
+        // The palette holds the keyboard while up: hide it first (kaihuman open_braindump).
+        self.hide(shell);
+        let _ = shell.open_toplevel(&spec);
+        match EditorWindow::open(&view, &spec, &file, &text, &argv, self.waker.clone()) {
+            Ok(win) => self.editor = Some(OpenEditor { plugin, view, win }),
+            Err(e) => eprintln!("magic-palette: editor: {e:#}"),
+        }
+    }
+
+    /// Forward the editor's debounced changes and its final text to the owning plugin.
+    fn editor_events(&mut self, shell: &mut dyn Shell) {
+        let Some(ed) = &self.editor else { return };
+        let mut closed = false;
+        for o in ed.win.events() {
+            let (event, text) = match o {
+                EditorOut::Changed(t) => (EditorEvent::Changed, t),
+                EditorOut::Hidden(t) => {
+                    closed = true;
+                    (EditorEvent::Hidden, t)
+                }
+            };
+            if let Some(h) = &self.host {
+                h.send(
+                    &ed.plugin,
+                    HostMsg::Editor {
+                        view: ed.view.clone(),
+                        event,
+                        text: Some(text),
+                        key: None,
+                        item: None,
+                    },
+                );
+            }
+        }
+        if closed {
+            self.editor = None;
+            shell.close_toplevel();
         }
     }
 
@@ -420,6 +542,7 @@ impl Handler for App {
             | ShellEvent::Preedit { .. }
             | ShellEvent::ToplevelClosed => {}
         }
+        self.editor_events(shell);
         self.answers();
         self.engine.poll();
         self.outputs(shell);
