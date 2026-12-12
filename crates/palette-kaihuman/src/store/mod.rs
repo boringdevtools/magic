@@ -157,6 +157,24 @@ pub trait Store: Send + Sync {
     }
 }
 
+impl<S: Store + ?Sized> Store for std::sync::Arc<S> {
+    fn kind(&self) -> &'static str {
+        (**self).kind()
+    }
+    fn name(&self) -> String {
+        (**self).name()
+    }
+    fn tree(&self) -> Result<Vec<Entry>, KhError> {
+        (**self).tree()
+    }
+    fn read(&self, path: &str) -> Result<Option<File>, KhError> {
+        (**self).read(path)
+    }
+    fn commit(&self, changes: &[Change], message: &str) -> Result<Commit, KhError> {
+        (**self).commit(changes, message)
+    }
+}
+
 /// Refuses paths no store may write: empty, absolute, `.`/`..` segments, backslashes, NUL,
 /// `.git/**`, `.github/workflows/**` (the token has no `workflow` scope).
 pub fn check_path(path: &str) -> Result<(), KhError> {
@@ -304,6 +322,18 @@ mod tests {
         assert_eq!(content_sha(b"").len(), 40);
         assert_ne!(content_sha(b"a"), content_sha(b"b"));
         assert_eq!(content_sha(b"x"), content_sha(b"x"));
+    }
+
+    #[test]
+    fn dry_run_checks_bases_and_writes_nothing() {
+        let mem = std::sync::Arc::new(mem::MemStore::with(&[("a", "1")]));
+        let dry = DryRun::new(Box::new(mem.clone()));
+        let c = dry.edit("a", "m", &|_| Ok(b"2".to_vec())).unwrap();
+        assert_eq!((c.sha, c.paths), (None, vec!["a".to_string()]));
+        assert_eq!(mem.text("a").unwrap(), "1");
+        assert_eq!(dry.changes()[0].bytes.as_deref(), Some(&b"2"[..]));
+        let stale = Change::put("a", "3", Base::Absent);
+        assert_eq!(dry.commit(&[stale], "m").unwrap_err().code(), "conflict");
     }
 
     #[test]
