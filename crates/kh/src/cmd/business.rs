@@ -2,7 +2,13 @@
 //! `check`, `csv` and `export` as further `Verb`s).
 
 use palette_kaihuman::error::KhError;
+use palette_kaihuman::formats::business::check::is_zero_sha;
+use palette_kaihuman::formats::business::paths::BUSINESS_ROOT;
 use palette_kaihuman::ops::business_base as ops;
+use palette_kaihuman::ops::business_docs as docs;
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::Path;
 
 use crate::ctx::{Backend, Ctx};
 
@@ -35,6 +41,30 @@ enum Verb {
         #[arg(long)]
         from: String,
     },
+    /// The CI rule set; exit 6 on errors. `--base` (a git revision or a folder of an earlier
+    /// state; on GitHub a branch or commit) also refuses changed or deleted issued files
+    Check {
+        #[arg(long)]
+        base: Option<String>,
+        /// print GitHub workflow annotations instead of one object per finding
+        #[arg(long)]
+        annotate: bool,
+    },
+    /// Raw CSV on stdout (UTF-8 BOM, `;`, decimal comma) as the Steuerberater export holds it
+    Csv {
+        /// invoices, payments, expenses or vat
+        which: String,
+        /// default: the current year
+        #[arg(long)]
+        year: Option<String>,
+    },
+    /// Year export: store-only zip with SHA256SUMS
+    Export {
+        year: String,
+        /// the zip file to write
+        #[arg(long, short = 'o')]
+        output: String,
+    },
 }
 
 #[derive(Debug, clap::Subcommand)]
@@ -51,6 +81,23 @@ enum Profile {
 pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
     match args.cmd {
         Verb::Enable { from } => return enable(cx, &from),
+        Verb::Check { base, annotate } => return check(cx, base.as_deref(), annotate),
+        Verb::Csv { which, year } => {
+            let store = cx.store()?;
+            let csv = docs::business_csv(&cx.op(&*store)?, &which, year.as_deref())?;
+            let _ = std::io::stdout().lock().write_all(csv.as_bytes());
+            return Ok(());
+        }
+        Verb::Export { year, output } => {
+            let store = cx.store()?;
+            let (zip, entries) = docs::business_export(&cx.op(&*store)?, &year)?;
+            std::fs::write(cx.cwd.join(&output), &zip)?;
+            cx.out.object(&serde_json::json!({
+                "ok": true, "action": "business.export", "id": year,
+                "file": output, "entries": entries, "bytes": zip.len(),
+            }));
+            return Ok(());
+        }
         Verb::Status | Verb::Attention | Verb::Reminders { .. } | Verb::Profile { .. } => {}
     }
     let store = cx.store()?;
@@ -79,9 +126,156 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
                 .collect::<Result<Vec<_>, _>>()?;
             cx.out.outcome(&ops::profile_print_set(&op, &pairs)?);
         }
-        Verb::Enable { .. } => {}
+        Verb::Enable { .. } | Verb::Check { .. } | Verb::Csv { .. } | Verb::Export { .. } => {}
     }
     Ok(())
+}
+
+fn check(cx: &Ctx, base: Option<&str>, annotate: bool) -> Result<(), KhError> {
+    let base = match base {
+        Some(b) => read_base(cx, b)?,
+        None => None,
+    };
+    let store = cx.store()?;
+    let r = docs::business_check(&cx.op(&*store)?, base.as_ref())?;
+    if annotate {
+        let mut o = std::io::stdout().lock();
+        if r.no_base {
+            let _ = writeln!(o, "{}", docs::CheckReport::no_base_warning());
+        }
+        for a in &r.annotations {
+            let _ = writeln!(o, "{a}");
+        }
+        let _ = writeln!(o, "{}", r.summary());
+    } else {
+        cx.out
+            .list(&r.findings, &["level", "file", "path", "message"]);
+        if r.no_base {
+            cx.out.note(docs::CheckReport::no_base_warning());
+        }
+        if cx.out.is_json() {
+            cx.out.object(&serde_json::json!({
+                "kind": "summary", "errors": r.errors, "warnings": r.warnings,
+                "no_base": r.no_base,
+            }));
+        } else {
+            cx.out.note(&r.summary());
+        }
+    }
+    if r.errors > 0 {
+        return Err(KhError::Invalid(r.summary()));
+    }
+    Ok(())
+}
+
+/// The business files of `base`: a folder (its `.kh/business`), a git revision of the local
+/// work tree, or on GitHub a branch or commit. `None` = no usable base (zeros, unknown
+/// revision): the frozen-file rule is skipped with a warning.
+fn read_base(cx: &Ctx, base: &str) -> Result<Option<BTreeMap<String, String>>, KhError> {
+    if is_zero_sha(base) {
+        return Ok(None);
+    }
+    match cx.backend()? {
+        Backend::Local { dir, .. } => {
+            let as_dir = cx.cwd.join(base);
+            if as_dir.is_dir() {
+                return read_dir_base(&as_dir).map(Some);
+            }
+            read_git_base(&dir, base)
+        }
+        Backend::Github { repo, .. } => {
+            let client = cx.client(&repo)?;
+            let prefix = format!("{BUSINESS_ROOT}/");
+            let tree = client.tree_at(base)?;
+            let mut files = BTreeMap::new();
+            for e in tree
+                .iter()
+                .filter(|e| e.kind == "blob" && e.path.starts_with(&prefix))
+            {
+                files.insert(
+                    e.path.clone(),
+                    String::from_utf8_lossy(&client.blob(&e.sha)?).into_owned(),
+                );
+            }
+            Ok(Some(files))
+        }
+    }
+}
+
+fn read_dir_base(root: &Path) -> Result<BTreeMap<String, String>, KhError> {
+    fn walk(root: &Path, dir: &Path, out: &mut BTreeMap<String, String>) -> std::io::Result<()> {
+        for e in std::fs::read_dir(dir)? {
+            let e = e?;
+            let p = e.path();
+            let t = e.file_type()?;
+            if t.is_dir() {
+                walk(root, &p, out)?;
+            } else if t.is_file() {
+                let rel = p
+                    .strip_prefix(root)
+                    .unwrap_or(&p)
+                    .to_string_lossy()
+                    .into_owned();
+                out.insert(
+                    rel,
+                    String::from_utf8_lossy(&std::fs::read(&p)?).into_owned(),
+                );
+            }
+        }
+        Ok(())
+    }
+    let mut out = BTreeMap::new();
+    let biz = root.join(BUSINESS_ROOT);
+    if biz.is_dir() {
+        walk(root, &biz, &mut out)
+            .map_err(|e| KhError::Usage(format!("{}: {e}", root.display())))?;
+    }
+    Ok(out)
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let o = std::process::Command::new("git")
+        .args(["-c", "core.hooksPath=/dev/null", "-C"])
+        .arg(dir)
+        .args(args)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .output()
+        .map_err(|e| format!("could not run git: {e}"))?;
+    if o.status.success() {
+        Ok(o.stdout)
+    } else {
+        Err(String::from_utf8_lossy(&o.stderr).trim().to_string())
+    }
+}
+
+fn read_git_base(dir: &Path, rev: &str) -> Result<Option<BTreeMap<String, String>>, KhError> {
+    if rev.starts_with('-') {
+        return Err(KhError::Usage(format!("{rev}: not a revision")));
+    }
+    // an unknown revision (first push, shallow clone) is no base, as in CI
+    if git(dir, &["cat-file", "-e", &format!("{rev}^{{commit}}")]).is_err() {
+        return Ok(None);
+    }
+    let list = git(
+        dir,
+        &[
+            "ls-tree",
+            "-r",
+            "-z",
+            "--name-only",
+            rev,
+            "--",
+            BUSINESS_ROOT,
+        ],
+    )
+    .map_err(KhError::Other)?;
+    let mut files = BTreeMap::new();
+    for path in list.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        let path = String::from_utf8_lossy(path).into_owned();
+        let bytes = git(dir, &["show", &format!("{rev}:{path}")]).map_err(KhError::Other)?;
+        files.insert(path, String::from_utf8_lossy(&bytes).into_owned());
+    }
+    Ok(Some(files))
 }
 
 fn enable(cx: &Ctx, from: &str) -> Result<(), KhError> {

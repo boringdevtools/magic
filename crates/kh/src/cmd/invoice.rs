@@ -1,15 +1,93 @@
-//! `kh invoice`: Invoices. Owner: D2 (docs/plans/kh-cli-plan.md). Stub until then.
+//! `kh invoice`: issued invoices and credit notes, e-invoice XML. Owner: D2.
+
+use std::io::Write;
 
 use palette_kaihuman::error::KhError;
+use palette_kaihuman::ops::business_docs as ops;
 
 use crate::ctx::Ctx;
 
 #[derive(Debug, clap::Args)]
 pub struct Args {
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true, hide = true)]
-    pub rest: Vec<String>,
+    #[command(subcommand)]
+    cmd: Verb,
 }
 
-pub fn run(_cx: &Ctx, _args: Args) -> Result<(), KhError> {
-    Err(super::not_implemented("invoice"))
+#[derive(Debug, clap::Subcommand)]
+enum Verb {
+    /// Invoices and credit notes, newest first
+    List {
+        #[arg(long)]
+        year: Option<String>,
+        /// issued, sent, part-paid, paid, overdue, credited or open
+        #[arg(long)]
+        status: Option<String>,
+    },
+    /// One invoice with status, payments and events
+    Show { number: String },
+    /// XRechnung / EN 16931 XML on stdout (or `-o file`)
+    Xml {
+        number: String,
+        /// ubl or cii
+        #[arg(long)]
+        format: String,
+        /// cii only: xrechnung (default) or en16931
+        #[arg(long)]
+        guideline: Option<String>,
+        #[arg(long, short = 'o')]
+        output: Option<String>,
+    },
+    /// What the XRechnung rules still miss on an invoice
+    Gaps { number: String },
+}
+
+pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
+    let store = cx.store()?;
+    let op = cx.op(&*store)?;
+    match args.cmd {
+        Verb::List { year, status } => cx.out.list(
+            &ops::invoice_list(&op, year.as_deref(), status.as_deref())?,
+            &[
+                "id",
+                "kind",
+                "client",
+                "issue_date",
+                "due_date",
+                "gross",
+                "state",
+                "open",
+            ],
+        ),
+        Verb::Show { number } => cx.out.object(&ops::invoice_show(&op, &number)?),
+        Verb::Xml {
+            number,
+            format,
+            guideline,
+            output,
+        } => {
+            let xml = ops::invoice_xml(&op, &number, &format, guideline.as_deref())?;
+            match output {
+                Some(f) => {
+                    std::fs::write(cx.cwd.join(&f), &xml)?;
+                    cx.out.object(&serde_json::json!({
+                        "ok": true, "action": "invoice.xml", "id": number,
+                        "file": f, "bytes": xml.len(),
+                    }));
+                }
+                None => {
+                    let mut o = std::io::stdout().lock();
+                    let _ = o.write_all(xml.as_bytes());
+                }
+            }
+        }
+        Verb::Gaps { number } => {
+            let gaps = ops::invoice_gaps(&op, &number)?;
+            let items: Vec<_> = gaps
+                .iter()
+                .map(|g| serde_json::json!({"kind": "gap", "id": number, "path": "", "gap": g}))
+                .collect();
+            cx.out.list(&items, &["id", "gap"]);
+        }
+    }
+    Ok(())
 }

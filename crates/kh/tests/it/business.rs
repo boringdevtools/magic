@@ -389,3 +389,159 @@ fn enable_refuses_an_invalid_profile_and_a_public_repo() {
             .contains("private")
     );
 }
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for e in std::fs::read_dir(from).unwrap() {
+        let e = e.unwrap();
+        let p = to.join(e.file_name());
+        if e.file_type().unwrap().is_dir() {
+            copy_dir(&e.path(), &p);
+        } else {
+            std::fs::copy(e.path(), p).unwrap();
+        }
+    }
+}
+
+#[test]
+fn check_is_clean_then_fails_on_an_edited_issued_file_against_a_base_dir() {
+    let (kh, dir) = seed_local();
+    let r = kh.run(&["business", "check"]).ok();
+    let sum = r.lines().pop().unwrap();
+    assert_eq!(
+        (
+            sum["kind"].as_str(),
+            sum["errors"].clone(),
+            sum["no_base"].clone()
+        ),
+        (Some("summary"), 0.into(), true.into())
+    );
+
+    let base = kh.home.path().join("base");
+    copy_dir(&dir.join(".kh"), &base.join(".kh"));
+    let base = base.to_str().unwrap();
+    kh.run(&["business", "check", "--base", base]).ok();
+
+    let inv = dir.join(format!("{B}/invoices/2026/RE-2026-0001.yaml"));
+    std::fs::write(&inv, read(&inv).replace("Development", "Dev")).unwrap();
+    let r = kh.run(&["business", "check", "--base", base]);
+    assert_eq!(r.code, 6, "{r:?}");
+    let f = r.lines();
+    assert!(
+        f.iter().any(|x| x["level"] == "error"
+            && x["file"] == format!("{B}/invoices/2026/RE-2026-0001.yaml")),
+        "{f:?}"
+    );
+    // annotations for CI
+    let a = kh.run(&["business", "check", "--base", base, "--annotate"]);
+    assert_eq!(a.code, 6);
+    assert!(a.stdout.starts_with("::error file="), "{}", a.stdout);
+    // without a base the edit alone is not a frozen-file change
+    kh.run(&["business", "check"]).ok();
+}
+
+#[test]
+fn check_against_a_git_revision() {
+    let (kh, dir) = seed_local();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git")
+            .args([
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "-c",
+                "commit.gpgsign=false",
+            ])
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    std::fs::remove_dir_all(dir.join(".git")).unwrap();
+    git(&["init", "-q"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "base"]);
+    kh.run(&["business", "check", "--base", "HEAD"]).ok();
+    let inv = dir.join(format!("{B}/invoices/2026/RE-2026-0001.yaml"));
+    std::fs::write(&inv, read(&inv).replace("Development", "Dev")).unwrap();
+    assert_eq!(kh.run(&["business", "check", "--base", "HEAD"]).code, 6);
+    // unknown revision and all-zero sha: no base, warning, exit 0
+    let r = kh.run(&["business", "check", "--base", "nope"]).ok();
+    assert_eq!(r.lines().pop().unwrap()["no_base"], true);
+    kh.run(&["business", "check", "--base", &"0".repeat(40)])
+        .ok();
+    assert_eq!(kh.run(&["business", "check", "--base", "--x"]).code, 2);
+}
+
+#[test]
+fn check_finds_a_broken_reference_on_github() {
+    let kh = seed_gh();
+    kh.run(&["business", "check"]).ok();
+    kh.gh.put_file(
+        &format!("{B}/payments/2026.jsonl"),
+        "{\"id\":\"01M5XK7A00R2TQ8E9ZYPNMWD02\",\"date\":\"2026-11-05\",\"invoice\":\"RE-2026-0099\",\"amount\":1}\n",
+    );
+    let r = kh.run(&["business", "check"]);
+    assert_eq!(r.code, 6, "{r:?}");
+    assert!(r.stdout.contains("RE-2026-0099"));
+}
+
+#[test]
+fn csv_and_export() {
+    let (kh, dir) = seed_local();
+    let r = kh
+        .run(&["business", "csv", "invoices", "--year", "2026"])
+        .ok();
+    assert!(
+        r.stdout.starts_with('\u{feff}') && r.stdout.contains("RE-2026-0001;Rechnung;2026-10-26"),
+        "{}",
+        r.stdout
+    );
+    assert!(
+        kh.run(&["business", "csv", "payments"])
+            .ok()
+            .stdout
+            .contains("RE-2026-0001;847,88;bank")
+    );
+    assert!(
+        kh.run(&["business", "csv", "expenses"])
+            .ok()
+            .stdout
+            .lines()
+            .count()
+            == 1
+    );
+    assert!(
+        kh.run(&["business", "csv", "vat"])
+            .ok()
+            .stdout
+            .contains("2026-Q4")
+    );
+    assert_eq!(kh.run(&["business", "csv", "tax"]).code, 2);
+
+    let zip = kh.home.path().join("e.zip");
+    let r = kh
+        .run(&["business", "export", "2026", "-o", zip.to_str().unwrap()])
+        .ok()
+        .json();
+    assert_eq!(r["action"], "business.export");
+    let bytes = std::fs::read(&zip).unwrap();
+    assert!(bytes.starts_with(b"PK"));
+    let text = String::from_utf8_lossy(&bytes);
+    for n in [
+        "invoices/2026/RE-2026-0001.yaml",
+        "summary/invoices.csv",
+        "SHA256SUMS",
+        "business.yaml",
+    ] {
+        assert!(text.contains(n), "{n}");
+    }
+    assert_eq!(kh.run(&["business", "export", "26", "-o", "x.zip"]).code, 2);
+    assert!(dir.join(B).exists());
+}
