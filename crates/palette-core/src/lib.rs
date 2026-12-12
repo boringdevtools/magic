@@ -13,3 +13,4 @@ pub mod paths;
 pub mod proto;
 pub mod settings;
 pub mod sock;
+pub mod theme;
