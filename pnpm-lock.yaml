@@ -191,6 +191,12 @@ importers:
         specifier: 'catalog:'
         version: 1.5.1(@vitest/ui@5.1.0)(typescript@7.0.2)
 
+  crates/kh:
+    dependencies:
+      '@boringdevtools/palette-kaihuman':
+        specifier: workspace:*
+        version: link:../palette-kaihuman
+
   crates/magic:
     dependencies:
       '@boringdevtools/palette-core':
