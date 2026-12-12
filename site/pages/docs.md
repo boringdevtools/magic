@@ -21,7 +21,7 @@ magic doctor     # check PATH, shell hook and optional tools
 magic update     # replace the binary with the latest release
 ```
 
-Linux and macOS, x86_64 and aarch64. The installer puts `magic` in `~/.local/bin`, links the aliases and adds one line to your shell rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`. Pin a version with `MAGIC_VERSION=v0.1.0`.
+Linux and macOS, x86_64 and aarch64. The archive also holds `msh` (see [msh](#msh)). The installer puts `magic` in `~/.local/bin`, links the aliases and adds one line to your shell rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`. Pin a version with `MAGIC_VERSION=v0.1.0`.
 
 <a id="shell"></a>
 
@@ -175,6 +175,25 @@ Run `magic share --help` for every flag.
 ## ap: apps
 
 `ap` is a live resource view like btop, with one row per app instead of one per process. New in this release; run `ap --help` for the keys.
+
+<a id="msh"></a>
+
+## msh: the magic shell
+
+`msh` is a small interactive shell with a fast prompt (async git counts), a line editor, completion and job control. It is not your login shell: start it from the terminal or from tmux (`set -g default-command "exec msh"`), and keep zsh or bash as the login shell. Lines it cannot parse natively run through `sh -c` (the fallback); `msh --stats` shows how often.
+
+```toml
+# ~/.config/magic/msh.toml
+path = ["~/.local/bin"]
+[env]
+EDITOR = "nvim"
+[alias]
+gs = "git status"
+[prompt]
+symbol = "❯ "
+```
+
+Add the aliases of the other tools with `magic init msh`; `ee` and `eee` work as builtins. `msh --check` validates the config. Run `msh --help` for the flags.
 
 <a id="teach"></a>
 

@@ -2,7 +2,7 @@
 <h1 align="center">magic</h1>
 <p align="center"><b>Seven terminal chores. One tiny binary.</b><br>
 <code>ee</code> env files · <code>eee</code> repo jump · <code>rr</code> per-dir commands · <code>bt</code> share terminal ·
-<code>share</code> share a window · <code>pp</code> power profiles · <code>ap</code> per-app resources</p>
+<code>share</code> share a window · <code>pp</code> power profiles · <code>ap</code> per-app resources · <code>msh</code> shell</p>
 <p align="center"><a href="https://magic.boringdevtools.com">Website</a> · <a href="https://magic.boringdevtools.com/docs/">Docs</a> · <a href="https://github.com/boringdevtools/magic/releases/latest">Releases</a></p>
 
 ```sh

@@ -1,3 +1,4 @@
+mod budget;
 mod editor;
 mod jobs;
 mod pty;
