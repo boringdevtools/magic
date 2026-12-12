@@ -781,7 +781,7 @@ fn run_without_inotifywait_still_syncs_on_start() {
         .stderr(Stdio::piped())
         .spawn()
         .unwrap();
-    let ok = wait_for(|| d.bisync_lines().len() >= 1);
+    let ok = wait_for(|| !d.bisync_lines().is_empty());
     let _ = child.kill();
     let o = child.wait_with_output().unwrap();
     assert!(ok, "{}", d.log());
@@ -870,4 +870,145 @@ fn uninstall_disables() {
         d.logfile("systemctl.log"),
         "--user disable --now magic-drive@docs.service\n"
     );
+}
+
+// ---- S3: mirrors, trash, check ----
+
+impl D {
+    fn add_mirror(&self) {
+        let p = self.config_file();
+        let text = fs::read_to_string(&p).unwrap();
+        assert!(text.contains("name = \"docs\""), "{text}");
+        let text = text.replace("mirrors = []", "mirrors = [\"b2:bk/docs\"]");
+        fs::write(&p, text).unwrap();
+    }
+
+    fn calls(&self, sub: &str) -> Vec<String> {
+        self.log()
+            .lines()
+            .filter(|l| l.split_whitespace().next() == Some(sub))
+            .map(String::from)
+            .collect()
+    }
+}
+
+#[test]
+fn mirror_runs_after_good_bisync_and_when_due() {
+    let d = D::new();
+    d.init_push();
+    d.add_mirror();
+    let o = d.run(&["once", "docs"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let m = d.calls("sync");
+    assert_eq!(m.len(), 1, "{}", d.log());
+    assert!(m[0].starts_with("sync "), "{}", m[0]);
+    assert!(
+        m[0].contains(" MAGICDRIVE_DOCS_M1:data --filter-from "),
+        "{}",
+        m[0]
+    );
+    assert!(
+        m[0].contains("--backup-dir MAGICDRIVE_DOCS_M1:trash/"),
+        "{}",
+        m[0]
+    );
+    assert!(
+        m[0].contains("RCLONE_CONFIG_MAGICDRIVE_DOCS_M1_PASSWORD2"),
+        "{}",
+        m[0]
+    );
+    assert!(d.state("docs")["last_mirror"].as_u64().unwrap() > 0);
+    // Not due again within mirror_interval.
+    d.clear_log();
+    let o = d.run(&["once", "docs"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(d.calls("sync").is_empty(), "{}", d.log());
+    assert_eq!(d.bisync_lines().len(), 1);
+}
+
+#[test]
+fn no_mirror_after_failed_bisync_and_failed_mirror_exits_1() {
+    let d = D::new();
+    d.init_push();
+    d.add_mirror();
+    d.fake("bisync", "exit", "1");
+    let o = d.run(&["once", "docs"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(d.calls("sync").is_empty(), "{}", d.log());
+    d.fake("bisync", "exit", "0");
+    d.fake("sync", "exit", "1");
+    d.logger("notify-send", "");
+    let o = d.run(&["once", "docs"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("mirror 1"), "{}", err(&o));
+    assert_eq!(d.state("docs")["status"], "ok");
+    assert_eq!(d.state("docs")["last_mirror"], 0);
+    assert!(d.logfile("notify-send.log").contains("mirror failed"));
+}
+
+#[test]
+fn trash_lists_local_and_remote_and_prunes_old() {
+    let d = D::new();
+    d.init_push();
+    let root = d.w.data().join("magic/drive/docs/trash");
+    let old = root.join("2020-01-01");
+    let today = root.join(plan_today());
+    fs::create_dir_all(&old).unwrap();
+    fs::create_dir_all(&today).unwrap();
+    fs::write(old.join("f"), "12345").unwrap();
+    d.fake("lsf", "out", "2020-01-01/\njunk/\n");
+    d.fake("size", "out", "{\"count\":1,\"bytes\":42}\n");
+    let o = d.run(&["trash", "docs"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let t = out(&o);
+    assert!(t.contains("local\t2020-01-01\t5\n"), "{t}");
+    assert!(t.contains("remote\t2020-01-01\t42\n"), "{t}");
+    assert!(
+        d.log()
+            .contains("size --json MAGICDRIVE_DOCS:trash/2020-01-01")
+    );
+    d.clear_log();
+    let o = d.run(&["trash", "docs", "--prune"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(!old.exists());
+    assert!(today.exists());
+    let purge = d.calls("purge");
+    assert_eq!(purge.len(), 1, "{}", d.log());
+    assert!(
+        purge[0].starts_with("purge MAGICDRIVE_DOCS:trash/2020-01-01 "),
+        "{}",
+        purge[0]
+    );
+    let o = d.run(&["trash", "nope"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+}
+
+fn plan_today() -> String {
+    // yyyy-mm-dd (UTC) of now, via `date`.
+    let o = Command::new("date").args(["-u", "+%F"]).output().unwrap();
+    String::from_utf8(o.stdout).unwrap().trim().to_string()
+}
+
+#[test]
+fn check_maps_exit_and_counts_differences() {
+    let d = D::new();
+    d.init_push();
+    d.clear_log();
+    let o = d.run(&["check", "docs"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let c = d.calls("cryptcheck");
+    assert_eq!(c.len(), 1, "{}", d.log());
+    assert!(
+        c[0].contains("MAGICDRIVE_DOCS:data --filter-from "),
+        "{}",
+        c[0]
+    );
+    assert!(c[0].contains("--one-way"), "{}", c[0]);
+    d.fake("cryptcheck", "exit", "1");
+    d.fake("cryptcheck", "err", "ERROR : 3 differences found\n");
+    let o = d.run(&["check", "docs"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("3 differences"), "{}", err(&o));
+    let o = d.run(&["check", "nope"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
 }

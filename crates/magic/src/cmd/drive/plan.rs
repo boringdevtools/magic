@@ -165,6 +165,27 @@ pub fn resync_args(
     a
 }
 
+/// `drive check` argv: `cryptcheck` (encrypted) or `check`, local against the remote data.
+pub fn check_args(drive: &Drive, p: &Paths) -> Vec<String> {
+    vec![
+        s(if drive.encrypt { "cryptcheck" } else { "check" }),
+        drive.local.to_string_lossy().into_owned(),
+        data_path(drive),
+        s("--filter-from"),
+        p.filters.to_string_lossy().into_owned(),
+        s("--one-way"),
+    ]
+}
+
+/// `N` from rclone's `N differences found` line.
+pub fn diff_count(stderr: &str) -> Option<u64> {
+    stderr.lines().find_map(|l| {
+        let t = l.trim();
+        let i = t.find(" differences found")?;
+        t[..i].rsplit(' ').next()?.parse().ok()
+    })
+}
+
 /// rclone filters file; `.magic-drive` is always included.
 pub fn filters_text(drive: &Drive) -> String {
     let mut t = format!("+ /{CHECK_FILE}\n");
@@ -380,6 +401,29 @@ mod tests {
         let a = resync_args(&d, &p(), "h1", "2026-12-11", ResyncMode::Path1);
         assert!(!a.contains(&"--check-access".to_string()));
         assert!(!a.contains(&"--max-delete".to_string()));
+    }
+
+    #[test]
+    fn check_argv_and_diff_count() {
+        let mut d = drive();
+        let p = paths(Path::new("/s"), Path::new("/d"), "docs");
+        let a = check_args(&d, &p);
+        assert_eq!(a[0], "cryptcheck");
+        assert_eq!(a[2], "MAGICDRIVE_DOCS:data");
+        assert_eq!(a.last().unwrap(), "--one-way");
+        d.encrypt = false;
+        let a = check_args(&d, &p);
+        assert_eq!(
+            (a[0].as_str(), a[2].as_str()),
+            ("check", "box:drive/docs/data")
+        );
+        assert_eq!(
+            diff_count("2026/12/12 NOTICE: x\n2026/12/12 ERROR : 3 differences found\n"),
+            Some(3)
+        );
+        assert_eq!(diff_count("ERROR : 3 differences found\nx"), Some(3));
+        assert_eq!(diff_count("NOTICE: 0 differences found"), Some(0));
+        assert_eq!(diff_count("nothing"), None);
     }
 
     #[test]

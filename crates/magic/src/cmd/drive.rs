@@ -5,10 +5,12 @@ mod args;
 mod config;
 mod key;
 mod lease;
+mod mirror;
 mod plan;
 mod rclone;
 mod state;
 mod status;
+mod trash;
 mod watch;
 
 use std::fmt;
@@ -133,10 +135,6 @@ fn dispatch(argv: &[String]) -> Result<(), Coded> {
     }
 }
 
-fn not_implemented(what: &str) -> Result<(), Coded> {
-    Err(coded(2, format!("{what}: not implemented")))
-}
-
 fn cmd_config() -> Result<(), Coded> {
     println!("{}", config_path().display());
     Ok(())
@@ -239,7 +237,9 @@ fn keyed(rc: &Rclone, d: &Drive, key: Option<&Key>) -> Result<Rclone, Coded> {
         Some(k) if d.encrypt => {
             let p1 = Zeroizing::new(key::obscure(&rc.bin, k.password()).map_err(io1)?);
             let p2 = Zeroizing::new(key::obscure(&rc.bin, k.password2()).map_err(io1)?);
-            plan::crypt_env(d, &p1, &p2)
+            let mut env = plan::crypt_env(d, &p1, &p2);
+            env.extend(mirror::env(d, &p1, &p2));
+            env
         }
         _ => {
             eprintln!(
@@ -715,8 +715,39 @@ fn once_one(
         common::notify(&format!("drive {name}"), &format!("conflict copy: {c}"));
     }
     st.conflicts = found;
+    let mut mirror_failed = false;
+    if s == Status::Ok && !d.mirrors.is_empty() && mirror::due(st.last_mirror, t, d.mirror_interval)
+    {
+        if run_mirrors(&rc, d, &p, &plan::date_from_epoch(t)) {
+            st.last_mirror = t;
+        } else {
+            mirror_failed = true;
+            common::notify(&format!("drive {name}"), "a mirror failed");
+        }
+    }
     save_state(name, &st)?;
-    status_result(name, s, o.code)
+    status_result(name, s, o.code)?;
+    if mirror_failed {
+        return Err(coded(1, format!("{name}: a mirror failed (see above)")));
+    }
+    Ok(())
+}
+
+/// One `rclone sync` per mirror; every failure is a warning. True when all succeeded.
+fn run_mirrors(rc: &Rclone, d: &Drive, p: &plan::Paths, date: &str) -> bool {
+    let mut all = true;
+    for n in 1..=d.mirrors.len() {
+        let ok = matches!(run_sync(rc, &mirror::mirror_args(d, n, p, date)), Ok(o) if o.ok());
+        if !ok {
+            eprintln!(
+                "drive {}: warning: mirror {n} ({}) failed",
+                d.name,
+                d.mirrors[n - 1]
+            );
+            all = false;
+        }
+    }
+    all
 }
 
 fn cmd_status(cfg: &Config, a: Action) -> Result<(), Coded> {
@@ -899,6 +930,7 @@ fn watch_drive(cfg: Config, d: Drive, watcher: bool) {
     };
     let (mut ev, mut watching, mut last_end) = (Event::Start, watcher, 0u64);
     let mut notified: Option<Status> = None;
+    let mut pruned_on = String::new();
     loop {
         let since = if last_end == 0 {
             u64::MAX
@@ -933,6 +965,13 @@ fn watch_drive(cfg: Config, d: Drive, watcher: bool) {
         }
         let r = once_one(&cfg, &rc, &d, &host, false, false);
         last_end = now();
+        let today = plan::date_from_epoch(last_end);
+        if today != pruned_on {
+            pruned_on = today.clone();
+            if let Err(c) = keyed_for(&rc, &d).and_then(|k| prune_drive(&k, &d, &today)) {
+                eprintln!("drive: {}: prune: {c}", d.name);
+            }
+        }
         let mut blocked = false;
         if let Err(c) = r {
             if !c.msg.is_empty() {
@@ -1073,10 +1112,137 @@ fn cmd_uninstall(cfg: &Config, a: Action) -> Result<(), Coded> {
     Ok(())
 }
 
-fn cmd_trash(_cfg: &Config, _a: Action) -> Result<(), Coded> {
-    not_implemented("trash")
+/// The drive of `name` (unknown = exit 2).
+fn one<'a>(cfg: &'a Config, name: &str) -> Result<&'a Drive, Coded> {
+    Ok(pick(cfg, &[name.to_string()])?[0])
 }
 
-fn cmd_check(_cfg: &Config, _a: Action) -> Result<(), Coded> {
-    not_implemented("check")
+/// rclone with the drive's crypt env (key loaded from ee when encrypted).
+fn keyed_for(rc: &Rclone, d: &Drive) -> Result<Rclone, Coded> {
+    let key = if d.encrypt {
+        Some(load_key(&d.name)?)
+    } else {
+        None
+    };
+    keyed(rc, d, key.as_ref())
+}
+
+/// Remote trash roots: the drive's remote, then each mirror.
+fn trash_roots(d: &Drive) -> Vec<(String, String)> {
+    let mut v = vec![("remote".to_string(), plan::remote_path(d, "trash"))];
+    for n in 1..=d.mirrors.len() {
+        v.push((format!("mirror{n}"), mirror::path(d, n, "trash")));
+    }
+    v
+}
+
+fn local_trash_dirs(root: &Path) -> Vec<String> {
+    let names: Vec<String> = fs::read_dir(root)
+        .map(|rd| {
+            rd.flatten()
+                .filter(|e| e.path().is_dir())
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut v = trash::parse_dirs(&names.join("\n"));
+    v.sort();
+    v
+}
+
+fn dir_bytes(p: &Path) -> u64 {
+    let Ok(rd) = fs::read_dir(p) else { return 0 };
+    rd.flatten()
+        .map(|e| match e.metadata() {
+            Ok(m) if m.is_dir() => dir_bytes(&e.path()),
+            Ok(m) => m.len(),
+            Err(_) => 0,
+        })
+        .sum()
+}
+
+/// Dated trash dirs under a remote path (`lsf` exit 3 = none).
+fn remote_trash_dirs(rc: &Rclone, root: &str) -> Result<Vec<String>, Coded> {
+    let o = rc
+        .run_quiet(&["lsf".into(), "--dirs-only".into(), root.into()])
+        .map_err(io1)?;
+    match o.code {
+        0 => Ok(trash::parse_dirs(&o.stdout)),
+        3 => Ok(vec![]),
+        c => Err(coded(1, format!("rclone lsf {root} failed (exit {c})"))),
+    }
+}
+
+/// Removes trash dirs older than `trash_days`, local and remote (mirrors too). Returns the count.
+fn prune_drive(rc: &Rclone, d: &Drive, today: &str) -> Result<usize, Coded> {
+    let p = drive_paths(&d.name);
+    let mut n = 0;
+    for day in trash::expired(&local_trash_dirs(&p.trash_local_root), today, d.trash_days) {
+        let dir = p.trash_local_root.join(&day);
+        fs::remove_dir_all(&dir).map_err(|e| coded(1, format!("{}: {e}", dir.display())))?;
+        eprintln!("drive {}: pruned local trash {day}", d.name);
+        n += 1;
+    }
+    for (label, root) in trash_roots(d) {
+        for day in trash::expired(&remote_trash_dirs(rc, &root)?, today, d.trash_days) {
+            let o = rc
+                .run_quiet(&["purge".into(), format!("{root}/{day}")])
+                .map_err(io1)?;
+            check_ok(&o, "purge")?;
+            eprintln!("drive {}: pruned {label} trash {day}", d.name);
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+fn cmd_trash(cfg: &Config, a: Action) -> Result<(), Coded> {
+    let Action::Trash { name, prune } = a else {
+        return Err(coded(2, "trash: bad action"));
+    };
+    let d = one(cfg, &name)?;
+    let rc = keyed_for(&rclone_checked()?, d)?;
+    if prune {
+        let n = prune_drive(&rc, d, &plan::date_from_epoch(now()))?;
+        eprintln!("drive {name}: {n} trash dir(s) pruned");
+        return Ok(());
+    }
+    let p = drive_paths(&name);
+    let mut o = std::io::stdout().lock();
+    for day in local_trash_dirs(&p.trash_local_root) {
+        let b = dir_bytes(&p.trash_local_root.join(&day));
+        let _ = writeln!(o, "local\t{day}\t{b}");
+    }
+    for (label, root) in trash_roots(d) {
+        for day in remote_trash_dirs(&rc, &root)? {
+            let r = rc
+                .run_quiet(&["size".into(), "--json".into(), format!("{root}/{day}")])
+                .map_err(io1)?;
+            check_ok(&r, "size")?;
+            let b = trash::parse_size(&r.stdout).unwrap_or(0);
+            let _ = writeln!(o, "{label}\t{day}\t{b}");
+        }
+    }
+    Ok(())
+}
+
+fn cmd_check(cfg: &Config, a: Action) -> Result<(), Coded> {
+    let Action::Check { name } = a else {
+        return Err(coded(2, "check: bad action"));
+    };
+    let d = one(cfg, &name)?;
+    let rc = keyed_for(&rclone_checked()?, d)?;
+    let p = drive_paths(&name);
+    write_text(&p.filters, &plan::filters_text(d))?;
+    let o = run_sync(&rc, &plan::check_args(d, &p))?;
+    if o.ok() {
+        return Ok(());
+    }
+    Err(coded(
+        1,
+        match plan::diff_count(&o.stderr) {
+            Some(n) => format!("{name}: {n} differences"),
+            None => format!("{name}: rclone check failed (exit {})", o.code),
+        },
+    ))
 }
