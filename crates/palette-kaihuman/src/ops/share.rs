@@ -117,9 +117,11 @@ pub fn service_origin(value: &str) -> Option<String> {
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
-    let host = authority
-        .rsplit_once(':')
-        .map_or(authority.as_str(), |(h, _)| h);
+    // A port follows the last `:` only outside an IPv6 literal (`[::1]:8080`).
+    let host = match authority.rsplit_once(':') {
+        Some((h, port)) if !port.contains(']') => h,
+        _ => authority.as_str(),
+    };
     let loopback = matches!(host, "127.0.0.1" | "localhost" | "[::1]");
     match scheme.as_str() {
         "https" => Some(format!(
@@ -146,6 +148,8 @@ impl HttpShareApi {
         let agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(60)))
+            // Only the configured service is ever called (revoke, upload).
+            .max_redirects(0)
             .user_agent(concat!("kh/", env!("CARGO_PKG_VERSION")))
             .build()
             .into();
@@ -552,6 +556,8 @@ pub fn revoke(
         }
     }
     let mut revoke_ids: Vec<String> = Vec::new();
+    // A service failure stops the loop; the links revoked before it are still recorded.
+    let mut failure: Option<KhError> = None;
     for link in &targets {
         let Some(parsed) = parse_share_url(&link.url) else {
             if all {
@@ -583,7 +589,10 @@ pub fn revoke(
         }
         match api.revoke(&parsed.token) {
             Ok(()) | Err(KhError::NotFound(_)) => {}
-            Err(e) => return Err(e),
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
         }
         if link.revoked.is_none() {
             revoke_ids.push(link.id.clone());
@@ -628,6 +637,20 @@ pub fn revoke(
         .path(LINKS_PATH)
         .with("revoked", revoke_ids.clone())
         .with("at", stamp.as_str());
+    if let Some(e) = failure {
+        if revoke_ids.is_empty() {
+            return Err(e);
+        }
+        let note = format!(
+            "; {} link(s) revoked before the failure are recorded, run it again for the rest",
+            revoke_ids.len()
+        );
+        return Err(match e {
+            KhError::Auth(m) => KhError::Auth(m + &note),
+            KhError::Net(m) => KhError::Net(m + &note),
+            other => KhError::Other(other.to_string() + &note),
+        });
+    }
     if let [one] = ids {
         o = o.id(one);
     }
@@ -1113,6 +1136,41 @@ mod tests {
     }
 
     #[test]
+    fn revoke_all_records_what_was_revoked_before_a_failure() {
+        struct Flaky(RefCell<usize>);
+        impl ShareApi for Flaky {
+            fn upload(&self, _: &[u8], _: &UploadMeta) -> Result<Uploaded, KhError> {
+                unreachable!()
+            }
+            fn list(&self) -> Result<FileList, KhError> {
+                unreachable!()
+            }
+            fn revoke(&self, _: &str) -> Result<(), KhError> {
+                *self.0.borrow_mut() += 1;
+                if *self.0.borrow() == 2 {
+                    return Err(KhError::Net("down".into()));
+                }
+                Ok(())
+            }
+            fn events(&self, _: Option<&str>) -> Result<Vec<SharedEvent>, KhError> {
+                unreachable!()
+            }
+        }
+        let s = with_links(&[
+            link_line(L1, TOKEN, "RE-2026-0001", HOST),
+            link_line(L2, "BBBBBBBBBBBBBBBBBBBBBB", "AN-2026-001", HOST),
+        ]);
+        let e = revoke(&Ctx::new(&s, now()), &Flaky(RefCell::new(0)), HOST, &[]).unwrap_err();
+        assert!(
+            matches!(&e, KhError::Net(m) if m.contains("1 link(s) revoked")),
+            "{e:?}"
+        );
+        let links = links_of(&s.text(LINKS_PATH).unwrap());
+        assert!(links[0].revoked.is_some());
+        assert!(links[1].revoked.is_none());
+    }
+
+    #[test]
     fn list_reads_links_with_state_and_token() {
         let s = with_links(&[link_line(L1, TOKEN, "RE-2026-0001", HOST)]);
         let items = list(&Ctx::new(&s, now())).unwrap();
@@ -1319,6 +1377,14 @@ mod tests {
             Some("https://docs.example.com")
         );
         assert_eq!(service_origin("http://docs.example.com"), None);
+        assert_eq!(
+            service_origin("http://[::1]").as_deref(),
+            Some("http://[::1]")
+        );
+        assert_eq!(
+            service_origin("http://[::1]:8080").as_deref(),
+            Some("http://[::1]:8080")
+        );
         assert_eq!(
             service_origin("http://127.0.0.1:9/x").as_deref(),
             Some("http://127.0.0.1:9")

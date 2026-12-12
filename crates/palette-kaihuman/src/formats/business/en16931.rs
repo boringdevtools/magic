@@ -145,9 +145,14 @@ pub fn to_en16931(invoice: &Issued) -> Result<En16931Invoice, String> {
             invoice.number
         ));
     };
-    let buyer_reference = some(&invoice.buyer_reference)
-        .or_else(|| some(&invoice.buyer.leitweg_id))
-        .or_else(|| some(&invoice.buyer.buyer_reference));
+    // TS `??`: only a missing value falls through; an empty one is then dropped.
+    let buyer_reference = some(
+        &invoice
+            .buyer_reference
+            .clone()
+            .or_else(|| invoice.buyer.leitweg_id.clone())
+            .or_else(|| invoice.buyer.buyer_reference.clone()),
+    );
     let mut lines = Vec::new();
     for (i, l) in invoice.lines.iter().enumerate() {
         lines.push(En16931Line {
@@ -371,6 +376,10 @@ mod tests {
             to_en16931(&b).unwrap().buyer_reference.as_deref(),
             Some("991-01234-44")
         );
+        let mut c = inv();
+        c.buyer.leitweg_id = Some(String::new());
+        c.buyer.buyer_reference = Some("X".into());
+        assert_eq!(to_en16931(&c).unwrap().buyer_reference, None);
     }
 
     #[test]
