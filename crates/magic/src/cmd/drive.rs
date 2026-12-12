@@ -477,7 +477,13 @@ fn cmd_init(cfg: &Config, a: Action) -> Result<(), Coded> {
         local = cwd.join(&local).to_string_lossy().into_owned();
     }
     let mut draft = Drive::new(&name, Path::new(&local), &remote);
-    draft.mirrors = mirrors;
+    draft.mirrors = mirrors
+        .into_iter()
+        .map(|remote| config::Mirror {
+            remote,
+            encrypt: !no_encrypt,
+        })
+        .collect();
     draft.encrypt = !no_encrypt;
     let mut base = text.clone();
     match (&cfg.host, &host) {
@@ -742,7 +748,7 @@ fn run_mirrors(rc: &Rclone, d: &Drive, p: &plan::Paths, date: &str) -> bool {
             eprintln!(
                 "drive {}: warning: mirror {n} ({}) failed",
                 d.name,
-                d.mirrors[n - 1]
+                d.mirrors[n - 1].remote
             );
             all = false;
         }

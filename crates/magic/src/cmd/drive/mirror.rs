@@ -12,10 +12,11 @@ pub fn mirror_name(drive: &Drive, n: usize) -> String {
     format!("{}_M{n}", plan::crypt_name(drive))
 }
 
-/// `<R>:sub` of mirror `n` (crypt remote, or `<remote>/sub` without encryption).
+/// `<R>:sub` of mirror `n` (crypt remote, or `<remote>/sub` when that mirror is plain).
 pub fn path(drive: &Drive, n: usize, sub: &str) -> String {
-    let remote = &drive.mirrors[n - 1];
-    if drive.encrypt {
+    let m = &drive.mirrors[n - 1];
+    let remote = &m.remote;
+    if m.encrypt {
         format!("{}:{sub}", mirror_name(drive, n))
     } else if remote.ends_with(':') || remote.ends_with('/') {
         format!("{remote}{sub}")
@@ -24,13 +25,15 @@ pub fn path(drive: &Drive, n: usize, sub: &str) -> String {
     }
 }
 
-/// Crypt env of every mirror (same key as the drive); empty when `!encrypt`.
+/// Crypt env of every encrypted mirror (same key as the drive); plain mirrors get none.
+/// The index stays the position in `mirrors` (`M<n>` is stable).
 pub fn env(drive: &Drive, obscured_pw: &str, obscured_pw2: &str) -> Vec<(String, String)> {
-    if !drive.encrypt {
-        return vec![];
-    }
     let mut out = vec![];
-    for (i, remote) in drive.mirrors.iter().enumerate() {
+    for (i, m) in drive.mirrors.iter().enumerate() {
+        if !m.encrypt {
+            continue;
+        }
+        let remote = &m.remote;
         let r = mirror_name(drive, i + 1);
         let v = |k: &str, val: &str| (format!("RCLONE_CONFIG_{r}_{k}"), val.to_string());
         out.extend([
@@ -69,12 +72,19 @@ pub fn due(last: u64, now: u64, interval: u64) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cmd::drive::config::Mirror;
     use std::path::{Path, PathBuf};
 
     fn drive(encrypt: bool) -> Drive {
         let mut d = Drive::new("docs", Path::new("/home/u/Drive"), "box:drive/docs");
-        d.mirrors = vec!["b2:bucket/docs".into(), "s3:x/".into()];
         d.encrypt = encrypt;
+        d.mirrors = ["b2:bucket/docs", "s3:x/"]
+            .iter()
+            .map(|r| Mirror {
+                remote: r.to_string(),
+                encrypt,
+            })
+            .collect();
         d
     }
 
@@ -123,6 +133,20 @@ mod tests {
             "o2".into()
         )));
         assert!(env(&drive(false), "o1", "o2").is_empty());
+    }
+
+    #[test]
+    fn mixed_mirrors_keep_index() {
+        let mut d = drive(true);
+        d.mirrors[0].encrypt = false; // M1 plain, M2 crypt
+        assert_eq!(path(&d, 1, "data"), "b2:bucket/docs/data");
+        assert_eq!(path(&d, 2, "trash"), "MAGICDRIVE_DOCS_M2:trash");
+        let e = env(&d, "o1", "o2");
+        assert_eq!(e.len(), 5);
+        assert!(e.iter().all(|(k, _)| k.contains("_M2_")));
+        let a = mirror_args(&d, 1, &paths(), "2026-12-12");
+        assert_eq!(a[2], "b2:bucket/docs/data");
+        assert_eq!(a[6], "b2:bucket/docs/trash/2026-12-12");
     }
 
     #[test]

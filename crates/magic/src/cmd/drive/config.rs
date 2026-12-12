@@ -15,8 +15,8 @@ pub const EXAMPLE: &str = r#"# $XDG_CONFIG_HOME/magic/drive.toml (written by `ma
 name = "docs"                  # [a-z0-9_]{1,32}, also the ee file `drive-docs`
 local = "~/Drive"
 remote = "box:drive/docs"      # plain rclone remote; magic wraps it in crypt
-mirrors = ["b2:my-bucket/docs"]
-encrypt = true                 # false = no crypt
+mirrors = ["b2:my-bucket/docs"]  # or { remote = "dropbox:Drive", encrypt = false } = plain mirror
+encrypt = true                 # false = no crypt (mirrors then plain too)
 interval = "15m"
 mirror_interval = "1h"
 max_delete = 25                # percent
@@ -43,13 +43,20 @@ impl NameEncoding {
     }
 }
 
+/// A mirror: `encrypt` is its own (default: the drive's; `true` needs a drive with `encrypt = true`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Mirror {
+    pub remote: String,
+    pub encrypt: bool,
+}
+
 /// One validated drive. Durations are seconds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Drive {
     pub name: String,
     pub local: PathBuf,
     pub remote: String,
-    pub mirrors: Vec<String>,
+    pub mirrors: Vec<Mirror>,
     pub encrypt: bool,
     pub interval: u64,
     pub mirror_interval: u64,
@@ -114,13 +121,27 @@ struct RawFile {
 }
 
 #[derive(Deserialize)]
+#[serde(untagged)]
+enum RawMirror {
+    Remote(String),
+    Table(RawMirrorTable),
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMirrorTable {
+    remote: String,
+    encrypt: Option<bool>,
+}
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawDrive {
     name: String,
     local: String,
     remote: String,
     #[serde(default)]
-    mirrors: Vec<String>,
+    mirrors: Vec<RawMirror>,
     encrypt: Option<bool>,
     interval: Option<Secs>,
     mirror_interval: Option<Secs>,
@@ -195,10 +216,19 @@ pub fn parse(text: &str, home: &Path) -> Result<Config, String> {
                 "{who}: remote must contain ':' (rclone remote:path)"
             ));
         }
+        let drive_encrypt = r.encrypt.unwrap_or(true);
         let mut seen = vec![remote.clone()];
         let mut mirrors = Vec::new();
         for m in &r.mirrors {
-            let m = m.trim().to_string();
+            let (m, enc) = match m {
+                RawMirror::Remote(s) => (s.trim().to_string(), None),
+                RawMirror::Table(t) => (t.remote.trim().to_string(), t.encrypt),
+            };
+            if enc == Some(true) && !drive_encrypt {
+                return Err(format!(
+                    "{who}: mirrors: {m:?} has encrypt = true but the drive has encrypt = false"
+                ));
+            }
             if !m.contains(':') {
                 return Err(format!("{who}: mirrors: {m:?} must contain ':'"));
             }
@@ -208,7 +238,10 @@ pub fn parse(text: &str, home: &Path) -> Result<Config, String> {
                 ));
             }
             seen.push(m.clone());
-            mirrors.push(m);
+            mirrors.push(Mirror {
+                remote: m,
+                encrypt: enc.unwrap_or(drive_encrypt),
+            });
         }
         let max_delete = r.max_delete.unwrap_or(25);
         if !(1..=100).contains(&max_delete) {
@@ -233,7 +266,7 @@ pub fn parse(text: &str, home: &Path) -> Result<Config, String> {
             local,
             remote,
             mirrors,
-            encrypt: r.encrypt.unwrap_or(true),
+            encrypt: drive_encrypt,
             interval,
             mirror_interval,
             max_delete: max_delete as u8,
@@ -263,6 +296,21 @@ fn qlist(v: &[String]) -> String {
     format!("[{}]", items.join(", "))
 }
 
+fn qmirrors(d: &Drive) -> String {
+    let items: Vec<String> = d
+        .mirrors
+        .iter()
+        .map(|m| {
+            if m.encrypt == d.encrypt {
+                q(&m.remote)
+            } else {
+                format!("{{ remote = {}, encrypt = {} }}", q(&m.remote), m.encrypt)
+            }
+        })
+        .collect();
+    format!("[{}]", items.join(", "))
+}
+
 fn dur_text(s: u64) -> String {
     if s > 0 && s.is_multiple_of(3600) {
         format!("{}h", s / 3600)
@@ -286,7 +334,7 @@ pub fn append_drive(text: &str, d: &Drive) -> String {
     out.push_str(&format!("name = {}\n", q(&d.name)));
     out.push_str(&format!("local = {}\n", q(&d.local.to_string_lossy())));
     out.push_str(&format!("remote = {}\n", q(&d.remote)));
-    out.push_str(&format!("mirrors = {}\n", qlist(&d.mirrors)));
+    out.push_str(&format!("mirrors = {}\n", qmirrors(d)));
     out.push_str(&format!("encrypt = {}\n", d.encrypt));
     out.push_str(&format!("interval = {}\n", q(&dur_text(d.interval))));
     out.push_str(&format!(
@@ -316,6 +364,13 @@ mod tests {
         parse(text, &home()).unwrap_err()
     }
 
+    fn mirror(remote: &str, encrypt: bool) -> Mirror {
+        Mirror {
+            remote: remote.into(),
+            encrypt,
+        }
+    }
+
     const MIN: &str = "[[drive]]\nname = \"docs\"\nlocal = \"~/Drive\"\nremote = \"box:d\"\n";
 
     #[test]
@@ -337,7 +392,7 @@ mod tests {
     fn example_parses() {
         let c = parse(EXAMPLE, &home()).unwrap();
         assert_eq!(c.drives.len(), 1);
-        assert_eq!(c.drives[0].mirrors, ["b2:my-bucket/docs"]);
+        assert_eq!(c.drives[0].mirrors, [mirror("b2:my-bucket/docs", true)]);
     }
 
     #[test]
@@ -388,10 +443,46 @@ mod tests {
     }
 
     #[test]
+    fn mirror_tables_and_inheritance() {
+        let t = format!(
+            "{MIN}mirrors = [\"a:x\", {{ remote = \"dropbox:D\", encrypt = false }}, {{ remote = \"b:y\" }}]\n"
+        );
+        let d = parse(&t, &home()).unwrap().drives.remove(0);
+        assert_eq!(
+            d.mirrors,
+            [
+                mirror("a:x", true),
+                mirror("dropbox:D", false),
+                mirror("b:y", true)
+            ]
+        );
+        // drive without crypt: string mirrors are plain too
+        let t = format!(
+            "{MIN}encrypt = false\nmirrors = [\"a:x\", {{ remote = \"b:y\", encrypt = false }}]\n"
+        );
+        let d = parse(&t, &home()).unwrap().drives.remove(0);
+        assert!(d.mirrors.iter().all(|m| !m.encrypt));
+    }
+
+    #[test]
+    fn encrypted_mirror_of_plain_drive_is_error() {
+        let t =
+            format!("{MIN}encrypt = false\nmirrors = [{{ remote = \"a:x\", encrypt = true }}]\n");
+        let e = err(&t);
+        assert!(e.contains("drive docs") && e.contains("encrypt"), "{e}");
+        let t = format!("{MIN}mirrors = [{{ remote = \"a:x\", bogus = 1 }}]\n");
+        assert!(!err(&t).is_empty());
+        let t = format!("{MIN}mirrors = [{{ remote = \"nocolon\" }}]\n");
+        assert!(err(&t).contains("mirrors"));
+        let t = format!("{MIN}mirrors = [\"a:x\", {{ remote = \"a:x\", encrypt = false }}]\n");
+        assert!(err(&t).contains("duplicates"));
+    }
+
+    #[test]
     fn append_round_trip() {
         let mut d = Drive::new("notes_2", Path::new("/data/n \"q\""), "box:n");
-        d.mirrors = vec!["b2:x".into()];
-        d.encrypt = false;
+        d.mirrors = vec![mirror("b2:x", false), mirror("dropbox:D", true)];
+        d.encrypt = true;
         d.interval = 120;
         d.mirror_interval = 7200;
         d.max_delete = 5;

@@ -193,7 +193,7 @@ Config `~/.config/magic/drive.toml`, written by `drive init`, never overwritten:
 name = "docs" # [a-z0-9_]+, also the ee file `drive-docs`
 local = "~/Drive"
 remote = "box:drive/docs" # plain rclone remote; magic wraps it in crypt
-mirrors = ["b2:my-bucket/docs"]
+mirrors = ["b2:my-bucket/docs"] # or { remote = "dropbox:Drive", encrypt = false }: a plain mirror
 encrypt = true # false = no crypt, one warning per run
 interval = "15m"
 mirror_interval = "1h"
@@ -205,6 +205,8 @@ args = [] # extra rclone flags
 ```
 
 State lives in `~/.local/state/magic/drive/<name>.json`. Exit codes: 0 ok, 1 error, 2 usage, 3 key locked, 4 held or blocked.
+
+A mirror can be plain (`encrypt = false` in its table, e.g. Dropbox); `encrypt = true` on a mirror of an unencrypted drive is a config error. iCloud (`iclouddrive`) is weak: Advanced Data Protection must be off and 2FA re-auth is needed.
 
 Limits: bisync is not a backup (deleted files go to a dated trash, pruned after `trash_days`, not forever); a drive with more than `max_delete` percent deletions is held, not synced; both sides edited leaves two files and a desktop notification. `run` syncs on start, after a change (debounced, at most one pass per `min_gap`) and every `interval`; it needs `inotifywait` for change events and prunes the trash once a day. Mirrors are one-way copies (`rclone sync`, same key) run after a good sync every `mirror_interval`; a failed mirror exits 1 and leaves the drive status alone. For mirrors `max_delete` is rclone's file count.
 
