@@ -1,4 +1,4 @@
-//! T0: help, usage errors, stubs, exit codes.
+//! T0: help, usage errors, exit codes.
 
 use crate::harness::Kh;
 
@@ -88,13 +88,9 @@ fn usage_errors_exit_2() {
 }
 
 #[test]
-fn stubs_exit_1_with_a_json_error() {
-    let r = Kh::new().run(&["sheet", "show", "a.sheet.csv"]);
-    assert_eq!(r.code, 1);
-    assert_eq!(r.error()["error"]["code"], "error");
-    assert_eq!(
-        r.error()["error"]["message"],
-        "kh sheet: not implemented yet"
-    );
+fn unknown_noun_exits_2() {
+    let r = Kh::new().run(&["nonesuch", "show"]);
+    assert_eq!(r.code, 2);
+    assert!(r.stderr.contains("unrecognized subcommand"));
     assert!(r.stdout.is_empty());
 }

@@ -1,7 +1,5 @@
 //! One module per noun: `Args` (clap) + `run`. Module list frozen after T0.
 
-use palette_kaihuman::error::KhError;
-
 pub mod auth; // T0
 pub mod bookmark; // B2
 pub mod btime; // D1
@@ -48,8 +46,3 @@ pub mod tz; // B2
 pub mod vacation; // B2
 pub mod vat; // D2
 pub mod wiki; // C2 // E2
-
-/// The error of a noun whose lane has not landed yet (exit 1).
-pub fn not_implemented(noun: &str) -> KhError {
-    KhError::Other(format!("kh {noun}: not implemented yet"))
-}
