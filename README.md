@@ -17,6 +17,8 @@ Desktop command palette (companion binary, Wayland layer shell or a plain window
 marketplaces, kaihuman bundled): `cargo install --locked --git https://github.com/boringdevtools/magic magic-palette`,
 then bind `magic palette toggle` in your compositor (Hyprland: `bind = SUPER, SPACE, exec, magic palette toggle`).
 See [Docs › palette](https://magic.boringdevtools.com/docs/#palette).
+Built-in editor: `magic palette edit <file> [--wait]` opens a file in a palette window (autosave);
+`EDITOR="magic palette edit --wait"` works for tools that run `$EDITOR`.
 Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, knowledge, business invoices):
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
 Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).

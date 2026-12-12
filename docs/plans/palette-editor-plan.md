@@ -3,7 +3,7 @@
 Base: `palette-3-plan.md` (rules of section 0 stand: one branch, fetch + merge before each push, no
 rebase/force, frozen shared files, contract change = its own commit), `palette-4-spike.md` (Blitz
 `<textarea>` rejected), `palette-0-kaihuman-inventory.md` section 5 (braindump window). Branch
-`claude/vibrant-archimedes-759v36` (PR #35). No code in this change.
+`claude/vibrant-archimedes-759v36` (PR #35). Status: done; results and deviations in section 9.
 
 Marks: **[V]** measured here 2026-12-12, **[GUI]** needs headless sway / Xvfb, **[U]** stays
 unverified.
