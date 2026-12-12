@@ -98,6 +98,10 @@ a frame showing it is committed (events that draw nothing, such as modifiers, en
 compositor's own latency to the screen is not included (the same for every client). The
 original's numbers are estimates from its architecture; no instrumented build of it was run.
 
+Open: since `theme_live::watch` (L2, live theme reload) the hidden daemon polls `palette.toml`
+once a second: `perf_toggle_and_idle_rss` measures 3 wakeups in 3 s and fails its 0-wakeup
+assert (left in place). Fix belongs to the watcher: inotify, or check the stamp on `show` only.
+
 ## 3. Unverified
 
 Real Hyprland and GPU compositors (only headless sway with pixman), a real fractional or 2x
