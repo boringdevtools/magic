@@ -44,9 +44,9 @@ pub fn enable(spec: &str, paths: &Paths) -> Result<()> {
     let mut settings = load_settings(paths)?;
     let mut list = enabled_list(&settings);
     // prefixes taken by built-ins and by the other enabled plugins
-    let mut taken: Vec<(String, String)> = palette_core::modes::reserved_prefixes()
-        .into_iter()
-        .map(|p| (p, "built-in".to_string()))
+    let mut taken: Vec<(String, String)> = palette_core::modes::RESERVED_PREFIXES
+        .iter()
+        .map(|p| (p.to_string(), "built-in".to_string()))
         .collect();
     let others: Vec<String> = list
         .iter()

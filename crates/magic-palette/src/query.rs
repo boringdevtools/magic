@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use palette_core::engine::state::Engine;
 use palette_core::model::Row;
-use palette_core::modes::{Mode, builtins};
+use palette_core::modes::{Mode, Registry};
 use palette_core::paths::Paths;
 use palette_core::settings::Settings;
 
@@ -101,7 +101,10 @@ pub fn run(mode: Option<&str>, json: bool, text: &str) -> i32 {
     let paths = Paths::from_env();
     let s = settings(&paths);
     let links = s.links(&[]);
-    let modes: Vec<Box<dyn Mode>> = builtins(&paths, &links)
+    let mut reg = Registry::new();
+    palette_base::register(&mut reg, &paths, &s.base);
+    let modes: Vec<Box<dyn Mode>> = reg
+        .build(&paths, &links)
         .into_iter()
         .filter(|m| s.mode_enabled(&m.meta().id))
         .collect();
@@ -188,7 +191,9 @@ mod tests {
 
     /// The built-in modes as `run` builds them (lane 0 moved most of them to `palette-base`).
     fn built(paths: &Paths, links: &Links) -> Vec<Box<dyn Mode>> {
-        builtins(paths, links)
+        let mut reg = Registry::new();
+        palette_base::register(&mut reg, paths, &Default::default());
+        reg.build(paths, links)
     }
 
     /// Golden of `query --json` for fixed queries, recorded before the palette-base move

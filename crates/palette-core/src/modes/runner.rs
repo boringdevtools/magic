@@ -52,6 +52,7 @@ pub fn run_action(item_id: &str, sink: &Sink) -> bool {
         sink.effect(Effect::Copy {
             text: cmd.into(),
             keep: false,
+            secret: false,
         });
         sink.done(Some("Copied".into()));
     } else {

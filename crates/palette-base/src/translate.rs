@@ -15,9 +15,9 @@ use std::time::Duration;
 
 use serde_json::json;
 
-use super::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
-use crate::paths::Env;
-use crate::proto::{Effect, Item, PromptStep, StepKind};
+use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
+use palette_core::paths::Env;
+use palette_core::proto::{Effect, Item, PromptStep, StepKind};
 
 /// Every typed text is offered in these, minus the language it is already in.
 pub const TARGETS: [&str; 2] = ["EN-US", "DE"];
@@ -190,13 +190,13 @@ impl KeyStore for NoKeyring {
     }
 }
 
-/// The OS keyring through [`crate::fx::secret`] (feature `keyring`; `magic` builds without it).
+/// The OS keyring through [`palette_core::fx::secret`] (feature `keyring`; `magic` builds without it).
 /// Reads `magic-palette`/`deepl-api-key`, then kaihuman's `kaihuman-palette` / `lifosy-palette`
 /// entries only while ours is absent; writes only ours, so an empty value ("forget") also hides
 /// the old entries. A keyring that cannot be reached (no Secret Service) counts as no key, so the
 /// mode shows the setup hint. One lookup per daemon run; `set` updates the cached value.
 pub struct OsKeys {
-    store: fn() -> Option<Box<dyn crate::fx::secret::SecretStore>>,
+    store: fn() -> Option<Box<dyn palette_core::fx::secret::SecretStore>>,
     cache: std::sync::Mutex<Option<Option<String>>>,
 }
 
@@ -204,7 +204,7 @@ const KEY_USER: &str = "deepl-api-key";
 const KEY_SERVICES: &[&str] = &["magic-palette", "kaihuman-palette", "lifosy-palette"];
 
 impl OsKeys {
-    pub fn new(store: fn() -> Option<Box<dyn crate::fx::secret::SecretStore>>) -> OsKeys {
+    pub fn new(store: fn() -> Option<Box<dyn palette_core::fx::secret::SecretStore>>) -> OsKeys {
         OsKeys {
             store,
             cache: std::sync::Mutex::new(None),
@@ -256,9 +256,9 @@ pub(crate) fn os_keyring_allowed(mock_env: Option<&str>) -> bool {
 /// The real keyring when this build has one, else [`NoKeyring`].
 fn default_keys() -> Arc<dyn KeyStore> {
     if os_keyring_allowed(std::env::var("MAGIC_PALETTE_MOCK").ok().as_deref())
-        && crate::fx::secret::os_store().is_some()
+        && palette_core::fx::secret::os_store().is_some()
     {
-        Arc::new(OsKeys::new(crate::fx::secret::os_store))
+        Arc::new(OsKeys::new(palette_core::fx::secret::os_store))
     } else {
         Arc::new(NoKeyring)
     }
@@ -497,8 +497,8 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::modes::Answer;
-    use crate::proto::PluginMsg;
+    use palette_core::modes::Answer;
+    use palette_core::proto::PluginMsg;
 
     fn t(target: &str, src: &str) -> Translation {
         Translation {
@@ -517,7 +517,7 @@ mod tests {
 
     #[test]
     fn os_keys_forget_hides_the_old_palette_entry_and_errors_are_no_key() {
-        use crate::fx::secret::SecretStore;
+        use palette_core::fx::secret::SecretStore;
         use std::collections::HashMap;
         static MEM: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
         static FAIL: Mutex<bool> = Mutex::new(false);
@@ -698,7 +698,7 @@ mod tests {
             url,
             keys: Arc::new(NoKeyring),
         };
-        let meta = crate::modes::builtin_metas()
+        let meta = crate::metas()
             .into_iter()
             .find(|m| m.id == "translate")
             .unwrap();

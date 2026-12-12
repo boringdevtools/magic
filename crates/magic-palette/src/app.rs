@@ -20,7 +20,7 @@ use palette_core::engine::state::{Engine, GlobalAction, Out};
 use palette_core::host::registry;
 use palette_core::host::{Host, HostConfig};
 use palette_core::model::{Key, PaletteKey, UiModel};
-use palette_core::modes::{Answer, Links, Mode, builtins};
+use palette_core::modes::{Answer, Links, Mode, Registry};
 use palette_core::paths::Paths;
 use palette_core::proto::{Contribute, EditorEvent, Effect, EventName, HostMsg, PluginMsg};
 use palette_core::settings::{EditorChoice, Settings};
@@ -351,7 +351,13 @@ fn relay(rx: Receiver<Answer>, tx: Sender<Answer>, waker: Arc<dyn Wake>) {
 impl App {
     pub fn new(cfg: AppConfig, waker: Arc<dyn Wake>, queue: Queue) -> Result<App> {
         let links = cfg.settings.links(&[]);
-        let modes: Vec<Box<dyn Mode>> = builtins(&cfg.paths, &links)
+        let mut reg = Registry::new();
+        palette_base::register(&mut reg, &cfg.paths, &cfg.settings.base);
+        for p in palette_base::problems(&cfg.settings.base) {
+            eprintln!("{p}");
+        }
+        let modes: Vec<Box<dyn Mode>> = reg
+            .build(&cfg.paths, &links)
             .into_iter()
             .filter(|m| cfg.settings.mode_enabled(&m.meta().id))
             .collect();

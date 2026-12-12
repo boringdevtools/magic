@@ -33,6 +33,27 @@ pub struct Item {
     /// Stored as `{plugin, mode, id, title}` and replayed as `action{action:"default", item:id}`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub recent: bool,
+    /// Enter asks this question first (cap `confirm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<String>,
+    /// The mode answers `preview` for this item (cap `preview`).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub preview: bool,
+    /// Never recorded in recents or frecency (clipboard, one-off rows).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub ephemeral: bool,
+    /// Row image (cap `row_images`, stretch U12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ItemImage>,
+}
+
+/// `{"name":"firefox"}` (icon theme name) or `{"path":"/abs/icon.png"}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemImage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 impl Item {
@@ -65,12 +86,18 @@ pub enum Tone {
     Info,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ItemAction {
     pub id: String,
     pub title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Asked before the action runs (cap `confirm`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confirm: Option<String>,
+    /// Listed last in the actions panel, drawn in the bad tone.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub destructive: bool,
 }
 
 /// One input of a `prompt`. `confirm` passes only when the typed text equals `word`.

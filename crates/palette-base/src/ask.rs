@@ -3,9 +3,9 @@
 //!
 //! Owner: T2.1 (docs/plans/palette-3-plan.md).
 
-use super::{ActionReq, Ctx, Links, Mode, ModeMeta, Query, Sink};
-use crate::link::build as build_link_url;
-use crate::proto::{Effect, Item};
+use palette_core::link::build as build_link_url;
+use palette_core::modes::{ActionReq, Ctx, Links, Mode, ModeMeta, Query, Sink};
+use palette_core::proto::{Effect, Item};
 
 pub struct Ask {
     meta: ModeMeta,
@@ -62,6 +62,7 @@ impl Mode for Ask {
             sink.effect(Effect::Copy {
                 text: question.into(),
                 keep: true,
+                secret: false,
             });
         }
         sink.effect(Effect::OpenUrl {
@@ -86,8 +87,8 @@ pub fn new(ctx: Ctx) -> Box<dyn Mode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modes::Answer;
-    use crate::proto::{LinkEntry, PluginMsg};
+    use palette_core::modes::Answer;
+    use palette_core::proto::{LinkEntry, PluginMsg};
 
     fn mode() -> Ask {
         let e = |n: &str, u: &str| LinkEntry {
@@ -98,10 +99,7 @@ mod tests {
             description: None,
         };
         Ask {
-            meta: crate::modes::builtin_metas()
-                .into_iter()
-                .find(|m| m.id == "ask")
-                .unwrap(),
+            meta: crate::metas().into_iter().find(|m| m.id == "ask").unwrap(),
             links: Links {
                 assistants: vec![
                     e("ChatGPT", "https://c.test/?q={query}"),
@@ -140,7 +138,7 @@ mod tests {
         );
         let a: Vec<Answer> = rx.try_iter().collect();
         assert!(
-            matches!(&a[0].msg, PluginMsg::Effect { effect: Effect::Copy { text, keep: true }, .. } if text == "why: x")
+            matches!(&a[0].msg, PluginMsg::Effect { effect: Effect::Copy { text, keep: true , secret: false}, .. } if text == "why: x")
         );
         assert!(
             matches!(&a[1].msg, PluginMsg::Effect { effect: Effect::OpenUrl { url }, .. } if url.starts_with("https://cl.test/new?q=why"))

@@ -7,7 +7,7 @@ use jiff::{
 };
 
 use super::{Cur, item};
-use crate::proto::Item;
+use palette_core::proto::Item;
 
 struct Iso {
     y: i16,
@@ -148,7 +148,7 @@ pub(super) fn time_items(text: &str) -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
-    use crate::modes::convert::tests::values;
+    use crate::convert::tests::values;
 
     #[test]
     fn ten_digits_seconds_thirteen_milliseconds() {

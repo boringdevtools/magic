@@ -10,8 +10,8 @@
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use super::{ActionReq, Mode, ModeMeta, Query, Sink};
-use crate::proto::Item;
+use palette_core::modes::{ActionReq, Mode, ModeMeta, Query, Sink};
+use palette_core::proto::Item;
 
 const BASE_URL: &str = "https://claude.ai/code";
 const ID_PREFIX: &str = "claude-code:";
@@ -247,7 +247,7 @@ impl Mode for ClaudeCode {
 }
 
 /// Registry constructor (signature frozen).
-pub fn new(ctx: super::Ctx) -> Box<dyn super::Mode> {
+pub fn new(ctx: palette_core::modes::Ctx) -> Box<dyn palette_core::modes::Mode> {
     with_env(ctx.meta, CcEnv::from_env())
 }
 
@@ -258,7 +258,7 @@ fn with_env(meta: ModeMeta, env: CcEnv) -> Box<dyn Mode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proto::PluginMsg;
+    use palette_core::proto::PluginMsg;
 
     #[test]
     fn urls_like_ref() {

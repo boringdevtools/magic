@@ -10,3 +10,4 @@
 {"type":"effect","do":"open_view","view":"kaihuman.braindump"}
 {"type":"effect","do":"set_query","text":">b "}
 {"type":"effect","do":"refresh","mode":"bookmarks"}
+{"type":"effect","rid":"r1","do":"type_text","text":"😀","how":"type"}

@@ -91,7 +91,7 @@ mod tests {
 
     #[test]
     fn links_changed_replaces_engines() {
-        let meta = crate::modes::builtin_metas().remove(0);
+        let meta = crate::modes::Registry::new().metas().remove(0);
         let mut m = Search {
             meta,
             links: Links::default(),

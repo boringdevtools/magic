@@ -1,26 +1,19 @@
 //! Modes: the [`Mode`] trait every built-in and plugin mode implements, the [`Sink`] answers go
-//! through, and the built-in registry (every built-in pre-registered; module list frozen after M0).
+//! through, and the [`Registry`] built-ins are added to: core adds `search` (first) and `runner`
+//! (last); `palette_base::register` adds the rest in help order (plan palette-7 lane 0).
 //!
 //! Answers are protocol messages ([`PluginMsg`]) for built-ins too, so the engine treats built-in
 //! and plugin modes the same way: every `query` / `children` / `action` ends with exactly one
 //! terminal message (`items` with `more:false`, `prompt`, `detail`, `done` or `error`).
 
-pub mod ask;
-pub mod claude_code;
-pub mod convert;
-pub mod files;
 pub mod runner;
 pub mod search;
-pub mod symbols;
-pub mod tools;
-pub mod translate;
-pub mod wifi;
 
 use std::collections::BTreeMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use crate::paths::Paths;
-use crate::proto::{DetailFormat, Effect, Item, LinkEntry, PluginMsg, PromptStep};
+use crate::proto::{DetailFormat, Effect, Item, LinkEntry, PluginMsg, PreviewFormat, PromptStep};
 
 /// What the engine knows about a mode before it is queried.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -165,6 +158,25 @@ impl Sink {
         self.send(PluginMsg::Effect { rid: None, effect });
     }
 
+    /// Preview of `item` (terminal; cap `preview`). `kv` only for [`PreviewFormat::Kv`].
+    pub fn preview(
+        &self,
+        item: impl Into<String>,
+        title: Option<String>,
+        format: PreviewFormat,
+        text: impl Into<String>,
+        kv: Vec<(String, String)>,
+    ) {
+        self.send(PluginMsg::Preview {
+            id: self.id,
+            item: item.into(),
+            title,
+            format,
+            text: text.into(),
+            kv,
+        });
+    }
+
     pub fn done(&self, toast: Option<String>) {
         self.send(PluginMsg::Done {
             id: self.id,
@@ -195,6 +207,13 @@ pub trait Mode: Send {
 
     fn action(&mut self, a: &ActionReq, sink: Sink) {
         let _ = a;
+        sink.done(None);
+    }
+
+    /// The selection settled on `item` of a mode with previews (plan palette-7 section 3).
+    /// Answer with [`Sink::preview`]; the default has none.
+    fn preview(&mut self, item: &str, sink: Sink) {
+        let _ = item;
         sink.done(None);
     }
 
@@ -237,169 +256,101 @@ impl Mode for Stub {
 /// Default link-tool prefixes (T1.2 `link.rs` defaults must match; handled by the `tools` mode).
 pub const TOOL_PREFIXES: &[&str] = &["m", "n", "i"];
 
+/// A built-in not constructed yet: its metadata and constructor.
 struct Builtin {
-    id: &'static str,
-    prefix: &'static str,
-    title: &'static str,
-    placeholder: &'static str,
-    main: bool,
-    submit: bool,
-    history: bool,
-    recents: bool,
+    meta: ModeMeta,
     new: fn(Ctx) -> Box<dyn Mode>,
 }
 
-const fn b(
-    id: &'static str,
-    prefix: &'static str,
-    title: &'static str,
-    placeholder: &'static str,
-    new: fn(Ctx) -> Box<dyn Mode>,
-) -> Builtin {
-    Builtin {
-        id,
-        prefix,
-        title,
-        placeholder,
-        main: false,
-        submit: false,
-        history: false,
-        recents: true,
-        new,
+/// Built-in modes to construct, in help order: `search`, whatever `palette_base::register` adds,
+/// then `runner`. Metadata is known without constructing anything.
+pub struct Registry {
+    head: Vec<Builtin>,
+    tail: Vec<Builtin>,
+}
+
+impl Default for Registry {
+    fn default() -> Registry {
+        Registry::new()
     }
 }
 
-/// Every built-in, in help order. `wifi` only on Linux.
-fn table() -> Vec<Builtin> {
-    let mut t = vec![
-        Builtin {
-            main: true,
-            recents: false,
-            ..b(
-                "search",
-                "",
-                "Search the web",
-                "Search or type > for a mode",
-                search::new,
-            )
-        },
-        b("ask", "a", "Ask", "Ask an assistant", ask::new),
-        Builtin {
-            recents: false,
-            // Owns TOOL_PREFIXES and contributed tools; the engine expands them (T1.1, T2.1).
-            ..b("tools", "", "Link tools", "", tools::new)
-        },
-        Builtin {
-            main: true,
-            recents: false,
-            ..b(
-                "convert",
-                "k",
-                "Convert",
-                "A color, number, sum, date, quantity (5 km) or text: Enter copies",
-                convert::new,
-            )
-        },
-        b(
-            "symbols",
-            "s",
-            "Symbols",
-            "Search arrows, math, currency, emoji, kaomoji",
-            symbols::new,
-        ),
-        Builtin {
-            submit: true,
-            ..b(
-                "files",
-                "o",
-                "Local files",
-                "File name, c: content, a: all",
-                files::new,
-            )
-        },
-        Builtin {
-            submit: true,
-            history: true,
-            ..b(
-                "translate",
-                "t",
-                "Translate",
-                "Text to translate (fr: for one language)",
-                translate::new,
-            )
-        },
-        b(
-            "claude_code",
-            "c",
-            "Claude Code",
-            "Repository for a Claude Code session",
-            claude_code::new,
-        ),
-        Builtin {
-            recents: false,
-            ..b("runner", "", "Run a command", "", runner::new)
-        },
-    ];
-    if cfg!(target_os = "linux") {
-        t.insert(7, b("wifi", "w", "Wi-Fi", "Search networks", wifi::new));
+impl Registry {
+    /// The core built-ins only (`search` and `runner`).
+    pub fn new() -> Registry {
+        Registry {
+            head: vec![Builtin {
+                meta: ModeMeta {
+                    main: true,
+                    recents: false,
+                    ..meta(
+                        "search",
+                        "",
+                        "Search the web",
+                        "Search or type > for a mode",
+                    )
+                },
+                new: search::new,
+            }],
+            tail: vec![Builtin {
+                meta: ModeMeta {
+                    recents: false,
+                    ..meta("runner", "", "Run a command", "")
+                },
+                new: runner::new,
+            }],
+        }
     }
-    t
-}
 
-fn meta_of(b: &Builtin) -> ModeMeta {
-    ModeMeta {
-        id: b.id.into(),
-        prefix: b.prefix.into(),
-        title: b.title.into(),
-        placeholder: b.placeholder.into(),
-        main: b.main,
-        submit: b.submit,
-        history: b.history,
-        recents: b.recents,
-        debounce_ms: 0,
+    /// Add a built-in after the ones added so far (before `runner`).
+    pub fn add(&mut self, meta: ModeMeta, new: fn(Ctx) -> Box<dyn Mode>) {
+        self.head.push(Builtin { meta, new });
     }
-}
 
-/// Metadata of every built-in (no construction).
-pub fn builtin_metas() -> Vec<ModeMeta> {
-    table().iter().map(meta_of).collect()
-}
+    fn all(&self) -> impl Iterator<Item = &Builtin> {
+        self.head.iter().chain(&self.tail)
+    }
 
-/// Built-in prefixes registered only on some platforms; reserved everywhere so a plugin that
-/// works on macOS does not clash on Linux.
-const PLATFORM_PREFIXES: &[&str] = &["w"];
+    /// Metadata of every registered built-in (no construction).
+    pub fn metas(&self) -> Vec<ModeMeta> {
+        self.all().map(|b| b.meta.clone()).collect()
+    }
 
-/// Prefixes no plugin may claim: built-in prefixes plus [`TOOL_PREFIXES`] and
-/// platform-only prefixes (`w`, wifi).
-pub fn reserved_prefixes() -> Vec<String> {
-    // A plain list, not `table()`: the table's constructors would link every built-in mode into
-    // `magic` (plugin lint/install only need the prefixes). `prefixes_unique` keeps it in sync.
-    let mut p: Vec<String> = BUILTIN_PREFIXES
-        .iter()
-        .chain(TOOL_PREFIXES)
-        .chain(PLATFORM_PREFIXES)
-        .map(|s| s.to_string())
-        .collect();
-    p.sort();
-    p.dedup();
-    p
-}
-
-/// The non-empty prefixes of [`table`] on every platform (checked by a test).
-const BUILTIN_PREFIXES: &[&str] = &["a", "c", "k", "o", "s", "t"];
-
-/// Construct every built-in.
-pub fn builtins(paths: &Paths, links: &Links) -> Vec<Box<dyn Mode>> {
-    table()
-        .iter()
-        .map(|b| {
-            (b.new)(Ctx {
-                meta: meta_of(b),
-                paths: paths.clone(),
-                links: links.clone(),
+    /// Construct every registered built-in.
+    pub fn build(&self, paths: &Paths, links: &Links) -> Vec<Box<dyn Mode>> {
+        self.all()
+            .map(|b| {
+                (b.new)(Ctx {
+                    meta: b.meta.clone(),
+                    paths: paths.clone(),
+                    links: links.clone(),
+                })
             })
-        })
-        .collect()
+            .collect()
+    }
+}
+
+/// Metadata with the usual built-in defaults (recents on, everything else off).
+pub fn meta(id: &str, prefix: &str, title: &str, placeholder: &str) -> ModeMeta {
+    ModeMeta {
+        id: id.into(),
+        prefix: prefix.into(),
+        title: title.into(),
+        placeholder: placeholder.into(),
+        recents: true,
+        ..ModeMeta::default()
+    }
+}
+
+/// Prefixes no plugin may claim, sorted: every `palette_base::PREFIXES` prefix on every OS (so a
+/// plugin that works on macOS does not clash with `w` wifi on Linux) plus [`TOOL_PREFIXES`].
+/// A static list so `magic` does not link the built-in modes; palette-base
+/// `reserved_prefixes_match_base` keeps it in sync (one line per new prefix).
+pub const RESERVED_PREFIXES: &[&str] = &["a", "c", "i", "k", "m", "n", "o", "s", "t", "w"];
+
+/// [`RESERVED_PREFIXES`] as owned strings.
+pub fn reserved_prefixes() -> Vec<String> {
+    RESERVED_PREFIXES.iter().map(|s| s.to_string()).collect()
 }
 
 #[cfg(test)]
@@ -408,61 +359,28 @@ mod tests {
     use crate::paths::Env;
 
     #[test]
-    fn registry_lists_every_builtin() {
-        let ids: Vec<String> = builtin_metas().into_iter().map(|m| m.id).collect();
-        let mut want = vec![
-            "search",
-            "ask",
-            "tools",
-            "convert",
-            "symbols",
-            "files",
-            "translate",
-            "claude_code",
-            "runner",
-        ];
-        if cfg!(target_os = "linux") {
-            want.insert(7, "wifi");
-        }
-        assert_eq!(ids, want);
+    fn core_registry_is_search_then_runner() {
+        let mut r = Registry::new();
+        r.add(meta("x", "x", "X", ""), |c| Box::new(Stub(c.meta)));
+        let ids: Vec<String> = r.metas().into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["search", "x", "runner"]);
         let paths = crate::paths::Paths::from(&Env::default());
-        let modes = builtins(&paths, &Links::default());
-        assert_eq!(modes.len(), want.len());
-        for (m, id) in modes.iter().zip(&want) {
-            assert_eq!(m.meta().id, *id);
-        }
+        let modes = r.build(&paths, &Links::default());
+        assert_eq!(modes[1].meta().id, "x");
+        let mut sorted = RESERVED_PREFIXES.to_vec();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted, RESERVED_PREFIXES);
     }
 
     #[test]
-    fn prefixes_unique() {
-        let p = reserved_prefixes();
-        let builtin: Vec<String> = builtin_metas()
-            .into_iter()
-            .map(|m| m.prefix)
-            .filter(|p| !p.is_empty())
-            .collect();
-        let mut uniq = builtin.clone();
-        uniq.sort();
-        uniq.dedup();
-        assert_eq!(uniq.len(), builtin.len(), "{builtin:?}");
-        assert!(p.contains(&"w".to_string()), "wifi reserved on every OS");
-        let mut listed: Vec<String> = BUILTIN_PREFIXES
-            .iter()
-            .chain(PLATFORM_PREFIXES)
-            .map(|s| s.to_string())
-            .collect();
-        listed.sort();
-        listed.dedup();
-        let mut table_p: Vec<String> = table()
-            .iter()
-            .map(|b| b.prefix.to_string())
-            .chain(PLATFORM_PREFIXES.iter().map(|s| s.to_string()))
-            .filter(|p| !p.is_empty())
-            .collect();
-        table_p.sort();
-        table_p.dedup();
-        assert_eq!(listed, table_p, "BUILTIN_PREFIXES out of sync with table()");
-        assert!(p.contains(&"k".to_string()) && p.contains(&"m".to_string()));
+    fn mode_preview_default_is_done_and_sink_preview_is_terminal() {
+        let (s, rx) = Sink::pair(3, "x");
+        Stub(meta("x", "", "X", "")).preview("a", s.clone());
+        s.preview("a", None, PreviewFormat::Plain, "text", Vec::new());
+        let a: Vec<Answer> = rx.try_iter().collect();
+        assert!(matches!(a[0].msg, PluginMsg::Done { id: 3, .. }));
+        assert!(a[1].msg.is_terminal() && a[1].msg.id() == Some(3));
     }
 
     #[test]

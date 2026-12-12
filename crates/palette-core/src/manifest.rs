@@ -53,6 +53,10 @@ pub struct Manifest {
     pub views: Vec<ViewDecl>,
     #[serde(default)]
     pub cli: Option<CliDecl>,
+    /// Oldest palette version that understands this manifest (plan palette-7 section 3); older
+    /// binaries fail on the unknown key, which is the point.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_palette: Option<String>,
 }
 
 fn default_idle() -> u64 {
@@ -89,6 +93,13 @@ pub struct Permissions {
     /// Must start with an XDG variable or `$HOME/`.
     #[serde(default)]
     pub fs: Vec<String>,
+    /// `type_text` effects (consent line: "can type into other windows").
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub input: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -114,6 +125,12 @@ pub struct ModeDecl {
     pub params: Vec<ParamDecl>,
     #[serde(default, rename = "item")]
     pub items: Vec<StaticItem>,
+    /// Reserve the split preview column for the whole mode.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub preview: bool,
+    /// The host may reorder rows that carry `score` by usage.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub frecency: bool,
 }
 
 /// `[[mode]] params` entry: [`LinkParam`] with unknown keys rejected (the protocol type ignores them).
@@ -156,6 +173,9 @@ pub struct StaticItem {
 pub struct ActionDecl {
     pub id: String,
     pub title: String,
+    /// Target mode id (O10); absent = the plugin's first mode.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -766,6 +786,35 @@ run = ["git", "status"]
         assert!(w.is_empty(), "{w:?}");
         assert_eq!(m.modes[0].params[0].empty.as_deref(), Some("level:error"));
         assert_eq!(m.modes[1].items.len(), 3);
+    }
+
+    #[test]
+    fn manifest_new_keys() {
+        let text = KAIHUMAN
+            .replace(
+                "runtime = \"bundled\"",
+                "runtime = \"bundled\"\nmin_palette = \"0.3.0\"",
+            )
+            .replace(
+                "main = true",
+                "main = true\npreview = true\nfrecency = true",
+            )
+            .replace(
+                "title = \"Sync with GitHub now\"",
+                "title = \"Sync with GitHub now\"\nmode = \"bookmarks\"",
+            )
+            .replace("fs = [", "input = true\nfs = [");
+        let (m, w) = load(&text).unwrap_or_else(|e| panic!("{e:?}"));
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(m.min_palette.as_deref(), Some("0.3.0"));
+        assert!(m.modes[0].preview && m.modes[0].frecency);
+        assert!(!m.modes[1].preview && !m.modes[1].frecency);
+        assert_eq!(m.actions[0].mode.as_deref(), Some("bookmarks"));
+        assert!(m.permissions.input);
+        let (old, _) = load(KAIHUMAN).unwrap();
+        assert!(
+            old.min_palette.is_none() && !old.permissions.input && old.actions[0].mode.is_none()
+        );
     }
 
     /// (edit to KAIHUMAN or LINKS, expected issue `at`, substring of msg).

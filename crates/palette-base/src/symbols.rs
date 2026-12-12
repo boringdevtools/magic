@@ -6,8 +6,8 @@
 
 use std::sync::OnceLock;
 
-use super::{Mode, ModeMeta, Query, Sink};
-use crate::proto::Item;
+use palette_core::modes::{Mode, ModeMeta, Query, Sink};
+use palette_core::proto::Item;
 
 const TABLE: &str = include_str!("symbols.tsv");
 
@@ -96,15 +96,15 @@ impl Mode for Symbols {
 }
 
 /// Registry constructor (signature frozen).
-pub fn new(ctx: super::Ctx) -> Box<dyn super::Mode> {
+pub fn new(ctx: palette_core::modes::Ctx) -> Box<dyn palette_core::modes::Mode> {
     Box::new(Symbols(ctx.meta))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modes::Answer;
-    use crate::proto::PluginMsg;
+    use palette_core::modes::Answer;
+    use palette_core::proto::PluginMsg;
 
     /// Rows in REF `symbols.ts` (counted when the table was ported).
     const REF_ROWS: usize = 127;

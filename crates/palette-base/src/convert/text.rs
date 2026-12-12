@@ -1,7 +1,7 @@
 //! Convert: letter case (`>k` only, for text nothing else reads) and Lorem ipsum.
 
 use super::item;
-use crate::proto::Item;
+use palette_core::proto::Item;
 
 /// `fooBar`, `foo_bar`, `Foo bar` -> `["foo", "bar"]`; `parseHTMLString` -> parse, html, string.
 fn words(text: &str) -> Vec<String> {
@@ -134,7 +134,7 @@ pub(super) fn lorem_items(text: &str) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modes::convert::{conversion_items, tests::values};
+    use crate::convert::{conversion_items, tests::values};
 
     #[test]
     fn every_case_only_when_asked_for_everything() {

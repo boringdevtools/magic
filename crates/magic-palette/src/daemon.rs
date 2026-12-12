@@ -359,7 +359,8 @@ mod tests {
                 "convert".to_string(),
                 Effect::Copy {
                     text: "84".into(),
-                    keep: false
+                    keep: false,
+                    secret: false
                 }
             )]
         );

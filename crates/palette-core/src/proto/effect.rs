@@ -20,6 +20,10 @@ pub enum Effect {
         text: String,
         #[serde(default, skip_serializing_if = "is_false")]
         keep: bool,
+        /// Marked for clipboard managers (password-manager hint); the palette's own history
+        /// skips it.
+        #[serde(default, skip_serializing_if = "is_false")]
+        secret: bool,
     },
     /// Best effort.
     Notify {
@@ -60,6 +64,24 @@ pub enum Effect {
     Refresh {
         mode: String,
     },
+    /// Type `text` into the window focused before the palette (cap `type_text`, permission
+    /// `input`). Result `{"typed":true}` or `{"typed":false,"copied":true}`.
+    TypeText {
+        text: String,
+        #[serde(default)]
+        how: TypeHow,
+    },
+}
+
+/// `type_text` `how`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypeHow {
+    /// Key events (wtype, ydotool type).
+    #[default]
+    Type,
+    /// Copy, then the paste key (`[input] paste_key`).
+    Paste,
 }
 
 impl Effect {
@@ -78,6 +100,7 @@ impl Effect {
             Effect::OpenView { .. } => "open_view",
             Effect::SetQuery { .. } => "set_query",
             Effect::Refresh { .. } => "refresh",
+            Effect::TypeText { .. } => "type_text",
         }
     }
 
@@ -90,6 +113,7 @@ impl Effect {
                 Some(Perm::Run(argv.first().map_or("", String::as_str)))
             }
             Effect::SecretGet { name } | Effect::SecretSet { name, .. } => Some(Perm::Secret(name)),
+            Effect::TypeText { .. } => Some(Perm::Input),
             _ => None,
         }
     }
@@ -103,6 +127,7 @@ impl Effect {
             Effect::SecretGet { .. } | Effect::SecretSet { .. } => Some(super::CAP_SECRETS),
             Effect::SaveAs { .. } => Some(super::CAP_SAVE_AS),
             Effect::OpenView { .. } => Some(super::CAP_EDITOR),
+            Effect::TypeText { .. } => Some(super::CAP_TYPE_TEXT),
             _ => None,
         }
     }
@@ -115,4 +140,6 @@ pub enum Perm<'a> {
     Run(&'a str),
     /// `permissions.secrets` must list this name.
     Secret(&'a str),
+    /// `permissions.input = true` (types into other windows).
+    Input,
 }

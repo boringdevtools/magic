@@ -329,7 +329,8 @@ fn engine_copy_chosen_entry_and_close() {
                 rid: None,
                 effect: Effect::Copy {
                     text: "Commit message".into(),
-                    keep: false
+                    keep: false,
+                    secret: false
                 }
             },
             Out::Hide
@@ -722,6 +723,7 @@ fn engine_item_action_shortcut() {
                 id: "copy-all".into(),
                 title: "Copy".into(),
                 key: Some("Ctrl+Enter".into()),
+                ..ItemAction::default()
             }],
             ..it("d1", "Dump one")
         }],

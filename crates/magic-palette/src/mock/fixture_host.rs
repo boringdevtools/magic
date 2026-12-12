@@ -170,10 +170,9 @@ mod tests {
     #[test]
     fn seeded_files_parse() {
         let get = |p: &str| HOME.iter().find(|(n, _)| *n == p).unwrap().1;
-        let repos =
-            palette_core::modes::claude_code::parse_history(get("home/.config/eee/history"));
+        let repos = palette_base::claude_code::parse_history(get("home/.config/eee/history"));
         assert_eq!(repos.len(), 4);
-        assert!(palette_core::modes::claude_code::is_repo_name(&repos[0]));
+        assert!(palette_base::claude_code::is_repo_name(&repos[0]));
         serde_json::from_str::<serde_json::Value>(get("home/.claude/.credentials.json")).unwrap();
     }
 }

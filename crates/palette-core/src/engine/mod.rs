@@ -9,3 +9,14 @@ pub mod rank;
 pub mod recents;
 pub mod state;
 pub mod window;
+// Plan palette-7: lane 0 seams (`state.rs` declares `seam_a`, `seam_b` as its children so they
+// see its private fields); the modules below are owned by lane A (alias .. root) and lane B
+// (panel, preview), empty until those lanes land.
+pub mod alias;
+pub mod fallback;
+pub mod frecency;
+pub mod idmap;
+pub mod panel;
+pub mod pins;
+pub mod preview;
+pub mod root;

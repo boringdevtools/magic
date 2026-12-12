@@ -10,9 +10,9 @@ pub mod text;
 pub mod time;
 pub mod units;
 
-use crate::proto::Item;
+use palette_core::proto::Item;
 
-use super::{Ctx, Mode, ModeMeta, Query, Sink};
+use palette_core::modes::{Ctx, Mode, ModeMeta, Query, Sink};
 
 /// One result row: title = value, subtitle = what it is, Enter copies the value.
 fn item(id: &str, value: String, subtitle: String) -> Item {
@@ -259,9 +259,9 @@ impl Mode for Convert {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::modes::Answer;
-    use crate::paths::{Env, Paths};
-    use crate::proto::PluginMsg;
+    use palette_core::modes::Answer;
+    use palette_core::paths::{Env, Paths};
+    use palette_core::proto::PluginMsg;
 
     pub(crate) fn values(q: &str, all: bool) -> Vec<String> {
         conversion_items(q, all)
