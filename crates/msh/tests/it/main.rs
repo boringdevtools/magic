@@ -1,3 +1,4 @@
+mod jobs;
 mod pty;
 mod script;
 mod vt;
