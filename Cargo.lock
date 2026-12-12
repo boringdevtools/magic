@@ -3466,6 +3466,7 @@ name = "palette-base"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "magic-sys",
  "palette-core",
  "serde_json",
  "tempfile",

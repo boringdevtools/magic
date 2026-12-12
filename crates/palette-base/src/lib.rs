@@ -2,14 +2,17 @@
 //! lane 0): `register` adds them to a core [`Registry`] in help order. Linked by `magic-palette`
 //! only; `magic` and `palette-kaihuman` never depend on this crate.
 
+pub mod apps;
 pub mod ask;
 pub mod claude_code;
 pub mod convert;
 pub mod files;
 pub mod symbols;
+pub mod system;
 pub mod tools;
 pub mod translate;
 pub mod wifi;
+pub mod windows;
 
 use palette_core::modes::{ModeMeta, Registry, meta};
 use palette_core::paths::Paths;
@@ -25,6 +28,8 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("translate", "t"),
     ("wifi", "w"),
     ("claude_code", "c"),
+    ("windows", "h"),
+    ("system", "z"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -99,6 +104,28 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         ),
         claude_code::new,
     );
+    // Lane C (plan palette-7): apps (no prefix), windows `h`, system `z`.
+    add(
+        ModeMeta {
+            main: true,
+            recents: false,
+            ..meta("apps", "", "Applications", "Launch an application")
+        },
+        apps::new,
+    );
+    add(
+        meta("windows", "h", "Windows", "Focus or close a window"),
+        windows::new,
+    );
+    add(
+        meta(
+            "system",
+            "z",
+            "System",
+            "Lock, suspend, reboot, power off, power profile",
+        ),
+        system::new,
+    );
 }
 
 /// `palette.toml: base.disable: unknown mode "x"` for each id that is not a base mode.
@@ -145,6 +172,9 @@ mod tests {
             "files",
             "translate",
             "claude_code",
+            "apps",
+            "windows",
+            "system",
             "runner",
         ];
         if cfg!(target_os = "linux") {

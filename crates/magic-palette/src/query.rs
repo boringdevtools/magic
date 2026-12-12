@@ -192,7 +192,11 @@ mod tests {
     /// The built-in modes as `run` builds them (lane 0 moved most of them to `palette-base`).
     fn built(paths: &Paths, links: &Links) -> Vec<Box<dyn Mode>> {
         let mut reg = Registry::new();
-        palette_base::register(&mut reg, paths, &Default::default());
+        // `apps` lists the machine's .desktop files: keep the golden hermetic.
+        let cfg = palette_core::settings::BaseCfg {
+            disable: vec!["apps".into()],
+        };
+        palette_base::register(&mut reg, paths, &cfg);
         reg.build(paths, links)
     }
 
