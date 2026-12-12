@@ -454,7 +454,8 @@ impl EditDoc {
         let (top, total) = frame.scroll;
         if total > n && n > 0 {
             let pct = |v: usize| (v * 100 / total) as u32;
-            let (t, h) = (pct(top.min(total)), pct(n).max(3));
+            let h = pct(n).max(3);
+            let t = pct(top.min(total)).min(100 - h);
             dom.set_class(self.thumb, "off", false);
             dom.set_attr(self.thumb, "style", &format!("top:{t}%;height:{h}%;"));
         } else {
@@ -774,6 +775,12 @@ mod tests {
         assert_eq!(snap(&mut d, &f).thumb, None, "everything fits: no thumb");
         f.scroll = (50, 100);
         assert_eq!(snap(&mut d, &f).thumb, Some((50, 10)));
+        f.scroll = (99, 100);
+        assert_eq!(
+            snap(&mut d, &f).thumb,
+            Some((90, 10)),
+            "thumb stays in the track"
+        );
         f.scroll = (0, 10_000);
         assert_eq!(
             snap(&mut d, &f).thumb,
@@ -877,6 +884,33 @@ mod tests {
         let rgba = p.paint(d.document(), 200, 120, 1.0);
         let at = (60 * 200 + 150) * 4; // empty area, no text
         [rgba[at], rgba[at + 1], rgba[at + 2], rgba[at + 3]]
+    }
+
+    #[test]
+    fn edit_doc_closed_find_bar_and_switcher_paint_nothing() {
+        let mut d = EditDoc::new(Theme::Dark, 400, 200, 1.0).unwrap();
+        let mut f = frame(vec![text("x")]);
+        f.find = Some(FindBar {
+            query: "q".into(),
+            count: 1,
+            current: Some(0),
+        });
+        d.apply(&f, &Chrome::default());
+        let mut p = Painter::default();
+        let at = |rgba: &[u8]| {
+            let i = (16 * 400 + 340) * 4; // inside the find bar
+            [rgba[i], rgba[i + 1], rgba[i + 2]]
+        };
+        let open = at(p.paint(d.document(), 400, 200, 1.0));
+        f.find = None;
+        d.apply(&f, &Chrome::default());
+        let closed = at(p.paint(d.document(), 400, 200, 1.0));
+        assert_eq!(
+            closed,
+            [0x1b, 0x1d, 0x23],
+            "closed bar leaves the background"
+        );
+        assert_ne!(open, closed, "open bar is painted");
     }
 
     #[test]

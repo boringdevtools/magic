@@ -32,7 +32,7 @@ pub fn css(theme: Theme) -> String {
         ":root{{{vars}}}\n{}",
         r#"
 html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:sans-serif;font-size:14px}
-.off{display:none}
+.off,#fb.off,#sw.off,#thumb.off,#ph.off{display:none}
 #ed{position:relative;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
 #main{position:relative;flex:1;overflow:hidden}
 #rows{position:absolute;left:14px;top:10px;right:20px;bottom:0;overflow:hidden;font-family:monospace;font-size:14px}
@@ -42,7 +42,7 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:sa
 .r .m{background:var(--hit)}
 .r .mc{background:var(--hitc);color:var(--fg)}
 .r .p{text-decoration:underline}
-.r .c{display:inline-block;width:2px;height:18px;background:var(--accent);vertical-align:top}
+.r .c{display:inline-block;width:0;height:18px;border-left:2px solid var(--accent);margin-right:-2px;vertical-align:top}
 .r.h1{color:var(--accent);font-weight:700}
 .r.h2{color:var(--accent);font-weight:700}
 .r.h3{color:var(--info);font-weight:700}
@@ -57,7 +57,7 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:sa
 #fq{min-width:120px;color:var(--fg)}
 #fn{margin-left:10px;color:var(--dim)}
 #sw{position:absolute;left:10%;right:10%;top:24px;height:352px;overflow:hidden;background:var(--bg);border:1px solid var(--line);border-radius:10px}
-#foot{display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:26px;padding:0 14px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
+#foot{box-sizing:border-box;display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:26px;padding:0 14px;border-top:1px solid var(--line);font-size:12px;color:var(--dim)}
 #ro{color:var(--warn)}
 .row{box-sizing:border-box;padding:0 10px}
 .row.sel{background:var(--sel)}
