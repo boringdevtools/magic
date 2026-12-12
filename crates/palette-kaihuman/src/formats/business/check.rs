@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::numbering::{find_gaps, format_number};
+use super::numbering::{find_gaps_limited, format_number};
 use super::paths::{ArtifactDoc, BUSINESS_ROOT, BusinessPath, Series, classify_business_path};
 use super::repo::load_business_repo_detailed;
 pub use super::repo::{Finding, Level};
@@ -186,7 +186,7 @@ pub fn check_business_repo(input: &CheckInput) -> Vec<Finding> {
             }
         }
         for year in years {
-            let gaps = find_gaps(cross.pattern(series), year, &numbers);
+            let (gaps, total) = find_gaps_limited(cross.pattern(series), year, &numbers, 20);
             if gaps.is_empty() {
                 continue;
             }
@@ -199,6 +199,12 @@ pub fn check_business_repo(input: &CheckInput) -> Vec<Finding> {
                 .map(|g| format_number(cross.pattern(series), year, *g))
                 .collect::<Vec<_>>()
                 .join(", ");
+            let more = total - gaps.len() as u64;
+            let missing = if more > 0 {
+                format!("{missing} and {more} more")
+            } else {
+                missing
+            };
             fail(
                 &mut findings,
                 &file,
@@ -941,6 +947,7 @@ mod tests {
                 client_log: files
                     .get(&format!("{ROOT}/clients/acme-gmbh/log.actionlog.md"))
                     .cloned(),
+                tz: jiff::tz::TimeZone::system(),
                 now_ms: jiff::civil::date(2026, 10, 27)
                     .at(10, 0, 0, 0)
                     .to_zoned(jiff::tz::TimeZone::system())

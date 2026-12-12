@@ -91,10 +91,19 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
         Verb::Export { year, output } => {
             let store = cx.store()?;
             let (zip, entries) = docs::business_export(&cx.op(&*store)?, &year)?;
-            std::fs::write(cx.cwd.join(&output), &zip)?;
+            let target = cx.cwd.join(&output);
+            let dry = cx.g.dry_run;
+            if !dry {
+                if target.exists() && !cx.g.yes {
+                    return Err(KhError::Usage(format!(
+                        "{output} exists: pass --yes to overwrite"
+                    )));
+                }
+                std::fs::write(&target, &zip)?;
+            }
             cx.out.object(&serde_json::json!({
                 "ok": true, "action": "business.export", "id": year,
-                "file": output, "entries": entries, "bytes": zip.len(),
+                "file": output, "entries": entries, "bytes": zip.len(), "dry_run": dry,
             }));
             return Ok(());
         }
@@ -149,7 +158,7 @@ fn check(cx: &Ctx, base: Option<&str>, annotate: bool) -> Result<(), KhError> {
         let _ = writeln!(o, "{}", r.summary());
     } else {
         cx.out
-            .list(&r.findings, &["level", "file", "path", "message"]);
+            .list(&r.findings, &["level", "path", "field", "message"]);
         if r.no_base {
             cx.out.note(docs::CheckReport::no_base_warning());
         }
@@ -186,7 +195,15 @@ fn read_base(cx: &Ctx, base: &str) -> Result<Option<BTreeMap<String, String>>, K
         Backend::Github { repo, .. } => {
             let client = cx.client(&repo)?;
             let prefix = format!("{BUSINESS_ROOT}/");
-            let tree = client.tree_at(base)?;
+            if !valid_rev(base) {
+                return Err(KhError::Usage(format!("{base}: not a revision")));
+            }
+            // an unknown ref (first push, deleted branch) is no base, as locally
+            let tree = match client.tree_at(base) {
+                Ok(t) => t,
+                Err(KhError::NotFound(_)) => return Ok(None),
+                Err(e) => return Err(e),
+            };
             let mut files = BTreeMap::new();
             for e in tree
                 .iter()
@@ -200,6 +217,16 @@ fn read_base(cx: &Ctx, base: &str) -> Result<Option<BTreeMap<String, String>>, K
             Ok(Some(files))
         }
     }
+}
+
+/// `[A-Za-z0-9._/-]+`, no `..`, not starting with `-`.
+fn valid_rev(rev: &str) -> bool {
+    !rev.is_empty()
+        && !rev.starts_with('-')
+        && !rev.contains("..")
+        && rev
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-'))
 }
 
 fn read_dir_base(root: &Path) -> Result<BTreeMap<String, String>, KhError> {
@@ -269,10 +296,17 @@ fn read_git_base(dir: &Path, rev: &str) -> Result<Option<BTreeMap<String, String
         ],
     )
     .map_err(KhError::Other)?;
+    // `ls-tree` lists relative to `dir`, `rev:path` is relative to the work tree root
+    let prefix = String::from_utf8_lossy(
+        &git(dir, &["rev-parse", "--show-prefix"]).map_err(KhError::Other)?,
+    )
+    .trim()
+    .to_string();
     let mut files = BTreeMap::new();
     for path in list.split(|b| *b == 0).filter(|p| !p.is_empty()) {
         let path = String::from_utf8_lossy(path).into_owned();
-        let bytes = git(dir, &["show", &format!("{rev}:{path}")]).map_err(KhError::Other)?;
+        let bytes =
+            git(dir, &["show", &format!("{rev}:{prefix}{path}")]).map_err(KhError::Other)?;
         files.insert(path, String::from_utf8_lossy(&bytes).into_owned());
     }
     Ok(Some(files))

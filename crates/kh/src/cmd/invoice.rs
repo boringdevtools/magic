@@ -68,10 +68,19 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
             let xml = ops::invoice_xml(&op, &number, &format, guideline.as_deref())?;
             match output {
                 Some(f) => {
-                    std::fs::write(cx.cwd.join(&f), &xml)?;
+                    let target = cx.cwd.join(&f);
+                    let dry = cx.g.dry_run;
+                    if !dry {
+                        if target.exists() && !cx.g.yes {
+                            return Err(KhError::Usage(format!(
+                                "{f} exists: pass --yes to overwrite"
+                            )));
+                        }
+                        std::fs::write(&target, &xml)?;
+                    }
                     cx.out.object(&serde_json::json!({
                         "ok": true, "action": "invoice.xml", "id": number,
-                        "file": f, "bytes": xml.len(),
+                        "file": f, "bytes": xml.len(), "dry_run": dry,
                     }));
                 }
                 None => {
@@ -81,11 +90,7 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
             }
         }
         Verb::Gaps { number } => {
-            let gaps = ops::invoice_gaps(&op, &number)?;
-            let items: Vec<_> = gaps
-                .iter()
-                .map(|g| serde_json::json!({"kind": "gap", "id": number, "path": "", "gap": g}))
-                .collect();
+            let items = ops::invoice_gap_items(&op, &number)?;
             cx.out.list(&items, &["id", "gap"]);
         }
     }

@@ -71,7 +71,7 @@ fn refusals() {
     // unknown client, end before start, not a pdf file name
     assert_eq!(
         kh.run(&["contract", "save", "nobody", "--from", c1]).code,
-        6
+        5
     );
     let c2 = dir.join("c2.yaml");
     let c2 = c2.to_str().unwrap();

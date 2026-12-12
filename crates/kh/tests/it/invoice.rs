@@ -65,6 +65,22 @@ fn xml_and_gaps() {
         .ok()
         .json();
     assert_eq!(o["action"], "invoice.xml");
+    let again = [
+        "invoice",
+        "xml",
+        "RE-2026-0001",
+        "--format",
+        "ubl",
+        "-o",
+        out.to_str().unwrap(),
+    ];
+    assert_eq!(kh.run(&again).code, 2);
+    let dry = dir.join("dry.xml");
+    let mut d = vec!["--dry-run"];
+    d.extend(&again[..5]);
+    d.extend(["-o", dry.to_str().unwrap()]);
+    assert_eq!(kh.run(&d).ok().json()["dry_run"], true);
+    assert!(!dry.exists());
     assert!(
         std::fs::read_to_string(&out)
             .unwrap()

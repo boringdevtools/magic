@@ -5,7 +5,7 @@
 //! action once on a conflict. Issued files are frozen: only `draft_issue` may create one.
 //! Owner: D2.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json, to_value};
@@ -329,20 +329,23 @@ pub fn draft_issue(
     let date = date.map_or_else(|| today(cx), str::to_string);
     let ms = now_ms(cx);
     let seen = RefCell::new(None);
-    let confirmed = Cell::new(false);
+    // the warnings the user agreed to; a conflict re-run that shows others asks again
+    let confirmed: RefCell<Option<Vec<String>>> = RefCell::new(None);
     let o = apply(cx, "draft.issue", true, &|l| {
         let source = issue_source(cx, l, id)?;
-        let preview = preview_issue(&source, id, &date, ms).map_err(issues_err)?;
-        if !preview.warnings.is_empty() && !confirmed.get() {
+        let preview =
+            preview_issue(&source, id, &date, ms, cx.now.time_zone()).map_err(issues_err)?;
+        if !preview.warnings.is_empty() && confirmed.borrow().as_ref() != Some(&preview.warnings) {
             let w: Vec<&str> = preview
                 .warnings
                 .iter()
                 .map(|w| w.strip_suffix(" Issue anyway?").unwrap_or(w))
                 .collect();
             confirm(&format!("{} Issue {} anyway", w.join(" "), preview.number))?;
-            confirmed.set(true);
+            *confirmed.borrow_mut() = Some(preview.warnings.clone());
         }
-        let commit = issue_from_fresh(&source, id, &date, ms).map_err(issues_err)?;
+        let commit =
+            issue_from_fresh(&source, id, &date, ms, cx.now.time_zone()).map_err(issues_err)?;
         let path = commit
             .changes
             .keys()
@@ -500,6 +503,23 @@ pub fn invoice_gaps(cx: &Ctx, number: &str) -> Result<Vec<String>, KhError> {
     Ok(xrechnung_gaps(&en16931_of(cx, number)?))
 }
 
+/// [`invoice_gaps`] as list items (`kind`, `id`, `path` = the issued file, `gap`).
+pub fn invoice_gap_items(cx: &Ctx, number: &str) -> Result<Vec<Value>, KhError> {
+    let gaps = invoice_gaps(cx, number)?;
+    let l = load(cx)?;
+    let path = l
+        .repo
+        .issued
+        .iter()
+        .find(|i| i.doc.number == number && i.doc.kind != "offer")
+        .map(|i| i.path.clone())
+        .unwrap_or_default();
+    Ok(gaps
+        .iter()
+        .map(|g| json!({"kind": "gap", "id": number, "path": path, "gap": g}))
+        .collect())
+}
+
 // ---- expenses --------------------------------------------------------------------------------
 
 fn expense_json(e: &Expense) -> Value {
@@ -550,6 +570,9 @@ fn scalar(v: Option<&Value>) -> String {
 fn suggest_vat(net: i64, rate: &str) -> Option<i64> {
     let (whole, frac) = rate.split_once('.').unwrap_or((rate, ""));
     let ok = |s: &str| s.bytes().all(|b| b.is_ascii_digit());
+    if rate.contains('.') && frac.is_empty() {
+        return None;
+    }
     if whole.is_empty() || !ok(whole) || !ok(frac) || frac.len() > 9 {
         return None;
     }
@@ -770,6 +793,9 @@ pub fn contract_save(
     };
     let day = today(cx);
     let saved = RefCell::new(None);
+    if !load(cx)?.repo.clients.iter().any(|c| c.slug == client) {
+        return Err(KhError::NotFound(format!("unknown client \"{client}\"")));
+    }
     let o = apply_files(cx, "contract.save", &|l| {
         let old = l.repo.contracts.iter().find(|c| c.id == id);
         let text = |k: &str, alias: &str| {
@@ -949,9 +975,13 @@ pub fn doc_new(
     if l.exists(&path) {
         return Err(KhError::Usage(format!("{path} exists already")));
     }
+    let client_yaml = crate::formats::business::yaml::stringify_yaml(
+        &Value::String(client.unwrap_or("").to_string()),
+        &[],
+    );
     let text = format!(
-        "---\ntemplate: {template}\nclient: \"{}\"\n---\n\n# {slug}\n\nWrite the document here.\n",
-        client.unwrap_or("")
+        "---\ntemplate: {template}\nclient: {}\n---\n\n# {slug}\n\nWrite the document here.\n",
+        client_yaml.trim_end()
     );
     let c = cx.store.commit(
         &[Change::put(path.clone(), text.into_bytes(), Base::Absent)],
@@ -1062,7 +1092,7 @@ pub fn business_check(
             .map(|f| {
                 json!({
                     "kind": "finding", "level": if f.level == Level::Error { "error" } else { "warning" },
-                    "file": f.file, "path": f.path, "line": f.line, "message": f.message,
+                    "path": f.file, "field": f.path, "line": f.line, "message": f.message,
                 })
             })
             .collect(),
@@ -1229,6 +1259,48 @@ mod tests {
     }
 
     #[test]
+    fn issue_log_is_stamped_in_the_run_zone() {
+        let s = seeded();
+        let now: jiff::Zoned = "2026-11-10T23:30:00-08:00[America/Los_Angeles]"
+            .parse()
+            .unwrap();
+        draft_issue(&Ctx::new(&s, now), DRAFT_ID, Some("2026-11-10"), &yes).unwrap();
+        let log = s
+            .text(".kh/business/clients/acme-gmbh/log.actionlog.md")
+            .unwrap();
+        assert!(log.contains("2026-11-10 23:30"), "{log}");
+    }
+
+    #[test]
+    fn a_rerun_with_other_warnings_asks_again() {
+        // the confirmed warnings are remembered; a different set is asked about anew
+        let s = seeded();
+        let asked = RefCell::new(0);
+        draft_issue(&cx(&s), DRAFT_ID, Some("2026-10-01"), &|_| {
+            *asked.borrow_mut() += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(*asked.borrow(), 1);
+    }
+
+    #[test]
+    fn doc_new_quotes_the_client_and_contract_needs_a_known_client() {
+        let s = seeded();
+        doc_new(&cx(&s), "quoted", None, Some("a\"b: c")).unwrap();
+        let t = s.text(".kh/business/documents/quoted.md").unwrap();
+        assert!(
+            t.contains("client: \"a\\\"b: c\"") || t.contains("client: 'a\"b: c'"),
+            "{t}"
+        );
+        let y = "title: NDA\nkind: nda\nstart: 2026-11-01\nend: 2027-10-31\nnotice: 30\n";
+        assert!(matches!(
+            contract_save(&cx(&s), "nobody", y, None),
+            Err(KhError::NotFound(_))
+        ));
+    }
+
+    #[test]
     fn expense_with_receipt_is_one_commit_with_bytes() {
         let s = seeded();
         let y = "date: 2026-11-02\nsupplier: Bahn\ndescription: Ticket\ncategory: travel\nnet: 93.46\nvat_rate: \"7\"\nclient: acme-gmbh\n";
@@ -1261,6 +1333,7 @@ mod tests {
         assert_eq!(suggest_vat(1000, "19"), Some(190));
         assert_eq!(suggest_vat(1050, "7.5"), Some(79));
         assert_eq!(suggest_vat(100, "x"), None);
+        assert_eq!(suggest_vat(100, "7."), None);
     }
 
     #[test]

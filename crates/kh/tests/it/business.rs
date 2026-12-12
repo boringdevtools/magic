@@ -429,7 +429,7 @@ fn check_is_clean_then_fails_on_an_edited_issued_file_against_a_base_dir() {
     let f = r.lines();
     assert!(
         f.iter().any(|x| x["level"] == "error"
-            && x["file"] == format!("{B}/invoices/2026/RE-2026-0001.yaml")),
+            && x["path"] == format!("{B}/invoices/2026/RE-2026-0001.yaml")),
         "{f:?}"
     );
     // annotations for CI
@@ -543,5 +543,34 @@ fn csv_and_export() {
         assert!(text.contains(n), "{n}");
     }
     assert_eq!(kh.run(&["business", "export", "26", "-o", "x.zip"]).code, 2);
+    // existing file: refused without --yes; --dry-run writes nothing
+    assert_eq!(
+        kh.run(&["business", "export", "2026", "-o", zip.to_str().unwrap()])
+            .code,
+        2
+    );
+    let fresh = kh.home.path().join("dry.zip");
+    let d = kh
+        .run(&[
+            "--dry-run",
+            "business",
+            "export",
+            "2026",
+            "-o",
+            fresh.to_str().unwrap(),
+        ])
+        .ok()
+        .json();
+    assert_eq!(d["dry_run"], true);
+    assert!(!fresh.exists());
+    kh.run(&[
+        "--yes",
+        "business",
+        "export",
+        "2026",
+        "-o",
+        zip.to_str().unwrap(),
+    ])
+    .ok();
     assert!(dir.join(B).exists());
 }

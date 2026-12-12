@@ -187,6 +187,7 @@ mod tests {
             time_files: Default::default(),
             client_log: None,
             now_ms: ms,
+            tz: jiff::tz::TimeZone::system(),
             project: None,
         })
         .unwrap();

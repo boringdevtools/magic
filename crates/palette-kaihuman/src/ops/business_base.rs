@@ -1226,6 +1226,10 @@ pub fn attention_items(repo: &BusinessRepo, today: &str) -> Vec<Value> {
             .map_or_else(|| slug.to_string(), |c| c.name.clone())
     };
     let item = |key: String, tone: &str, title: String, detail: String, command: String| json!({"kind": "attention", "id": key, "tone": tone, "title": title, "detail": detail, "command": command});
+    let at = |mut v: Value, path: String| {
+        v["path"] = Value::String(path);
+        v
+    };
     let mut items = Vec::new();
     let rows: Vec<InvoiceRow> = invoice_rows(repo, today)
         .into_iter()
@@ -1242,57 +1246,69 @@ pub fn attention_items(repo: &BusinessRepo, today: &str) -> Vec<Value> {
             .as_deref()
             .map(|d| format!(", due {d}"))
             .unwrap_or_default();
-        items.push(item(
-            format!("overdue:{}", r.number),
-            "warning",
-            format!("{} from {} is overdue", r.number, name_of(&r.client)),
-            format!("{} open{due}", money_text(r.status.open, &r.currency)),
-            format!("kh payment add {} open", r.number),
+        items.push(at(
+            item(
+                format!("overdue:{}", r.number),
+                "warning",
+                format!("{} from {} is overdue", r.number, name_of(&r.client)),
+                format!("{} open{due}", money_text(r.status.open, &r.currency)),
+                format!("kh payment add {} open", r.number),
+            ),
+            r.path.clone(),
         ));
     }
     for r in retainers_due(repo, today, WINDOW_RETAINER_DAYS) {
         let (client, slug) = (&r.project.client, &r.project.slug);
-        items.push(item(
-            format!("retainer:{client}/{slug}"),
-            if r.date.as_str() < today {
-                "warning"
-            } else {
-                "todo"
-            },
-            format!("Retainer {} for {}", r.project.name, name_of(client)),
-            format!("Bill by {}", r.date),
-            match &r.draft_id {
-                Some(id) => format!("kh draft show {id}"),
-                None => format!("kh draft from-retainer {client}/{slug}"),
-            },
+        items.push(at(
+            item(
+                format!("retainer:{client}/{slug}"),
+                if r.date.as_str() < today {
+                    "warning"
+                } else {
+                    "todo"
+                },
+                format!("Retainer {} for {}", r.project.name, name_of(client)),
+                format!("Bill by {}", r.date),
+                match &r.draft_id {
+                    Some(id) => format!("kh draft show {id}"),
+                    None => format!("kh draft from-retainer {client}/{slug}"),
+                },
+            ),
+            format!("{}/projects/{slug}.yaml", client_dir(client)),
         ));
     }
     for c in contract_reminders(repo, today, WINDOW_CONTRACT_DAYS) {
-        items.push(item(
-            format!("contract:{}:{}", c.contract.id, contract_what(c.what)),
-            if c.what == ContractWhat::Notice {
-                "warning"
-            } else {
-                "todo"
-            },
-            format!("{}: {}", contract_title(c.what), c.contract.title),
-            format!("{}, {}", name_of(&c.contract.client), c.date),
-            format!("kh contract show {}", c.contract.id),
+        items.push(at(
+            item(
+                format!("contract:{}:{}", c.contract.id, contract_what(c.what)),
+                if c.what == ContractWhat::Notice {
+                    "warning"
+                } else {
+                    "todo"
+                },
+                format!("{}: {}", contract_title(c.what), c.contract.title),
+                format!("{}, {}", name_of(&c.contract.client), c.date),
+                format!("kh contract show {}", c.contract.id),
+            ),
+            crate::formats::business::paths::contract_path(&c.contract.client, &c.contract.id),
         ));
     }
     let mut drafted = BTreeSet::new();
     for d in &repo.drafts {
         drafted.insert(d.client.as_str());
         let n = d.lines.len();
-        items.push(item(
-            format!("draft:{}", d.id),
-            "todo",
-            format!("Draft {} for {}", d.kind, name_of(&d.client)),
-            format!(
-                "{n} {}, not issued yet",
-                if n == 1 { "line" } else { "lines" }
+        items.push(at(
+            item(
+                format!("draft:{}", d.id),
+                "todo",
+                format!("Draft {} for {}", d.kind, name_of(&d.client)),
+                format!(
+                    "{n} {}, not issued yet",
+                    if n == 1 { "line" } else { "lines" }
+                ),
+                format!("kh draft issue {}", d.id),
             ),
-            format!("kh draft issue {}", d.id),
+            crate::formats::business::paths::draft_path(&d.id),
         ));
     }
     let mut minutes: BTreeMap<&str, i64> = BTreeMap::new();
@@ -1532,7 +1548,7 @@ pub fn timer_status(cx: &Ctx) -> Result<Value, KhError> {
         Some(t) => json!({
             "running": true, "client": t.client, "project": t.project,
             "started_at": t.started_at, "note": t.note,
-            "minutes": timer_to_entry(t, now_ms(cx)).minutes,
+            "minutes": timer_to_entry(t, now_ms(cx), cx.now.time_zone()).minutes,
         }),
     })
 }
@@ -1548,11 +1564,7 @@ pub fn timer_stop(cx: &Ctx, note: Option<&str>) -> Result<Outcome, KhError> {
         let Some(timer) = &l.repo.timer else {
             return Err(KhError::NotFound("no timer is running".into()));
         };
-        let mut entry = timer_to_entry(timer, ms);
-        // the start day in the run's zone (KH_NOW / system), not the process zone
-        if let Ok(t) = timer.started_at.parse::<jiff::Timestamp>() {
-            entry.date = t.to_zoned(cx.now.time_zone().clone()).date().to_string();
-        }
+        let mut entry = timer_to_entry(timer, ms, cx.now.time_zone());
         if let Some(n) = note.and_then(text_of) {
             entry.note = n;
         }
@@ -1718,7 +1730,15 @@ pub fn offer_decide(cx: &Ctx, number: &str, decision: &str) -> Result<Outcome, K
     Ok(apply(cx, "offer.decide", false, &|l| {
         offer_known(&l.repo, number)?;
         let events = l.files.get(EVENTS_PATH).map(String::as_str);
-        act(decide_offer(&l.repo, events, number, decision, ms, &id))
+        act(decide_offer(
+            &l.repo,
+            events,
+            number,
+            decision,
+            ms,
+            &id,
+            cx.now.time_zone(),
+        ))
     })?
     .path(EVENTS_PATH)
     .id(number)

@@ -113,13 +113,17 @@ pub struct TimeEntryInput {
 /// The entry a stopped timer becomes: dated on the local day it started (a run past midnight
 /// stays on its start day) and clamped to 1...1440 minutes, so a forgotten timer can be fixed in
 /// the form. An unparsable `started_at` counts as started `now` (the TS yields NaN).
-pub fn timer_to_entry(timer: &RunningTimer, now_ms: i64) -> TimeEntryInput {
+pub fn timer_to_entry(
+    timer: &RunningTimer,
+    now_ms: i64,
+    tz: &jiff::tz::TimeZone,
+) -> TimeEntryInput {
     let started = jiff::Timestamp::from_str(&timer.started_at)
         .unwrap_or_else(|_| jiff::Timestamp::from_millisecond(now_ms).unwrap_or_default());
     let diff = (now_ms - started.as_millisecond()) as f64 / 60000.0;
     let minutes = ((diff + 0.5).floor() as i64).clamp(1, 1440);
     TimeEntryInput {
-        date: local_date(started.to_zoned(jiff::tz::TimeZone::system()).date()),
+        date: local_date(started.to_zoned(tz.clone()).date()),
         minutes,
         client: timer.client.clone(),
         project: timer.project.clone(),
@@ -295,7 +299,11 @@ mod tests {
     #[test]
     fn timer_to_entry_dates_on_the_start_day_in_local_time() {
         let t = timer();
-        let e = timer_to_entry(&t, ms("2026-11-03T01:00:00+01:00"));
+        let e = timer_to_entry(
+            &t,
+            ms("2026-11-03T01:00:00+01:00"),
+            &jiff::tz::TimeZone::system(),
+        );
         let want = local_date(
             jiff::Timestamp::from_str(&t.started_at)
                 .unwrap()
@@ -308,7 +316,7 @@ mod tests {
     #[test]
     fn timer_to_entry_clamps_to_1_and_1440() {
         let t = timer();
-        let m = |at| timer_to_entry(&t, ms(at)).minutes;
+        let m = |at| timer_to_entry(&t, ms(at), &jiff::tz::TimeZone::system()).minutes;
         assert_eq!(m("2026-11-05T09:00:00+01:00"), 1440);
         assert_eq!(m("2026-11-02T23:30:10+01:00"), 1);
         assert_eq!(m("2026-11-02T23:00:00+01:00"), 1);
@@ -321,12 +329,15 @@ mod tests {
             note: Some("x".into()),
             ..timer()
         };
-        let e = timer_to_entry(&t, now());
+        let e = timer_to_entry(&t, now(), &jiff::tz::TimeZone::system());
         assert_eq!(
             (e.project.as_deref(), e.note.as_str()),
             (Some("website"), "x")
         );
-        assert_eq!(timer_to_entry(&timer(), now()).note, "");
+        assert_eq!(
+            timer_to_entry(&timer(), now(), &jiff::tz::TimeZone::system()).note,
+            ""
+        );
     }
 
     fn entry() -> TimeEntryInput {
