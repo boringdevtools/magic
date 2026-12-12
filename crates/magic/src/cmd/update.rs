@@ -88,20 +88,25 @@ pub fn sha256_hex(data: &[u8]) -> String {
         .collect()
 }
 
-/// Pull the `magic` binary out of a release `.tar.gz` (`magic-<v>-<target>/magic`).
-pub fn extract_binary(targz: &[u8]) -> Result<Vec<u8>> {
+/// Pull the file named `name` out of a release `.tar.gz` (`magic-<v>-<target>/<name>`).
+pub fn extract_named(targz: &[u8], name: &str) -> Result<Option<Vec<u8>>> {
     let gz = flate2::read::GzDecoder::new(targz);
     let mut ar = tar::Archive::new(gz);
     for entry in ar.entries()? {
         let mut e = entry?;
         let p = e.path()?.into_owned();
-        if p.file_name().is_some_and(|f| f == "magic") && e.header().entry_type().is_file() {
+        if p.file_name().is_some_and(|f| f == name) && e.header().entry_type().is_file() {
             let mut buf = Vec::new();
             e.read_to_end(&mut buf)?;
-            return Ok(buf);
+            return Ok(Some(buf));
         }
     }
-    bail!("release archive has no `magic` binary")
+    Ok(None)
+}
+
+/// The required `magic` binary of a release archive.
+pub fn extract_binary(targz: &[u8]) -> Result<Vec<u8>> {
+    extract_named(targz, "magic")?.context("release archive has no `magic` binary")
 }
 
 fn perm_hint(dir: &Path) -> String {
@@ -114,7 +119,8 @@ fn perm_hint(dir: &Path) -> String {
 /// Write `bytes` next to `exe` and rename over it (atomic on one filesystem).
 pub fn replace_binary(exe: &Path, bytes: &[u8]) -> Result<()> {
     let dir = exe.parent().context("executable has no parent dir")?;
-    let tmp = dir.join(format!(".magic.new.{}", std::process::id()));
+    let base = exe.file_name().and_then(|f| f.to_str()).unwrap_or("magic");
+    let tmp = dir.join(format!(".{base}.new.{}", std::process::id()));
     let write = || -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
@@ -403,6 +409,15 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     let bin = extract_binary(&archive)?;
     replace_binary(&exe, &bin)?;
+    match extract_named(&archive, "msh") {
+        Ok(Some(msh)) => {
+            if let Err(e) = replace_binary(&dir.join("msh"), &msh) {
+                eprintln!("warning: msh not updated: {e:#}");
+            }
+        }
+        Ok(None) => {}
+        Err(e) => eprintln!("warning: msh not updated: {e:#}"),
+    }
     let made = refresh_links(&dir);
     eprintln!(
         "updated magic {current} -> {} ({})",
@@ -475,6 +490,25 @@ mod tests {
         assert_eq!(extract_binary(&a).unwrap(), b"BIN");
         let none = make_targz("magic-0.1.0-x/readme", b"x");
         assert!(extract_binary(&none).is_err());
+    }
+
+    #[test]
+    fn extract_named_msh() {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut b = tar::Builder::new(gz);
+        for (n, d) in [("m/magic", &b"M"[..]), ("m/msh", &b"S"[..])] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(d.len() as u64);
+            h.set_mode(0o755);
+            h.set_cksum();
+            b.append_data(&mut h, n, d).unwrap();
+        }
+        let both = b.into_inner().unwrap().finish().unwrap();
+        assert_eq!(extract_named(&both, "magic").unwrap().unwrap(), b"M");
+        assert_eq!(extract_named(&both, "msh").unwrap().unwrap(), b"S");
+        let only = make_targz("m/magic", b"M");
+        assert!(extract_named(&only, "msh").unwrap().is_none());
+        assert!(extract_binary(&make_targz("m/x", b"x")).is_err());
     }
 
     #[cfg(unix)]

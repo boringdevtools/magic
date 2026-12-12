@@ -62,7 +62,7 @@ enum Cmd {
     /// check PATH, aliases, shell integration, dependencies
     #[command(disable_help_flag = true)]
     Doctor(Raw),
-    /// print shell integration (bash, zsh, fish)
+    /// print shell integration (bash, zsh, fish, msh)
     Init { shell: String },
 }
 

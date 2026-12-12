@@ -7,3 +7,9 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+
+# msh: small binary (a per-package `panic`/`lto` override is refused by Cargo, those stay workspace-wide)
+[profile.release.package.msh]
+opt-level = "z"
+codegen-units = 1
+strip = true

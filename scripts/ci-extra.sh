@@ -3,6 +3,12 @@
 # is not docs-only or unaffected. Keep it fast; a non-zero exit fails CI. Delete the file to opt out.
 set -euo pipefail
 
+# msh budgets (size, loc, crates; timing only warns) when crates/msh changed vs the base; pushes and unknown bases always run.
+if ! { [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && git rev-parse --verify -q origin/main >/dev/null 2>&1 &&
+  git diff --quiet origin/main...HEAD -- crates/msh 2>/dev/null; }; then
+  bash scripts/msh-budget.sh
+fi
+
 # Pull requests that leave crates/magic alone skip the rest; pushes and unknown bases always run.
 if [ "${GITHUB_EVENT_NAME:-}" = pull_request ] && git rev-parse --verify -q origin/main >/dev/null 2>&1 &&
   git diff --quiet origin/main...HEAD -- crates/magic Cargo.toml Cargo.lock 2>/dev/null; then

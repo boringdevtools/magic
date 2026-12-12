@@ -1,0 +1,19 @@
+[package]
+name = "msh"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+crossterm = "0.29"
+nix = { version = "0.31", features = ["signal", "process", "term", "fs", "hostname"] }
+signal-hook = "0.3"
+unicode-width = "0.2"
+toml = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3"
