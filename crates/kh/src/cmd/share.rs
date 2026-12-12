@@ -90,7 +90,8 @@ pub fn run(cx: &Ctx, args: Args) -> Result<(), KhError> {
                 .map(|f| {
                     let mut v = serde_json::to_value(f).unwrap_or_default();
                     if let Some(m) = v.as_object_mut() {
-                        m.insert("kind".into(), "shared-file".into());
+                        // `kind` stays the file's (pdf/xml); the record type goes in `type`.
+                        m.insert("type".into(), "shared-file".into());
                         m.insert("id".into(), f.token.clone().into());
                     }
                     v
