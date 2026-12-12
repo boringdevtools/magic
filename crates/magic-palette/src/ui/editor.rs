@@ -101,6 +101,11 @@ impl Session {
         Out::Hidden(text)
     }
 
+    /// File text as last read or written by the host.
+    pub fn seen(&self) -> &str {
+        &self.seen
+    }
+
     /// The plugin sent `editor.text` while open; `disk` = the file as read now.
     pub fn push(&mut self, text: &str, disk: &str) -> Push {
         if disk != self.seen {

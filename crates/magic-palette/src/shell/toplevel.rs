@@ -103,15 +103,24 @@ fn stamp(path: &Path) -> Option<(SystemTime, u64)> {
     Some((m.modified().ok()?, m.len()))
 }
 
-fn read(path: &Path) -> String {
-    std::fs::read_to_string(path).unwrap_or_default()
+/// The file as text (`None`: missing or unreadable right now, e.g. mid-save). Invalid UTF-8
+/// (a latin1 save) is decoded lossily rather than read as empty.
+fn read(path: &Path) -> Option<String> {
+    std::fs::read(path)
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
 }
 
-/// Write `text` to `path` (0600 on Unix), creating the parent directory.
+/// Write `text` to `path` (0600 on Unix) atomically (temp file + rename, so an autoreading
+/// editor never sees a truncated file), creating the parent directory.
 pub fn write_file(path: &Path, text: &str) -> Result<()> {
-    if let Some(d) = path.parent() {
-        std::fs::create_dir_all(d).with_context(|| format!("create {}", d.display()))?;
-    }
+    let dir = path.parent().unwrap_or(Path::new("."));
+    std::fs::create_dir_all(dir).with_context(|| format!("create {}", dir.display()))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
     let mut o = std::fs::OpenOptions::new();
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -120,8 +129,9 @@ pub fn write_file(path: &Path, text: &str) -> Result<()> {
         o.mode(0o600);
     }
     use std::io::Write;
-    o.open(path)
+    o.open(&tmp)
         .and_then(|mut f| f.write_all(text.as_bytes()))
+        .and_then(|_| std::fs::rename(&tmp, path))
         .with_context(|| format!("write {}", path.display()))
 }
 
@@ -194,9 +204,12 @@ impl EditorWindow {
             .shared
             .lock()
             .map_err(|_| anyhow!("editor state poisoned"))?;
-        let disk = read(&self.path);
+        let before = stamp(&self.path);
+        let disk = read(&self.path).unwrap_or_else(|| s.session.seen().to_string());
         match s.session.push(text, &disk) {
             Push::Same => Ok(None),
+            // A save between the read and here would be clobbered: check again just before.
+            Push::Write if stamp(&self.path) != before => Ok(Some(crate::ui::editor::KEPT_YOURS)),
             Push::Write => write_file(&self.path, text).map(|_| None),
             Push::Dropped(toast) => Ok(Some(toast)),
         }
@@ -217,22 +230,38 @@ fn watch(shared: &Mutex<Shared>, path: &Path, tx: &Sender<Out>, wake: &dyn Wake)
         let Ok(mut s) = shared.lock() else { return };
         let now = Instant::now();
         let cur = stamp(path);
-        if cur != last {
+        if cur != last
+            && let Some(text) = read(path)
+        {
             last = cur;
-            s.session.on_disk(read(path), now);
+            s.session.on_disk(text, now);
         }
         let mut out = s.session.poll(now).into_iter().collect::<Vec<_>>();
         let exited = !matches!(s.child.try_wait(), Ok(None));
         if exited {
-            out.push(s.session.exited(read(path)));
-            s.done = true;
+            let text = read(path)
+                .or_else(|| {
+                    std::thread::sleep(Duration::from_millis(50));
+                    read(path)
+                })
+                .unwrap_or_else(|| s.session.seen().to_string());
+            out.push(s.session.exited(text));
         }
         drop(s);
         let any = !out.is_empty();
         for o in out {
             if tx.send(o).is_err() {
+                // The window handle is gone: stop the editor and reap it (no zombie).
+                if let Ok(mut s) = shared.lock() {
+                    let _ = s.child.kill();
+                    let _ = s.child.wait();
+                    s.done = true;
+                }
                 return;
             }
+        }
+        if exited && let Ok(mut s) = shared.lock() {
+            s.done = true;
         }
         if any {
             wake.wake();
@@ -352,7 +381,7 @@ mod tests {
         let t0 = Instant::now();
         let ed =
             EditorWindow::open("p.v", &spec(), &file, "start", &argv, Arc::new(Ping(tx))).unwrap();
-        assert_eq!(read(&file), "start");
+        assert_eq!(read(&file).as_deref(), Some("start"));
         let mut got = Vec::new();
         while !ed.done() || got.last().is_none_or(|o| !matches!(o, Out::Hidden(_))) {
             let _ = rx.recv_timeout(Duration::from_secs(5));
@@ -380,13 +409,13 @@ mod tests {
         let (tx, rx) = channel();
         let ed = EditorWindow::open("p.v", &spec(), &file, "a", &argv, Arc::new(Ping(tx))).unwrap();
         assert_eq!(ed.set_text("b").unwrap(), None);
-        assert_eq!(read(&file), "b");
+        assert_eq!(read(&file).as_deref(), Some("b"));
         std::fs::write(&file, "mine").unwrap();
         assert_eq!(
             ed.set_text("c").unwrap(),
             Some(crate::ui::editor::KEPT_YOURS)
         );
-        assert_eq!(read(&file), "mine");
+        assert_eq!(read(&file).as_deref(), Some("mine"));
         ed.close();
         let _ = rx.recv_timeout(Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(50));

@@ -304,10 +304,11 @@ impl Shell for LayerShell {
         let qh = self.qh();
         let st = &mut self.state;
         let wl = st.compositor.create_surface(&qh);
-        let fractional = st
-            .fractional
-            .as_ref()
-            .map(|m| m.get_fractional_scale(&wl, &qh, Ud));
+        // Fractional scale only with a viewport to size the buffer; else integer scale.
+        let fractional = match (&st.fractional, &st.viewporter) {
+            (Some(m), Some(_)) => Some(m.get_fractional_scale(&wl, &qh, Ud)),
+            _ => None,
+        };
         let viewport = match (&fractional, &st.viewporter) {
             (Some(_), Some(v)) => Some(v.get_viewport(&wl, &qh, Ud)),
             _ => None,
@@ -339,19 +340,7 @@ impl Shell for LayerShell {
     }
 
     fn hide(&mut self) {
-        let st = &mut self.state;
-        if let Some(surf) = st.surf.take() {
-            st.input.surface_gone(surf.layer.wl_surface());
-            if let Some(f) = surf.fractional {
-                f.destroy();
-            }
-            if let Some(v) = surf.viewport {
-                v.destroy();
-            }
-            drop(surf.slots);
-            drop(surf.layer);
-        }
-        st.needs_paint = false;
+        self.state.teardown();
         self.conn.flush().ok();
     }
 
@@ -396,13 +385,32 @@ impl Shell for LayerShell {
                     return Ok(());
                 }
             }
-            self.paint(handler)?;
+            // A transient shm / attach failure must not end the daemon: retry next round.
+            if let Err(e) = self.paint(handler) {
+                eprintln!("magic-palette: paint: {e:#}");
+            }
             self.conn.flush().ok();
         }
     }
 }
 
 impl State {
+    /// Destroy the palette surface and everything tied to it.
+    fn teardown(&mut self) {
+        if let Some(surf) = self.surf.take() {
+            self.input.surface_gone(surf.layer.wl_surface());
+            if let Some(f) = surf.fractional {
+                f.destroy();
+            }
+            if let Some(v) = surf.viewport {
+                v.destroy();
+            }
+            drop(surf.slots);
+            drop(surf.layer);
+        }
+        self.needs_paint = false;
+    }
+
     fn set_size(&mut self) {
         // Scale can arrive before the first configure: wait for a size.
         let Some(surf) = self.surf.as_ref().filter(|s| s.size.0 > 0) else {
@@ -497,7 +505,7 @@ impl LayerShellHandler for State {
     fn closed(&mut self, _: &Connection, _: &QueueHandle<Self>, layer: &LayerSurface) {
         // The compositor dropped the surface (output gone): treat as hidden.
         if self.surf.as_ref().is_some_and(|s| &s.layer == layer) {
-            self.surf = None;
+            self.teardown();
             self.pending.push(ShellEvent::Outside);
         }
     }

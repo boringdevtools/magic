@@ -126,15 +126,44 @@ pub fn read_clipboard() -> Option<String> {
         &["powershell", "-NoProfile", "-Command", "Get-Clipboard"],
     ];
     TOOLS.iter().find_map(|argv| {
-        let out = std::process::Command::new(argv[0])
-            .args(&argv[1..])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output()
-            .ok()?;
-        (out.status.success() && !out.stdout.is_empty())
-            .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+        let out = output_within(argv, std::time::Duration::from_secs(1))?;
+        (!out.is_empty()).then(|| String::from_utf8_lossy(&out).into_owned())
     })
+}
+
+/// stdout of `argv` if it succeeds within `limit`; a hung tool (unresponsive selection owner)
+/// is killed.
+fn output_within(argv: &[&str], limit: std::time::Duration) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut child = std::process::Command::new(argv[0])
+        .args(&argv[1..])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = stdout.read_to_end(&mut b);
+        b
+    });
+    let t = std::time::Instant::now();
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st.success(),
+            Ok(None) if t.elapsed() < limit => {
+                std::thread::sleep(std::time::Duration::from_millis(10))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let out = reader.join().ok()?;
+    ok.then_some(out)
 }
 
 struct ProxyWake(EventLoopProxy);
@@ -166,6 +195,8 @@ pub struct WinitShell {
     cursor: PhysicalPosition<f64>,
     pending: Vec<ShellEvent>,
     exit: bool,
+    /// Clipboard text read by a paste thread, delivered on the next proxy wake.
+    pasted: Arc<std::sync::Mutex<Vec<String>>>,
     /// Last paint duration (tests / perf).
     pub last_paint: std::time::Duration,
 }
@@ -212,6 +243,7 @@ impl WinitShell {
             cursor: PhysicalPosition::new(0.0, 0.0),
             pending: Vec::new(),
             exit: false,
+            pasted: Arc::default(),
             last_paint: Default::default(),
         })
     }
@@ -305,10 +337,17 @@ impl WinitShell {
         match map(key, self.mods, text) {
             Some(Mapped::Key(k)) => self.pending.push(ShellEvent::Key(k)),
             Some(Mapped::Text(t)) => self.pending.push(ShellEvent::Text(t)),
+            // Off the event-loop thread: a slow clipboard tool must not freeze the palette.
             Some(Mapped::Paste) => {
-                if let Some(t) = read_clipboard() {
-                    self.pending.push(ShellEvent::Text(t));
-                }
+                let (pasted, proxy) = (self.pasted.clone(), self.proxy.clone());
+                std::thread::spawn(move || {
+                    if let Some(t) = read_clipboard() {
+                        if let Ok(mut p) = pasted.lock() {
+                            p.push(t);
+                        }
+                        proxy.wake_up();
+                    }
+                });
             }
             None => {}
         }
@@ -435,7 +474,15 @@ impl ApplicationHandler for App<'_> {
     }
 
     fn proxy_wake_up(&mut self, el: &dyn ActiveEventLoop) {
-        self.shell.pending.push(ShellEvent::Wake);
+        let pasted: Vec<String> = self
+            .shell
+            .pasted
+            .lock()
+            .map(|mut p| p.drain(..).collect())
+            .unwrap_or_default();
+        let sh = &mut *self.shell;
+        sh.pending.extend(pasted.into_iter().map(ShellEvent::Text));
+        sh.pending.push(ShellEvent::Wake);
         self.flush(el);
     }
 
@@ -597,6 +644,24 @@ mod tests {
         for (k, m, t, want) in cases {
             assert_eq!(map(&k, m, t), want, "{k:?} {m:?}");
         }
+    }
+
+    #[test]
+    fn clipboard_tool_timeout() {
+        let t = std::time::Instant::now();
+        assert_eq!(
+            output_within(&["sleep", "5"], std::time::Duration::from_millis(200)),
+            None
+        );
+        assert!(t.elapsed() < std::time::Duration::from_secs(2));
+        assert_eq!(
+            output_within(&["echo", "hi"], std::time::Duration::from_secs(2)),
+            Some(b"hi\n".to_vec())
+        );
+        assert_eq!(
+            output_within(&["false"], std::time::Duration::from_secs(2)),
+            None
+        );
     }
 
     #[test]
