@@ -202,11 +202,16 @@ importers:
       '@boringdevtools/palette-core':
         specifier: workspace:*
         version: link:../palette-core
+      '@boringdevtools/palette-edit':
+        specifier: workspace:*
+        version: link:../palette-edit
       '@boringdevtools/palette-kaihuman':
         specifier: workspace:*
         version: link:../palette-kaihuman
 
   crates/palette-core: {}
+
+  crates/palette-edit: {}
 
   crates/palette-kaihuman:
     dependencies:

@@ -13,6 +13,9 @@ pub mod layer;
 #[cfg(target_os = "linux")]
 pub mod layer_input;
 pub mod toplevel;
+#[cfg(target_os = "linux")]
+pub mod toplevel_layer;
+pub mod toplevel_winit;
 pub mod winit;
 
 use std::sync::Arc;
