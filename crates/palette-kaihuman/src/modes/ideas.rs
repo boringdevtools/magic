@@ -18,16 +18,16 @@ use palette_core::proto::Item;
 use serde::{Deserialize, Serialize};
 
 use crate::cache::{read_json, write_json};
+use crate::error::KhError;
 use crate::formats::ideas::{
     IDEAS_FOLDER, Idea, IdeaEdit, IdeaRef, IdeaSlug, NewIdea, OPEN_IDEA_STATUSES, find_ideas,
     idea_activity, idea_slug_of, new_idea, parse_idea,
 };
-use crate::error::KhError;
 use crate::gh::client::{Client, Read};
-use crate::ops::{Ctx as OpCtx, ideas as ops_ideas};
-use crate::store::gh::GhStore;
 use crate::gh::paths::console_file_url;
+use crate::ops::{Ctx as OpCtx, ideas as ops_ideas};
 use crate::plugin::{Act, Cx, KMode, Query, Req, item_id};
+use crate::store::gh::GhStore;
 
 const MODE: &str = "ideas";
 
@@ -331,11 +331,12 @@ impl KMode for Ideas {
                 octx.message = Some(format!(
                     "kaihuman: idea {slug} — update via the desktop palette"
                 ));
-                ops_ideas::log(&octx, found.slug.as_str(), text, IDEA_AUTHOR)
-                    .map_err(|e| match e {
+                ops_ideas::log(&octx, found.slug.as_str(), text, IDEA_AUTHOR).map_err(
+                    |e| match e {
                         KhError::Conflict(_) => rejected(slug, true),
                         e => e.to_string(),
-                    })?;
+                    },
+                )?;
                 req.done(Some(format!("Logged on {slug}")));
                 Ok(())
             }
