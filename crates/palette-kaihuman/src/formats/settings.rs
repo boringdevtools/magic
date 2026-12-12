@@ -312,6 +312,168 @@ pub fn serialize_palette_settings(settings: &RepoPaletteSettings) -> String {
     )
 }
 
+/// Like [`serialize_palette_settings`], but a list that is `None` is left out of the file (the
+/// palette then keeps using its defaults for it) instead of being written empty. Edits use this so
+/// changing one list does not switch the others off.
+pub fn serialize_palette_settings_sparse(settings: &RepoPaletteSettings) -> String {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Out<'a> {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        search_engines: Option<&'a [SearchEngineSetting]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        assistants: Option<&'a [SearchEngineSetting]>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        tools: Option<&'a [PaletteToolSetting]>,
+    }
+    let out = Out {
+        search_engines: settings.search_engines.as_deref(),
+        assistants: settings.assistants.as_deref(),
+        tools: settings.tools.as_deref(),
+    };
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&out).expect("settings serialize")
+    )
+}
+
+// ---------------------------------------------------------------------------------------------
+// Edits (not in REF: the widget edits in React state; these are its add / remove / move)
+
+/// Which link list an edit targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LinkList {
+    SearchEngines,
+    Assistants,
+}
+
+impl LinkList {
+    /// "A search engine" / "An assistant", as in [`search_engine_problem`].
+    pub fn kind(self) -> &'static str {
+        match self {
+            Self::SearchEngines => "A search engine",
+            Self::Assistants => "An assistant",
+        }
+    }
+
+    fn of(self, s: &mut RepoPaletteSettings) -> &mut Option<Vec<SearchEngineSetting>> {
+        match self {
+            Self::SearchEngines => &mut s.search_engines,
+            Self::Assistants => &mut s.assistants,
+        }
+    }
+}
+
+fn same_name(a: &str, b: &str) -> bool {
+    a.trim().to_lowercase() == b.trim().to_lowercase()
+}
+
+fn clamp_move<T>(items: &mut Vec<T>, from: usize, to: usize) {
+    let item = items.remove(from);
+    items.insert(to.min(items.len()), item);
+}
+
+/// Appends an engine or assistant. The file's list is created when it has none (the palette's
+/// defaults then no longer apply). Errors: it has a problem, or its name is taken (any case).
+pub fn add_link(
+    settings: &mut RepoPaletteSettings,
+    list: LinkList,
+    entry: SearchEngineSetting,
+) -> Result<(), String> {
+    if let Some(problem) = search_engine_problem(&entry, list.kind()) {
+        return Err(problem);
+    }
+    let items = list.of(settings).get_or_insert_with(Vec::new);
+    if items.iter().any(|e| same_name(&e.name, &entry.name)) {
+        return Err(format!("{} is already in the list", entry.name.trim()));
+    }
+    items.push(entry);
+    Ok(())
+}
+
+fn find_link<'a>(
+    settings: &'a mut RepoPaletteSettings,
+    list: LinkList,
+    name: &str,
+) -> Result<(usize, &'a mut Vec<SearchEngineSetting>), String> {
+    let items = list
+        .of(settings)
+        .as_mut()
+        .ok_or_else(|| "The file has no such list (the palette uses its defaults)".to_string())?;
+    let i = items
+        .iter()
+        .position(|e| same_name(&e.name, name))
+        .ok_or_else(|| format!("No entry named {name}"))?;
+    Ok((i, items))
+}
+
+/// Removes the entry called `name` (any case) and returns it.
+pub fn remove_link(
+    settings: &mut RepoPaletteSettings,
+    list: LinkList,
+    name: &str,
+) -> Result<SearchEngineSetting, String> {
+    let (i, items) = find_link(settings, list, name)?;
+    Ok(items.remove(i))
+}
+
+/// Moves the entry called `name` to index `to` (clamped to the end).
+pub fn move_link(
+    settings: &mut RepoPaletteSettings,
+    list: LinkList,
+    name: &str,
+    to: usize,
+) -> Result<(), String> {
+    let (i, items) = find_link(settings, list, name)?;
+    clamp_move(items, i, to);
+    Ok(())
+}
+
+/// Appends a tool; refused with [`tool_problem`] (prefix taken, built-in, bad URL...).
+pub fn add_tool(
+    settings: &mut RepoPaletteSettings,
+    tool: PaletteToolSetting,
+) -> Result<(), String> {
+    let tools = settings.tools.get_or_insert_with(Vec::new);
+    if let Some(problem) = tool_problem(&tool, tools) {
+        return Err(problem);
+    }
+    tools.push(tool);
+    Ok(())
+}
+
+fn find_tool<'a>(
+    settings: &'a mut RepoPaletteSettings,
+    prefix: &str,
+) -> Result<(usize, &'a mut Vec<PaletteToolSetting>), String> {
+    let tools = settings.tools.get_or_insert_with(Vec::new);
+    let i = tools
+        .iter()
+        .position(|t| t.prefix == prefix)
+        .ok_or_else(|| format!("No tool with the prefix >{prefix}"))?;
+    Ok((i, tools))
+}
+
+/// Removes the tool with this prefix and returns it.
+pub fn remove_tool(
+    settings: &mut RepoPaletteSettings,
+    prefix: &str,
+) -> Result<PaletteToolSetting, String> {
+    let (i, tools) = find_tool(settings, prefix)?;
+    Ok(tools.remove(i))
+}
+
+/// Moves the tool with this prefix to index `to` (clamped to the end).
+pub fn move_tool(
+    settings: &mut RepoPaletteSettings,
+    prefix: &str,
+    to: usize,
+) -> Result<(), String> {
+    let (i, tools) = find_tool(settings, prefix)?;
+    clamp_move(tools, i, to);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,6 +671,123 @@ mod tests {
                 "Up: the prefix must be lowercase letters or digits",
                 ">q: a tool needs a name",
             ]
+        );
+    }
+
+    #[test]
+    fn add_link_creates_the_list_and_checks_the_entry() {
+        let mut s = default_repo_settings();
+        add_link(
+            &mut s,
+            LinkList::SearchEngines,
+            link("Mine", "https://m.test/?q={query}"),
+        )
+        .unwrap();
+        assert_eq!(s.search_engines.as_ref().unwrap().len(), 1);
+        let dup = add_link(
+            &mut s,
+            LinkList::SearchEngines,
+            link(" mine ", "https://m.test"),
+        );
+        assert_eq!(dup.unwrap_err(), "mine is already in the list");
+        let bad = add_link(&mut s, LinkList::Assistants, link("Ask", "ftp://x"));
+        assert_eq!(
+            bad.unwrap_err(),
+            "Ask: the URL must start with https:// or http://"
+        );
+        assert_eq!(s.assistants, None);
+        let unnamed = add_link(&mut s, LinkList::Assistants, link(" ", "https://x.test"));
+        assert_eq!(unnamed.unwrap_err(), "An assistant needs a name");
+    }
+
+    #[test]
+    fn remove_and_move_link_by_name() {
+        let mut s = RepoPaletteSettings {
+            assistants: Some(vec![
+                link("A", "https://a.test"),
+                link("B", "https://b.test"),
+                link("C", "https://c.test"),
+            ]),
+            ..Default::default()
+        };
+        move_link(&mut s, LinkList::Assistants, "c", 0).unwrap();
+        let names = |s: &RepoPaletteSettings| {
+            s.assistants
+                .iter()
+                .flatten()
+                .map(|e| e.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&s), ["C", "A", "B"]);
+        move_link(&mut s, LinkList::Assistants, "C", 99).unwrap();
+        assert_eq!(names(&s), ["A", "B", "C"]);
+        assert_eq!(
+            remove_link(&mut s, LinkList::Assistants, "b").unwrap().name,
+            "B"
+        );
+        assert_eq!(names(&s), ["A", "C"]);
+        assert_eq!(
+            remove_link(&mut s, LinkList::Assistants, "zz").unwrap_err(),
+            "No entry named zz"
+        );
+        assert!(remove_link(&mut s, LinkList::SearchEngines, "A")
+            .unwrap_err()
+            .contains("no such list"));
+    }
+
+    #[test]
+    fn add_remove_move_tools_by_prefix() {
+        let mut s = default_repo_settings();
+        add_tool(&mut s, tool("Kibana", "j")).unwrap();
+        let prefixes = |s: &RepoPaletteSettings| {
+            s.tools
+                .iter()
+                .flatten()
+                .map(|t| t.prefix.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(prefixes(&s), ["l", "e", "j"]);
+        assert_eq!(
+            add_tool(&mut s, tool("Again", "j")).unwrap_err(),
+            "Again: >j is already taken by a tool above"
+        );
+        assert_eq!(
+            add_tool(&mut s, tool("Own", "t")).unwrap_err(),
+            "Own: >t is one of the palette’s own prefixes"
+        );
+        move_tool(&mut s, "j", 0).unwrap();
+        assert_eq!(prefixes(&s), ["j", "l", "e"]);
+        assert_eq!(remove_tool(&mut s, "l").unwrap().name, "Tsuga logs");
+        assert_eq!(prefixes(&s), ["j", "e"]);
+        assert_eq!(
+            remove_tool(&mut s, "zz").unwrap_err(),
+            "No tool with the prefix >zz"
+        );
+        assert!(palette_settings_problems(&s).is_empty());
+    }
+
+    #[test]
+    fn sparse_serialize_omits_absent_lists_and_matches_full_layout() {
+        let full = RepoPaletteSettings {
+            search_engines: Some(vec![link("A", "https://a.test")]),
+            assistants: Some(vec![]),
+            tools: Some(vec![tool("Kibana", "j")]),
+        };
+        assert_eq!(
+            serialize_palette_settings_sparse(&full),
+            serialize_palette_settings(&full)
+        );
+        let some = RepoPaletteSettings {
+            tools: Some(vec![]),
+            ..Default::default()
+        };
+        assert_eq!(
+            serialize_palette_settings_sparse(&some),
+            "{\n  \"tools\": []\n}\n"
+        );
+        assert_eq!(
+            serialize_palette_settings_sparse(&RepoPaletteSettings::default()),
+            "{}\n"
         );
     }
 }

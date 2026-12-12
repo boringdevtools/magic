@@ -133,7 +133,7 @@ impl State {
     /// Unmap and destroy the editor window (no event: the app asked for it).
     pub(super) fn close_top(&mut self) {
         if let Some(t) = self.top.take() {
-            self.input.surface_gone(t.surface());
+            self.input.surface_gone(t.surface(), Surface::Toplevel);
             if let Some(f) = t.fractional {
                 f.destroy();
             }
@@ -143,6 +143,8 @@ impl State {
             drop(t.buffers);
             drop(t.window);
         }
+        // Events of the closed window must not reach the next one.
+        self.top_pending.clear();
         super::toplevel::close();
     }
 

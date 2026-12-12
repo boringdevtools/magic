@@ -452,11 +452,16 @@ impl WinitShell {
                 let ev = top.resized(size.width, size.height);
                 self.top_pending.push(ev);
             }
-            WindowEvent::ScaleFactorChanged { .. } => top.window.request_redraw(),
+            WindowEvent::ScaleFactorChanged { .. } => {
+                let size = top.window.surface_size();
+                let ev = top.resized(size.width, size.height);
+                self.top_pending.push(ev);
+            }
             WindowEvent::CloseRequested => self.pending.push(ShellEvent::ToplevelClosed),
             // Destroyed from outside (X11 `XDestroyWindow`, xkill): the editor is gone.
             WindowEvent::Destroyed => {
                 self.top = None;
+                self.top_pending.clear();
                 self.pending.push(ShellEvent::ToplevelClosed);
             }
             other => {
@@ -534,6 +539,8 @@ impl Shell for WinitShell {
     fn close_toplevel(&mut self) {
         self.want_top = None;
         self.top = None;
+        // Events of the closed window must not reach the next one.
+        self.top_pending.clear();
         super::toplevel::close();
     }
 
@@ -662,7 +669,10 @@ impl ApplicationHandler for App<'_> {
             .unwrap_or_default();
         let sh = &mut *self.shell;
         for (to, t) in pasted {
-            sh.emit(to, ShellEvent::Text(t));
+            // A paste for an editor window closed meanwhile is dropped.
+            if to == Surface::Palette || sh.top.is_some() {
+                sh.emit(to, ShellEvent::Text(t));
+            }
         }
         sh.pending.push(ShellEvent::Wake);
         self.flush(el);
@@ -673,6 +683,10 @@ impl ApplicationHandler for App<'_> {
         if sh.top.as_ref().is_some_and(|t| t.id == id) {
             sh.top_event(self.handler, event);
             self.flush(el);
+            return;
+        }
+        // Late events of a dropped window (closed editor, hidden Wayland palette) are ignored.
+        if sh.win.as_ref().is_none_or(|w| w.window.id() != id) {
             return;
         }
         let scale = sh.win.as_ref().map_or(1.0, |w| w.window.scale_factor());
