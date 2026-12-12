@@ -240,6 +240,9 @@ impl Editor {
         if !keep_sticky {
             self.sticky = None;
         }
+        if self.sel != sel0 && self.buf.rev() == rev0 {
+            self.undo.seal();
+        }
         if self.buf.rev() != rev0 {
             self.preedit = None;
             if let Some(f) = &mut self.find {
@@ -316,6 +319,7 @@ impl Editor {
         let l = self.buf.line(line);
         let byte = l.char_indices().nth(col).map_or(l.len(), |(i, _)| i);
         self.sel = Sel::caret(Pos::new(line, snap(l, byte)));
+        self.undo.seal();
         self.reveal();
     }
 
@@ -449,7 +453,15 @@ impl Editor {
     // ---- internals -------------------------------------------------------------------
 
     fn apply_edit(&mut self, e: Edit) -> Edit {
-        let inv = self.buf.apply(e);
+        self.apply_edit_with(e, true)
+    }
+
+    fn apply_edit_with(&mut self, e: Edit, snap: bool) -> Edit {
+        let inv = if snap {
+            self.buf.apply(e)
+        } else {
+            self.buf.apply_exact(e)
+        };
         let old = inv.text.matches('\n').count() + 1;
         let new = inv.end.line - inv.start.line + 1;
         self.layout.splice(inv.start.line, old, new);
@@ -665,7 +677,7 @@ impl Editor {
         let Some(g) = g else { return };
         let mut edits = Vec::with_capacity(g.edits.len());
         for e in g.edits.iter().rev() {
-            edits.push(self.apply_edit(e.clone()));
+            edits.push(self.apply_edit_with(e.clone(), false));
         }
         self.sel = Sel {
             anchor: self.buf.clamp(g.before.anchor),
@@ -1097,6 +1109,36 @@ mod tests {
         e.mark_saved();
         assert!(!e.is_dirty());
         assert_eq!(e.cursor_chars(), (0, 5));
+    }
+
+    #[test]
+    fn undo_combining_mark_and_caret_moves() {
+        let mut e = ed("xe");
+        e.command(Cmd::Move(Motion::DocEnd, false), 0);
+        e.command(ins("\u{301}"), 0);
+        e.command(Cmd::Undo, 0);
+        assert_eq!(e.text(), "xe");
+        e.command(Cmd::Redo, 0);
+        assert_eq!(e.text(), "xe\u{301}");
+        let mut e = ed("");
+        e.command(ins("a"), 0);
+        e.command(Cmd::Move(Motion::Home, false), 10);
+        e.command(Cmd::Move(Motion::End, false), 20);
+        e.command(ins("b"), 30);
+        e.command(Cmd::Undo, 40);
+        assert_eq!(e.text(), "a");
+    }
+
+    #[test]
+    fn find_current_follows_edits() {
+        let mut e = ed("ab ab ab");
+        e.command(Cmd::Find(FindCmd::Query("ab".into())), 0);
+        e.command(Cmd::Find(FindCmd::Next), 0);
+        e.command(Cmd::Find(FindCmd::Next), 0);
+        e.command(Cmd::Move(Motion::DocStart, false), 0);
+        e.command(ins("zz "), 1);
+        let f = e.frame();
+        assert_eq!(f.find.map(|b| (b.count, b.current)), Some((3, Some(2))));
     }
 
     #[test]

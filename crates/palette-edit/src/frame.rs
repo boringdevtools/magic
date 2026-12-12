@@ -23,7 +23,8 @@ pub struct FrameRow {
     pub kind: LineKind,
     /// Caret as a byte offset into the concatenated span text, if the caret is on this row.
     pub caret: Option<usize>,
-    /// The same caret as a display cell from the row start (IME rect, pointer math).
+    /// The same caret as a display cell from the row start (IME rect, pointer math). May equal
+    /// the text-area width (caret after a full row, preedit at the row end): hosts clamp.
     pub caret_cell: Option<usize>,
     /// Buffer line this row belongs to.
     pub line: usize,

@@ -104,11 +104,22 @@ impl Buffer {
     /// Apply `e` (positions clamped to the buffer and to grapheme boundaries), revision +1;
     /// returns the inverse edit (its `end` is the end of the inserted text).
     pub fn apply(&mut self, e: Edit) -> Edit {
-        let (mut s, mut en) = (self.clamp(e.start), self.clamp(e.end));
+        self.apply_with(e, true)
+    }
+
+    /// Like [`Buffer::apply`] but positions are only clamped to char boundaries, so an inverse
+    /// edit (undo/redo) lands exactly even inside a grapheme cluster.
+    pub(crate) fn apply_exact(&mut self, e: Edit) -> Edit {
+        self.apply_with(e, false)
+    }
+
+    fn apply_with(&mut self, e: Edit, snap: bool) -> Edit {
+        let fix = |b: &Buffer, p: Pos| if snap { b.clamp(p) } else { b.clamp_chars(p) };
+        let (mut s, mut en) = (fix(self, e.start), fix(self, e.end));
         if en < s {
             std::mem::swap(&mut s, &mut en);
         }
-        let removed = self.slice(s, en);
+        let removed = self.slice_exact(s, en);
         let text = normalize(&e.text);
         let pieces: Vec<&str> = text.split('\n').collect();
         let n = pieces.len();
@@ -147,6 +158,16 @@ impl Buffer {
         Pos::new(line, crate::pos::snap(&self.lines[line], p.col))
     }
 
+    fn clamp_chars(&self, p: Pos) -> Pos {
+        let line = p.line.min(self.lines.len() - 1);
+        let l = &self.lines[line];
+        let mut col = p.col.min(l.len());
+        while !l.is_char_boundary(col) {
+            col -= 1;
+        }
+        Pos::new(line, col)
+    }
+
     /// End of the buffer.
     pub fn end(&self) -> Pos {
         let line = self.lines.len() - 1;
@@ -155,7 +176,10 @@ impl Buffer {
 
     /// The text in `a..b` (clamped, `\n` between lines).
     pub fn slice(&self, a: Pos, b: Pos) -> String {
-        let (a, b) = (self.clamp(a), self.clamp(b));
+        self.slice_exact(self.clamp(a), self.clamp(b))
+    }
+
+    fn slice_exact(&self, a: Pos, b: Pos) -> String {
         if b <= a {
             return String::new();
         }
@@ -282,6 +306,16 @@ mod tests {
         assert_eq!(b.text(), "ae\u{301}b", "whole graphemes deleted");
         b.apply(inv);
         assert_eq!(b.text(), s);
+    }
+
+    #[test]
+    fn buffer_exact_inverse_inside_cluster() {
+        let mut b = Buffer::from_text("xe");
+        let inv = b.apply(Edit::insert(p(0, 2), "\u{301}"));
+        assert_eq!(inv.end, p(0, 4));
+        let redo = b.apply_exact(inv);
+        assert_eq!(b.text(), "xe");
+        assert_eq!(redo.text, "\u{301}");
     }
 
     #[test]

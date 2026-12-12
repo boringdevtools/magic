@@ -58,8 +58,11 @@ pub fn find_all(buf: &Buffer, query: &str) -> Vec<(Pos, Pos)> {
                     fold(cs[i + k].1)
                 }) == qc
             });
-            if hit {
-                let end = cs.get(i + q.len()).map_or(line.len(), |&(b, _)| b);
+            let end = cs.get(i + q.len()).map_or(line.len(), |&(b, _)| b);
+            if hit
+                && crate::pos::snap(line, cs[i].0) == cs[i].0
+                && crate::pos::snap(line, end) == end
+            {
                 out.push((Pos::new(li, cs[i].0), Pos::new(li, end)));
                 if out.len() >= MAX_MATCHES {
                     return out;
@@ -169,6 +172,7 @@ mod tests {
             ("a\nb", "a\nb", &[]),
             ("x\u{4e2d}y", "\u{4e2d}", &[(0, 1, 4)]),
             ("ÄÖ äö", "ä", &[(0, 0, 2), (0, 5, 7)]),
+            ("e\u{301} e", "e", &[(0, 4, 5)]),
         ];
         for (t, q, want) in cases {
             assert_eq!(spans(t, q), *want, "{t:?} {q:?}");
