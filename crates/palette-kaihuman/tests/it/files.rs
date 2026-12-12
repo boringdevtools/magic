@@ -202,7 +202,7 @@ fn files_event_prompts_start_with_initial_values_and_bad_answers_say_why() {
         Some("files:add:cal.events.csv"),
         json!({n[0].clone(): "Trip", n[1].clone(): "general", n[2].clone(): "nope"}),
     );
-    assert_eq!(error(&m), "The start date is YYYY-MM-DD");
+    assert_eq!(error(&m), "nope: not a date (YYYY-MM-DD)");
     let m = act(
         &p,
         3,
@@ -423,7 +423,7 @@ fn capture_writes_one_create_only_file_in_the_inbox() {
     );
     // Same millisecond, same words: never overwritten.
     let m = submit(&p, 2, "Hello, \"World\"! thoughts");
-    assert_eq!(error(&m), format!("{path} already exists"));
+    assert_eq!(error(&m), format!("{path}: GitHub answered 422"));
     p.close();
 }
 
@@ -551,7 +551,10 @@ fn business_logs_and_times() {
     assert!(kit.gh.file(".kh/business/time/running.yaml").is_some());
     // One timer at a time, said in the console's words.
     let m = act(&p, 5, "default", Some(&list[0].id), json!({}));
-    assert_eq!(error(&m), "A timer is already running.");
+    assert_eq!(
+        error(&m),
+        "timer: A timer is already running for acme-gmbh."
+    );
 
     let list = items(&main_query(&p, 6, "stop timer"));
     assert_eq!(list[0].id, "business:stop-timer");

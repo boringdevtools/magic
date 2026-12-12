@@ -25,6 +25,7 @@ use crate::braindump::store::{Braindump, Store, suggested_filename};
 use crate::braindump::sync::sync;
 use crate::formats::braindumps::braindump_title;
 use crate::gh::paths::is_idea_path;
+use crate::ops::ideas as ops_ideas;
 use crate::plugin::{Act, Cx, EditorMsg, KMode, Query, Req, item_id};
 
 pub const MODE: &str = "braindumps";
@@ -87,12 +88,21 @@ impl Port for LivePort<'_> {
         if !is_idea_path(path) {
             return Err(format!("Refusing to write {path}"));
         }
-        self.cx.gh()?.write(
-            path,
-            content,
-            None,
-            "Promote a braindump to an idea via the palette",
-        )
+        let slug = path
+            .rsplit('/')
+            .next()
+            .and_then(|n| n.strip_suffix(".md"))
+            .unwrap_or(path);
+        super::run_op(self.cx, |o| {
+            ops_ideas::put_new(
+                o,
+                path,
+                slug,
+                content,
+                "Promote a braindump to an idea via the palette",
+            )
+        })
+        .map(|_| ())
     }
 
     fn copy(&mut self, text: &str) {
