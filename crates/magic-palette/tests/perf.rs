@@ -99,6 +99,23 @@ fn rss_kb(pid: u32) -> Option<u64> {
         .ok()
 }
 
+/// Context switches of every thread of `pid` (a blocked thread that wakes adds at least one).
+fn switches(pid: u32) -> u64 {
+    let Ok(tasks) = std::fs::read_dir(format!("/proc/{pid}/task")) else {
+        return 0;
+    };
+    tasks
+        .flatten()
+        .filter_map(|t| std::fs::read_to_string(t.path().join("status")).ok())
+        .flat_map(|s| {
+            s.lines()
+                .filter(|l| l.contains("ctxt_switches:"))
+                .filter_map(|l| l.split_whitespace().nth(1)?.parse::<u64>().ok())
+                .collect::<Vec<_>>()
+        })
+        .sum()
+}
+
 fn p95(v: &mut [u64]) -> u64 {
     v.sort_unstable();
     v[((v.len() as f64 * 0.95).ceil() as usize).clamp(1, v.len()) - 1]
@@ -140,8 +157,15 @@ fn perf_toggle_and_idle_rss() {
     let sock_path = rt.path().join("magic/palette.sock");
     wait_for("socket", Duration::from_secs(10), || sock_path.exists());
     let send = |c: Cmd| sock::send(&sock_path, &c).expect("socket");
+    // the daemon prewarms (layout + offscreen paint) before it says "ready"
+    let t_ready = Instant::now();
+    wait_for("ready", Duration::from_secs(10), || {
+        std::fs::read_to_string(&log).is_ok_and(|l| l.contains("magic-palette: ready"))
+    });
+    let ready_ms = t_ready.elapsed().as_millis();
+    std::thread::sleep(Duration::from_millis(200));
 
-    // cold: the first show of a fresh daemon (document built, first paint)
+    // cold: the first show of a fresh, idle daemon (surface created, first paint)
     send(Cmd::Toggle);
     wait_for("first show", Duration::from_secs(5), || {
         !show_lines(&log).is_empty()
@@ -166,13 +190,18 @@ fn perf_toggle_and_idle_rss() {
     let warm_p95 = p95(&mut warm);
     std::thread::sleep(Duration::from_millis(300));
     let rss_after_kb = rss_kb(pid).unwrap_or(0);
+    // hidden: no thread of the daemon may wake (no timers, no polling)
+    let before = switches(pid);
+    std::thread::sleep(Duration::from_secs(3));
+    let wakeups = switches(pid) - before;
     send(Cmd::Quit);
 
     let f = factor();
     eprintln!("| metric | value | budget |");
-    eprintln!("| toggle → frame, cold daemon | {cold} ms | 150 ms |");
+    eprintln!("| daemon socket → ready (prewarmed) | {ready_ms} ms | — |");
+    eprintln!("| toggle → frame, first show of a fresh daemon | {cold} ms | 16 ms |");
     eprintln!(
-        "| toggle → frame, warm p95 ({} runs) | {warm_p95} ms | 30 ms |",
+        "| toggle → frame, warm p95 ({} runs) | {warm_p95} ms | 4 ms |",
         warm.len()
     );
     eprintln!(
@@ -180,9 +209,11 @@ fn perf_toggle_and_idle_rss() {
         rss_hidden_kb as f64 / 1024.0,
         rss_after_kb as f64 / 1024.0
     );
+    eprintln!("| wakeups while hidden (3 s, all threads) | {wakeups} | 0 |");
+    assert_eq!(wakeups, 0, "the hidden daemon woke up");
     if !cfg!(debug_assertions) {
-        assert!(cold as f64 <= 150.0 * f, "cold {cold} ms");
-        assert!(warm_p95 as f64 <= 30.0 * f, "warm p95 {warm_p95} ms");
+        assert!(cold as f64 <= 16.0 * f, "cold {cold} ms");
+        assert!(warm_p95 as f64 <= 4.0 * f, "warm p95 {warm_p95} ms");
         assert!(
             (rss_after_kb as f64 / 1024.0) <= 60.0 * f,
             "rss {rss_after_kb} kB"
@@ -396,5 +427,229 @@ mod editor {
                 );
             }
         }
+    }
+}
+
+// ---- palette list: key → pixels in-process (docs/plans/palette-ux-parity.md) ----
+//
+// Engine (500 items, the per-mode cap) → `UiModel` → `PaletteDoc::apply` → `Painter::paint` →
+// the layer shell's composite, per key. No compositor: the numbers are the daemon's own work
+// between an input event and the committed buffer. Run:
+// `cargo test --release -p magic-palette --test perf -- --ignored list --nocapture`.
+
+mod list {
+    use std::time::{Duration, Instant};
+
+    use magic_palette::shell::buffers::{self, Painter, Rect};
+    use magic_palette::ui::doc::PaletteDoc;
+    use magic_palette::ui::theme::{self, Theme};
+    use palette_core::engine::state::Engine;
+    use palette_core::model::PaletteKey;
+    use palette_core::modes::{Mode, ModeMeta, Query, Sink};
+    use palette_core::proto::Item;
+
+    use super::{factor, p95};
+
+    struct Static(ModeMeta, Vec<Item>);
+
+    impl Mode for Static {
+        fn meta(&self) -> &ModeMeta {
+            &self.0
+        }
+        fn query(&mut self, _q: &Query, sink: Sink) {
+            sink.items(self.1.clone());
+        }
+    }
+
+    fn words(i: usize) -> String {
+        const W: &[&str] = &[
+            "alpha", "bravo", "commit", "delta", "echo", "foxtrot", "golf", "hotel", "india",
+            "juliet", "kilo", "lima", "mike", "november", "oscar", "papa",
+        ];
+        format!(
+            "{} {} {} #{i}",
+            W[i % 16],
+            W[(i / 16) % 16],
+            W[(i / 256) % 16]
+        )
+    }
+
+    fn engine() -> Engine {
+        let items: Vec<Item> = (0..500)
+            .map(|i| Item {
+                subtitle: Some(format!("subtitle {i}")),
+                ..Item::new(i.to_string(), words(i))
+            })
+            .collect();
+        let meta = ModeMeta {
+            id: "symbols".into(),
+            prefix: "s".into(),
+            title: "Symbols".into(),
+            ..ModeMeta::default()
+        };
+        let other = ModeMeta {
+            id: "other".into(),
+            prefix: "o".into(),
+            title: "Other".into(),
+            ..ModeMeta::default()
+        };
+        let few: Vec<Item> = (0..20)
+            .map(|i| Item::new(i.to_string(), words(i * 7)))
+            .collect();
+        let mut e = Engine::new(
+            vec![Box::new(Static(meta, items)), Box::new(Static(other, few))],
+            None,
+        );
+        e.show();
+        e
+    }
+
+    struct Stage {
+        doc: PaletteDoc,
+        painter: Painter,
+        canvas: Vec<u8>,
+        scale: f64,
+    }
+
+    impl Stage {
+        fn new(scale: f64) -> Stage {
+            let mut doc = PaletteDoc::new(Theme::Dark, scale as f32).expect("document");
+            let (w, h) = Self::px(scale);
+            buffers::set_viewport(doc.document(), w, h, scale);
+            Stage {
+                doc,
+                painter: Painter::default(),
+                canvas: vec![0; w as usize * h as usize * 4],
+                scale,
+            }
+        }
+        fn px(scale: f64) -> (u32, u32) {
+            buffers::buffer_size(theme::PANEL_W, theme::PANEL_H, scale)
+        }
+        /// One frame of `e`'s model: patch + resolve, paint, composite. Returns (total, patch).
+        fn frame(&mut self, e: &mut Engine) -> (Duration, Duration) {
+            let t = Instant::now();
+            e.poll();
+            let m = e.model();
+            self.doc.apply(&m);
+            let patch = t.elapsed();
+            let (w, h) = Self::px(self.scale);
+            let rgba = self.painter.paint(self.doc.document(), w, h, self.scale);
+            let at = Rect { x: 0, y: 0, w, h };
+            buffers::composite(&mut self.canvas, w as usize * 4, at, rgba, 0);
+            std::hint::black_box(&self.canvas);
+            (t.elapsed(), patch)
+        }
+    }
+
+    struct Run {
+        total: Vec<u64>,
+        patch: Vec<u64>,
+    }
+
+    impl Run {
+        fn new() -> Run {
+            Run {
+                total: Vec::new(),
+                patch: Vec::new(),
+            }
+        }
+        fn push(&mut self, (t, p): (Duration, Duration)) {
+            self.total.push(t.as_micros() as u64);
+            self.patch.push(p.as_micros() as u64);
+        }
+        /// (p50, p95, max) of the total in ms.
+        fn stats(&mut self) -> (f64, f64, f64) {
+            let mut v = self.total.clone();
+            v.sort_unstable();
+            let p50 = v[v.len() / 2] as f64 / 1e3;
+            let max = *v.last().unwrap() as f64 / 1e3;
+            (p50, p95(&mut v) as f64 / 1e3, max)
+        }
+        fn report(&mut self, name: &str) -> (f64, f64, f64) {
+            let (p50, p95v, max) = self.stats();
+            let mut p = self.patch.clone();
+            eprintln!(
+                "| {name} | p50 {p50:.2} ms | p95 {p95v:.2} ms | max {max:.2} ms | patch p95 {:.2} ms |",
+                p95(&mut p) as f64 / 1e3
+            );
+            (p50, p95v, max)
+        }
+    }
+
+    fn key(s: &str) -> PaletteKey {
+        s.parse().unwrap()
+    }
+
+    /// Typing, scrolling and mode switches at `scale`; every frame through the real stack.
+    fn cases(scale: f64) -> Vec<(&'static str, Run)> {
+        let mut st = Stage::new(scale);
+        let mut e = engine();
+        // warm up: first frame (fonts, renderer), then enter the mode
+        st.frame(&mut e);
+        e.insert(">s");
+        st.frame(&mut e);
+        let mut typing = Run::new();
+        for c in "commit delta kilo".chars().cycle().take(120) {
+            if c == ' ' {
+                e.key(key("ctrl+backspace"));
+            } else {
+                e.insert(&c.to_string());
+            }
+            typing.push(st.frame(&mut e));
+        }
+        e.set_text("");
+        st.frame(&mut e);
+        let mut scroll = Run::new();
+        for i in 0..200 {
+            e.key(key(if (i / 50) % 2 == 0 { "down" } else { "up" }));
+            scroll.push(st.frame(&mut e));
+        }
+        let mut page = Run::new();
+        for i in 0..60 {
+            e.key(key(if (i / 15) % 2 == 0 {
+                "pagedown"
+            } else {
+                "pageup"
+            }));
+            page.push(st.frame(&mut e));
+        }
+        let mut switch = Run::new();
+        for i in 0..40 {
+            e.set_text(if i % 2 == 0 { ">o " } else { ">s " });
+            switch.push(st.frame(&mut e));
+        }
+        vec![
+            ("type", typing),
+            ("scroll (arrow)", scroll),
+            ("scroll (page)", page),
+            ("mode switch", switch),
+        ]
+    }
+
+    fn check(scale: f64) {
+        let f = factor();
+        for (name, mut run) in cases(scale) {
+            let (_, p95v, max) = run.report(&format!("list {name} @{scale}"));
+            if !cfg!(debug_assertions) {
+                assert!(
+                    p95v <= 8.0 * f,
+                    "{name} @{scale}: key → pixels p95 {p95v:.2} ms"
+                );
+                assert!(max <= 16.0 * f, "{name} @{scale}: frame max {max:.2} ms");
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "release perf run"]
+    fn perf_list_key_to_pixels_at_1() {
+        check(1.0);
+    }
+
+    #[test]
+    #[ignore = "release perf run"]
+    fn perf_list_key_to_pixels_at_2() {
+        check(2.0);
     }
 }

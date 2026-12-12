@@ -397,6 +397,42 @@ impl App {
         })
     }
 
+    /// Lay out and paint a typical frame offscreen once (fonts, glyph and style caches,
+    /// renderer), so the first `show` of a fresh daemon costs what a warm one does.
+    pub fn prewarm(&mut self) {
+        let rows = (0..palette_core::model::MAX_ROWS)
+            .map(|i| palette_core::model::Row {
+                title: format!("Prewarm row {i} — ÄÖÜ äöü ß 0123456789 ↵ ›"),
+                subtitle: Some("subtitle · https://example.org/path?q=1".into()),
+                section: (i == 0).then(|| "Section".into()),
+                matched: vec![0, 1, 2],
+                hint: Some("↵ open".into()),
+                ..Default::default()
+            })
+            .collect();
+        let m = UiModel {
+            rows,
+            selected: Some(0),
+            status: Some("Status".into()),
+            input: palette_core::model::Input {
+                text: "prewarm".into(),
+                cursor: 7,
+                ..Default::default()
+            },
+            ..UiModel::default()
+        };
+        self.doc.apply(&m);
+        #[cfg(target_os = "linux")]
+        {
+            let (w, h) = (crate::ui::theme::PANEL_W, crate::ui::theme::PANEL_H);
+            let mut p = crate::shell::buffers::Painter::default();
+            p.paint(self.doc.document(), w, h, 1.0);
+        }
+        let m = self.engine.model();
+        self.doc.apply(&m);
+        self.model = m;
+    }
+
     /// Queue a socket command as if it came over the socket (handled on the next wake).
     pub fn enqueue(&self, cmd: Cmd) {
         self.queue.lock().unwrap().push_back(Request {

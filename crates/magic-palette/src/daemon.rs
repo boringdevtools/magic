@@ -219,8 +219,13 @@ pub fn serve(shell: &mut dyn Shell, listener: UnixListener, cfg: AppConfig) -> R
             }
         });
     }
+    let debug = cfg.debug;
     let mut app = App::new(cfg, waker, queue)?;
     app.set_waits(waits);
+    app.prewarm();
+    if debug {
+        eprintln!("magic-palette: ready");
+    }
     let r = shell.run(&mut app);
     app.shutdown();
     r.map(|_| app.report.clone())
