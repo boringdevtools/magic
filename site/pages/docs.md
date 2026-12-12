@@ -382,12 +382,15 @@ magic palette plugin list | update [name] | enable <name> | disable <name> | rem
 magic palette plugin lint [dir]          # check a plugin before you publish it
 magic palette plugin run kaihuman -- login
 magic palette open kaihuman.braindump    # open a plugin view
+magic palette edit notes.md              # a file in the built-in editor, autosaved
+magic palette edit --wait --title Commit "$f"  # blocks until the window closes
 ```
 
 - A plugin is a `plugin.toml`, plus a program for `exec` plugins that speaks JSON lines on stdin/stdout (protocol 1). Declarative plugins (links, static lists) need no process. Installed copies are pinned in `lock.toml` by commit and sha256; an edited copy is refused (exit 4).
 - The default marketplace is this repository (`palette-index.toml`). Its `kaihuman` plugin is built into `magic-palette`: bookmarks, prompts, repos, GitHub, repo files, commands, braindumps, capture, ideas, Claude usage.
 - From the kaihuman palette: the GitHub token keyring entry and the `kaihuman` XDG directories are read as before. Change the bind to `magic palette toggle` and run `magic palette plugin install kaihuman`.
-- Braindumps open in `$VISUAL` or `$EDITOR` in your terminal, in a window titled `kaihuman-braindump`.
+- Braindumps open in the built-in editor: a normal window titled `kaihuman-braindump` (app id `magic-palette`), autosaved 400 ms after you stop typing. Keys: the usual movement and selection keys, Ctrl+Z/Ctrl+Shift+Z, Ctrl+A/C/X/V, Ctrl+F find, Ctrl+S save, Esc close; Ctrl+N new, Ctrl+O switch, Ctrl+Enter copy all, Ctrl+I make an idea; Ctrl+E hands the text to `$VISUAL`/`$EDITOR` in your terminal. `editor = "external"` in `palette.toml` always uses the terminal editor.
+- `magic palette edit <file> [--title T] [--wait]` edits any UTF-8 text file up to 512 KiB in that window (missing = created on the first save; a CRLF file is written back with CRLF; a symlink keeps pointing at its target). A failed save shows in the status line and makes `--wait` exit 1. With `--wait` it works as `EDITOR`, e.g. `EDITOR="magic palette edit --wait" kh file edit notes/todo.md` or `git config core.editor "magic palette edit --wait"`.
 - `marketplace add` takes the name from the URL and follows the default branch. Editing `palette.toml` from the CLI keeps other keys but drops comments.
 - Exit codes: 0 ok, 1 error, 2 usage, 4 integrity (lock or sha256 mismatch).
 

@@ -232,3 +232,26 @@ seat, real IME popup position, fractional scale on the toplevel, multi-monitor m
 GNOME/X11/macOS/Windows; font fallback rows that are not on the cell grid (CJK in a non-monospace
 fallback: caret stays right because it is inline, wrap column may be off by a cell); strip repaint
 estimate until E5.2; drag selection auto-scroll speed; bidirectional text (rows are LTR only).
+
+## 9. Results (S5: E4.2, E5.1, E7, E8)
+
+Measured 2026-12-12, release, 4 vCPU, headless sway (pixman), 760x520 @1:
+
+| Metric                                  | Budget       | Result                                       |
+| --------------------------------------- | ------------ | -------------------------------------------- |
+| Open view → first frame                 | ≤ 100 ms     | 4.3 ms (open → toplevel in tree 59 ms, cold) |
+| Key → pixels (key dispatched → commit)  | ≤ 16 ms p95  | p50 10.5, p95 19.1, max 20.0 ms: **miss**    |
+| Typed → braindump file (debounce incl.) | ≈ 400 ms     | 407 ms                                       |
+| `magic-palette` growth / `magic` growth | ≤ 0.5 MB / 0 | +0.24 MB (48.74 MB) / 0 (no palette-edit)    |
+
+- Key → pixels counts the wait for the previous frame callback (one paint per compositor frame),
+  so p95 lands one frame interval over the paint cost (~5 ms at this size, E2.2). Inside the CI
+  factor (3x). E5.2 (strip repaint) not done: it only matters for maximised 4K windows.
+- Deviations: the toplevel keeps the manifest title (a plugin `title` would break
+  `title:^(kaihuman-braindump)$` float rules; `Shell::set_toplevel_title` stays unused);
+  `edit` refuses > 512 KiB (`palette_edit::MAX_TEXT`), not 1 MiB; `--wait` waiters are answered
+  on close, on `$EDITOR` exit after Ctrl+E, or on daemon quit; `open plugin.view` on a cold daemon
+  now loads plugins and waits for the plugin's `ready` (the host dropped the `open` before).
+- `kh file edit` needs no change: it runs `sh -c "$EDITOR \"$1\""`, so
+  `EDITOR="magic palette edit --wait"` works.
+- Still unverified: everything in section 8; the e2e drives only headless sway with wtype.
