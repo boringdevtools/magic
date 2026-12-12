@@ -248,9 +248,16 @@ impl KeyStore for OsKeys {
     }
 }
 
+/// The mock (`MAGIC_PALETTE_MOCK` set and non-empty) must never touch the real keyring.
+pub(crate) fn os_keyring_allowed(mock_env: Option<&str>) -> bool {
+    mock_env.is_none_or(str::is_empty)
+}
+
 /// The real keyring when this build has one, else [`NoKeyring`].
 fn default_keys() -> Arc<dyn KeyStore> {
-    if crate::fx::secret::os_store().is_some() {
+    if os_keyring_allowed(std::env::var("MAGIC_PALETTE_MOCK").ok().as_deref())
+        && crate::fx::secret::os_store().is_some()
+    {
         Arc::new(OsKeys::new(crate::fx::secret::os_store))
     } else {
         Arc::new(NoKeyring)
@@ -499,6 +506,13 @@ mod tests {
             text: format!("{target} text"),
             detected_source: src.into(),
         }
+    }
+
+    #[test]
+    fn mock_env_never_uses_the_os_keyring() {
+        assert!(os_keyring_allowed(None));
+        assert!(os_keyring_allowed(Some("")));
+        assert!(!os_keyring_allowed(Some("1")));
     }
 
     #[test]
