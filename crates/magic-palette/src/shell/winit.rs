@@ -9,7 +9,9 @@
 //! the first of `wl-paste -n`, `xclip -o -selection clipboard`, `xsel -b -o`, `pbpaste`,
 //! `powershell Get-Clipboard` that works. A missing `libxkbcommon-x11` makes winit panic while
 //! creating the event loop; [`WinitShell::new`] turns that into an error with the install line.
-//! Owner: T1.6 (docs/plans/palette-3-plan.md).
+//! The built-in editor window is a second window (`toplevel_winit.rs`); window events are routed
+//! by `WindowId`, input of either window through [`WinitShell::input`].
+//! Owner: T1.6 (docs/plans/palette-3-plan.md), E3.2 (docs/plans/palette-editor-plan.md).
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -30,7 +32,8 @@ use winit::window::{
     WindowId, WindowLevel,
 };
 
-use super::{Flow, Handler, NAMESPACE, Shell, ShellEvent, Surface, Toplevel, Wake};
+use super::toplevel_winit::{TopWin, is_builtin};
+use super::{Flow, Handler, ImeRect, NAMESPACE, Shell, ShellEvent, Surface, Toplevel, Wake};
 
 /// Window size in logical px = the UI document (`ui::theme`, 720 x 460; kaihuman used 620 x 420).
 pub use crate::ui::theme::{PANEL_H as HEIGHT, PANEL_W as WIDTH};
@@ -195,10 +198,19 @@ pub struct WinitShell {
     cursor: PhysicalPosition<f64>,
     pending: Vec<ShellEvent>,
     exit: bool,
-    /// Clipboard text read by a paste thread, delivered on the next proxy wake.
-    pasted: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Clipboard text read by a paste thread (with the surface that asked), delivered on the
+    /// next proxy wake.
+    pasted: Arc<std::sync::Mutex<Vec<(Surface, String)>>>,
     /// Last paint duration (tests / perf).
     pub last_paint: std::time::Duration,
+    /// The built-in editor window.
+    top: Option<TopWin>,
+    /// `open_toplevel` called: create the editor window in the next callback.
+    want_top: Option<Toplevel>,
+    /// Events for `Handler::toplevel_event`.
+    top_pending: Vec<ShellEvent>,
+    /// Last editor window paint duration.
+    pub top_last_paint: std::time::Duration,
 }
 
 impl WinitShell {
@@ -245,6 +257,10 @@ impl WinitShell {
             exit: false,
             pasted: Arc::default(),
             last_paint: Default::default(),
+            top: None,
+            want_top: None,
+            top_pending: Vec::new(),
+            top_last_paint: Default::default(),
         })
     }
 
@@ -333,17 +349,25 @@ impl WinitShell {
         self.last_paint = t0.elapsed();
     }
 
-    fn key(&mut self, key: &WKey, text: Option<&str>) {
+    /// Queue `ev` for the handler of `to`.
+    fn emit(&mut self, to: Surface, ev: ShellEvent) {
+        match to {
+            Surface::Palette => self.pending.push(ev),
+            Surface::Toplevel => self.top_pending.push(ev),
+        }
+    }
+
+    fn key(&mut self, to: Surface, key: &WKey, text: Option<&str>) {
         match map(key, self.mods, text) {
-            Some(Mapped::Key(k)) => self.pending.push(ShellEvent::Key(k)),
-            Some(Mapped::Text(t)) => self.pending.push(ShellEvent::Text(t)),
+            Some(Mapped::Key(k)) => self.emit(to, ShellEvent::Key(k)),
+            Some(Mapped::Text(t)) => self.emit(to, ShellEvent::Text(t)),
             // Off the event-loop thread: a slow clipboard tool must not freeze the palette.
             Some(Mapped::Paste) => {
                 let (pasted, proxy) = (self.pasted.clone(), self.proxy.clone());
                 std::thread::spawn(move || {
                     if let Some(t) = read_clipboard() {
                         if let Ok(mut p) = pasted.lock() {
-                            p.push(t);
+                            p.push((to, t));
                         }
                         proxy.wake_up();
                     }
@@ -353,9 +377,92 @@ impl WinitShell {
         }
     }
 
-    fn logical(&self, p: PhysicalPosition<f64>) -> (f32, f32) {
-        let s = self.win.as_ref().map_or(1.0, |w| w.window.scale_factor());
-        ((p.x / s) as f32, (p.y / s) as f32)
+    /// Input shared by both windows (keys, IME, pointer, wheel) for surface `to` at `scale`;
+    /// `false` = not an input event.
+    fn input(&mut self, to: Surface, scale: f64, event: WindowEvent) -> bool {
+        let logical = |p: PhysicalPosition<f64>| ((p.x / scale) as f32, (p.y / scale) as f32);
+        match event {
+            WindowEvent::ModifiersChanged(m) => self.mods = mods(m.state()),
+            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
+                self.key(to, &event.logical_key, event.text.as_deref());
+            }
+            WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
+                self.emit(to, ShellEvent::Preedit { text, cursor })
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => self.emit(to, ShellEvent::Text(text)),
+            WindowEvent::PointerMoved { position, .. } => {
+                if to == Surface::Palette {
+                    self.cursor = position;
+                }
+                let (x, y) = logical(position);
+                self.emit(
+                    to,
+                    ShellEvent::Pointer {
+                        x,
+                        y,
+                        pressed: None,
+                    },
+                );
+            }
+            WindowEvent::PointerButton {
+                state,
+                button,
+                position,
+                ..
+            } if button.clone().mouse_button() == Some(MouseButton::Left) => {
+                if to == Surface::Palette {
+                    self.cursor = position;
+                }
+                let (x, y) = logical(position);
+                self.emit(
+                    to,
+                    ShellEvent::Pointer {
+                        x,
+                        y,
+                        pressed: Some(state == ElementState::Pressed),
+                    },
+                );
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let lines = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => -y,
+                    MouseScrollDelta::PixelDelta(p) => (-p.y / 15.0) as f32,
+                    _ => 0.0,
+                };
+                if lines != 0.0 {
+                    self.emit(to, ShellEvent::Scroll(lines));
+                }
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    /// Events of the editor window.
+    fn top_event(&mut self, handler: &mut dyn Handler, event: WindowEvent) {
+        let Some(top) = self.top.as_mut() else { return };
+        let scale = top.scale();
+        match event {
+            WindowEvent::RedrawRequested => {
+                if let Some(d) = top.paint(handler) {
+                    self.top_last_paint = d;
+                }
+            }
+            WindowEvent::SurfaceResized(size) => {
+                let ev = top.resized(size.width, size.height);
+                self.top_pending.push(ev);
+            }
+            WindowEvent::ScaleFactorChanged { .. } => top.window.request_redraw(),
+            WindowEvent::CloseRequested => self.pending.push(ShellEvent::ToplevelClosed),
+            // Destroyed from outside (X11 `XDestroyWindow`, xkill): the editor is gone.
+            WindowEvent::Destroyed => {
+                self.top = None;
+                self.pending.push(ShellEvent::ToplevelClosed);
+            }
+            other => {
+                self.input(Surface::Toplevel, scale, other);
+            }
+        }
     }
 }
 
@@ -391,10 +498,17 @@ impl Shell for WinitShell {
     }
 
     fn redraw(&mut self, surface: Surface) {
-        if surface == Surface::Palette
-            && let Some(w) = &self.win
-        {
-            w.window.request_redraw();
+        match surface {
+            Surface::Palette => {
+                if let Some(w) = &self.win {
+                    w.window.request_redraw();
+                }
+            }
+            Surface::Toplevel => {
+                if let Some(t) = &self.top {
+                    t.window.request_redraw();
+                }
+            }
         }
     }
 
@@ -403,11 +517,52 @@ impl Shell for WinitShell {
     }
 
     fn open_toplevel(&mut self, spec: &Toplevel) -> Result<()> {
-        super::toplevel::open(spec)
+        if !is_builtin(spec) {
+            return super::toplevel::open(spec);
+        }
+        // One editor window at a time: an open one is retitled and raised.
+        match &self.top {
+            Some(t) => {
+                t.window.set_title(&spec.title);
+                t.window.focus_window();
+            }
+            None => self.want_top = Some(spec.clone()),
+        }
+        Ok(())
     }
 
     fn close_toplevel(&mut self) {
+        self.want_top = None;
+        self.top = None;
         super::toplevel::close();
+    }
+
+    fn set_toplevel_title(&mut self, title: &str) {
+        if let Some(t) = &self.top {
+            t.window.set_title(title);
+        } else if let Some(w) = self.want_top.as_mut() {
+            w.title = title.to_string();
+        }
+    }
+
+    fn ime_rect(&mut self, rect: ImeRect) {
+        match rect.surface {
+            Surface::Toplevel => {
+                if let Some(t) = &self.top {
+                    t.ime_rect(rect);
+                }
+            }
+            Surface::Palette => {
+                if let Some(w) = &self.win {
+                    let _ = w.window.request_ime_update(ImeRequest::Update(
+                        ImeRequestData::default().with_cursor_area(
+                            winit::dpi::LogicalPosition::new(rect.x, rect.y).into(),
+                            LogicalSize::new(rect.w.max(1), rect.h.max(1)).into(),
+                        ),
+                    ));
+                }
+            }
+        }
     }
 
     fn run(&mut self, handler: &mut dyn Handler) -> Result<()> {
@@ -433,19 +588,19 @@ struct App<'a> {
 impl App<'_> {
     /// Deliver queued events, then do what the handler asked for (window creation needs `el`).
     fn flush(&mut self, el: &dyn ActiveEventLoop) {
-        loop {
-            let events = std::mem::take(&mut self.shell.pending);
-            if events.is_empty() {
-                break;
-            }
-            for ev in events {
-                if self.handler.event(self.shell, ev) == Flow::Exit {
-                    self.shell.exit = true;
+        self.deliver();
+        if let Some(spec) = self.shell.want_top.take()
+            && self.shell.top.is_none()
+            && !self.shell.exit
+        {
+            match TopWin::create(el, &spec) {
+                Ok((top, resized)) => {
+                    self.shell.top = Some(top);
+                    self.shell.top_pending.push(resized);
                 }
+                Err(e) => eprintln!("magic-palette: editor window: {e:#}"),
             }
-            if self.shell.exit {
-                break;
-            }
+            self.deliver();
         }
         if self.shell.want_window && self.shell.win.is_none() && !self.shell.exit {
             self.shell.want_window = false;
@@ -463,7 +618,32 @@ impl App<'_> {
         }
         if self.shell.exit {
             self.shell.win = None;
+            self.shell.top = None;
             el.exit();
+        }
+    }
+
+    /// Hand queued palette and editor events to the handler until none are left.
+    fn deliver(&mut self) {
+        loop {
+            let events = std::mem::take(&mut self.shell.pending);
+            let top = std::mem::take(&mut self.shell.top_pending);
+            if events.is_empty() && top.is_empty() {
+                break;
+            }
+            for ev in events {
+                if self.handler.event(self.shell, ev) == Flow::Exit {
+                    self.shell.exit = true;
+                }
+            }
+            for ev in top {
+                if self.handler.toplevel_event(self.shell, ev) == Flow::Exit {
+                    self.shell.exit = true;
+                }
+            }
+            if self.shell.exit {
+                break;
+            }
         }
     }
 }
@@ -474,20 +654,28 @@ impl ApplicationHandler for App<'_> {
     }
 
     fn proxy_wake_up(&mut self, el: &dyn ActiveEventLoop) {
-        let pasted: Vec<String> = self
+        let pasted: Vec<(Surface, String)> = self
             .shell
             .pasted
             .lock()
             .map(|mut p| p.drain(..).collect())
             .unwrap_or_default();
         let sh = &mut *self.shell;
-        sh.pending.extend(pasted.into_iter().map(ShellEvent::Text));
+        for (to, t) in pasted {
+            sh.emit(to, ShellEvent::Text(t));
+        }
         sh.pending.push(ShellEvent::Wake);
         self.flush(el);
     }
 
-    fn window_event(&mut self, el: &dyn ActiveEventLoop, _: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, el: &dyn ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let sh = &mut *self.shell;
+        if sh.top.as_ref().is_some_and(|t| t.id == id) {
+            sh.top_event(self.handler, event);
+            self.flush(el);
+            return;
+        }
+        let scale = sh.win.as_ref().map_or(1.0, |w| w.window.scale_factor());
         match event {
             WindowEvent::RedrawRequested => {
                 if sh.visible {
@@ -525,48 +713,9 @@ impl ApplicationHandler for App<'_> {
                     sh.pending.push(ShellEvent::Outside);
                 }
             }
-            WindowEvent::ModifiersChanged(m) => sh.mods = mods(m.state()),
-            WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                sh.key(&event.logical_key, event.text.as_deref());
+            other => {
+                sh.input(Surface::Palette, scale, other);
             }
-            WindowEvent::Ime(Ime::Preedit(text, cursor)) => {
-                sh.pending.push(ShellEvent::Preedit { text, cursor })
-            }
-            WindowEvent::Ime(Ime::Commit(text)) => sh.pending.push(ShellEvent::Text(text)),
-            WindowEvent::PointerMoved { position, .. } => {
-                sh.cursor = position;
-                let (x, y) = sh.logical(position);
-                sh.pending.push(ShellEvent::Pointer {
-                    x,
-                    y,
-                    pressed: None,
-                });
-            }
-            WindowEvent::PointerButton {
-                state,
-                button,
-                position,
-                ..
-            } if button.clone().mouse_button() == Some(MouseButton::Left) => {
-                sh.cursor = position;
-                let (x, y) = sh.logical(position);
-                sh.pending.push(ShellEvent::Pointer {
-                    x,
-                    y,
-                    pressed: Some(state == ElementState::Pressed),
-                });
-            }
-            WindowEvent::MouseWheel { delta, .. } => {
-                let lines = match delta {
-                    MouseScrollDelta::LineDelta(_, y) => -y,
-                    MouseScrollDelta::PixelDelta(p) => (-p.y / 15.0) as f32,
-                    _ => 0.0,
-                };
-                if lines != 0.0 {
-                    sh.pending.push(ShellEvent::Scroll(lines));
-                }
-            }
-            _ => {}
         }
         self.flush(el);
     }
