@@ -8,17 +8,24 @@ const PROMPT: &str = "msh❯ ";
 struct Sh {
     p: Pty,
     prompts: usize,
+    _state: tempfile::TempDir, // history file stays out of $HOME
 }
 
 impl Sh {
     fn start() -> Option<Sh> {
+        let state = tempfile::tempdir().unwrap();
         let env = [
             ("MSH_CONFIG", "/dev/null"),
             ("MSH_NO_ATUIN", "1"),
             ("TERM", "xterm"),
+            ("XDG_STATE_HOME", state.path().to_str().unwrap()),
         ];
         let p = Pty::spawn(&[], &env, 24, 80)?;
-        let mut s = Sh { p, prompts: 0 };
+        let mut s = Sh {
+            p,
+            prompts: 0,
+            _state: state,
+        };
         s.prompt();
         Some(s)
     }
@@ -171,7 +178,7 @@ fn jobs_background_and_bg() {
 fn jobs_ctrl_c_at_prompt_and_failed_spawn() {
     let Some(mut s) = Sh::start() else { return };
     s.send(b"\x03");
-    settle();
+    s.prompt(); // the editor (T6) starts a new prompt after ^C
     s.line("echo alive");
     assert!(s.tail().contains("alive"));
     s.line("true | /nonexistent | cat");

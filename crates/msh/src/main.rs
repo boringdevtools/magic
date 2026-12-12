@@ -88,8 +88,25 @@ fn main() -> ExitCode {
         Ok(Mode::Interactive) => {
             let tty = std::io::stdin().is_terminal() && std::io::stderr().is_terminal();
             let mut sh = Shell::new(tty, vec!["msh".into()]);
-            configure(&mut sh);
-            ExitCode::from(repl(&mut sh, &mut CookedReader::default(), tty) as u8)
+            let cfg = configure(&mut sh);
+            let exit_at_prompt = std::env::var_os("MSH_EXIT_AT_PROMPT").is_some_and(|v| v == "1");
+            let st = if tty {
+                let hist = history::History::spawn_load(
+                    history_path(&sh.vars),
+                    cfg.map_or(10000, |c| c.history.size),
+                );
+                let mut ed = editor::Editor::default();
+                ed.exit_at_prompt = exit_at_prompt;
+                repl(&mut sh, &mut ed, &hist, true)
+            } else {
+                repl(
+                    &mut sh,
+                    &mut CookedReader::default(),
+                    &history::History::new(vec![]),
+                    false,
+                )
+            };
+            ExitCode::from(st as u8)
         }
         Ok(Mode::Check) => check(),
         Ok(Mode::Stats) => unimplemented!("msh: --stats is T9"),
@@ -100,8 +117,18 @@ fn main() -> ExitCode {
     }
 }
 
+/// `$XDG_STATE_HOME/magic/msh/history`, else `~/.local/state/magic/msh/history`.
+fn history_path(env: &std::collections::BTreeMap<String, String>) -> std::path::PathBuf {
+    let base = match env.get("XDG_STATE_HOME").filter(|p| !p.is_empty()) {
+        Some(x) => std::path::PathBuf::from(x),
+        None => std::path::PathBuf::from(env.get("HOME").cloned().unwrap_or_default())
+            .join(".local/state"),
+    };
+    base.join("magic/msh/history")
+}
+
 /// Config → shell state: `[env]`, `path`, aliases, fns, fallback. D6: errors only warn.
-fn configure(sh: &mut Shell) {
+fn configure(sh: &mut Shell) -> Option<config::Config> {
     let path = config::config_path(&sh.vars);
     let cfg = match config::Config::load(&path) {
         Ok((cfg, warnings)) => {
@@ -110,15 +137,19 @@ fn configure(sh: &mut Shell) {
             }
             cfg
         }
-        Err(e) => return eprintln!("msh: config: {e}"),
+        Err(e) => {
+            eprintln!("msh: config: {e}");
+            return None;
+        }
     };
     match config::apply_env(&cfg, &sh.vars) {
         Ok(kv) => sh.vars.extend(kv),
         Err(e) => eprintln!("msh: config: {}: {e}", path.display()),
     }
-    sh.aliases = cfg.alias;
-    sh.fns = cfg.fns;
-    sh.fallback = cfg.fallback;
+    sh.aliases = cfg.alias.clone();
+    sh.fns = cfg.fns.clone();
+    sh.fallback = cfg.fallback.clone();
+    Some(cfg)
 }
 
 /// `msh --check`: load the config, parse every alias and native fn body; 0 or 1.
@@ -215,9 +246,25 @@ impl editor::LineReader for CookedReader {
     }
 }
 
-/// Read-eval loop. Lines are joined while `parse::incomplete` (D7). Returns the exit status.
-fn repl(sh: &mut Shell, rd: &mut CookedReader, tty: bool) -> i32 {
+/// No completer until T8/T9 wire one.
+struct NoComplete;
+impl complete::Complete for NoComplete {
+    fn complete(&mut self, _: &str, _: usize) -> complete::Candidates {
+        complete::Candidates
+    }
+}
+
+/// Read-eval loop. Lines are joined while `parse::incomplete` (D7; the editor joins them itself).
+/// Returns the exit status.
+fn repl(
+    sh: &mut Shell,
+    rd: &mut dyn editor::LineReader,
+    hist: &history::History,
+    tty: bool,
+) -> i32 {
     let exit_at_prompt = std::env::var_os("MSH_EXIT_AT_PROMPT").is_some_and(|v| v == "1");
+    let (_tx, rx) = std::sync::mpsc::channel();
+    let mut generation = 0;
     let mut buf = String::new();
     loop {
         if sh.jobs.hup.load(Ordering::Relaxed) {
@@ -226,12 +273,23 @@ fn repl(sh: &mut Shell, rd: &mut CookedReader, tty: bool) -> i32 {
         if buf.is_empty() {
             sh.jobs.reap();
         }
-        let prompt = match (tty, buf.is_empty()) {
+        let p = match (tty, buf.is_empty()) {
             (false, _) => "",
             (true, true) => "msh❯ ",
             (true, false) => "> ",
         };
-        let r = rd.read(prompt);
+        let prompt = |_w: u16| prompt::PromptText {
+            lines: vec![p.to_string()],
+            width_last: editor::render::visible_width(p),
+        };
+        generation += 1;
+        let r = rd.read_line(&mut editor::ReadCx {
+            prompt: &prompt,
+            history: hist,
+            complete: &mut NoComplete,
+            rx: &rx,
+            generation,
+        });
         if exit_at_prompt && tty {
             return 0;
         }
@@ -262,7 +320,9 @@ fn repl(sh: &mut Shell, rd: &mut CookedReader, tty: bool) -> i32 {
         if text.split_whitespace().next() != Some("exit") {
             sh.jobs.warned = false; // D10: warn again after any other command
         }
-        sh.run_text(text.trim_end_matches('\n'));
+        let text = text.trim_end_matches('\n');
+        hist.add(text);
+        sh.run_text(text);
         if sh.exit.is_some() {
             break;
         }

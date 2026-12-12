@@ -1,3 +1,4 @@
+mod editor;
 mod jobs;
 mod pty;
 mod script;
