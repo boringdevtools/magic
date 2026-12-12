@@ -653,3 +653,168 @@ mod list {
         check(2.0);
     }
 }
+
+// ---- palette on headless sway: presented frames (docs/plans/palette-ux-parity.md) ----
+//
+// The real daemon parts in-process (`App` + `LayerShell`, built-in modes, no plugins): show →
+// frame callback, and key (wtype) → the committed buffer showing it, from the shell's stats.
+// [GUI] needs `sway` and `wtype`; missing = skip.
+
+#[cfg(target_os = "linux")]
+mod presented {
+    use std::time::{Duration, Instant};
+
+    use magic_palette::app::{App, AppConfig, Queue, RecordFx};
+    use magic_palette::shell::Shell;
+    use magic_palette::shell::layer::LayerShell;
+    use palette_core::paths::{Env, Paths};
+    use palette_core::settings::Settings;
+    use palette_core::sock::{Cmd, Request};
+
+    use super::{factor, have, p95, sway, wait_for};
+
+    fn ms(d: Duration) -> u64 {
+        d.as_micros() as u64
+    }
+
+    fn stats_line(name: &str, v: &[Duration]) -> (f64, f64, f64) {
+        let mut u: Vec<u64> = v.iter().copied().map(ms).collect();
+        u.sort_unstable();
+        let p50 = u[u.len() / 2] as f64 / 1e3;
+        let max = *u.last().unwrap() as f64 / 1e3;
+        let p = p95(&mut u) as f64 / 1e3;
+        eprintln!(
+            "| {name} ({} samples) | p50 {p50:.2} ms | p95 {p:.2} ms | max {max:.2} ms |",
+            v.len()
+        );
+        (p50, p, max)
+    }
+
+    #[test]
+    #[ignore = "release perf run [GUI]"]
+    fn perf_presented_show_and_keys() {
+        if !have("wtype") {
+            eprintln!("skip: wtype not installed");
+            return;
+        }
+        let rt = tempfile::tempdir().unwrap();
+        let Some((_sway, display)) = sway(rt.path()) else {
+            return;
+        };
+        let socket = rt.path().join(&display);
+        let root = tempfile::tempdir().unwrap();
+        let p = |s: &str| Some(root.path().join(s).to_string_lossy().into_owned());
+        let paths = Paths::from(&Env {
+            home: p("home"),
+            config: p("config"),
+            data: p("data"),
+            state: p("state"),
+            cache: p("cache"),
+            runtime: p("run"),
+            uid: 0,
+        });
+        let queue = Queue::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let q = queue.clone();
+        let thread = std::thread::spawn(move || {
+            let mut shell = LayerShell::connect_socket(&socket).expect("layer shell");
+            let cfg = AppConfig {
+                paths,
+                settings: Settings::new(),
+                fx: Box::new(RecordFx::default()),
+                plugins: false,
+                exe: None,
+                debug: false,
+            };
+            let mut app = App::new(cfg, shell.waker(), q).expect("app");
+            app.prewarm();
+            tx.send((shell.waker(), shell.stats())).unwrap();
+            shell.run(&mut app).expect("run");
+        });
+        let (waker, stats) = rx.recv().unwrap();
+        let send = |cmd: Cmd| {
+            queue.lock().unwrap().push_back(Request {
+                cmd,
+                sent_at_ms: palette_core::sock::now_ms(),
+            });
+            waker.wake();
+        };
+        let shows = || stats.lock().unwrap().show_to_frame.len();
+
+        // first show of a prewarmed app: surface, configure, paint, frame callback
+        send(Cmd::Show);
+        wait_for("first frame", Duration::from_secs(5), || shows() >= 1);
+        let cold = stats.lock().unwrap().show_to_frame[0];
+        let cold_commit = stats.lock().unwrap().show_to_commit[0];
+        for i in 0..20 {
+            send(Cmd::Hide);
+            std::thread::sleep(Duration::from_millis(30));
+            send(Cmd::Show);
+            wait_for("warm frame", Duration::from_secs(5), || shows() >= i + 2);
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let warm: Vec<Duration> = stats.lock().unwrap().show_to_frame[1..].to_vec();
+        let warm_commit: Vec<Duration> = stats.lock().unwrap().show_to_commit[1..].to_vec();
+
+        // typing and moving: one wtype run (first key after its keymap: `-s 500`)
+        let before_keys = stats.lock().unwrap().key_to_paint.len();
+        let before_paints = stats.lock().unwrap().paints.len();
+        let mut args: Vec<String> = ["-s", "500", "-d", "40", ">s commit delta"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        for k in [
+            "Down",
+            "Down",
+            "Down",
+            "Up",
+            "Next",
+            "Prior",
+            "BackSpace",
+            "BackSpace",
+        ] {
+            args.extend(["-k".to_string(), k.to_string()]);
+        }
+        let out = std::process::Command::new("wtype")
+            .args(&args)
+            .env("XDG_RUNTIME_DIR", rt.path())
+            .env("WAYLAND_DISPLAY", &display)
+            .output()
+            .expect("wtype");
+        assert!(out.status.success(), "wtype: {out:?}");
+        let t = Instant::now();
+        while stats.lock().unwrap().key_to_paint.len() < before_keys + 10
+            && t.elapsed() < Duration::from_secs(5)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(Duration::from_millis(200));
+        let (keys, paints) = {
+            let s = stats.lock().unwrap();
+            (
+                s.key_to_paint[before_keys..].to_vec(),
+                s.paints[before_paints..].to_vec(),
+            )
+        };
+        send(Cmd::Quit);
+        thread.join().unwrap();
+
+        eprintln!("| metric (presented, headless sway 1920x1080@1) | p50 | p95 | max |");
+        // Ours: surface + configure round trip + paint + commit. The frame callback adds the
+        // compositor's wait for its next refresh (60 Hz here), which no client can avoid.
+        let (c50, _, _) = stats_line("show → buffer committed, first show", &[cold_commit]);
+        let (_, w95, _) = stats_line("show → buffer committed, warm", &warm_commit);
+        stats_line("show → frame callback, first show", &[cold]);
+        stats_line("show → frame callback, warm", &warm);
+        let (_, k95, _) = stats_line("key → buffer committed", &keys);
+        let (_, _, pmax) = stats_line("paint while typing", &paints);
+        assert!(keys.len() >= 10, "{} key samples", keys.len());
+        if !cfg!(debug_assertions) {
+            let f = factor();
+            assert!(c50 <= 16.0 * f, "first show {c50:.2} ms");
+            assert!(w95 <= 4.0 * f, "warm show p95 {w95:.2} ms");
+            assert!(k95 <= 8.0 * f, "key → paint p95 {k95:.2} ms");
+            assert!(pmax <= 16.0 * f, "paint max {pmax:.2} ms");
+        }
+    }
+}

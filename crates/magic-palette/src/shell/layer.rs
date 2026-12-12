@@ -64,6 +64,8 @@ use super::{Flow, Handler, ImeRect, NAMESPACE, Shell, ShellEvent, Surface, Tople
 pub struct Stats {
     /// `show()` → first frame callback (frame presented), per show.
     pub show_to_frame: Vec<Duration>,
+    /// `show()` → first buffer committed (configure round trip + paint), per show.
+    pub show_to_commit: Vec<Duration>,
     /// Frames committed since start.
     pub frames: u64,
     /// Last paint (resolve + paint + composite) duration.
@@ -76,6 +78,18 @@ pub struct Stats {
     pub top_last_paint: Duration,
     /// Editor toplevel: key or text event dispatched → the buffer showing it committed.
     pub top_key_to_paint: Vec<Duration>,
+    /// Palette: key / text / scroll event received → the buffer showing it committed.
+    pub key_to_paint: Vec<Duration>,
+    /// Palette: every paint (resolve + paint + composite) duration.
+    pub paints: Vec<Duration>,
+}
+
+/// Long-running daemon: keep the newest samples only.
+fn push_capped(v: &mut Vec<Duration>, d: Duration) {
+    if v.len() >= 4096 {
+        v.drain(..2048);
+    }
+    v.push(d);
 }
 
 /// User data for the protocol objects SCTK does not wrap (dispatched via `Dispatch2`).
@@ -109,6 +123,8 @@ pub(super) struct Surf {
     frac_scale: Option<f64>,
     frame_pending: bool,
     shown_at: Option<Instant>,
+    /// A buffer was committed since `show()`.
+    committed: bool,
 }
 
 impl Surf {
@@ -134,6 +150,9 @@ pub struct State {
     viewporter: Option<WpViewporter>,
     pub(super) input: Input,
     pub(super) surf: Option<Surf>,
+    /// shm pool and buffers of the last hidden surface, reused by the next show (no new
+    /// memfd, backdrop already filled).
+    spare: Option<(SlotPool, Vec<Slot>)>,
     /// The built-in editor window (`toplevel_layer.rs`).
     pub(super) top: Option<Top>,
     /// Events for the handler, drained after each dispatch.
@@ -204,6 +223,7 @@ impl LayerShell {
             viewporter,
             input,
             surf: None,
+            spare: None,
             top: None,
             pending: Vec::new(),
             top_pending: Vec::new(),
@@ -311,9 +331,16 @@ impl LayerShell {
         surf.layer.commit();
         surf.frame_pending = true;
         st.needs_paint = false;
+        let first = !surf.committed;
+        surf.committed = true;
         if let Ok(mut s) = st.stats.lock() {
+            if first && let Some(at) = surf.shown_at {
+                push_capped(&mut s.show_to_commit, at.elapsed());
+            }
             s.frames += 1;
             s.last_paint = t0.elapsed();
+            let d = s.last_paint;
+            push_capped(&mut s.paints, d);
         }
         Ok(())
     }
@@ -336,18 +363,32 @@ impl Shell for LayerShell {
         layer.set_keyboard_interactivity(KeyboardInteractivity::Exclusive);
         layer.set_size(0, 0);
         layer.commit();
-        let pool = SlotPool::new(4096, &st.shm).context("shm pool")?;
+        let (pool, slots) = match st.spare.take() {
+            Some((mut pool, slots)) => {
+                // Buffers the compositor still holds are dropped (never wait for them).
+                let slots = slots
+                    .into_iter()
+                    .filter(|sl| pool.canvas(&sl.buffer).is_some())
+                    .collect();
+                (pool, slots)
+            }
+            None => (
+                SlotPool::new(4096, &st.shm).context("shm pool")?,
+                Vec::new(),
+            ),
+        };
         st.surf = Some(Surf {
             layer,
             fractional,
             viewport,
             pool,
-            slots: Vec::new(),
+            slots,
             size: (0, 0),
             int_scale: 1,
             frac_scale: None,
             frame_pending: false,
             shown_at: Some(Instant::now()),
+            committed: false,
         });
         st.needs_paint = true;
         self.conn.flush().ok();
@@ -405,6 +446,7 @@ impl Shell for LayerShell {
 
     fn run(&mut self, handler: &mut dyn Handler) -> Result<()> {
         let mut key_at: Option<Instant> = None;
+        let mut pal_key_at: Option<Instant> = None;
         loop {
             // Pending work from the last round (e.g. a paint waiting for a free buffer) must
             // not block: poll, else sleep until an fd fires.
@@ -417,12 +459,29 @@ impl Shell for LayerShell {
                 .dispatch(timeout, &mut self.state)
                 .context("Wayland event loop")?;
             let events = std::mem::take(&mut self.state.pending);
+            if pal_key_at.is_none()
+                && events.iter().any(|e| {
+                    matches!(
+                        e,
+                        ShellEvent::Key(_) | ShellEvent::Text(_) | ShellEvent::Scroll(_)
+                    )
+                })
+            {
+                pal_key_at = Some(Instant::now());
+            }
+            let pal_before = self.state.stats.lock().map_or(0, |s| s.frames);
             for ev in events {
                 if handler.event(self, ev) == Flow::Exit {
                     self.hide();
                     self.close_toplevel();
                     return Ok(());
                 }
+            }
+            // Events that draw nothing (modifiers, ignored keys) end the measurement.
+            if !self.state.needs_paint
+                && self.state.surf.as_ref().is_none_or(|sf| !sf.frame_pending)
+            {
+                pal_key_at = None;
             }
             let events = std::mem::take(&mut self.state.top_pending);
             if key_at.is_none()
@@ -442,6 +501,13 @@ impl Shell for LayerShell {
             // A transient shm / attach failure must not end the daemon: retry next round.
             if let Err(e) = self.paint(handler) {
                 eprintln!("magic-palette: paint: {e:#}");
+            }
+            if let Some(t) = pal_key_at
+                && let Ok(mut s) = self.state.stats.lock()
+                && s.frames > pal_before
+            {
+                push_capped(&mut s.key_to_paint, t.elapsed());
+                pal_key_at = None;
             }
             let before = self.state.stats.lock().map_or(0, |s| s.top_frames);
             if let Err(e) = self.state.paint_top(&mut self.top_painter, handler) {
@@ -489,8 +555,8 @@ impl State {
             if let Some(v) = surf.viewport {
                 v.destroy();
             }
-            drop(surf.slots);
             drop(surf.layer);
+            self.spare = Some((surf.pool, surf.slots));
         }
         self.needs_paint = false;
     }
