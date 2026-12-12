@@ -133,8 +133,9 @@ MD
   echo "wait 800"
   echo "grim $out/prompt.png"
   echo "key esc"
-  echo "key esc"
   echo "wait 300"
+  echo "show"
+  echo "wait 500"
   clear
   for o in 'density = "compact"' 'font_size = 20'; do
     echo "theme { name = \"dark\", overrides = { $o } }"
