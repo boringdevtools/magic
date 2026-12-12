@@ -67,10 +67,15 @@ impl Rect {
     }
 }
 
+/// Smallest gap between the panel and the surface edge, logical px.
+const PANEL_MARGIN: u32 = 8;
+
 /// Panel rect in logical px inside a `w` x `h` logical surface.
 pub fn panel_rect(w: u32, h: u32) -> Rect {
-    let pw = PANEL_W.min(w * 92 / 100).max(1);
-    let ph = PANEL_H.min(h * 70 / 100).max(1);
+    // The document is laid out at PANEL_W x PANEL_H: shrink only when it does not fit (a
+    // percentage cap clipped the footer on short outputs, e.g. 800x520).
+    let pw = PANEL_W.min(w.saturating_sub(2 * PANEL_MARGIN)).max(1);
+    let ph = PANEL_H.min(h.saturating_sub(2 * PANEL_MARGIN)).max(1);
     Rect {
         x: (w.saturating_sub(pw)) / 2,
         y: (h.saturating_sub(ph)) / 2,
@@ -209,12 +214,21 @@ mod tests {
                 },
             ),
             (
+                (800, 520),
+                Rect {
+                    x: 40,
+                    y: 30,
+                    w: 720,
+                    h: 460,
+                },
+            ),
+            (
                 (600, 400),
                 Rect {
-                    x: 24,
-                    y: 60,
-                    w: 552,
-                    h: 280,
+                    x: 8,
+                    y: 8,
+                    w: 584,
+                    h: 384,
                 },
             ),
             (
