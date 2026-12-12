@@ -25,6 +25,7 @@ impl GhStore {
     }
 
     fn single(&self, c: &Change, message: &str) -> Result<Commit, KhError> {
+        let absent = matches!(c.base, super::Base::Absent);
         let base = match &c.base {
             super::Base::Any => self.current_sha(&c.path)?,
             super::Base::Absent => None,
@@ -32,8 +33,16 @@ impl GhStore {
         };
         let commit = match (&c.bytes, base) {
             (Some(bytes), base) => {
-                self.client
-                    .put_bytes(&c.path, bytes, base.as_deref(), message)?
+                match self
+                    .client
+                    .put_bytes(&c.path, bytes, base.as_deref(), message)
+                {
+                    // 409 / 422 on a create-only write: the file is there.
+                    Err(KhError::Conflict(_)) if absent => {
+                        return Err(KhError::Conflict(format!("{} already exists", c.path)));
+                    }
+                    r => r?,
+                }
             }
             (None, Some(sha)) => self.client.delete_file(&c.path, &sha, message)?,
             (None, None) => return Ok(Commit::default()),

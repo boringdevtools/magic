@@ -125,6 +125,23 @@ fn files_children_open_in_the_console_or_add_an_entry() {
 }
 
 #[test]
+fn files_add_creates_a_todo_file_that_is_not_there_yet() {
+    let kit = Kit::new();
+    let p = start(&kit);
+    let m = act(
+        &p,
+        1,
+        "add",
+        Some("files:add:notes/quick.todos.md"),
+        json!({"a0": "buy milk"}),
+    );
+    assert_eq!(toast(&m), "Added a todo to notes/quick.todos.md");
+    let text = kit.gh.file("notes/quick.todos.md").unwrap();
+    assert!(text.contains("buy milk"), "{text}");
+    p.close();
+}
+
+#[test]
 fn files_add_asks_then_writes_over_the_version_read() {
     let kit = Kit::new();
     kit.gh.put_file("work/inbox.todos.md", "");
@@ -423,7 +440,7 @@ fn capture_writes_one_create_only_file_in_the_inbox() {
     );
     // Same millisecond, same words: never overwritten.
     let m = submit(&p, 2, "Hello, \"World\"! thoughts");
-    assert_eq!(error(&m), format!("{path}: GitHub answered 422"));
+    assert_eq!(error(&m), format!("{path} already exists"));
     p.close();
 }
 

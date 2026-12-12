@@ -702,7 +702,13 @@ fn prepare(cx: &Ctx, paths: &[String], a: &AddInput) -> Result<Prepared, KhError
             }
             format!("{dir}/todos.todos.md")
         }
-        (None, Some(l)) => resolve_list(paths, l)?,
+        (None, Some(l)) => match resolve_list(paths, l) {
+            // An exact `*.todos.md` path is its own list, created by the add.
+            Err(KhError::NotFound(_)) if l.trim().to_lowercase().ends_with(".todos.md") => {
+                l.trim().to_string()
+            }
+            r => r?,
+        },
         (None, None) => INBOX.to_string(),
     };
     Ok(Prepared {

@@ -22,16 +22,18 @@ fn first_line(text: &str) -> &str {
 /// Writes the capture create-only (`kh kb add`); answers its path and console link.
 fn save(cx: &Cx, text: &str) -> Result<(String, String), String> {
     let out = super::run_op(cx, |o| {
-        crate::ops::kb::add(o, None, text, &[]).map_err(|e| match e {
+        let blank = |e| match e {
             // The one message the palette always gave for blank text.
             KhError::Usage(_) => KhError::Usage("Nothing to capture".into()),
             e => e,
-        })
+        };
+        let planned = crate::ops::kb::add_path(o, None, text, &[]).map_err(blank)?;
+        if !is_knowledge_path(&planned) {
+            return Err(KhError::Invalid(format!("Refusing to write {planned}")));
+        }
+        crate::ops::kb::add(o, None, text, &[]).map_err(blank)
     })?;
     let path = out.path.ok_or("the capture has no path")?;
-    if !is_knowledge_path(&path) {
-        return Err(format!("Refusing to write {path}"));
-    }
     let url = console_file_url(&path, cx.gh()?.repo());
     Ok((path, url))
 }

@@ -33,8 +33,12 @@ fn first_line_title(text: &str) -> String {
         .collect()
 }
 
-/// `kh kb add`: a raw note `.kh/raw/<ms>-<slug>.md`, created without reading (never overwrites).
-pub fn add(cx: &Ctx, title: Option<&str>, text: &str, tags: &[String]) -> Result<Outcome, KhError> {
+fn plan_add(
+    cx: &Ctx,
+    title: Option<&str>,
+    text: &str,
+    tags: &[String],
+) -> Result<(String, String, String), KhError> {
     if text.trim().is_empty() {
         return Err(KhError::Usage("the note is empty".into()));
     }
@@ -43,6 +47,22 @@ pub fn add(cx: &Ctx, title: Option<&str>, text: &str, tags: &[String]) -> Result
         None => first_line_title(text),
     };
     let (path, content) = raw_note(&title, text, tags, &cx.now);
+    Ok((title, path, content))
+}
+
+/// The path `kh kb add` would write now, without writing.
+pub fn add_path(
+    cx: &Ctx,
+    title: Option<&str>,
+    text: &str,
+    tags: &[String],
+) -> Result<String, KhError> {
+    plan_add(cx, title, text, tags).map(|(_, path, _)| path)
+}
+
+/// `kh kb add`: a raw note `.kh/raw/<ms>-<slug>.md`, created without reading (never overwrites).
+pub fn add(cx: &Ctx, title: Option<&str>, text: &str, tags: &[String]) -> Result<Outcome, KhError> {
+    let (title, path, content) = plan_add(cx, title, text, tags)?;
     let msg = cx.message(format!("note: add \"{title}\""));
     let c = cx
         .store
