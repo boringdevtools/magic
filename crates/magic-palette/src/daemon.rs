@@ -255,7 +255,11 @@ mod tests {
         // Modes may answer from a thread: the relay wakes the shell; here we pump by hand.
         let t = std::time::Instant::now();
         while !a.snapshot().rows.iter().any(|r| r.title == "84") {
-            assert!(t.elapsed() < Duration::from_secs(5), "{:?}", a.snapshot().rows);
+            assert!(
+                t.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                a.snapshot().rows
+            );
             std::thread::sleep(Duration::from_millis(5));
             a.event(&mut sh, ShellEvent::Wake);
         }
