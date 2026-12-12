@@ -1,0 +1,29 @@
+#!/bin/sh
+# Mock stub: never touches the real program. Logs "<program> <args>" to $MAGIC_PALETTE_MOCK_LOG.
+S="${MAGIC_PALETTE_MOCK_STATE:-${TMPDIR:-/tmp}/magic-palette-mock-state}"
+mkdir -p "$S" 2>/dev/null
+if [ -n "$MAGIC_PALETTE_MOCK_LOG" ]; then
+  { printf "%s" "${0##*/}"; for a in "$@"; do printf " %s" "$a"; done; printf "\n"; } >> "$MAGIC_PALETTE_MOCK_LOG"
+fi
+active=$(cat "$S/wifi_active" 2>/dev/null || echo Harbor-5G)
+radio=$(cat "$S/wifi_radio" 2>/dev/null || echo enabled)
+case "$*" in
+  "-t -f WIFI radio") echo "$radio" ;;
+  "-t -f NAME,TYPE connection show")
+    echo "Harbor-5G:802-11-wireless"
+    echo "Lighthouse Guest:802-11-wireless"
+    echo "Wired connection 1:802-3-ethernet"
+    echo "lo:loopback" ;;
+  "-t -f IN-USE,SSID,SIGNAL,SECURITY device wifi list"*)
+    for n in "Harbor-5G:88:WPA2" "Lighthouse Guest:61:WPA2" "Cafe Nimbus:47:WPA1 WPA2" "Open Meadow:35:--" "Studio\\:2.4:72:WPA3" "Dockside:22:WPA2"; do
+      sec=${n##*:}; rest=${n%:*}; sig=${rest##*:}; ssid=${rest%:*}
+      plain=$(printf '%s' "$ssid" | sed 's/\\//g')
+      m=" "; [ "$plain" = "$active" ] && m="*"
+      echo "$m:$ssid:$sig:$sec"
+    done ;;
+  "radio wifi on") echo enabled > "$S/wifi_radio" ;;
+  "radio wifi off") echo disabled > "$S/wifi_radio" ;;
+  "-w "*" device wifi connect "*)
+    ssid=$6; echo "$ssid" > "$S/wifi_active" ;;
+esac
+exit 0

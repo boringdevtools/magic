@@ -5,6 +5,7 @@
 pub mod app;
 pub mod daemon;
 pub mod editor_host;
+pub mod mock;
 pub mod query;
 pub mod shell;
 pub mod theme_live;

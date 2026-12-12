@@ -45,12 +45,10 @@ impl App {
             return self.event(shell, ShellEvent::Text(t.to_string()));
         }
         match k.parse::<palette_core::model::PaletteKey>() {
-            Ok(p)
-                if p.mods == Default::default()
-                    && matches!(p.key, palette_core::model::Key::Char(_)) =>
-            {
-                self.event(shell, ShellEvent::Text(k.to_string()))
-            }
+            Ok(palette_core::model::PaletteKey {
+                key: palette_core::model::Key::Char(c),
+                mods,
+            }) if mods == Default::default() => self.event(shell, ShellEvent::Text(c.to_string())),
             Ok(k) => self.event(shell, ShellEvent::Key(k)),
             Err(_) => {
                 eprintln!("magic-palette: key {k:?}: unknown key");
@@ -157,7 +155,7 @@ mod tests {
         assert_eq!(a.theme.name, "pastel");
 
         // Keys drive the engine; the document follows.
-        for k in [">", "k", "text:2*3", "x", "backspace"] {
+        for k in [">", "k", "text:2*3", "space", "backspace"] {
             run(&mut a, &mut sh, Cmd::Key(k.into()));
         }
         let s = a.snapshot();

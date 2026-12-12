@@ -2,6 +2,9 @@
 //!
 //! Owner: T1.4 (docs/plans/palette-3-plan.md).
 
+#[path = "ui/mock.rs"]
+mod mock;
+
 use magic_palette::ui::doc::PaletteDoc;
 use magic_palette::ui::theme::Theme;
 use palette_core::model::{DetailView, Input, PromptView, Row, Toast, UiModel, View};

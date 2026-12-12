@@ -1,0 +1,8 @@
+client: acme-gmbh
+name: Care retainer
+status: active
+retainer:
+  amount: 50000
+  interval: monthly
+  next_date: 2027-01-01
+  description: Monthly care and small fixes

@@ -1,10 +1,12 @@
-//! `magic-palette`: `daemon` | `query …` | `--plugin <name>` | `chrome-extension://…` (native host).
+//! `magic-palette`: `daemon` | `query …` | `--plugin <name>` | `chrome-extension://…` (native host)
+//! | `--mock …` (offline demo, `src/mock`).
 //! Owner: T1.7 (argv dispatch bodies), T4.9 (native host).
 
 use std::process::ExitCode;
 
 const USAGE: &str =
     "usage: magic-palette daemon [--debug] | query [--mode m] [--json] <text> | --plugin <name> | chrome-extension://<id>/
+       magic-palette --mock [--theme <name>] [--script <file>] [--keep] [--debug]   (offline demo)
 Normally started by `magic palette toggle`.";
 
 /// What argv asks for.
@@ -20,6 +22,7 @@ enum Run {
         json: bool,
         text: String,
     },
+    Mock(magic_palette::mock::Options),
     Help,
 }
 
@@ -37,6 +40,9 @@ fn parse(args: &[String]) -> Result<Run, String> {
             Ok(Run::Query { mode, json, text })
         }
         [p, name] if p == "--plugin" => Ok(Run::Plugin(name.clone())),
+        [m, rest @ ..] if m == "--mock" || m == "demo" => {
+            magic_palette::mock::parse_args(rest).map(Run::Mock)
+        }
         // Chrome starts native hosts with the extension origin (and on Windows a window handle).
         [origin, ..] if origin.starts_with("chrome-extension://") => {
             Ok(Run::NativeHost(origin.clone()))
@@ -75,6 +81,7 @@ fn main() -> ExitCode {
         Ok(Run::Query { mode, json, text }) => {
             exit(magic_palette::query::run(mode.as_deref(), json, &text))
         }
+        Ok(Run::Mock(o)) => exit(magic_palette::mock::run(o)),
         Ok(Run::NativeHost(origin)) => exit(palette_kaihuman::native_host::run(&origin)),
         Err(e) => {
             eprintln!("magic-palette: {e}\n{USAGE}");
@@ -120,6 +127,10 @@ mod tests {
             })
         );
         assert!(p(&["query", "--mode"]).is_err());
+        assert!(
+            matches!(p(&["--mock", "--theme", "warm"]), Ok(Run::Mock(o)) if o.theme.as_deref() == Some("warm"))
+        );
+        assert!(p(&["--mock", "--bogus"]).is_err());
         assert!(p(&[]).is_err());
         assert!(p(&["daemon", "-x"]).is_err());
         assert!(p(&["frobnicate"]).is_err());

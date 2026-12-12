@@ -93,7 +93,12 @@ pub fn run(opts: Options) -> Result<i32> {
     let settings = settings(&paths);
     let fx = CoreFx {
         terminal: settings.terminal.clone(),
-        secrets: palette_core::fx::secret::os_store(),
+        // `--mock`: never the OS keyring.
+        secrets: if std::env::var_os(crate::mock::MOCK_ENV).is_some() {
+            None
+        } else {
+            palette_core::fx::secret::os_store()
+        },
     };
     let cfg = AppConfig {
         settings,
