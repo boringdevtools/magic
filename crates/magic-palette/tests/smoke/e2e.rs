@@ -84,60 +84,52 @@ fn files_containing(dir: &Path, needle: &str) -> Vec<PathBuf> {
     out
 }
 
-#[test]
-fn e2e_daemon_builtins_and_kaihuman_braindump() {
-    for tool in ["foot", "wl-copy", "wl-paste"] {
-        if !have(tool) {
-            eprintln!("skip: {tool} not installed");
-            return;
-        }
+/// XDG dirs of one daemon run.
+struct Dirs {
+    config: PathBuf,
+    data: PathBuf,
+    state: PathBuf,
+    cache: PathBuf,
+    home: PathBuf,
+}
+
+/// `palette.toml`, kaihuman config + install under `r`.
+fn setup(r: &Path, palette_toml: &str) -> Dirs {
+    let d = Dirs {
+        config: r.join("config"),
+        data: r.join("data"),
+        state: r.join("state"),
+        cache: r.join("cache"),
+        home: r.join("home"),
+    };
+    for p in [&d.config, &d.data, &d.state, &d.cache, &d.home] {
+        std::fs::create_dir_all(p).unwrap();
     }
-    let Some(sway) = Sway::start() else { return };
-    let root = tempfile::tempdir().unwrap();
-    let r = root.path();
-    let (config, data, state, cache, home) = (
-        r.join("config"),
-        r.join("data"),
-        r.join("state"),
-        r.join("cache"),
-        r.join("home"),
-    );
-    for d in [&config, &data, &state, &cache, &home] {
-        std::fs::create_dir_all(d).unwrap();
-    }
-    std::fs::create_dir_all(config.join("magic/palette")).unwrap();
+    std::fs::create_dir_all(d.config.join("magic/palette")).unwrap();
+    std::fs::write(d.config.join("magic/palette/palette.toml"), palette_toml).unwrap();
+    std::fs::create_dir_all(d.config.join("kaihuman")).unwrap();
     std::fs::write(
-        config.join("magic/palette/palette.toml"),
-        "terminal = \"foot\"\n[plugins]\nenabled = [\"kaihuman\"]\n",
-    )
-    .unwrap();
-    std::fs::create_dir_all(config.join("kaihuman")).unwrap();
-    std::fs::write(
-        config.join("kaihuman/palette.json"),
+        d.config.join("kaihuman/palette.json"),
         r#"{"repo":"octo/notes"}"#,
     )
     .unwrap();
-    install_kaihuman(&data);
-    // The "editor": waits so the window can be seen, appends a line, exits.
-    let editor = r.join("editor.sh");
-    std::fs::write(
-        &editor,
-        "#!/bin/sh\nsleep 1.5\nprintf 'hello from the e2e test\\n' >> \"$1\"\nsleep 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&editor, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    install_kaihuman(&d.data);
+    d
+}
 
+/// `magic-palette daemon --debug` on `sway` with `d`; stderr in `r/daemon.stderr`.
+fn spawn_daemon(sway: &Sway, d: &Dirs, r: &Path, editor: &Path) -> Daemon {
     let log = r.join("daemon.stderr");
     let child = sway
         .cmd(BIN)
         .args(["daemon", "--debug"])
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", &config)
-        .env("XDG_DATA_HOME", &data)
-        .env("XDG_STATE_HOME", &state)
-        .env("XDG_CACHE_HOME", &cache)
+        .env("HOME", &d.home)
+        .env("XDG_CONFIG_HOME", &d.config)
+        .env("XDG_DATA_HOME", &d.data)
+        .env("XDG_STATE_HOME", &d.state)
+        .env("XDG_CACHE_HOME", &d.cache)
         .env("MAGIC_PALETTE_SHELL", "layer")
-        .env("EDITOR", &editor)
+        .env("EDITOR", editor)
         .env_remove("VISUAL")
         .env("TERMINAL", "foot")
         .env("KAIHUMAN_GITHUB_TOKEN", "e2e-token")
@@ -152,19 +144,71 @@ fn e2e_daemon_builtins_and_kaihuman_braindump() {
     wait_for("daemon socket", Duration::from_secs(10), || {
         sock_path.exists()
     });
+    d
+}
+
+fn tree(sway: &Sway) -> String {
+    let o = sway
+        .cmd("swaymsg")
+        .args(["-t", "get_tree", "-r"])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&o.stdout).into_owned()
+}
+
+/// `quit`, then the daemon exits 0 and removes its socket; its stderr.
+fn quit(mut d: Daemon, sock_path: &Path) -> String {
+    sock::send(sock_path, &Cmd::Quit).expect("socket");
+    let t = Instant::now();
+    loop {
+        if let Some(st) = d.child.try_wait().unwrap() {
+            assert!(st.success(), "daemon exit {st:?}\n{}", d.log());
+            break;
+        }
+        assert!(
+            t.elapsed() < Duration::from_secs(8),
+            "daemon did not quit\n{}",
+            d.log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert!(!sock_path.exists());
+    d.log()
+}
+
+#[test]
+fn e2e_daemon_builtins_and_kaihuman_braindump() {
+    for tool in ["foot", "wl-copy", "wl-paste"] {
+        if !have(tool) {
+            eprintln!("skip: {tool} not installed");
+            return;
+        }
+    }
+    let Some(sway) = Sway::start() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    // The external editor path (`$EDITOR` in foot); the built-in one has its own test.
+    let dirs = setup(
+        r,
+        "terminal = \"foot\"\neditor = \"external\"\n[plugins]\nenabled = [\"kaihuman\"]\n",
+    );
+    let (data, state) = (dirs.data.clone(), dirs.state.clone());
+    // The "editor": waits so the window can be seen, appends a line, exits.
+    let editor = r.join("editor.sh");
+    std::fs::write(
+        &editor,
+        "#!/bin/sh\nsleep 1.5\nprintf 'hello from the e2e test\\n' >> \"$1\"\nsleep 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&editor, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let d = spawn_daemon(&sway, &dirs, r, &editor);
+    let sock_path = sway.runtime.path().join("magic/palette.sock");
     let send = |c: Cmd| sock::send(&sock_path, &c).expect("socket");
     let clip = || {
         let o = sway.cmd("wl-paste").arg("-n").output().unwrap();
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
-    let layer_up = || {
-        let o = sway
-            .cmd("swaymsg")
-            .args(["-t", "get_tree", "-r"])
-            .output()
-            .unwrap();
-        String::from_utf8_lossy(&o.stdout).into_owned()
-    };
+    let layer_up = || tree(&sway);
 
     // toggle → shown (the daemon logs the request → frame latency in --debug)
     let t = Instant::now();
@@ -230,20 +274,150 @@ fn e2e_daemon_builtins_and_kaihuman_braindump() {
     eprintln!("braindump saved: {saved:?}");
 
     // quit → the daemon exits and removes its socket
-    send(Cmd::Quit);
-    let mut d = d;
+    quit(d, &sock_path);
+}
+
+/// One request line, reply read without a timeout (what `magic palette edit --wait` does).
+fn send_untimed(sock_path: &Path, cmd: &Cmd) -> sock::Reply {
+    use std::io::{BufRead, BufReader, Write};
+    let mut s = std::os::unix::net::UnixStream::connect(sock_path).unwrap();
+    s.write_all(cmd.line(sock::now_ms()).as_bytes()).unwrap();
+    let mut line = String::new();
+    BufReader::new(&s).read_line(&mut line).unwrap();
+    sock::Reply::parse(&line)
+}
+
+/// p95 of `key→paint` from the daemon's `--debug` exit line.
+fn key_paint_p95(log: &str) -> Option<f64> {
+    let l = log.lines().find(|l| l.contains("editor timings"))?;
+    let k = l.split("key→paint ").nth(1)?;
+    k.split_whitespace()
+        .find_map(|w| w.strip_prefix("p95="))
+        .and_then(|v| v.parse().ok())
+}
+
+/// E5.1 (palette-editor-plan) [GUI]: the built-in editor on headless sway. The kaihuman
+/// braindump view opens as an `xdg_toplevel`; wtype text lands in the braindump store; Ctrl+Z,
+/// Ctrl+O switcher + Enter, Esc closes; `edit --wait` on a file; key → paint from the daemon.
+#[test]
+fn e2e_builtin_editor_braindump_and_edit_file() {
+    let Some(sway) = Sway::start() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    let dirs = setup(r, "[plugins]\nenabled = [\"kaihuman\"]\n");
+    let data = dirs.data.clone();
+    // `$EDITOR` must not be used: the built-in editor is the default.
+    let d = spawn_daemon(&sway, &dirs, r, Path::new("/bin/false"));
+    let sock_path = sway.runtime.path().join("magic/palette.sock");
+    let send = |c: Cmd| sock::send(&sock_path, &c).expect("socket");
+    let wt = |args: &[&str]| {
+        let mut a = vec!["-s", "500"];
+        a.extend_from_slice(args);
+        sway.run("wtype", &a);
+    };
+    let ctrl = |k: &str| wt(&["-M", "ctrl", "-k", k, "-m", "ctrl"]);
+    let dumps = || files_containing(&data.join("kaihuman"), "hello builtin editor");
+
+    // Open: the toplevel shows up in the sway tree with the manifest title and our app id.
     let t = Instant::now();
+    send(Cmd::Open("kaihuman.braindump".into()));
     loop {
-        if let Some(st) = d.child.try_wait().unwrap() {
-            assert!(st.success(), "daemon exit {st:?}\n{}", d.log());
+        let tr = tree(&sway);
+        if tr.contains("\"kaihuman-braindump\"") && tr.contains("\"magic-palette\"") {
             break;
         }
         assert!(
-            t.elapsed() < Duration::from_secs(8),
-            "daemon did not quit\n{}",
-            d.log()
+            t.elapsed() < Duration::from_secs(15),
+            "no braindump toplevel\n{tr}\n--- stderr\n{}\n--- daemon.log\n{}",
+            d.log(),
+            std::fs::read_to_string(dirs.state.join("magic/palette/daemon.log"))
+                .unwrap_or_default()
         );
         std::thread::sleep(Duration::from_millis(50));
     }
-    assert!(!sock_path.exists());
+    eprintln!(
+        "open → toplevel in tree: {:.0} ms (cold: plugin start included)",
+        t.elapsed().as_secs_f64() * 1e3
+    );
+    assert!(!d.log().contains("using $EDITOR"), "{}", d.log());
+
+    // Type: the plugin's autosave writes the braindump (400 ms debounce + plugin write).
+    wt(&["hello builtin editor"]);
+    let t = Instant::now();
+    wait_for("braindump written", Duration::from_secs(5), || {
+        !dumps().is_empty()
+    });
+    let lag = t.elapsed();
+    eprintln!("typed → braindump file: {:.0} ms", lag.as_secs_f64() * 1e3);
+    assert!(lag <= Duration::from_millis(1500), "{lag:?}");
+    let file = dumps().remove(0);
+
+    // Ctrl+Z: the typing is undone and saved again.
+    ctrl("z");
+    wait_for("undo saved", Duration::from_secs(5), || {
+        std::fs::read_to_string(&file).is_ok_and(|t| !t.contains("hello builtin editor"))
+    });
+    // Ctrl+O: switcher overlay from the plugin's list; Enter picks the first entry.
+    ctrl("o");
+    std::thread::sleep(Duration::from_millis(500));
+    wt(&["-k", "Return"]);
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(
+        tree(&sway).contains("\"magic-palette\""),
+        "still open after pick"
+    );
+    // Esc closes the window (`hidden` to the plugin).
+    wt(&["-k", "Escape"]);
+    wait_for("editor closed", Duration::from_secs(5), || {
+        !tree(&sway).contains("\"magic-palette\"")
+    });
+
+    // `edit --wait`: blocks until the window closes; autosaved text on disk.
+    let notes = r.join("notes.txt");
+    std::fs::write(&notes, "first\n").unwrap();
+    let (sp, np) = (sock_path.clone(), notes.clone());
+    let waiter = std::thread::spawn(move || {
+        send_untimed(
+            &sp,
+            &Cmd::Edit {
+                path: np.display().to_string(),
+                title: None,
+                wait: true,
+            },
+        )
+    });
+    wait_for("file editor toplevel", Duration::from_secs(5), || {
+        tree(&sway).contains("\"notes.txt\"")
+    });
+    ctrl("End");
+    wt(&["second"]);
+    wait_for("file autosaved", Duration::from_secs(3), || {
+        std::fs::read_to_string(&notes).is_ok_and(|t| t == "first\nsecond")
+    });
+    assert!(
+        !waiter.is_finished(),
+        "--wait returned while the window is open"
+    );
+    wt(&["-k", "Escape"]);
+    assert_eq!(waiter.join().unwrap(), sock::Reply::Ok);
+    wait_for("file editor closed", Duration::from_secs(5), || {
+        !tree(&sway).contains("\"notes.txt\"")
+    });
+
+    let log = quit(d, &sock_path);
+    let line = log
+        .lines()
+        .find(|l| l.contains("editor timings"))
+        .unwrap_or("")
+        .to_string();
+    eprintln!("{line}");
+    let p95 = key_paint_p95(&log).expect("key→paint samples");
+    // Budget 16 ms (plan section 6) x MAGIC_PALETTE_PERF_FACTOR; debug builds only report.
+    let factor: f64 = std::env::var("MAGIC_PALETTE_PERF_FACTOR")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(3.0);
+    if !cfg!(debug_assertions) {
+        assert!(p95 <= 16.0 * factor, "key→paint p95 {p95} ms\n{line}");
+    }
 }

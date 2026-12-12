@@ -212,6 +212,10 @@ pub struct App {
     debug: bool,
     /// The open editor view (T3.3: `$EDITOR` in a terminal), if any.
     editor: Option<OpenEditor>,
+    /// Plugins that answered `ready` (the host drops `editor` sends before that).
+    ready: std::collections::HashSet<String>,
+    /// `open plugin.view` waiting for that plugin's `ready`.
+    pending_opens: Vec<(String, String)>,
     /// The open built-in editor window (palette-editor-plan), if any.
     builtin: Option<Builtin>,
     /// Kept between windows (building it costs more than a frame).
@@ -253,8 +257,6 @@ enum Owner {
 struct Builtin {
     owner: Owner,
     host: editor_host::Host,
-    /// Toplevel title last set.
-    title: String,
 }
 
 /// Editor window size (kaihuman braindump window `inner_size(760.0, 520.0)`).
@@ -311,6 +313,8 @@ impl App {
             exe: cfg.exe,
             debug: cfg.debug,
             editor: None,
+            ready: Default::default(),
+            pending_opens: Vec::new(),
             builtin: None,
             edit_doc: None,
             clock: Clock {
@@ -584,6 +588,11 @@ impl App {
     /// `open <view>` / `open_view`: ask the owner to open it (`editor.open`). `plugin.view`
     /// goes to that plugin; a bare view to every plugin (plugins ignore views not theirs).
     fn open_view(&mut self, view: &str) {
+        // `open` on a daemon that never showed the palette (hotkey straight to the braindump).
+        if !self.plugins_loaded {
+            self.load_pending = false;
+            self.load_plugins();
+        }
         let Some(h) = &self.host else {
             eprintln!("magic-palette: open {view}: no plugins loaded");
             return;
@@ -597,8 +606,14 @@ impl App {
             ext: Default::default(),
         };
         match view.split_once('.') {
-            Some((plugin, v)) if h.plugin(plugin).is_some() => {
+            Some((plugin, v)) if self.ready.contains(plugin) => {
                 h.send(plugin, msg(v));
+            }
+            // The host drops `editor` sends to a plugin that is not running yet: start it and
+            // send on its `ready`.
+            Some((plugin, v)) if let Some(p) = h.plugin(plugin) => {
+                p.start();
+                self.pending_opens.push((plugin.to_string(), v.to_string()));
             }
             _ => h.broadcast(&msg(view)),
         }
@@ -759,11 +774,7 @@ impl App {
             cell_w,
             cell_h,
         });
-        self.builtin = Some(Builtin {
-            owner,
-            host,
-            title: spec.title.clone(),
-        });
+        self.builtin = Some(Builtin { owner, host });
         Ok(())
     }
 
@@ -939,10 +950,6 @@ impl App {
             }),
         };
         doc.apply(&frame, &chrome);
-        if b.host.title() != b.title && !b.host.title().is_empty() {
-            b.title = b.host.title().to_string();
-            shell.set_toplevel_title(&b.title);
-        }
         if let Some((row, cell)) = frame
             .rows
             .iter()
@@ -1022,6 +1029,15 @@ impl App {
             if let PluginMsg::Ready { contribute, .. } = &a.msg {
                 let c = contribute.clone().unwrap_or_default();
                 self.contributes.insert(a.mode.clone(), c);
+                let plugin = a.mode.split('.').next().unwrap_or(&a.mode).to_string();
+                let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.pending_opens)
+                    .into_iter()
+                    .partition(|(p, _)| *p == plugin);
+                self.pending_opens = later;
+                self.ready.insert(plugin);
+                for (p, v) in now {
+                    self.open_view(&format!("{p}.{v}"));
+                }
                 let links = self.links();
                 self.engine.set_links(&links);
                 continue;
@@ -1404,7 +1420,8 @@ mod tests {
             list: Some(vec![item("1", "One"), item("2", "Two")]),
             ext: EditorExt::default(),
         });
-        assert_eq!(t.sh.toplevel().unwrap().title, "Second");
+        // The manifest title stays (float rules match it), whatever the plugin calls the text.
+        assert_eq!(t.sh.toplevel().unwrap().title, "kh-braindump");
         let sw = t.a.editor_snapshot().unwrap().switcher.unwrap();
         assert_eq!(sw.titles, vec!["One", "Two"]);
         t.top(key("down"));
