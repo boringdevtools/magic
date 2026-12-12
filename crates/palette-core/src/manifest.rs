@@ -588,6 +588,14 @@ pub fn lint(m: &Manifest) -> Vec<Issue> {
         if a.title.trim().is_empty() {
             out.push(err(format!("action[{i}].title"), "empty"));
         }
+        if let Some(id) = &a.mode
+            && !m.modes.iter().any(|x| &x.id == id)
+        {
+            out.push(err(
+                format!("action[{i}].mode"),
+                format!("no mode with id {id:?}"),
+            ));
+        }
     }
 
     // views

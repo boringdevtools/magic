@@ -3,7 +3,8 @@
 //! answers (≤ 5 s) and prints every row: `--json` = one JSON array of `Row`s, else plain lines.
 //! `--mode` takes a mode id or prefix: a prefixed mode is entered as `>p text` (a submit mode is
 //! submitted); a prefix-less main mode (e.g. `search`) is queried alone as the main search.
-//! Plugins are not loaded here (built-ins only).
+//! Plugins are not loaded unless `--plugins` (declarative plugins only, nothing is started) or
+//! `--plugins=all` (exec and bundled plugins run too; same 5 s answer limit).
 //!
 //! `magic palette query` runs `magic-palette query` (this), so the built-in modes are not linked
 //! into `magic` (plan section 8: `magic` growth ≤ 1 MB). Owner: T1.8, moved in T5.2.
@@ -12,6 +13,8 @@ use std::io::Write;
 use std::time::Duration;
 
 use palette_core::engine::state::Engine;
+use palette_core::host::{Host, HostConfig, registry};
+use palette_core::manifest::Runtime;
 use palette_core::model::Row;
 use palette_core::modes::{Mode, Registry};
 use palette_core::paths::Paths;
@@ -80,11 +83,62 @@ pub fn plan(modes: Vec<Box<dyn Mode>>, mode: Option<&str>, text: &str) -> Result
     Ok((only, text.to_string(), false))
 }
 
+/// Which plugins `query` loads (O9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Plugins {
+    /// Built-ins only.
+    #[default]
+    Off,
+    /// Enabled declarative plugins; no process is started.
+    Declarative,
+    /// Every enabled plugin; exec and bundled ones run (answers limited to 5 s).
+    All,
+}
+
+/// Modes of the enabled plugins as `how` allows, plus the host that keeps their processes.
+pub fn plugin_modes(
+    paths: &Paths,
+    s: &Settings,
+    how: Plugins,
+    exe: Option<std::path::PathBuf>,
+) -> (Host, Vec<Box<dyn Mode>>) {
+    if how == Plugins::Off {
+        return (Host::default(), Vec::new());
+    }
+    let (mut enabled, errors) = registry::enabled(paths, &s.plugins.enabled);
+    for e in &errors {
+        eprintln!("palette: {}", e.message());
+    }
+    if how == Plugins::Declarative {
+        enabled.retain(|e| e.manifest.runtime == Runtime::Declarative);
+    }
+    let mut cfg = HostConfig::new(paths.clone());
+    cfg.bundled_exe = exe;
+    // The receiver is dropped: plugin events not tied to a request have no UI to go to.
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let (host, modes) = Host::build(&cfg, enabled, &tx);
+    let modes = modes
+        .into_iter()
+        .filter(|m| s.mode_enabled(&m.meta().id))
+        .collect();
+    (host, modes)
+}
+
 /// Run a query; rows plus whether every answer arrived in time.
 pub fn rows(
     modes: Vec<Box<dyn Mode>>,
     text: &str,
     links: &palette_core::modes::Links,
+) -> (Vec<Row>, bool) {
+    rows_within(modes, text, links, TIMEOUT)
+}
+
+/// [`rows`] with an explicit answer limit.
+pub fn rows_within(
+    modes: Vec<Box<dyn Mode>>,
+    text: &str,
+    links: &palette_core::modes::Links,
+    timeout: Duration,
 ) -> (Vec<Row>, bool) {
     let mut e = Engine::new(modes, None);
     e.set_links(links);
@@ -92,12 +146,12 @@ pub fn rows(
     e.set_text(text);
     // Entering a submit mode with text already submits it; never press Enter here (it would run
     // the first row's action: `query` stays read-only).
-    let ok = e.settle(TIMEOUT);
+    let ok = e.settle(timeout);
     (e.all_rows(), ok)
 }
 
 /// Exit code: 0 ok, 1 a mode did not answer in time, 2 usage (unknown mode).
-pub fn run(mode: Option<&str>, json: bool, text: &str) -> i32 {
+pub fn run(mode: Option<&str>, json: bool, plugins: Plugins, text: &str) -> i32 {
     let paths = Paths::from_env();
     let s = settings(&paths);
     let links = s.links(&[]);
@@ -108,6 +162,9 @@ pub fn run(mode: Option<&str>, json: bool, text: &str) -> i32 {
         .into_iter()
         .filter(|m| s.mode_enabled(&m.meta().id))
         .collect();
+    let (_host, extra) = plugin_modes(&paths, &s, plugins, std::env::current_exe().ok());
+    let mut modes = modes;
+    modes.extend(extra);
     let (modes, typed, _submit) = match plan(modes, mode, text) {
         Ok(p) => p,
         Err(e) => {
@@ -132,13 +189,21 @@ pub fn run(mode: Option<&str>, json: bool, text: &str) -> i32 {
     0
 }
 
-/// `query [--mode m] [--json] [--] <text…>` after the word `query`.
-pub fn parse_args(args: &[String]) -> Result<(Option<String>, bool, String), String> {
+/// `query [--mode m] [--json] [--plugins[=all]] [--] <text…>` after the word `query`.
+pub fn parse_args(args: &[String]) -> Result<(Option<String>, bool, Plugins, String), String> {
     let (mut mode, mut json, mut text) = (None, false, Vec::new());
+    let mut plugins = Plugins::Off;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--json" if text.is_empty() => json = true,
+            "--plugins" | "--plugins=declarative" if text.is_empty() => {
+                plugins = Plugins::Declarative
+            }
+            "--plugins=all" if text.is_empty() => plugins = Plugins::All,
+            p if p.starts_with("--plugins=") && text.is_empty() => {
+                return Err(format!("{p}: want --plugins or --plugins=all"));
+            }
             "--mode" if text.is_empty() => {
                 mode = Some(it.next().ok_or("--mode needs a mode id or prefix")?.clone())
             }
@@ -146,7 +211,7 @@ pub fn parse_args(args: &[String]) -> Result<(Option<String>, bool, String), Str
             _ => text.push(a.clone()),
         }
     }
-    Ok((mode, json, text.join(" ")))
+    Ok((mode, json, plugins, text.join(" ")))
 }
 
 #[cfg(test)]
@@ -237,6 +302,110 @@ mod tests {
             std::fs::write(&file, &got).unwrap();
         }
         assert_eq!(got, std::fs::read_to_string(&file).unwrap());
+    }
+
+    /// An installed plugin: `plugin.toml` + files, lock entry with the real sha256.
+    fn install(paths: &Paths, name: &str, manifest: &str, files: &[(&str, &str)]) {
+        use palette_core::host::{hash::dir_sha256, registry::LockEntry};
+        let dir = paths.plugin_install("local", name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("plugin.toml"), manifest).unwrap();
+        for (f, t) in files {
+            std::fs::write(dir.join(f), t).unwrap();
+        }
+        let mut lock = registry::read_lock(paths).unwrap();
+        lock.plugin.insert(
+            registry::lock_key(name, "local"),
+            LockEntry {
+                url: "u".into(),
+                commit: "0".repeat(40),
+                sha256: dir_sha256(&dir).unwrap(),
+            },
+        );
+        std::fs::create_dir_all(paths.lock_file().parent().unwrap()).unwrap();
+        std::fs::write(paths.lock_file(), registry::lock_to_string(&lock)).unwrap();
+    }
+
+    fn temp_paths(tmp: &std::path::Path) -> Paths {
+        let d = |n: &str| {
+            let p = tmp.join(n);
+            std::fs::create_dir_all(&p).unwrap();
+            Some(p.to_string_lossy().into_owned())
+        };
+        Paths::from(&palette_core::paths::Env {
+            home: d("home"),
+            config: d("config"),
+            data: d("data"),
+            state: d("state"),
+            cache: d("cache"),
+            runtime: d("run"),
+            uid: 0,
+        })
+    }
+
+    const DECL: &str = "schema = 1\nprotocol = 1\nname = \"decl\"\nversion = \"1\"\nsummary = \"s\"\n\
+        runtime = \"declarative\"\n[[mode]]\nid = \"d\"\nprefix = \"zd\"\ntitle = \"D\"\n\
+        [[mode.item]]\ntitle = \"declared row\"\ncopy = \"c\"\n";
+    // Never answers; touches a marker when started.
+    const SLOW: &str = "schema = 1\nprotocol = 1\nname = \"slow\"\nversion = \"1\"\nsummary = \"s\"\n\
+        runtime = \"exec\"\nexec = [\"sh\", \"main.sh\"]\n[[mode]]\nid = \"s\"\nprefix = \"zs\"\ntitle = \"S\"\n";
+
+    fn plugin_fixture() -> (tempfile::TempDir, Paths, Settings) {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = temp_paths(tmp.path());
+        let marker = tmp.path().join("started");
+        install(&paths, "decl", DECL, &[]);
+        install(
+            &paths,
+            "slow",
+            SLOW,
+            &[(
+                "main.sh",
+                &format!("touch '{}'\nsleep 20\n", marker.display()),
+            )],
+        );
+        let s = Settings::parse("[plugins]\nenabled = [\"decl\", \"slow\"]\n").unwrap();
+        (tmp, paths, s)
+    }
+
+    #[test]
+    fn query_plugins_declarative_only() {
+        let (tmp, paths, s) = plugin_fixture();
+        let links = s.links(&[]);
+        let (_h, modes) = plugin_modes(&paths, &s, Plugins::Off, None);
+        assert!(modes.is_empty());
+        let (_h, modes) = plugin_modes(&paths, &s, Plugins::Declarative, None);
+        let ids: Vec<_> = modes.iter().map(|m| m.meta().id.clone()).collect();
+        assert_eq!(ids, ["decl.d"]);
+        let (rows, ok) = rows_within(modes, ">zd ", &links, Duration::from_secs(2));
+        assert!(ok);
+        assert!(rows.iter().any(|r| r.title == "declared row"), "{rows:?}");
+        // the exec plugin was never started
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!tmp.path().join("started").exists());
+    }
+
+    #[test]
+    fn query_plugins_all_timeout() {
+        let (tmp, paths, s) = plugin_fixture();
+        let links = s.links(&[]);
+        let (_h, modes) = plugin_modes(&paths, &s, Plugins::All, None);
+        let ids: Vec<_> = modes.iter().map(|m| m.meta().id.clone()).collect();
+        assert_eq!(ids, ["decl.d", "slow.s"]);
+        let t = std::time::Instant::now();
+        let (_rows, ok) = rows_within(modes, ">zs x", &links, Duration::from_millis(1500));
+        assert!(!ok, "a silent plugin must time out");
+        assert!(t.elapsed() < Duration::from_secs(5));
+        assert!(tmp.path().join("started").exists(), "all runs exec plugins");
+    }
+
+    #[test]
+    fn query_args_plugins_flag() {
+        let a = |v: &[&str]| parse_args(&v.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(a(&["x"]).unwrap().2, Plugins::Off);
+        assert_eq!(a(&["--plugins", "x"]).unwrap().2, Plugins::Declarative);
+        assert_eq!(a(&["--plugins=all", "x"]).unwrap().2, Plugins::All);
+        assert!(a(&["--plugins=bogus"]).is_err());
     }
 
     #[test]
