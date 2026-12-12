@@ -71,6 +71,13 @@ placeholder = "Text to capture into the knowledge base"
 submit = true
 
 [[mode]]
+id = "business"
+prefix = "bz"
+title = "Business"
+placeholder = "todo|log <client>: text, timer <client/project>, stop timer"
+main = true
+
+[[mode]]
 id = "ideas"
 prefix = "id"
 title = "Ideas"
