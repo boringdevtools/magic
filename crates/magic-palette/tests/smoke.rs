@@ -488,4 +488,214 @@ mod smoke {
             thread.join().unwrap();
         }
     }
+
+    /// winit shell under Xvfb. The parent starts Xvfb and re-runs this binary for `child` with
+    /// `DISPLAY` set (edition 2024 `set_var` is `unsafe`, which the crate forbids).
+    mod winit {
+        use super::*;
+        use magic_palette::shell::winit::WinitShell;
+
+        const CHILD_ENV: &str = "MAGIC_PALETTE_SMOKE_X";
+
+        /// RGB at (x, y) of an `xwd -root` dump (ZPixmap, 24 or 32 bpp, B G R order when LSB).
+        fn xwd_pixel(d: &[u8], x: usize, y: usize) -> [u8; 3] {
+            let be = |o: usize| u32::from_be_bytes(d[o..o + 4].try_into().unwrap()) as usize;
+            let (header, bpp, bpl, ncolors, byte_order) = (be(0), be(44), be(48), be(76), be(28));
+            assert!(bpp == 24 || bpp == 32, "xwd bpp {bpp}");
+            let off = header + ncolors * 12 + y * bpl + x * (bpp / 8);
+            let p = &d[off..off + 3];
+            if byte_order == 0 {
+                [p[2], p[1], p[0]]
+            } else {
+                [p[0], p[1], p[2]]
+            }
+        }
+
+        #[test]
+        fn xvfb() {
+            for tool in ["Xvfb", "xdotool", "xwd", "xwininfo"] {
+                if !have(tool) {
+                    eprintln!("skip: {tool} not installed");
+                    return;
+                }
+            }
+            let n = 90 + std::process::id() % 100;
+            let mut x = Command::new("Xvfb")
+                .args([
+                    &format!(":{n}"),
+                    "-screen",
+                    "0",
+                    "1920x1080x24",
+                    "-nolisten",
+                    "tcp",
+                ])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("Xvfb");
+            wait_for("Xvfb", Duration::from_secs(10), || {
+                Path::new(&format!("/tmp/.X11-unix/X{n}")).exists()
+            });
+            let log = tempfile::NamedTempFile::new().unwrap();
+            let mut child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "smoke::winit::child", "--ignored", "--nocapture"])
+                .env("DISPLAY", format!(":{n}"))
+                .env_remove("WAYLAND_DISPLAY")
+                .env(CHILD_ENV, "1")
+                .stdout(log.reopen().unwrap())
+                .stderr(log.reopen().unwrap())
+                .spawn()
+                .unwrap();
+            let t = Instant::now();
+            let status = loop {
+                if let Some(st) = child.try_wait().unwrap() {
+                    break Some(st);
+                }
+                if t.elapsed() > Duration::from_secs(60) {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            };
+            let _ = x.kill();
+            let _ = x.wait();
+            let text = std::fs::read_to_string(log.path()).unwrap_or_default();
+            eprintln!("{text}");
+            let st = status.expect("child timed out after 60 s");
+            assert!(st.success() && text.contains("1 passed"), "child failed");
+        }
+
+        fn xdo(args: &[&str]) -> String {
+            let out = Command::new("xdotool")
+                .args(args)
+                .output()
+                .expect("xdotool");
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        }
+
+        fn wininfo(id: &str) -> String {
+            let out = Command::new("xwininfo").args(["-id", id]).output().unwrap();
+            String::from_utf8_lossy(&out.stdout).into_owned()
+        }
+
+        fn texts(events: &[ShellEvent]) -> Vec<String> {
+            events
+                .iter()
+                .filter_map(|e| match e {
+                    ShellEvent::Key(k) => Some(k.to_string()),
+                    ShellEvent::Text(t) => Some(format!("text:{t}")),
+                    ShellEvent::Pointer {
+                        pressed: Some(p),
+                        x,
+                        y,
+                    } => Some(format!("pointer:{p}@{x:.0},{y:.0}")),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        #[test]
+        #[ignore = "run by smoke::winit::xvfb with DISPLAY set"]
+        fn child() {
+            if std::env::var_os(CHILD_ENV).is_none() {
+                return;
+            }
+            let mut shell = WinitShell::new(true).expect("winit shell");
+            let mut rec = Rec::new();
+            let (cmds, events) = (rec.cmds.clone(), rec.events.clone());
+            let waker = shell.waker();
+            let driver = std::thread::spawn(move || {
+                let send = |c: Cmd| {
+                    cmds.lock().unwrap().push_back(c);
+                    waker.wake();
+                };
+                // Always end the loop, also when an assertion fails.
+                let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    send(Cmd::Show);
+                    let mut id = String::new();
+                    wait_for("window", Duration::from_secs(10), || {
+                        id = xdo(&["search", "--onlyvisible", "--name", "^magic-palette$"]);
+                        !id.is_empty()
+                    });
+                    let info = wininfo(&id);
+                    assert!(
+                        info.contains("Width: 620") && info.contains("Height: 420"),
+                        "{info}"
+                    );
+                    assert!(
+                        info.contains("Absolute upper-left X:  650"),
+                        "centred: {info}"
+                    );
+                    assert!(
+                        info.contains("Absolute upper-left Y:  330"),
+                        "centred: {info}"
+                    );
+                    std::thread::sleep(Duration::from_millis(300));
+                    let dump = Command::new("xwd")
+                        .args(["-root", "-silent"])
+                        .output()
+                        .unwrap()
+                        .stdout;
+                    let px = xwd_pixel(&dump, 960, 540);
+                    assert!(px[0] > 200 && px[1] < 40, "panel pixel {px:?}");
+
+                    xdo(&["windowfocus", "--sync", &id]);
+                    xdo(&["type", "--window", &id, "ab"]);
+                    xdo(&["key", "--window", &id, "Escape", "ctrl+s", "shift+Return"]);
+                    xdo(&["mousemove", "960", "540", "click", "1"]);
+                    let mut want = vec![
+                        "text:a",
+                        "text:b",
+                        "esc",
+                        "ctrl+s",
+                        "shift+enter",
+                        "pointer:true@310,210",
+                        "pointer:false@310,210",
+                    ];
+                    if have("xclip") {
+                        let mut c = Command::new("xclip")
+                            // -l 1: serve one paste, then exit; no inherited stdio (it forks).
+                            .args(["-selection", "clipboard", "-l", "1"])
+                            .stdin(Stdio::piped())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .spawn()
+                            .unwrap();
+                        use std::io::Write;
+                        c.stdin.take().unwrap().write_all(b"pasted").unwrap();
+                        c.wait().unwrap();
+                        xdo(&["key", "--window", &id, "ctrl+v"]);
+                        want.push("text:pasted");
+                    }
+                    let n = want.len();
+                    let t = Instant::now();
+                    while texts(&events.lock().unwrap()).len() < n
+                        && t.elapsed() < Duration::from_secs(5)
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    let got = texts(&events.lock().unwrap());
+                    assert_eq!(got, want, "{got:?}");
+
+                    send(Cmd::Hide);
+                    std::thread::sleep(Duration::from_millis(300));
+                    assert!(
+                        wininfo(&id).contains("IsUnMapped"),
+                        "hidden: {}",
+                        wininfo(&id)
+                    );
+                    send(Cmd::Show);
+                    std::thread::sleep(Duration::from_millis(300));
+                    assert!(wininfo(&id).contains("IsViewable"), "re-shown");
+                }));
+                send(Cmd::Quit);
+                if let Err(p) = res {
+                    std::panic::resume_unwind(p);
+                }
+            });
+            shell.run(&mut rec).expect("run");
+            driver.join().expect("driver");
+        }
+    }
 }
