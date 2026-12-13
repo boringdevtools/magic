@@ -23,6 +23,23 @@ impl Daemon {
     fn log(&self) -> String {
         std::fs::read_to_string(&self.log).unwrap_or_default()
     }
+
+    /// Wait until a `MAGIC_PALETTE_TRACE` line (one per rendered model) satisfies `f`.
+    fn wait_trace(&self, what: &str, f: impl Fn(&str) -> bool) {
+        let t = Instant::now();
+        while !self
+            .log()
+            .lines()
+            .any(|l| l.starts_with("magic-palette: trace ") && f(l))
+        {
+            assert!(
+                t.elapsed() < Duration::from_secs(15),
+                "timed out waiting for {what}\n{}",
+                self.log()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 }
 
 impl Drop for Daemon {
@@ -129,6 +146,7 @@ fn spawn_daemon(sway: &Sway, d: &Dirs, r: &Path, editor: &Path) -> Daemon {
         .env("XDG_STATE_HOME", &d.state)
         .env("XDG_CACHE_HOME", &d.cache)
         .env("MAGIC_PALETTE_SHELL", "layer")
+        .env("MAGIC_PALETTE_TRACE", "1")
         .env("EDITOR", editor)
         .env_remove("VISUAL")
         .env("TERMINAL", "foot")
@@ -145,6 +163,36 @@ fn spawn_daemon(sway: &Sway, d: &Dirs, r: &Path, editor: &Path) -> Daemon {
         sock_path.exists()
     });
     d
+}
+
+/// Headless sway has no keyboard until a virtual one appears; under load the first keys of a
+/// fresh `wtype` can arrive before the palette has keyboard focus and are dropped. Keep one
+/// virtual keyboard on the seat for the test (a sleeping `wtype`), then wait for the daemon's
+/// `trace-kb enter` before typing.
+struct Keyboard(Child);
+
+impl Drop for Keyboard {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn hold_keyboard(sway: &Sway) -> Keyboard {
+    Keyboard(
+        sway.cmd("wtype")
+            .args(["-s", "60000"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("spawn wtype"),
+    )
+}
+
+fn wait_kb_focus(d: &Daemon) {
+    wait_for("palette keyboard focus", Duration::from_secs(15), || {
+        d.log().contains("magic-palette: trace-kb enter")
+    });
 }
 
 fn tree(sway: &Sway) -> String {
@@ -577,6 +625,7 @@ fn e2e_windows_focus() {
         .env("XDG_STATE_HOME", &dirs.state)
         .env("XDG_CACHE_HOME", &dirs.cache)
         .env("MAGIC_PALETTE_SHELL", "layer")
+        .env("MAGIC_PALETTE_TRACE", "1")
         .env("SWAYSOCK", sway_ipc(&sway))
         .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
         .stdout(Stdio::null())
@@ -588,10 +637,15 @@ fn e2e_windows_focus() {
     wait_for("daemon socket", Duration::from_secs(10), || {
         sock_path.exists()
     });
+    let _kb = hold_keyboard(&sway);
     sock::send(&sock_path, &Cmd::Toggle).expect("socket");
     wait_for("show", Duration::from_secs(5), || d.log().contains("show "));
+    wait_kb_focus(&d);
     sway.run("wtype", &["-s", "500", ">h e2e-one"]);
-    std::thread::sleep(Duration::from_millis(500));
+    // windows rows load from swaymsg: Enter only once the row is listed first
+    d.wait_trace("the e2e-one row", |l| {
+        l.contains(r#"input="e2e-one""#) && l.contains(r#"first="e2e-one""#)
+    });
     sway.run("wtype", &["-s", "500", "-k", "Return"]);
     wait_for("one focused", Duration::from_secs(5), || {
         focused_app_id(&sway).as_deref() == Some("e2e-one")
@@ -624,19 +678,24 @@ fn e2e_actions_panel() {
         String::from_utf8_lossy(&o.stdout).into_owned()
     };
     sway.run("wl-copy", &["sentinel"]);
+    let _kb = hold_keyboard(&sway);
     sock::send(&sock_path, &Cmd::Toggle).expect("socket");
     wait_for("show", Duration::from_secs(5), || d.log().contains("show "));
+    wait_kb_focus(&d);
     sway.run("wtype", &["-s", "500", ">s arrow"]);
-    // generous: under a loaded CI machine the rows must be listed before Ctrl+K
-    std::thread::sleep(Duration::from_millis(1500));
+    // each step waits for the rendered model, not a sleep (loaded CI machines)
+    d.wait_trace("arrow rows", |l| {
+        // inside a mode `input` is the text after the prefix
+        l.contains(r#"input="arrow""#) && l.contains(r#"arrow" panel="#)
+    });
     sway.run(
         "wtype",
         &["-s", "500", "-M", "ctrl", "-k", "k", "-m", "ctrl"],
     );
-    std::thread::sleep(Duration::from_millis(800));
+    d.wait_trace("the actions panel", |l| l.contains(r#"panel="""#));
     assert_eq!(clip(), "sentinel", "opening the panel runs nothing");
     sway.run("wtype", &["-s", "500", "cop"]);
-    std::thread::sleep(Duration::from_millis(800));
+    d.wait_trace("the panel filter", |l| l.contains(r#"panel="cop""#));
     sway.run("wtype", &["-s", "500", "-k", "Return"]);
     let t = Instant::now();
     while clip() == "sentinel" {

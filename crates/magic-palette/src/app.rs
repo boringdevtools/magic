@@ -275,6 +275,8 @@ pub struct App {
     load_pending: bool,
     exe: Option<std::path::PathBuf>,
     debug: bool,
+    /// `MAGIC_PALETTE_TRACE=1`: one stderr line per rendered model (e2e tests wait on it).
+    trace: bool,
     /// The open editor view (T3.3: `$EDITOR` in a terminal), if any.
     editor: Option<OpenEditor>,
     /// Plugins that answered `ready` (the host drops `editor` sends before that).
@@ -404,6 +406,7 @@ impl App {
             load_pending: false,
             exe: cfg.exe,
             debug: cfg.debug,
+            trace: std::env::var_os("MAGIC_PALETTE_TRACE").is_some_and(|v| v == "1"),
             editor: None,
             ready: Default::default(),
             pending_opens: Vec::new(),
@@ -665,6 +668,9 @@ impl App {
                 shell.set_input_masked(m.input.masked);
             }
             self.doc.apply(&m);
+            if self.trace {
+                eprintln!("{}", trace_line(&m));
+            }
             self.model = m;
             if shell.visible() {
                 shell.redraw(Surface::Palette);
@@ -1479,6 +1485,24 @@ impl Handler for App {
 }
 
 /// `hello.caps`: `editor_builtin` only when the built-in editor is the setting.
+/// `magic-palette: trace input=">s arrow" rows=12 first="→  Right arrow" panel=-|"<filter>"`.
+fn trace_line(m: &UiModel) -> String {
+    let first = m
+        .rows
+        .iter()
+        .find(|r| !r.note)
+        .map_or("", |r| r.title.as_str());
+    let panel = m
+        .panel
+        .as_ref()
+        .map_or("-".to_string(), |p| format!("{:?}", p.filter));
+    format!(
+        "magic-palette: trace input={:?} rows={} first={first:?} panel={panel}",
+        m.input.text,
+        m.rows.len()
+    )
+}
+
 fn host_caps(settings: &Settings) -> Vec<String> {
     // Optional caps the host can use now: `confirm` (engine y/N step, lane A).
     palette_core::proto::CAPS
@@ -1781,6 +1805,27 @@ mod tests {
         t.top(ShellEvent::Text("x".into()));
         t.at(2000);
         assert!(t.sent().is_empty());
+    }
+
+    #[test]
+    fn app_trace_line() {
+        let mut m = UiModel::default();
+        m.input.text = ">s arrow".into();
+        m.rows = vec![palette_core::model::Row {
+            title: "→  Right arrow".into(),
+            ..Default::default()
+        }];
+        assert_eq!(
+            trace_line(&m),
+            r#"magic-palette: trace input=">s arrow" rows=1 first="→  Right arrow" panel=-"#
+        );
+        m.panel = Some(palette_core::engine::panel::PanelView {
+            title: "a".into(),
+            rows: Vec::new(),
+            selected: 0,
+            filter: "cop".into(),
+        });
+        assert!(trace_line(&m).ends_with(r#"panel="cop""#));
     }
 
     #[test]

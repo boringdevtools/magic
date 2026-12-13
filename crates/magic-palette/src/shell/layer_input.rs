@@ -355,6 +355,10 @@ impl KeyboardHandler for State {
         _: &[u32],
         _: &[Keysym],
     ) {
+        // e2e tests wait for focus before typing (`MAGIC_PALETTE_TRACE=1`, see app.rs)
+        if std::env::var_os("MAGIC_PALETTE_TRACE").is_some_and(|v| v == "1") {
+            eprintln!("magic-palette: trace-kb enter");
+        }
         self.input.kb_focus = Some(surface.clone());
     }
 
