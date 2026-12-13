@@ -95,6 +95,15 @@ impl Fx for CoreFx {
             E::SaveAs { suggested, text } => save::save_as(suggested, text)
                 .map(|p| Some(serde_json::Value::String(p.display().to_string()))),
             E::TypeText { text, how } => {
+                #[cfg(target_os = "linux")]
+                if palette_core::fx::type_text::will_copy(
+                    *how,
+                    text,
+                    palette_core::fx::type_text::detect(),
+                    self.paste_key,
+                ) {
+                    crate::shell::clip_watch::skip_next(text);
+                }
                 palette_core::fx::type_text::run(*how, text, self.paste_key).map(Some)
             }
             other => Err(format!("{} is not available yet", other.name())),

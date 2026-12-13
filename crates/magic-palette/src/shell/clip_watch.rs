@@ -111,9 +111,6 @@ fn take_skip(text: &str) -> bool {
     }
 }
 
-/// Serialises store updates of concurrent readers.
-static WRITE: Mutex<()> = Mutex::new(());
-
 /// Record `text` unless it is a skipped own secret copy.
 fn record(path: &Path, text: &str, max: usize, days: u32) {
     if take_skip(text) {
@@ -122,7 +119,6 @@ fn record(path: &Path, text: &str, max: usize, days: u32) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let _g = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(e) = Store::update(path, |s| s.add(text, now, max, days)) {
         eprintln!("magic-palette: clipboard history: {e}");
     }

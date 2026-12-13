@@ -5,8 +5,46 @@
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::{Value, json};
+
+static UPDATE: Mutex<()> = Mutex::new(());
+static TMP_N: AtomicU64 = AtomicU64::new(0);
+
+/// Write `bytes` to a fresh, uniquely named 0600 tmp file beside `path` (`create_new`, so a stale
+/// looser file is never reused), then rename over `path`.
+pub fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    for _ in 0..16 {
+        let n = TMP_N.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_file_name(format!(".{name}.{}.{n}.tmp", std::process::id()));
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+        let mut f = match opts.open(&tmp) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let r = f
+            .write_all(bytes)
+            .and_then(|()| f.sync_all())
+            .and_then(|()| std::fs::rename(&tmp, path));
+        if r.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        return r;
+    }
+    Err(std::io::ErrorKind::AlreadyExists.into())
+}
 
 /// Longest text kept (the watcher reads at most this plus one byte and drops the rest).
 pub const MAX_TEXT: usize = 64 * 1024;
@@ -114,24 +152,14 @@ impl Store {
         std::fs::read_to_string(path).map_or_else(|_| Store::default(), |s| Store::from_json(&s))
     }
 
-    /// tmp + rename, mode 0600.
+    /// Unique tmp + rename, mode 0600.
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        let mut opts = std::fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
-        let mut f = opts.open(&tmp)?;
-        f.write_all(self.to_json().as_bytes())?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)
+        write_private(path, self.to_json().as_bytes())
     }
 
-    /// Load, change, save.
+    /// Load, change, save; serialised process-wide (watcher threads and the mode).
     pub fn update(path: &Path, f: impl FnOnce(&mut Store)) -> std::io::Result<()> {
+        let _g = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = Store::load(path);
         f(&mut s);
         s.save(path)
@@ -192,6 +220,42 @@ mod tests {
         assert_eq!(s.entries.len(), 1, "over 64 KiB ignored");
         s.add("   ", 2, 10, 7);
         assert_eq!(s.entries.len(), 1, "blank ignored");
+    }
+
+    #[test]
+    fn clip_store_concurrent_updates_keep_all() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("clipboard.json");
+        let hs: Vec<_> = (0..8)
+            .map(|t| {
+                let p = p.clone();
+                std::thread::spawn(move || {
+                    for i in 0..10 {
+                        Store::update(&p, |s| s.add(&format!("t{t}-{i}"), 1, 1000, 7)).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in hs {
+            h.join().unwrap();
+        }
+        assert_eq!(Store::load(&p).entries.len(), 80);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn clip_file_is_0600_with_stale_tmp() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("clipboard.json");
+        let stale = d.path().join("clipboard.json.tmp");
+        std::fs::write(&stale, "x").unwrap();
+        std::fs::set_permissions(&stale, std::fs::Permissions::from_mode(0o644)).unwrap();
+        Store::update(&p, |s| s.add("a", 1, 10, 7)).unwrap();
+        assert_eq!(
+            std::fs::metadata(&p).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
     }
 
     #[cfg(unix)]

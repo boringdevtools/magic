@@ -383,6 +383,9 @@ fn hit_item(hit: &Hit, home: &str, contents: bool) -> Item {
 /// at a character boundary with `…` after the cut. `None` for folders, unreadable or binary files.
 fn preview_of(path: &Path) -> Option<(PreviewFormat, String)> {
     use std::io::Read;
+    if !std::fs::metadata(path).ok()?.is_file() {
+        return None; // a FIFO or device would block the open or the read
+    }
     let mut bytes = Vec::new();
     std::fs::File::open(path)
         .ok()?
@@ -609,6 +612,17 @@ mod tests {
     use palette_core::paths::{Env, Paths};
     use palette_core::proto::PluginMsg;
     use std::sync::mpsc::Receiver;
+
+    #[test]
+    fn files_preview_skips_fifo() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("pipe");
+        match std::process::Command::new("mkfifo").arg(&p).status() {
+            Ok(s) if s.success() => {}
+            _ => return, // no mkfifo here
+        }
+        assert!(preview_of(&p).is_none());
+    }
 
     /// A home directory of its own per test (not hidden: `grep` skips those).
     struct Tree(tempfile::TempDir);

@@ -105,14 +105,27 @@ fn now() -> i64 {
 struct Clipboard {
     meta: ModeMeta,
     file: PathBuf,
+    /// `[clipboard] history` (false = the file is stale and not shown).
+    history: bool,
+    max: usize,
+    days: u32,
+}
+
+impl Clipboard {
+    /// Entries still valid by the configured limits (expiry also applies without a new copy).
+    fn visible(&self) -> Vec<Entry> {
+        let mut s = Store::load(&self.file);
+        s.trim(now(), self.max, self.days);
+        s.entries
+    }
 }
 
 impl Clipboard {
     fn find(&self, id: &str) -> Option<Entry> {
-        Store::load(&self.file)
-            .entries
-            .into_iter()
-            .find(|e| row_id(&e.text) == id)
+        if !self.history {
+            return None;
+        }
+        self.visible().into_iter().find(|e| row_id(&e.text) == id)
     }
 }
 
@@ -122,7 +135,10 @@ impl Mode for Clipboard {
     }
 
     fn query(&mut self, q: &Query, sink: Sink) {
-        let rows = rows(&Store::load(&self.file).entries, &q.text, now());
+        if !self.history {
+            return sink.empty("Clipboard history is off ([clipboard] history = false)");
+        }
+        let rows = rows(&self.visible(), &q.text, now());
         if rows.is_empty() {
             sink.empty(if q.text.trim().is_empty() {
                 "Nothing copied yet (history needs a Wayland compositor with data-control)"
@@ -192,9 +208,20 @@ impl Mode for Clipboard {
 /// Registry constructor (signature frozen).
 pub fn new(ctx: Ctx) -> Box<dyn Mode> {
     let file = ctx.paths.state.join("clipboard.json");
+    let cfg = std::fs::read_to_string(ctx.paths.settings_file())
+        .ok()
+        .and_then(|t| palette_core::settings::Settings::parse(&t).ok())
+        .map(|s| s.clipboard)
+        .unwrap_or_default();
     Box::new(Clipboard {
         meta: ctx.meta,
         file,
+        history: cfg.history != Some(false),
+        max: cfg
+            .max
+            .filter(|m| (1..=1000).contains(m))
+            .map_or(store::DEFAULT_MAX, |m| m as usize),
+        days: cfg.days.unwrap_or(store::DEFAULT_DAYS),
     })
 }
 
@@ -208,7 +235,39 @@ mod tests {
         Clipboard {
             meta: ModeMeta::default(),
             file: dir.join("clipboard.json"),
+            history: true,
+            max: store::DEFAULT_MAX,
+            days: store::DEFAULT_DAYS,
         }
+    }
+
+    #[test]
+    fn clip_mode_hides_expired_without_new_copy() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = mode(d.path());
+        Store::update(&m.file, |s| {
+            s.add("old", 1, 9, 7);
+            s.add("fresh", now(), 9, 7);
+        })
+        .unwrap();
+        let (sink, rx) = Sink::pair(1, "clipboard");
+        m.query(&Query::default(), sink);
+        let titles: Vec<String> = msgs(&rx)
+            .into_iter()
+            .flat_map(|p| match p {
+                PluginMsg::Items { items, .. } => items.into_iter().map(|i| i.title).collect(),
+                _ => Vec::new(),
+            })
+            .collect();
+        assert_eq!(titles, ["fresh"]);
+        m.history = false;
+        let (sink, rx) = Sink::pair(2, "clipboard");
+        m.query(&Query::default(), sink);
+        assert!(
+            !msgs(&rx)
+                .iter()
+                .any(|p| matches!(p, PluginMsg::Items { items, .. } if !items.is_empty()))
+        );
     }
 
     fn msgs(rx: &std::sync::mpsc::Receiver<Answer>) -> Vec<PluginMsg> {
@@ -244,8 +303,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let mut m = mode(d.path());
         Store::update(&m.file, |s| {
-            s.add("full text\nof the copy", 1, 9, 7);
-            s.add("other", 2, 9, 7);
+            s.add("full text\nof the copy", now() - 2, 9, 7);
+            s.add("other", now() - 1, 9, 7);
         })
         .unwrap();
         let id = row_id("full text\nof the copy");

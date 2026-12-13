@@ -466,22 +466,9 @@ pub fn with_refreshed_token(mut doc: Value, answer: &Value, now_ms: u64) -> Resu
 /// Written beside the original and renamed over it, readable by the user alone. A failure
 /// leaves the original untouched.
 fn write_credentials(path: &Path, doc: &Value) -> Result<(), String> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    let tmp = path.with_extension("json.tmp");
     let text = serde_json::to_string_pretty(doc).map_err(|e| e.to_string())?;
-    let r = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&tmp)
-        .and_then(|mut f| f.write_all(text.as_bytes()))
-        .and_then(|()| std::fs::rename(&tmp, path));
-    r.map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("could not update {}: {e}", path.display())
-    })
+    crate::clipboard::store::write_private(path, text.as_bytes())
+        .map_err(|e| format!("could not update {}: {e}", path.display()))
 }
 
 /// The last usage fetched with any usage in it.

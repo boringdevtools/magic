@@ -128,6 +128,12 @@ pub fn detect() -> Tools {
     }
 }
 
+/// True when `run` will copy `text` to the clipboard (Paste, or no tool: the fallback). The daemon
+/// marks such copies so the clipboard history never records them.
+pub fn will_copy(how: TypeHow, text: &str, tools: Tools, paste: PasteKey) -> bool {
+    how == TypeHow::Paste || plan(how, text, tools, paste).is_none()
+}
+
 /// Result value for the plugin: `{"typed":true}` or `{"typed":false,"copied":true}`.
 pub fn run(how: TypeHow, text: &str, paste: PasteKey) -> FxResult<serde_json::Value> {
     run_with(how, text, paste, detect(), super::clip::copy)
@@ -240,6 +246,15 @@ mod tests {
         .unwrap();
         assert_eq!(v, serde_json::json!({"typed": false, "copied": true}));
         assert_eq!(*copied.borrow(), "hi");
+    }
+
+    #[test]
+    fn type_text_copy_fallback_not_recorded() {
+        let none = Tools::default();
+        // No tool: any how copies. Paste copies even with a tool. Typing with a tool does not.
+        assert!(will_copy(TypeHow::Type, "a", none, PasteKey::CtrlV));
+        assert!(will_copy(TypeHow::Paste, "a", W, PasteKey::CtrlV));
+        assert!(!will_copy(TypeHow::Type, "a", W, PasteKey::CtrlV));
     }
 
     #[test]
