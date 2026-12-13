@@ -44,6 +44,7 @@ Mock data (`--mock`), headless sway at scale 2; regenerate with `bash scripts/pa
 | ![pastel](docs/screenshots/theme-pastel.png) Theme `pastel`               | ![cyberpunk](docs/screenshots/theme-cyberpunk.png) Theme `cyberpunk`      |
 | ![Empty](docs/screenshots/empty.png) Empty state                          | ![Prompt](docs/screenshots/prompt.png) Prompt step                        |
 | ![Compact](docs/screenshots/density-compact.png) `density = "compact"`    | ![Font 20](docs/screenshots/font-20.png) `font_size = 20`                 |
+| ![Split preview](docs/screenshots/split.png) Split preview (`>o`)         | ![Actions](docs/screenshots/actions.png) Actions panel (`Ctrl K`)         |
 
 ## Repo template notes
 

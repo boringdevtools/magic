@@ -49,6 +49,9 @@ done
   exit 1
 }
 export XDG_RUNTIME_DIR=$tmp/run WAYLAND_DISPLAY=$sock MAGIC_PALETTE_SHELL=layer
+# No host .desktop files in the shots (the apps mode reads $XDG_DATA_DIRS).
+mkdir -p "$tmp/data"
+export XDG_DATA_DIRS=$tmp/data
 swaysock=$(find "$tmp/run" -maxdepth 1 -name 'sway-ipc.*' | head -1)
 
 # Clear the input (Backspace on an empty mode input leaves the mode).
@@ -122,6 +125,16 @@ MD
   keys ">u"
   echo "wait 2000"
   echo "grim $out/preview.png"
+  clear
+  # split preview (files mode answers previews) and the actions panel on the same row
+  keys ">o .md"
+  echo "key enter"
+  echo "wait 2000"
+  echo "grim $out/split.png"
+  echo "key ctrl+k"
+  echo "wait 400"
+  echo "grim $out/actions.png"
+  echo "key esc"
   clear
   keys ">p zzqx"
   echo "wait 1500"

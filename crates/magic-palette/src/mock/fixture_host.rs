@@ -39,6 +39,18 @@ pub const BIN: &[(&str, &str)] = &[
 /// (path relative to the mock root, content)
 pub const HOME: &[(&str, &str)] = &[
     (
+        "home/notes/palette-roadmap.md",
+        include_str!("../../fixtures/mock/home/notes/palette-roadmap.md"),
+    ),
+    (
+        "home/notes/release-checklist.md",
+        include_str!("../../fixtures/mock/home/notes/release-checklist.md"),
+    ),
+    (
+        "home/notes/standup.txt",
+        include_str!("../../fixtures/mock/home/notes/standup.txt"),
+    ),
+    (
         "home/.config/eee/history",
         include_str!("../../fixtures/mock/home/.config/eee/history"),
     ),
