@@ -1,5 +1,6 @@
-//! magic-palette integration tests: perf (plan section 8). Ignored: run in release,
-//! `cargo test --release -p magic-palette --test perf -- --ignored --nocapture`.
+//! magic-palette integration tests: perf (plan section 8). Ignored: run with the shipped profile,
+//! `cargo test --profile palette -p magic-palette --test perf -- --ignored --nocapture`
+//! (`--release` works too; the 30 MB size budget is only asserted for `palette`).
 //! Budgets are multiplied by `MAGIC_PALETTE_PERF_FACTOR` (default 1; CI 3).
 //!
 //! Owner: T5.2 (docs/plans/palette-3-plan.md). [GUI] parts need headless `sway`; missing = skip.
@@ -124,8 +125,40 @@ fn p95(v: &mut [u64]) -> u64 {
 #[test]
 #[ignore = "release perf run"]
 fn perf_binary_size() {
-    let mb = std::fs::metadata(BIN).unwrap().len() as f64 / 1e6;
-    eprintln!("magic-palette binary: {mb:.1} MB (unstripped; budget 30 MB)");
+    // Stripped size (MB = 1e6 bytes) of a copy; `None` without `strip`.
+    fn stripped(bin: &Path) -> Option<f64> {
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("bin");
+        let ok = Command::new("strip")
+            .arg("-o")
+            .arg(&out)
+            .arg(bin)
+            .status()
+            .is_ok_and(|s| s.success());
+        ok.then(|| std::fs::metadata(&out).unwrap().len() as f64 / 1e6)
+    }
+    let bin = Path::new(BIN);
+    let raw = std::fs::metadata(bin).unwrap().len() as f64 / 1e6;
+    // Budgets hold for `--profile palette` (.cargo/config.toml; scripts/palette-build.sh);
+    // `--release` only reports (~38 MB stripped).
+    let palette = bin.parent().is_some_and(|d| d.ends_with("palette"));
+    let Some(mb) = stripped(bin) else {
+        eprintln!("magic-palette binary: {raw:.1} MB (strip missing: not checked)");
+        return;
+    };
+    eprintln!("magic-palette binary: {mb:.2} MB stripped ({raw:.1} MB as built; budget 30 MB)");
+    // `magic` beside it (built in the same target dir): 14.36 MB before the palette + 1 MB.
+    let magic = bin.with_file_name("magic");
+    let magic_mb = magic.exists().then(|| stripped(&magic)).flatten();
+    if let Some(m) = magic_mb {
+        eprintln!("magic binary: {m:.2} MB stripped (budget 15.36 MB)");
+    }
+    if palette {
+        assert!(mb <= 30.0, "magic-palette {mb:.2} MB > 30 MB");
+    }
+    if let Some(m) = magic_mb {
+        assert!(m <= 15.36, "magic {m:.2} MB > 15.36 MB");
+    }
 }
 
 #[test]
