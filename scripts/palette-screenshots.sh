@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Regenerate docs/screenshots/*.png: the release magic-palette in mock mode (`--mock --script`,
+# Regenerate docs/screenshots/*.png: magic-palette (profile `palette`) in mock mode (`--mock --script`,
 # fake GitHub/DeepL/Claude, no real keyring/network/files) on a headless sway output at scale 2,
 # captured with grim (script step `grim`). Needs sway, grim, foot; pngquant/optipng if present.
 #   bash scripts/palette-screenshots.sh            # all shots
@@ -14,9 +14,9 @@ for t in sway grim foot; do
 done
 out=$PWD/docs/screenshots
 mkdir -p "$out"
-cargo build --release -q -p magic-palette
+cargo build --profile palette -q -p magic-palette
 cargo build -q -p magic
-pal=$PWD/target/release/magic-palette
+pal=$PWD/target/palette/magic-palette
 magic=$PWD/target/debug/magic
 
 tmp=$(mktemp -d)
@@ -122,6 +122,27 @@ MD
   echo "wait 2500"
   echo "grim $out/business.png"
   clear
+  # round-4 base modes on the mock's demo data (apps, clipboard, calc, emoji, windows)
+  keys "text"
+  echo "wait 1200"
+  echo "grim $out/apps.png"
+  clear
+  keys ">v"
+  echo "wait 1200"
+  echo "grim $out/clipboard.png"
+  clear
+  keys ">k 12*7 + 15%"
+  echo "wait 1500"
+  echo "grim $out/calc.png"
+  clear
+  keys ">s heart"
+  echo "wait 1200"
+  echo "grim $out/emoji.png"
+  clear
+  keys ">h"
+  echo "wait 1500"
+  echo "grim $out/windows.png"
+  clear
   keys ">u"
   echo "wait 2000"
   echo "grim $out/preview.png"
@@ -141,7 +162,9 @@ MD
   echo "grim $out/empty.png"
   clear
   clear
-  echo "wait 500"
+  # the root lists apps first: pick the prompt action by name
+  keys "add a note"
+  echo "wait 800"
   echo "key enter"
   echo "wait 800"
   echo "grim $out/prompt.png"

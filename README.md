@@ -45,6 +45,9 @@ Mock data (`--mock`), headless sway at scale 2; regenerate with `bash scripts/pa
 | ![Empty](docs/screenshots/empty.png) Empty state                          | ![Prompt](docs/screenshots/prompt.png) Prompt step                        |
 | ![Compact](docs/screenshots/density-compact.png) `density = "compact"`    | ![Font 20](docs/screenshots/font-20.png) `font_size = 20`                 |
 | ![Split preview](docs/screenshots/split.png) Split preview (`>o`)         | ![Actions](docs/screenshots/actions.png) Actions panel (`Ctrl K`)         |
+| ![Apps](docs/screenshots/apps.png) Applications (main search)             | ![Clipboard](docs/screenshots/clipboard.png) Clipboard history (`>v`)     |
+| ![Calc](docs/screenshots/calc.png) Calculator (`>k`)                      | ![Emoji](docs/screenshots/emoji.png) Emoji and symbols (`>s`)             |
+| ![Windows](docs/screenshots/windows.png) Windows (`>h`)                   |                                                                           |
 
 ## Repo template notes
 
