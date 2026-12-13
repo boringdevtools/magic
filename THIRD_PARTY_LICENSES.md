@@ -30,7 +30,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | ISC | 6 |
 | MIT | 282 |
 | MIT AND Unicode-DFS-2016 | 1 |
-| MIT OR Apache-2.0 | 297 |
+| MIT OR Apache-2.0 | 296 |
 | MIT OR Apache-2.0 OR BSD-1-Clause | 1 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |
 | MIT OR Apache-2.0 OR MPL-2.0 | 1 |
@@ -96,8 +96,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | blitz-dom | 0.3.0-beta.6 | MIT OR Apache-2.0 | yes | no | https://github.com/dioxuslabs/blitz |
 | cargo | blitz-html | 0.3.0-beta.6 | MIT OR Apache-2.0 | no | no | https://github.com/dioxuslabs/blitz |
 | cargo | blitz-paint | 0.3.0-beta.6 | MIT OR Apache-2.0 | yes | no | https://github.com/dioxuslabs/blitz |
-| cargo | blitz-shell | 0.3.0-beta.6 | MIT OR Apache-2.0 | yes | no | https://github.com/dioxuslabs/blitz |
-| cargo | blitz-traits | 0.3.0-beta.6 | MIT OR Apache-2.0 | yes | no | https://github.com/dioxuslabs/blitz |
+| cargo | blitz-traits | 0.3.0-beta.6 | MIT OR Apache-2.0 | no | no | https://github.com/dioxuslabs/blitz |
 | cargo | block-buffer | 0.10.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | block-buffer | 0.12.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | block-padding | 0.4.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
@@ -114,7 +113,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | calloop | 0.14.5 | MIT | no | no | https://github.com/Smithay/calloop |
 | cargo | calloop-wayland-source | 0.4.2 | MIT | no | no | https://github.com/smithay/calloop-wayland-source |
 | cargo | cascivo-blitz | 0.1.0 | MIT | yes | no | https://github.com/cascivo/cascivo |
-| cargo | cascivo-html | 0.5.0 | MIT | yes | no | https://github.com/cascivo/cascivo |
+| cargo | cascivo-html | 0.5.0 | MIT | no | no | https://github.com/cascivo/cascivo |
 | cargo | cascivo-tui | 0.2.0 | MIT | yes | no | https://github.com/cascivo/cascivo |
 | cargo | castaway | 0.2.4 | MIT | no | no | https://github.com/sagebind/castaway |
 | cargo | cbc | 0.2.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/block-modes |
@@ -311,7 +310,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | kasuari | 0.4.13 | MIT OR Apache-2.0 | no | no | https://github.com/ratatui/kasuari |
 | cargo | keccak | 0.1.6 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/sponges/tree/master/keccak |
 | cargo | kem | 0.3.0-pre.0 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/traits/tree/master/kem |
-| cargo | keyboard-types | 0.8.3 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-windowing/keyboard-types |
+| cargo | keyboard-types | 0.8.3 | MIT OR Apache-2.0 | no | no | https://github.com/rust-windowing/keyboard-types |
 | cargo | kurbo | 0.13.1 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/kurbo |
 | cargo | lab | 0.11.0 | MIT | no | no | https://github.com/TooManyBees/lab |
 | cargo | lazy_static | 1.5.1 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang-nursery/lazy-static.rs |
@@ -444,7 +443,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | psm | 0.1.32 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/stacker/ |
 | cargo | pxfm | 0.2.1 | BSD-3-Clause OR Apache-2.0 | no | no | https://github.com/awxkee/pxfm |
 | cargo | quick-error | 2.0.1 | MIT/Apache-2.0 | no | no | http://github.com/tailhook/quick-error |
-| cargo | quick-xml | 0.41.0 | MIT | yes | no | https://github.com/tafia/quick-xml |
+| cargo | quick-xml | 0.41.0 | MIT | no | no | https://github.com/tafia/quick-xml |
 | cargo | quote | 1.0.47 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/quote |
 | cargo | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | no | no | https://github.com/r-efi/r-efi |
 | cargo | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | no | no | https://github.com/r-efi/r-efi |
@@ -630,7 +629,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | wayland-protocols-experimental | 20251230.0.3 | MIT | no | no | https://github.com/smithay/wayland-rs |
 | cargo | wayland-protocols-misc | 0.3.12 | MIT | no | no | https://github.com/smithay/wayland-rs |
 | cargo | wayland-protocols-plasma | 0.3.12 | MIT | no | no | https://github.com/smithay/wayland-rs |
-| cargo | wayland-protocols-wlr | 0.3.12 | MIT | no | no | https://github.com/smithay/wayland-rs |
+| cargo | wayland-protocols-wlr | 0.3.12 | MIT | yes | no | https://github.com/smithay/wayland-rs |
 | cargo | wayland-scanner | 0.31.11 | MIT | no | no | https://github.com/smithay/wayland-rs |
 | cargo | wayland-sys | 0.31.11 | MIT | no | no | https://github.com/smithay/wayland-rs |
 | cargo | web-sys | 0.3.107 | MIT OR Apache-2.0 | no | no | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys |
