@@ -652,6 +652,172 @@ mod list {
     fn perf_list_key_to_pixels_at_2() {
         check(2.0);
     }
+
+    // ---- plan palette-7 lane B2: actions panel, long rows (ellipsis), late previews ----
+
+    /// A mode whose items have actions and previews; previews answer after `latency` on a thread.
+    struct Rich(ModeMeta, Vec<Item>, Duration);
+
+    impl Mode for Rich {
+        fn meta(&self) -> &ModeMeta {
+            &self.0
+        }
+        fn query(&mut self, _q: &Query, sink: Sink) {
+            sink.items(self.1.clone());
+        }
+        fn preview(&mut self, item: &str, sink: Sink) {
+            let (item, lat) = (item.to_string(), self.2);
+            let answer = move || {
+                sink.preview(
+                    &item,
+                    Some(item.clone()),
+                    palette_core::proto::PreviewFormat::Md,
+                    format!(
+                        "# {item}\n\nSome **text** with `code` and a [link](https://x.example).\n"
+                    ),
+                    Vec::new(),
+                )
+            };
+            if lat.is_zero() {
+                answer();
+            } else {
+                std::thread::spawn(move || {
+                    std::thread::sleep(lat);
+                    answer();
+                });
+            }
+        }
+    }
+
+    fn rich(long: bool, preview: bool, latency: Duration) -> Engine {
+        let items: Vec<Item> = (0..500)
+            .map(|i| {
+                let title = if long {
+                    format!(
+                        "{} {}",
+                        words(i),
+                        "with a rather long tail of words ".repeat(4)
+                    )
+                } else {
+                    words(i)
+                };
+                let mut it = Item::new(i.to_string(), title);
+                it.subtitle = Some(if long {
+                    format!("/home/user/projects/some/deeply/nested/path/{i}/file-name-{i}.md")
+                } else {
+                    format!("subtitle {i}")
+                });
+                it.preview = preview;
+                it.actions = (0..12)
+                    .map(|a| palette_core::proto::ItemAction {
+                        id: format!("a{a}"),
+                        title: format!("Action number {a}"),
+                        key: (a < 3).then(|| format!("ctrl+{}", (b'a' + a as u8) as char)),
+                        destructive: a == 11,
+                        ..Default::default()
+                    })
+                    .collect();
+                it
+            })
+            .collect();
+        let meta = ModeMeta {
+            id: "files".into(),
+            prefix: "f".into(),
+            title: "Files".into(),
+            preview,
+            ..ModeMeta::default()
+        };
+        let mut e = Engine::new(vec![Box::new(Rich(meta, items, latency))], None);
+        e.show();
+        e.insert(">f");
+        e
+    }
+
+    fn warm(st: &mut Stage, e: &mut Engine) {
+        st.frame(e);
+        st.frame(e);
+    }
+
+    fn assert_budget(name: &str, run: &mut Run) -> f64 {
+        let (_, p95v, _) = run.report(name);
+        if !cfg!(debug_assertions) {
+            assert!(
+                p95v <= 8.0 * factor(),
+                "{name}: key → pixels p95 {p95v:.2} ms"
+            );
+        }
+        p95v
+    }
+
+    #[test]
+    #[ignore = "release perf run"]
+    fn perf_panel_open_at_2() {
+        let mut st = Stage::new(2.0);
+        let mut e = rich(false, false, Duration::ZERO);
+        warm(&mut st, &mut e);
+        let mut run = Run::new();
+        for i in 0..120 {
+            let k = match i % 12 {
+                0 | 11 => "ctrl+k",
+                1..=5 => "down",
+                _ => "up",
+            };
+            e.key(key(k));
+            run.push(st.frame(&mut e));
+        }
+        assert_budget("panel open/move/close @2", &mut run);
+    }
+
+    #[test]
+    #[ignore = "release perf run"]
+    fn perf_long_rows_at_2() {
+        let mut st = Stage::new(2.0);
+        let mut e = rich(true, false, Duration::ZERO);
+        warm(&mut st, &mut e);
+        let mut run = Run::new();
+        for i in 0..200 {
+            e.key(key(if (i / 50) % 2 == 0 { "down" } else { "up" }));
+            run.push(st.frame(&mut e));
+        }
+        assert_budget("long rows (ellipsis) scroll @2", &mut run);
+    }
+
+    /// Scrolling with the split pane while previews answer 200 ms late: p95 within 5 % (plus
+    /// 0.3 ms of timer noise) of the same scroll with previews answered at once.
+    #[test]
+    #[ignore = "release perf run"]
+    fn perf_list_with_late_preview() {
+        let scroll = |latency: Duration| {
+            let mut st = Stage::new(2.0);
+            let mut e = rich(false, true, latency);
+            warm(&mut st, &mut e);
+            let mut run = Run::new();
+            for i in 0..200 {
+                if i % 10 == 0 {
+                    // let the selection settle: a request goes out, answers land later
+                    std::thread::sleep(Duration::from_millis(90));
+                    st.frame(&mut e);
+                }
+                e.key(key(if (i / 50) % 2 == 0 { "down" } else { "up" }));
+                run.push(st.frame(&mut e));
+            }
+            run
+        };
+        let base = assert_budget(
+            "split scroll, preview at once @2",
+            &mut scroll(Duration::ZERO),
+        );
+        let late = assert_budget(
+            "split scroll, preview 200 ms late @2",
+            &mut scroll(Duration::from_millis(200)),
+        );
+        if !cfg!(debug_assertions) {
+            assert!(
+                late <= base * 1.05 + 0.3,
+                "late preview p95 {late:.2} ms vs {base:.2} ms"
+            );
+        }
+    }
 }
 
 // ---- palette on headless sway: presented frames (docs/plans/palette-ux-parity.md) ----
