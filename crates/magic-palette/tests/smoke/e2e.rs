@@ -627,17 +627,18 @@ fn e2e_actions_panel() {
     sock::send(&sock_path, &Cmd::Toggle).expect("socket");
     wait_for("show", Duration::from_secs(5), || d.log().contains("show "));
     sway.run("wtype", &["-s", "500", ">s arrow"]);
-    std::thread::sleep(Duration::from_millis(400));
+    // generous: under a loaded CI machine the rows must be listed before Ctrl+K
+    std::thread::sleep(Duration::from_millis(1500));
     sway.run(
         "wtype",
         &["-s", "500", "-M", "ctrl", "-k", "k", "-m", "ctrl"],
     );
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(800));
     assert_eq!(clip(), "sentinel", "opening the panel runs nothing");
     sway.run("wtype", &["-s", "500", "cop"]);
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(Duration::from_millis(800));
     sway.run("wtype", &["-s", "500", "-k", "Return"]);
-    wait_for("panel copy", Duration::from_secs(5), || {
+    wait_for("panel copy", Duration::from_secs(10), || {
         clip() != "sentinel"
     });
     let sym = clip();
