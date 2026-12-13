@@ -456,3 +456,46 @@ fn e2e_clipboard_wl_copy_3() {
     let log = quit(d, &sock_path);
     assert!(!log.contains("clipboard history off"), "{log}");
 }
+
+/// Plan palette-7 B2 [GUI]: Ctrl+K opens the actions panel on a symbol row, typed text filters
+/// it (`cop` → Copy), Enter runs the host Copy: the symbol lands on the real clipboard.
+#[test]
+fn e2e_actions_panel() {
+    for tool in ["wl-copy", "wl-paste"] {
+        if !have(tool) {
+            eprintln!("skip: {tool} not installed");
+            return;
+        }
+    }
+    let Some(sway) = Sway::start() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    let dirs = setup(r, "");
+    let d = spawn_daemon(&sway, &dirs, r, Path::new("/bin/true"));
+    let sock_path = sway.runtime.path().join("magic/palette.sock");
+    let clip = || {
+        let o = sway.cmd("wl-paste").arg("-n").output().unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    sway.run("wl-copy", &["sentinel"]);
+    sock::send(&sock_path, &Cmd::Toggle).expect("socket");
+    wait_for("show", Duration::from_secs(5), || d.log().contains("show "));
+    sway.run("wtype", &["-s", "500", ">s arrow"]);
+    std::thread::sleep(Duration::from_millis(400));
+    sway.run(
+        "wtype",
+        &["-s", "500", "-M", "ctrl", "-k", "k", "-m", "ctrl"],
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(clip(), "sentinel", "opening the panel runs nothing");
+    sway.run("wtype", &["-s", "500", "cop"]);
+    std::thread::sleep(Duration::from_millis(300));
+    sway.run("wtype", &["-s", "500", "-k", "Return"]);
+    wait_for("panel copy", Duration::from_secs(5), || {
+        clip() != "sentinel"
+    });
+    let sym = clip();
+    eprintln!("panel copied: {sym:?}");
+    assert!(!sym.is_empty() && !sym.is_ascii(), "{sym:?}");
+    quit(d, &sock_path);
+}
