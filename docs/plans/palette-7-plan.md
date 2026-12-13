@@ -378,6 +378,39 @@ Owns after the hand-over: `magic-palette/src/ui/{actions,preview,ellipsis}.rs` (
 Docs: `crates/magic-palette/AGENTS.md`, design plan T10 marked done, README screenshots.
 Unverified: fractional scale, pointer on a real seat, IME preedit inside the filter field.
 
+**Lane B result (B1 + B2 done; deviations).**
+
+- Engine: `panel.rs` (pure rows/filter; host ids `host.copy|open_url|copy_url|pin`, `RESET_RANKING`),
+  `preview.rs` (`PreviewView`, `SETTLE` 80 ms, `cut`), glue + tests in `seam_b.rs` /
+  `seam_b_tests.rs`. Accessors `Engine::{panel, preview, split, panel_click}`. One new hook:
+  `b_insert` in `Engine::insert` (typed text goes to the panel filter). Ctrl+K works in the list
+  view only (not prompt/detail); with no rows to offer it toasts `No actions`. While open the
+  panel eats every key; a row's own shortcut runs it. Host Copy is offered only when `copy` differs
+  from `url`. A row with a `confirm` still asks (lane A `a_confirm`).
+- Preview only inside a mode, never in the main search (apps there stay a plain list); `split` =
+  mode `preview = true` (new `ModeMeta.preview`, from the manifest) or any listed item with
+  `preview`. Supersede = proto `Inflight` keeps one open `preview` per plugin and cancels the older
+  id; `ChildMode::preview` sends the host message; the daemon announces cap `preview`.
+- Model: `UiModel.{panel, preview, split}` (serde-skipped when empty, query golden unchanged). No
+  `Row.preview`: the split is per list (`UiModel.split`). `Row.note` and `first/total` unchanged.
+- UI: `ui/actions.rs` (8 pooled rows, 3 keycaps, `dsep` hairline before the first destructive
+  row, filter + own caret; the bar caret hides), `ui/preview.rs` (list 328 / pane 392, `kv` table,
+  stale = `--dim` text), `ui/ellipsis.rs` (`fit` grapheme-safe, CJK/emoji 2 columns, combining 0;
+  advances measured once from hidden spans; `Fit::room` subtracts icon, badge, hint, chevron;
+  cache per (text, budget)). Footer: `#fsep` + `#fa` `Actions Ctrl K` after `Close/Back Esc` when
+  a row is selected (or at the root); panel open = `Run ↵ · Close Esc`. The 560 px pane cut-off is
+  moot (panel fixed at 720). Pointer: motion = `hov` on the row / action under it only; press on a
+  panel row = `panel_click`; press on a preview/detail link opens it and hides.
+- Tests: engine 14 (`seam_b_tests`, `panel`, `preview`, proto `preview_superseded_sends_cancel`),
+  ui 10 in `tests/ui.rs`, app `panel_click_runs_action`, e2e `e2e_actions_panel` (sway, passes
+  here). Perf @2 (release, 4 vCPU): panel p95 4.45 ms, long rows (ellipsis) 6.06 ms, split scroll
+  with previews at once 4.56 / 200 ms late 4.30 ms; list type/scroll unchanged (3.70 / 3.82).
+  `perf_presented_show_and_keys` key → commit p95 9.2 ms fails here **on the base commit
+  `5fb2863` too** (one 16-sample outlier; same numbers with and without lane B).
+- Screenshots `split.png`, `actions.png` (files mode on seeded `home/notes/*` fixtures); the script
+  sets `XDG_DATA_DIRS` to an empty dir so host `.desktop` files stay out. Total 748 KB.
+- B2.7 row images spike: not attempted (stretch; time went to the e2e run).
+
 ## 7. Lane C: apps, windows, system, `type_text`
 
 Owns: `palette-base/src/{apps,windows,system}/`, `palette-core/src/fx/type_text.rs`,
@@ -541,5 +574,5 @@ both targets met or names the blocking lever and its owner decision.
   compositors other than sway, password-manager hints, colour emoji in Blitz, real keyring
   writes, Frankfurter and DeepL endpoints, fractional scale, size estimates of section 10 until
   P1 measures them, `[profile.palette]` keys accepted from cargo config (P1 checks).
-- Spike results (filled in by the lanes): D1 colour emoji: not run (no sway/grim in the lane D container; Noto Color Emoji is installed, so the row titles carry the glyphs as plain text and the shot is a manual check); B2.7 row images: —; P1 config
+- Spike results (filled in by the lanes): D1 colour emoji: not run (no sway/grim in the lane D container; Noto Color Emoji is installed, so the row titles carry the glyphs as plain text and the shot is a manual check); B2.7 row images: not attempted; P1 config
   profile: —.

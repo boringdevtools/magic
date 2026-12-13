@@ -250,9 +250,9 @@ changes (those belong to the round 4 plan); after the task run
 | T10  | Actions panel + split preview **visuals** behind the engine features of the round 4 plan (pooled nodes: 8 action rows, detail pane reused).                                                                            | `ui/doc.rs`, new `ui/actions.rs`, `ui/theme.rs`                                                                      | blocked on the round 4 plan for model fields; ui tests with a hand-built `UiModel`; list perf re-run with the panel open; screenshots `actions.png`, `split.png` match the mockups.                                          |
 | T11  | Docs: `crates/magic-palette/AGENTS.md` (tokens, metrics), README screenshots, project notes; mark this plan done per task.                                                                                             | docs only                                                                                                            | `pnpm format:check`.                                                                                                                                                                                                         |
 
-Status: T0 - T9 and T11 done (branch `claude/vibrant-archimedes-759v36`); T10 open (waits for the
-round 4 plan). Deviations: footer shows no `Actions Ctrl K` until the actions panel exists
-(`#actions`, `#fsep` hooks stay hidden) and ends with `Close`/`Back Esc`; prompt choices have no
+Status: T0 - T11 done (branch `claude/vibrant-archimedes-759v36`; T10 by palette-7 lane B2, see its
+"Lane B result"). Deviations: the footer ends with `Close`/`Back Esc`, then `#fsep` + `Actions Ctrl
+K` (T10); prompt choices have no
 number keycaps (no key behaviour yet); page keys still move 50 rows (engine-owned, not
 `metrics.page`); empty state comes from the engine's no-matches note (`Row.note`) and the bar count
 from `UiModel.first/total` (both added before the palette-7 field freeze); no `error.png` (the mock

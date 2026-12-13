@@ -38,3 +38,13 @@
 - Calc: `20% of 50`, `50 + 10%`, `100 usd to eur` (online: ECB rates + date; offline with a cache:
   stale note after 2 days), `time in tokyo`, `3pm london to new york`, `= 2+3*4` at the root,
   `uuid`, `sha256 abc`; `>k` with an empty query lists the last 20 copied results.
+
+## Lane B (actions panel, split preview, pointer)
+
+- Ctrl+K on a bookmark, a file and a clipboard row: panel bottom right, typing filters, Enter /
+  click runs, Esc closes only the panel; a destructive row asks first.
+- `>o` with a real home: the preview pane follows the selection without stutter while holding
+  Down; a slow plugin preview dims the old text until the answer.
+- Mouse on a real seat: hover fills a row without moving the selection; links in the pane open.
+- Fractional scale (1.25, 1.5): ellipsis cuts before the clip, keycaps stay sharp.
+- IME preedit while the panel filter has focus (CJK input method).

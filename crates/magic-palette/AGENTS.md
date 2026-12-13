@@ -42,3 +42,8 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
   switcher; `sel` goes on `.main`, never on the row root (the section header sits above it).
   Blitz 0.3.0-beta.6 paints no `text-overflow: ellipsis` (clip), and an id rule beats `.off`:
   give `#id` blocks with `display` their own `#id.off` rule.
+- Actions panel / split preview (plan palette-7 lane B2): `ui/actions.rs` (8 pooled rows, filter
+  with its own caret), `ui/preview.rs` (pane at x 328, `kv` table), `ui/ellipsis.rs` (`Fit`:
+  budget from advances measured once in `PaletteDoc::new`; rows get `Some(&mut Fit)`, the editor
+  switcher `None`). Pointer: `PaletteDoc::{hover, action_at, link_at}`; hover never touches the
+  model.
