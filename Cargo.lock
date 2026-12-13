@@ -514,27 +514,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "blitz-shell"
-version = "0.3.0-beta.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f052bb81c10a0fe2fae9b9c12823a24fcf8abdf5dc12a35b9b02a946de49e93b"
-dependencies = [
- "android-activity",
- "anyrender",
- "atomic_refcell",
- "blitz-dom",
- "blitz-paint",
- "blitz-traits",
- "futures-util",
- "keyboard-types",
- "url",
- "wasm-bindgen",
- "web-sys",
- "web-time",
- "winit",
-]
-
-[[package]]
 name = "blitz-traits"
 version = "0.3.0-beta.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2651,7 +2630,6 @@ dependencies = [
  "clap",
  "jiff",
  "palette-kaihuman",
- "serde",
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
@@ -2854,18 +2832,13 @@ dependencies = [
  "base64 0.22.1",
  "blitz-dom",
  "blitz-paint",
- "blitz-shell",
- "blitz-traits",
  "cascivo-blitz",
- "cascivo-html",
  "cascivo-tui",
- "keyboard-types",
  "palette-base",
  "palette-core",
  "palette-edit",
  "palette-kaihuman",
  "png",
- "serde",
  "serde_json",
  "smithay-client-toolkit",
  "tempfile",
@@ -3484,7 +3457,6 @@ name = "palette-core"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "jiff",
  "magic-sys",
  "nix 0.31.4",
  "nucleo-matcher",
@@ -3496,7 +3468,6 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
- "ureq",
 ]
 
 [[package]]
@@ -3519,7 +3490,6 @@ dependencies = [
  "jiff",
  "palette-core",
  "pbkdf2",
- "quick-xml",
  "regex",
  "secret-service",
  "security-framework",
@@ -3528,7 +3498,6 @@ dependencies = [
  "sha2 0.10.9",
  "tempfile",
  "tokio",
- "toml 1.2.3+spec-1.1.0",
  "ureq",
  "yaml-rust2",
 ]

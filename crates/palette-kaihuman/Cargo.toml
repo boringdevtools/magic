@@ -13,7 +13,6 @@ anyhow = "1"
 palette-core = { path = "../palette-core" }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1"
-toml = "1.2.3"
 sha2 = "0.10"
 ureq = "3"
 base64 = "0.22"
@@ -23,7 +22,6 @@ yaml-rust2 = "0.13"
 regex = "1"
 aes-gcm = "0.10"
 pbkdf2 = "0.12"
-quick-xml = "0.41"
 crc32fast = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
