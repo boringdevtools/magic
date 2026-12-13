@@ -94,8 +94,10 @@ Pick a repo from `~/github.com/<org>/<repo>` and `cd` into it. There is no regis
 
 `eee -o` opens the pick in the file manager (`open`, `explorer` or `xdg-open`) and `eee -x` in a CLI explorer: `$MAGIC_EEE_EXPLORER`, else the first of yazi, lf, nnn, ranger, broot on `PATH`, started in the picked folder (also passed as its last argument). Neither changes your directory.
 
+Favorites replace `cd` aliases. `eee --fav [DIR]` adds a folder (default: the current one; stored as `org/repo` under `~/github.com`, else as an absolute path), `eee --unfav <N|DIR>` removes it and `eee --favs` lists them numbered. `eee 1` to `eee 9` jump straight to favorite N without the picker. In the picker favorites sit on top, marked `★N`; Ctrl-F toggles the selected row and Alt-1 to Alt-9 pick favorite N. The list is `~/.config/eee/favorites`, one entry per line; missing folders are skipped in the picker and shown as missing by `--favs`.
+
 ```cv
-structured-list Key,Action | Type,filter the list | Enter,cd into the selected repo (or the action set by -o / -x) | Ctrl-O,open in the file manager | Ctrl-X,open in a CLI explorer | Ctrl-E,toggle sort: recent (last 3 days) or A–Z | Ctrl-R,usage report | Esc,quit without output
+structured-list Key,Action | Type,filter the list | Enter,cd into the selected repo (or the action set by -o / -x) | Ctrl-O,open in the file manager | Ctrl-X,open in a CLI explorer | Ctrl-F,toggle favorite | Alt-1…9,pick favorite N | Ctrl-E,toggle sort: recent (last 3 days) or A–Z | Ctrl-R,usage report | Esc,quit without output
 ```
 
 <a id="rr"></a>
@@ -363,7 +365,7 @@ structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, instal
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts + favorites,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml
 ```
 
 Nothing is written outside these directories.
