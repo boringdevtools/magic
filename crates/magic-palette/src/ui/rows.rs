@@ -9,6 +9,7 @@ use palette_core::model::Row;
 use palette_core::proto::Tone;
 
 use super::detail::escape;
+use super::ellipsis::Fit;
 use super::theme::Metrics;
 
 /// Pooled row markup (palette list and the editor's switcher). The section header is its own
@@ -110,7 +111,7 @@ pub fn window(
 pub struct RowNodes {
     pub root: NodeId,
     sec: NodeId,
-    main: NodeId,
+    pub main: NodeId,
     ico: NodeId,
     title: NodeId,
     sub: NodeId,
@@ -154,6 +155,7 @@ impl RowNodes {
         selected: bool,
         prefix: &str,
         section: Option<&str>,
+        fit: Option<&mut Fit>,
     ) {
         dom.set_attr(
             self.root,
@@ -172,9 +174,19 @@ impl RowNodes {
         flag(dom, self.sec, r.section.is_some());
         dom.set_text(self.sec, r.section.as_deref().unwrap_or(""));
         dom.set_text(self.ico, &monogram(r, prefix, section));
-        self.set_title(dom, r);
-        flag(dom, self.sub, r.subtitle.is_some());
-        dom.set_text(self.sub, r.subtitle.as_deref().unwrap_or(""));
+        let hint = r.hint.as_deref().filter(|_| selected);
+        let parts = hint.map(hint_parts);
+        let hide_label = fit.as_ref().is_some_and(|f| f.split);
+        let (title, sub) = match fit {
+            Some(f) => {
+                let room = f.room(r, parts.as_ref().map(|(l, k)| (l.as_str(), k.len())));
+                f.texts(&r.title, r.subtitle.as_deref(), room)
+            }
+            None => (r.title.clone(), r.subtitle.clone()),
+        };
+        self.set_title(dom, &title, &r.matched);
+        flag(dom, self.sub, sub.is_some());
+        dom.set_text(self.sub, sub.as_deref().unwrap_or(""));
         match &r.badge {
             Some(b) => {
                 dom.set_attr(self.bdg, "class", &format!("bdg {}", tone_name(b.tone)));
@@ -185,10 +197,10 @@ impl RowNodes {
                 dom.set_text(self.bdg, "");
             }
         }
-        let hint = r.hint.as_deref().filter(|_| selected);
         flag(dom, self.hint, hint.is_some());
-        let (label, keys) = hint.map(hint_parts).unwrap_or_default();
-        dom.set_text(self.hl, &label);
+        let (label, keys) = parts.unwrap_or_default();
+        // split preview: keycaps only (design plan 3: rows hide the hint label)
+        dom.set_text(self.hl, if hide_label { "" } else { &label });
         for (i, kc) in self.kc.iter().enumerate() {
             flag(dom, *kc, i < keys.len());
             dom.set_text(*kc, keys.get(i).map_or("", String::as_str));
@@ -213,19 +225,22 @@ impl RowNodes {
         parts.join(" ")
     }
 
-    fn set_title(&mut self, dom: &mut Dom, r: &Row) {
-        let key = (r.title.clone(), r.matched.clone());
-        if self.shown_title == key {
+    /// `title` may be cut (ellipsis): matches past the cut are dropped.
+    fn set_title(&mut self, dom: &mut Dom, title: &str, matched: &[u32]) {
+        if self.shown_title.0 == title && self.shown_title.1 == matched {
             return;
         }
-        if r.matched.is_empty() {
-            dom.set_text(self.title, &r.title);
+        let cut = title.ends_with(super::ellipsis::ELLIPSIS);
+        let keep = title.chars().count().saturating_sub(usize::from(cut)) as u32;
+        let matched: Vec<u32> = matched.iter().copied().filter(|i| *i < keep).collect();
+        if matched.is_empty() {
+            dom.set_text(self.title, title);
         } else {
             dom.base()
                 .mutate()
-                .set_inner_html(self.title, &highlight(&r.title, &r.matched));
+                .set_inner_html(self.title, &highlight(title, &matched));
         }
-        self.shown_title = key;
+        self.shown_title = (title.to_string(), matched);
     }
 }
 

@@ -29,6 +29,15 @@ pub struct UiModel {
     pub first: usize,
     #[serde(default)]
     pub total: usize,
+    /// The open actions panel (Ctrl+K), plan palette-7 lane B.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<crate::engine::panel::PanelView>,
+    /// Split preview content for the selected item (possibly stale).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<crate::engine::preview::PreviewView>,
+    /// The list reserves the split preview column.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub split: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

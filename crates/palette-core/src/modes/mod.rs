@@ -34,6 +34,8 @@ pub struct ModeMeta {
     pub recents: bool,
     /// As-you-type delay (plugin modes, 0-500).
     pub debounce_ms: u32,
+    /// Reserve the split preview column for the whole mode (manifest `preview`).
+    pub preview: bool,
 }
 
 /// A query for one mode. `main` = the unprefixed search.

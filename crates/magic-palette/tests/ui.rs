@@ -349,9 +349,15 @@ fn ui_footer_hints_per_view() {
     m.rows[0].hint = Some("↵ copy".into());
     m.rows[0].children = true;
     d.apply(&m);
-    assert_eq!(d.snapshot().foot_hints, ["Copy ↵", "More ⇥", "Close Esc"]);
+    assert_eq!(
+        d.snapshot().foot_hints,
+        ["Copy ↵", "More ⇥", "Close Esc", "Actions Ctrl K"]
+    );
     m.input.prefix = "b".into();
     m.selected = Some(1);
+    d.apply(&m);
+    assert_eq!(d.snapshot().foot_hints, ["Back Esc", "Actions Ctrl K"]);
+    m.selected = None; // inside a mode with nothing selected: no actions
     d.apply(&m);
     assert_eq!(d.snapshot().foot_hints, ["Back Esc"]);
     d.apply(&UiModel {
@@ -631,4 +637,261 @@ fn ui_preedit_at_the_caret_hides_the_placeholder() {
     d.apply(&empty);
     let s = d.snapshot();
     assert_eq!((s.preedit.as_str(), s.placeholder.as_str()), ("", "Search"));
+}
+
+// ----- plan palette-7 lane B2: actions panel, split preview, ellipsis, pointer -----------------
+
+use palette_core::engine::panel::{PanelRow, PanelView};
+use palette_core::engine::preview::PreviewView;
+use palette_core::proto::PreviewFormat;
+
+fn prow(id: &str, key: Option<&str>, destructive: bool) -> PanelRow {
+    PanelRow {
+        id: id.into(),
+        title: format!("Do {id}"),
+        key: key.map(str::to_string),
+        destructive,
+        host: false,
+    }
+}
+
+fn panel(n: usize, selected: usize) -> PanelView {
+    let mut rows: Vec<PanelRow> = (0..n)
+        .map(|i| prow(&format!("a{i}"), None, false))
+        .collect();
+    rows[0].key = Some("ctrl+e".into());
+    rows.push(prow("rm", Some("ctrl+d"), true));
+    PanelView {
+        title: "Alpha".into(),
+        rows,
+        selected,
+        filter: String::new(),
+    }
+}
+
+fn pv(item: &str, format: PreviewFormat, text: &str, stale: bool) -> PreviewView {
+    PreviewView {
+        item: item.into(),
+        title: Some(item.to_uppercase()),
+        format,
+        text: text.into(),
+        kv: Vec::new(),
+        stale,
+    }
+}
+
+#[test]
+fn snapshot_has_panel_and_preview() {
+    let mut d = doc();
+    let mut m = list(vec![row("Alpha"), row("Beta")], Some(0));
+    m.panel = Some(panel(2, 0));
+    m.split = true;
+    m.preview = Some(pv("a", PreviewFormat::Plain, "hello", false));
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(s.actions_title, "Alpha");
+    assert_eq!(s.actions.len(), 3);
+    assert!(s.split);
+    assert_eq!(
+        (
+            s.preview_title.as_str(),
+            s.preview_text.as_str(),
+            s.preview_stale
+        ),
+        ("A", "hello", false)
+    );
+    // closing both
+    d.apply(&list(vec![row("Alpha")], Some(0)));
+    let s = d.snapshot();
+    assert!(s.actions.is_empty() && !s.split && s.preview_text.is_empty());
+}
+
+#[test]
+fn actions_panel_nodes() {
+    let mut d = doc();
+    let mut m = list(vec![row("Alpha")], Some(0));
+    m.panel = Some(panel(2, 1));
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(
+        s.actions,
+        vec![
+            ("Do a0".into(), false, false, "Ctrl E".into()),
+            ("Do a1".into(), true, false, String::new()),
+            ("Do rm".into(), false, true, "Ctrl D".into()),
+        ]
+    );
+    // footer: Run / Close, no Actions hint while open
+    assert_eq!(s.foot_hints, ["Run ↵", "Close Esc"]);
+    // panel closed: `Actions Ctrl K` after the separator
+    d.apply(&list(vec![row("Alpha")], Some(0)));
+    assert_eq!(d.snapshot().foot_hints.last().unwrap(), "Actions Ctrl K");
+    // the filter shows what was typed; no rows = the "no match" line
+    let mut m = list(vec![row("Alpha")], Some(0));
+    m.panel = Some(PanelView {
+        title: "Alpha".into(),
+        rows: Vec::new(),
+        selected: 0,
+        filter: "zz".into(),
+    });
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!((s.actions_filter.as_str(), s.actions.len()), ("zz", 0));
+}
+
+#[test]
+fn actions_panel_scrolls_after_8() {
+    let mut d = doc();
+    let mut m = list(vec![row("Alpha")], Some(0));
+    m.panel = Some(panel(12, 0)); // 13 rows
+    d.apply(&m);
+    assert_eq!(d.snapshot().actions.len(), 8);
+    assert_eq!(d.snapshot().actions[0].0, "Do a0");
+    m.panel = Some(panel(12, 12));
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(s.actions.len(), 8);
+    assert_eq!(s.actions[7], ("Do rm".into(), true, true, "Ctrl D".into()));
+    assert_eq!(s.actions[0].0, "Do a5");
+}
+
+#[test]
+fn caret_moves_to_filter() {
+    let mut d = doc();
+    let mut m = list(vec![row("Alpha")], Some(0));
+    d.apply(&m);
+    assert!(!d.snapshot().caret_in_filter);
+    m.panel = Some(panel(1, 0));
+    d.apply(&m);
+    assert!(d.snapshot().caret_in_filter);
+    m.panel = None;
+    d.apply(&m);
+    assert!(!d.snapshot().caret_in_filter);
+}
+
+#[test]
+fn split_reserved_for_whole_mode() {
+    let mut d = doc();
+    let mut m = list(vec![row("Alpha"), row("Beta")], Some(1));
+    m.input.prefix = "f".into();
+    m.split = true; // the engine keeps the column even without a preview yet
+    d.apply(&m);
+    let s = d.snapshot();
+    assert!(s.split);
+    assert!(s.preview_text.is_empty());
+    // stale = dimmed, the old text stays
+    m.preview = Some(pv("a", PreviewFormat::Md, "# Head\n\nbody", true));
+    d.apply(&m);
+    let s = d.snapshot();
+    assert!(s.preview_stale);
+    assert!(s.preview_text.contains("body"));
+}
+
+#[test]
+fn split_rows_hide_hint_label() {
+    let mut d = doc();
+    let mut m = list(vec![row("Alpha")], Some(0));
+    m.rows[0].hint = Some("↵ open".into());
+    d.apply(&m);
+    assert_eq!(d.snapshot().rows[0].hint, "Open ↵");
+    m.split = true;
+    d.apply(&m);
+    assert_eq!(d.snapshot().rows[0].hint, "↵");
+}
+
+#[test]
+fn preview_kv_table() {
+    let mut d = doc();
+    let mut m = list(vec![row("Firefox")], Some(0));
+    m.split = true;
+    let mut p = pv("firefox.desktop", PreviewFormat::Kv, "", false);
+    p.kv = vec![
+        ("Exec".into(), "firefox %u".into()),
+        (
+            "File".into(),
+            "/usr/share/applications/firefox.desktop".into(),
+        ),
+    ];
+    m.preview = Some(p);
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(s.preview_keys, ["Exec", "File"]);
+    assert!(s.preview_text.contains("firefox %u"));
+}
+
+#[test]
+fn ui_long_titles_get_an_ellipsis() {
+    let mut d = doc();
+    let (adv_t, adv_s) = d.advances();
+    assert!(
+        adv_t > 3.0 && adv_t < 15.0,
+        "measured title advance {adv_t}"
+    );
+    assert!(
+        adv_s > 3.0 && adv_s <= adv_t,
+        "measured small advance {adv_s}"
+    );
+    let long = "word ".repeat(60);
+    let mut m = list(vec![row(&long), row("short")], Some(1));
+    m.rows[0].subtitle = Some(long.clone());
+    d.apply(&m);
+    let s = d.snapshot();
+    assert!(s.rows[0].title.ends_with('…'), "{}", s.rows[0].title);
+    assert!(s.rows[0].subtitle.ends_with('…'));
+    assert!(
+        s.rows[0].subtitle.len() > s.rows[0].title.len(),
+        "smaller font: more text"
+    );
+    assert_eq!(s.rows[1].title, "short");
+    let full = s.rows[0].title.chars().count();
+    // split: narrower column, earlier cut
+    m.split = true;
+    d.apply(&m);
+    let cut = d.snapshot().rows[0].title.chars().count();
+    assert!(cut < full / 2 + 4, "split {cut} vs full {full}");
+    // repaint with the same model: cache hits
+    let before = d.fit_hits();
+    d.apply(&m);
+    assert!(d.fit_hits() > before);
+}
+
+#[test]
+fn hover_never_moves_selection() {
+    let mut d = doc();
+    let rows: Vec<_> = (0..5).map(|i| row(&format!("r{i}"))).collect();
+    d.apply(&list(rows, Some(0)));
+    let y = (0..460)
+        .map(|y| y as f32)
+        .find(|y| d.row_at(360.0, *y) == Some(2))
+        .unwrap();
+    assert!(d.hover(360.0, y + 4.0));
+    assert!(!d.hover(360.0, y + 5.0), "same row: no repaint");
+    let s = d.snapshot();
+    assert_eq!(s.hovered, [2]);
+    assert!(s.rows[0].selected && !s.rows[2].selected);
+    assert!(d.hover(360.0, 2.0)); // the input bar: hover cleared
+    assert!(d.snapshot().hovered.is_empty());
+}
+
+#[test]
+fn panel_rows_hit_test() {
+    let mut d = doc();
+    let mut m = list(vec![row("Alpha")], Some(0));
+    m.panel = Some(panel(3, 0));
+    d.apply(&m);
+    let hits: Vec<usize> = (0..460)
+        .step_by(2)
+        .filter_map(|y| d.action_at(600.0, y as f32))
+        .fold(Vec::new(), |mut v, r| {
+            if v.last() != Some(&r) {
+                v.push(r);
+            }
+            v
+        });
+    assert_eq!(hits, [0, 1, 2, 3]);
+    assert_eq!(
+        d.row_at(360.0, 100.0),
+        None,
+        "list rows are behind the scrim"
+    );
 }

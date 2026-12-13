@@ -151,6 +151,9 @@ pub const MAX_STALE: usize = 64;
 
 /// Open request ids of one plugin: a newer `query` for the same mode makes the older one stale,
 /// and every id ends with exactly one terminal message.
+/// [`Inflight`] slot of `preview` requests (no mode id has a control char).
+const PREVIEW_SLOT: &str = "\u{1f}preview";
+
 #[derive(Debug, Default)]
 pub struct Inflight {
     open: BTreeMap<u64, Option<String>>,
@@ -162,7 +165,12 @@ impl Inflight {
     /// same mode), if any.
     pub fn open(&mut self, msg: &HostMsg) -> Option<u64> {
         match msg {
-            HostMsg::Query { id, mode, .. } => {
+            HostMsg::Query { id, mode, .. } | HostMsg::Preview { id, mode, .. } => {
+                // one open query per mode, one open preview per plugin
+                let mode = match msg {
+                    HostMsg::Preview { .. } => PREVIEW_SLOT.to_string(),
+                    _ => mode.clone(),
+                };
                 let older = self
                     .open
                     .iter()
@@ -172,7 +180,7 @@ impl Inflight {
                     self.open.remove(&old);
                     self.mark_stale(old);
                 }
-                self.open.insert(*id, Some(mode.clone()));
+                self.open.insert(*id, Some(mode));
                 older
             }
             HostMsg::Cancel { id } => {
@@ -341,6 +349,26 @@ mod tests {
         );
         assert_eq!(fits.len(), MAX_LINE);
         assert!(decode_plugin(&fits).is_ok());
+    }
+
+    /// Plan palette-7 B1: a newer `preview` cancels the older one (one per plugin), queries
+    /// keep their own slot.
+    #[test]
+    fn preview_superseded_sends_cancel() {
+        let mut fl = Inflight::default();
+        let pv = |id: u64, item: &str| HostMsg::Preview {
+            id,
+            mode: "files".into(),
+            item: item.into(),
+        };
+        assert_eq!(fl.open(&pv(41, "a")), None);
+        let q = r#"{"type":"query","id":43,"mode":"files","text":"x","submit":false,"main":false}"#;
+        assert_eq!(fl.open(&decode_host(q).unwrap()), None);
+        assert_eq!(fl.open(&pv(42, "b")), Some(41));
+        let late = r#"{"type":"preview","id":41,"item":"a","format":"plain","text":"A"}"#;
+        assert_eq!(fl.accept(&decode_plugin(late).unwrap()), Verdict::Stale);
+        let ok = r#"{"type":"preview","id":42,"item":"b","format":"plain","text":"B"}"#;
+        assert_eq!(fl.accept(&decode_plugin(ok).unwrap()), Verdict::Accept);
     }
 
     /// `stale-id.jsonl`: `> {host msg}` sent, `c <id>` the cancel the host must send right after,

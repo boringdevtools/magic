@@ -67,6 +67,7 @@ pub fn meta(plugin: &str, md: &ModeDecl) -> ModeMeta {
         history: md.history,
         recents: true,
         debounce_ms: md.debounce_ms,
+        preview: md.preview,
     }
 }
 
