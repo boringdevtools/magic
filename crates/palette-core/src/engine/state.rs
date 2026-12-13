@@ -524,7 +524,7 @@ impl Engine {
     /// Typed or pasted text at the cursor (newlines become spaces).
     pub fn insert(&mut self, s: &str) {
         let s: String = s.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
-        if s.is_empty() || self.detail.is_some() {
+        if s.is_empty() || self.detail.is_some() || self.b_insert(&s) {
             return;
         }
         let at = self.byte_at(self.cursor);
@@ -2328,6 +2328,9 @@ impl Engine {
             toast: self.toast.clone(),
             first: self.offset,
             total: self.entries.len(),
+            panel: self.panel().cloned(),
+            preview: self.preview().cloned().filter(|_| self.split()),
+            split: self.split(),
         }
     }
 

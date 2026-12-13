@@ -147,6 +147,17 @@ impl Mode for ChildMode {
             sink,
         );
     }
+
+    fn preview(&mut self, item: &str, sink: Sink) {
+        self.plugin.request(
+            HostMsg::Preview {
+                id: sink.id(),
+                mode: self.local.clone(),
+                item: item.into(),
+            },
+            sink,
+        );
+    }
 }
 
 /// A mode whose plugin cannot run (not installed, broken manifest): one error row.

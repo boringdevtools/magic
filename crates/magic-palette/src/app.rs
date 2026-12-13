@@ -356,6 +356,9 @@ impl App {
         for p in palette_base::problems(&cfg.settings.base) {
             eprintln!("{p}");
         }
+        for p in palette_base::quicklink_problems(&cfg.settings.quicklinks) {
+            eprintln!("{p}");
+        }
         if let Err(p) =
             palette_core::fx::type_text::PasteKey::parse(cfg.settings.input.paste_key.as_deref())
         {
@@ -1377,14 +1380,35 @@ impl Handler for App {
                     self.host_outs(shell, outs);
                 }
             }
-            // REF: mousedown on a row chooses it (no hover selection).
+            // REF: mousedown on a row chooses it (no hover selection). The actions panel takes
+            // the click while open; a link in the preview / detail pane opens.
             ShellEvent::Pointer {
                 x,
                 y,
                 pressed: Some(true),
             } => {
-                if let Some(r) = self.doc.row_at(x, y) {
+                if self.model.panel.is_some() {
+                    if let Some(i) = self.doc.action_at(x, y) {
+                        self.engine.panel_click(i);
+                    }
+                } else if let Some(url) = self.doc.link_at(x, y) {
+                    let effect = Effect::OpenUrl { url };
+                    if let Err(e) = self.fx.run("search", &effect) {
+                        eprintln!("magic-palette: open link: {e}");
+                    }
+                    self.hide(shell);
+                } else if let Some(r) = self.doc.row_at(x, y) {
                     self.engine.click(r);
+                }
+            }
+            // Motion: hover fill only, never the selection (plan palette-7 U16).
+            ShellEvent::Pointer {
+                x,
+                y,
+                pressed: None,
+            } => {
+                if self.doc.hover(x, y) && shell.visible() {
+                    shell.redraw(Surface::Palette);
                 }
             }
             ShellEvent::Pointer { .. } => {}
@@ -1455,7 +1479,10 @@ fn host_caps(settings: &Settings) -> Vec<String> {
     // Optional caps the host can use now: `confirm` (engine y/N step, lane A).
     palette_core::proto::CAPS
         .iter()
-        .chain(&[palette_core::proto::CAP_CONFIRM])
+        .chain(&[
+            palette_core::proto::CAP_CONFIRM,
+            palette_core::proto::CAP_PREVIEW,
+        ])
         .filter(|c| {
             settings.editor == EditorChoice::Builtin
                 || **c != palette_core::proto::CAP_EDITOR_BUILTIN
@@ -1671,6 +1698,50 @@ mod tests {
     }
 
     #[test]
+    fn panel_click_runs_action() {
+        let mut t = app(EditorChoice::Builtin);
+        t.a.enqueue(Cmd::Show);
+        t.a.event(&mut t.sh, ShellEvent::Wake);
+        t.a.event(&mut t.sh, ShellEvent::Text(">s ".into()));
+        for _ in 0..400 {
+            t.a.event(&mut t.sh, ShellEvent::Wake);
+            if t.a.model().rows.len() > 2 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        t.a.event(&mut t.sh, key("ctrl+k"));
+        let p = t.a.model().panel.clone().expect("panel open");
+        // hover over a panel row: fill only, the panel selection stays
+        let y = (0..460)
+            .map(|y| y as f32)
+            .find(|y| t.a.doc.action_at(600.0, *y) == Some(0))
+            .expect("panel row 0 drawn");
+        t.a.event(
+            &mut t.sh,
+            ShellEvent::Pointer {
+                x: 600.0,
+                y: y + 4.0,
+                pressed: None,
+            },
+        );
+        assert_eq!(t.a.model().panel.as_ref().unwrap().selected, p.selected);
+        assert!(t.fx.0.lock().unwrap().is_empty());
+        // click: the row runs (symbols: the item's own action or a host Copy), panel closes
+        t.a.event(
+            &mut t.sh,
+            ShellEvent::Pointer {
+                x: 600.0,
+                y: y + 4.0,
+                pressed: Some(true),
+            },
+        );
+        assert_eq!(p.rows[0].id, "host.copy", "{:?}", p.rows);
+        assert_eq!(t.fx.0.lock().unwrap().len(), 1, "Copy ran");
+        assert!(!t.a.engine.is_open(), "copy hides the palette");
+    }
+
+    #[test]
     fn app_editor_builtin_open_type_debounce_save_close() {
         let mut t = app(EditorChoice::Builtin);
         t.open("hi");
@@ -1723,9 +1794,10 @@ mod tests {
             .filter(|c| c != "type_text")
             .collect();
         assert!(!caps.iter().any(|c| c == "editor_builtin"));
-        // - editor_builtin + confirm
-        assert_eq!(caps.len(), palette_core::proto::CAPS.len());
+        // - editor_builtin + confirm + preview
+        assert_eq!(caps.len(), palette_core::proto::CAPS.len() + 1);
         assert!(caps.iter().any(|c| c == "confirm"));
+        assert!(caps.iter().any(|c| c == "preview"));
     }
 
     #[test]

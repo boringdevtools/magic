@@ -180,7 +180,7 @@ pub(super) fn color_items(text: &str) -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
-    use crate::convert::tests::values;
+    use crate::calc::tests::values;
 
     #[test]
     fn hex_into_rgb_and_hsl() {
@@ -218,7 +218,7 @@ mod tests {
 
     #[test]
     fn copies_what_it_shows() {
-        for i in crate::convert::conversion_items("#ff8800", true) {
+        for i in crate::calc::conversion_items("#ff8800", true) {
             assert_eq!(i.copy.as_deref(), Some(i.title.as_str()));
         }
     }

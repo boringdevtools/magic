@@ -52,3 +52,17 @@ fn perf_apps_warm_query() {
     println!("apps warm get: {ms:.3} ms");
     assert!(ms <= 0.3 * factor(), "{ms} ms");
 }
+
+#[test]
+#[ignore = "release perf budget"]
+fn perf_emoji_query() {
+    palette_base::emoji::search("smile");
+    let n = 50;
+    let start = Instant::now();
+    for _ in 0..n {
+        assert!(!palette_base::emoji::search("grinning").is_empty());
+    }
+    let ms = start.elapsed().as_secs_f64() * 1e3 / n as f64;
+    println!("emoji query: {ms:.3} ms");
+    assert!(ms <= 0.5 * factor(), "{ms} ms");
+}

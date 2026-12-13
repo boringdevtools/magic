@@ -283,7 +283,7 @@ pub(super) fn math_items(text: &str) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::convert::tests::{groups, values};
+    use crate::calc::tests::{groups, values};
 
     #[test]
     fn prefixed_numbers_into_the_other_bases() {

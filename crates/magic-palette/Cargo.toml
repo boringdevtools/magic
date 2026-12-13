@@ -34,6 +34,9 @@ keyboard-types = { version = "0.8", default-features = false }
 base64 = "0.22"
 png = "0.18"
 toml = "1.2.3"
+# ellipsis (ui/ellipsis.rs); already linked through palette-edit
+unicode-segmentation = "1.13.3"
+unicode-width = "0.2.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = [
@@ -41,6 +44,7 @@ smithay-client-toolkit = { version = "=0.21.1", default-features = false, featur
   "xkbcommon",
 ] }
 wayland-protocols = { version = "0.32", features = ["client", "staging", "unstable"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 
 [dev-dependencies]
 cascivo-tui = "0.2"

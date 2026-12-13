@@ -134,7 +134,7 @@ pub(super) fn lorem_items(text: &str) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::convert::{conversion_items, tests::values};
+    use crate::calc::{conversion_items, tests::values};
 
     #[test]
     fn every_case_only_when_asked_for_everything() {

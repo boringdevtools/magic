@@ -13,8 +13,11 @@ use cascivo_blitz::{App, ColorScheme, InteractiveDocument, Options, Viewport};
 use palette_core::model::{MAX_ROWS, UiModel, View};
 use palette_core::proto::Tone;
 
+use super::actions::{self, ActionsNodes};
 use super::detail::DetailNodes;
+use super::ellipsis::{self, Fit};
 use super::list::ListNodes;
+use super::preview::{self, PreviewNodes};
 use super::prompt::{MAX_CHOICES, PromptNodes};
 use super::rows::{ROW_HTML, RowNodes, hint_parts, monogram, tone_name};
 use super::theme::{self, Theme};
@@ -24,6 +27,8 @@ pub const LOADING_DELAY: Duration = Duration::from_millis(150);
 /// Footer hint slots (label + up to two keycaps each).
 const FOOT_HINTS: usize = 3;
 const SKELETON_ROWS: usize = 3;
+/// Sample for the measured average advance (ellipsis budget).
+const MEASURE: &str = "The quick brown fox jumps over the lazy dog 0123";
 
 fn skeleton(theme: &Theme) -> String {
     let rows = ROW_HTML.repeat(MAX_ROWS);
@@ -49,12 +54,17 @@ fn skeleton(theme: &Theme) -> String {
 <div id=\"v-prompt\" class=\"pane off\"><div id=\"p-title\"></div>\
 <div id=\"p-label\"></div><div id=\"p-err\" class=\"off\"></div>{choices}</div>\
 <div id=\"v-detail\" class=\"pane off\"><div id=\"d-title\"></div><div id=\"d-body\"></div></div>\
-<div id=\"actions\" class=\"off\"></div>\
+{prev}{actions}\
+<span id=\"meas-t\" class=\"meas\">{meas}</span><span id=\"meas-s\" class=\"meas\">{meas}</span>\
 </div>\
 <div id=\"foot\"><span id=\"status\"></span><span id=\"toast\" class=\"off\"></span>\
-<span id=\"fh\">{fh}<span id=\"fsep\" class=\"off\"></span></span></div>\
+<span id=\"fh\">{fh}<span id=\"fsep\" class=\"off\"></span><span id=\"fa\" class=\"fa off\">\
+<span class=\"fl\">Actions</span><span class=\"kc\">Ctrl</span><span class=\"kc\">K</span></span></span></div>\
 </div></body></html>",
-        css = theme::css(theme)
+        css = theme::css(theme),
+        prev = preview::html(),
+        actions = actions::html(),
+        meas = MEASURE,
     )
 }
 
@@ -70,6 +80,9 @@ pub fn foot_hints(m: &UiModel) -> Vec<(String, Vec<String>)> {
         };
         (label.to_string(), k("Esc"))
     };
+    if m.panel.is_some() {
+        return vec![("Run".into(), k("↵")), ("Close".into(), k("Esc"))];
+    }
     match &m.view {
         View::Prompt(_) => vec![("Next".into(), k("↵")), ("Back".into(), k("Esc"))],
         View::Detail(_) => vec![("Back".into(), k("Esc"))],
@@ -89,6 +102,17 @@ pub fn foot_hints(m: &UiModel) -> Vec<(String, Vec<String>)> {
     }
 }
 
+/// The footer shows `Actions Ctrl K` (after the `#fsep` hairline): list view, panel closed, and
+/// a selected row that is not the empty note (or the main search: Reset ranking).
+pub fn actions_hint(m: &UiModel) -> bool {
+    matches!(m.view, View::List)
+        && m.panel.is_none()
+        && (m.input.prefix.is_empty()
+            || m.selected
+                .and_then(|i| m.rows.get(i))
+                .is_some_and(|r| !r.note))
+}
+
 /// `true` while the engine says the list is loading (status `… Loading…`).
 fn loading(m: &UiModel) -> bool {
     matches!(m.view, View::List) && m.status.as_deref().is_some_and(|s| s.ends_with("Loading…"))
@@ -104,10 +128,25 @@ fn empty_note(m: &UiModel) -> Option<&str> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Hover {
+    Row(usize),
+    Action(usize),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shown {
     List,
     Prompt,
     Detail,
+}
+
+/// Width of the list column (CSS px): the panel minus borders, or the split column.
+fn list_w(split: bool) -> f32 {
+    if split {
+        preview::LIST_W
+    } else {
+        theme::PANEL_W as f32 - 2.0
+    }
 }
 
 /// What the DOM currently says, read back from it (tests and `magic palette query` seam).
@@ -138,6 +177,20 @@ pub struct Snapshot {
     pub choices: Vec<(String, bool)>,
     pub detail_title: String,
     pub detail_text: String,
+    /// Actions panel: header, filter, rows (title, selected, destructive, keycaps).
+    pub actions_title: String,
+    pub actions_filter: String,
+    pub actions: Vec<(String, bool, bool, String)>,
+    /// The caret is drawn in the panel's filter field (not the input bar).
+    pub caret_in_filter: bool,
+    /// Split preview pane drawn; its title, text, stale flag and `kv` keys.
+    pub split: bool,
+    pub preview_title: String,
+    pub preview_text: String,
+    pub preview_stale: bool,
+    pub preview_keys: Vec<String>,
+    /// Rows carrying the hover fill (`--hov`).
+    pub hovered: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -172,6 +225,15 @@ pub struct PaletteDoc {
     skel: NodeId,
     fh: Vec<(NodeId, NodeId, [NodeId; 2])>,
     fsep: NodeId,
+    fa: NodeId,
+    body: NodeId,
+    caret: NodeId,
+    actions: ActionsNodes,
+    preview: PreviewNodes,
+    fit: Fit,
+    split: bool,
+    /// Node carrying `hov` (list `.main` or a panel row) and what it is.
+    hovered: Option<(NodeId, Hover)>,
     v_list: NodeId,
     v_prompt: NodeId,
     v_detail: NodeId,
@@ -235,6 +297,12 @@ impl PaletteDoc {
             PromptNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: prompt"))?;
         let detail =
             DetailNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: detail"))?;
+        let actions =
+            ActionsNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: actions"))?;
+        let preview =
+            PreviewNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: preview"))?;
+        let (fa, body, caret) = (q("#fa")?, q("#body")?, q("#caret")?);
+        let (meas_t, meas_s) = (q("#meas-t")?, q("#meas-s")?);
         let mut me = Self {
             doc,
             chip,
@@ -252,6 +320,14 @@ impl PaletteDoc {
             skel,
             fh,
             fsep,
+            fa,
+            body,
+            caret,
+            actions,
+            preview,
+            fit: Fit::new(0.0, 0.0, list_w(false)),
+            split: false,
+            hovered: None,
             v_list,
             v_prompt,
             v_detail,
@@ -263,6 +339,22 @@ impl PaletteDoc {
             late_shown: false,
         };
         me.apply(&UiModel::default());
+        // Average advances of the title / small text: the ellipsis budget (U8).
+        let cols = ellipsis::width(MEASURE) as f32;
+        let adv = |n: NodeId| {
+            let base: &blitz_dom::BaseDocument = &me.doc;
+            base.get_node(n)
+                .map_or(0.0, |x| x.final_layout().size.width / cols)
+        };
+        let fs = theme.font_size;
+        let (t, s) = (adv(meas_t), adv(meas_s));
+        me.fit.adv_t = if t > 0.0 { t } else { fs * 0.55 };
+        me.fit.adv_s = if s > 0.0 { s } else { fs * 0.48 };
+        {
+            let mut dom = me.doc.dom();
+            dom.set_class(meas_t, "off", true);
+            dom.set_class(meas_s, "off", true);
+        }
         Ok(me)
     }
 
@@ -288,6 +380,16 @@ impl PaletteDoc {
         self.late_shown = late;
         self.patch(m, late);
         self.doc.resolve(0.0);
+    }
+
+    /// Measured average advances (title, small text), px per column (tests, perf).
+    pub fn advances(&self) -> (f32, f32) {
+        (self.fit.adv_t, self.fit.adv_s)
+    }
+
+    /// Ellipsis cache hits (tests).
+    pub fn fit_hits(&self) -> u64 {
+        self.fit.hits()
     }
 
     /// The loading delay ran out but the late look is not drawn yet: apply again.
@@ -337,6 +439,19 @@ impl PaletteDoc {
             self.shown = want;
         }
         let list = matches!(m.view, View::List | View::Editor(_));
+        let split = list && m.split;
+        if split != self.split {
+            dom.set_class(self.body, "split", split);
+            self.split = split;
+            self.fit.split = split;
+            self.fit.list_w = list_w(split);
+            // every row's budget changed: redraw the texts
+            self.list.clear(&mut dom);
+        }
+        self.preview.set(&mut dom, split, m.preview.as_ref());
+        self.actions
+            .set(&mut dom, m.panel.as_ref().filter(|_| list));
+        dom.set_class(self.caret, "off", self.actions.is_shown());
         let empty = if list && !loading(m) {
             empty_note(m)
         } else {
@@ -349,8 +464,13 @@ impl PaletteDoc {
                 if empty.is_some() || skeleton {
                     self.list.clear(&mut dom);
                 } else {
-                    self.list
-                        .set(&mut dom, &m.rows, m.selected, &m.input.prefix);
+                    self.list.set(
+                        &mut dom,
+                        &m.rows,
+                        m.selected,
+                        &m.input.prefix,
+                        Some(&mut self.fit),
+                    );
                     let (a, b) = self.list.visible();
                     let total = m.total.max(m.rows.len());
                     if let Some(sel) = m.selected.filter(|_| b - a < total) {
@@ -423,8 +543,71 @@ impl PaletteDoc {
                 dom.set_text(*k, keys.get(j).map_or("", String::as_str));
             }
         }
-        // `#fsep` (before `Actions Ctrl K`) stays hidden until the actions panel exists.
-        dom.set_class(self.fsep, "off", true);
+        let fa = actions_hint(m);
+        dom.set_class(self.fsep, "off", !fa);
+        dom.set_class(self.fa, "off", !fa);
+        // a hover node may have been re-used for another row: drop the fill on view changes
+        if let Some((n, h)) = self.hovered
+            && (matches!(h, Hover::Action(_)) && !self.actions.is_shown()
+                || matches!(h, Hover::Row(_)) && !list)
+        {
+            dom.set_class(n, "hov", false);
+            self.hovered = None;
+        }
+    }
+
+    /// Pointer motion at panel point `(x, y)`: the row (or panel action) under it gets the
+    /// hover fill; the selection never moves. `true` when the drawn hover changed (repaint).
+    pub fn hover(&mut self, x: f32, y: f32) -> bool {
+        let want = if self.actions.is_shown() {
+            self.action_at(x, y)
+                .and_then(|i| Some((self.actions.node_of(i)?, Hover::Action(i))))
+        } else {
+            self.row_at(x, y)
+                .and_then(|i| Some((self.list.main_of(i)?, Hover::Row(i))))
+        };
+        if want.map(|w| w.0) == self.hovered.map(|h| h.0) {
+            return false;
+        }
+        let mut dom = self.doc.dom();
+        if let Some((n, _)) = self.hovered {
+            dom.set_class(n, "hov", false);
+        }
+        if let Some((n, _)) = want {
+            dom.set_class(n, "hov", true);
+        }
+        self.hovered = want;
+        self.doc.resolve(0.0);
+        true
+    }
+
+    /// The actions panel row (index into `PanelView::rows`) under `(x, y)`.
+    pub fn action_at(&mut self, x: f32, y: f32) -> Option<usize> {
+        if !self.actions.is_shown() {
+            return None;
+        }
+        let base: &blitz_dom::BaseDocument = &self.doc;
+        let hit = base.element_from_point(x, y)?;
+        self.actions.row_of(base, hit)
+    }
+
+    /// A link (`<a href>`) of the preview or detail pane under `(x, y)`.
+    pub fn link_at(&mut self, x: f32, y: f32) -> Option<String> {
+        if self.actions.is_shown() {
+            return None;
+        }
+        let base: &blitz_dom::BaseDocument = &self.doc;
+        let mut n = base.element_from_point(x, y);
+        while let Some(id) = n {
+            let node = base.get_node(id)?;
+            if let Some(el) = node.element_data()
+                && &*el.name.local == "a"
+            {
+                return el.attr(blitz_dom::local_name!("href")).map(str::to_string);
+            }
+            n = node.parent;
+        }
+        None
     }
 
     /// IME preedit at the caret (empty clears it); call [`apply`](Self::apply) or
@@ -437,7 +620,7 @@ impl PaletteDoc {
 
     /// The model row under panel point `(x, y)` (logical px), list view only.
     pub fn row_at(&mut self, x: f32, y: f32) -> Option<usize> {
-        if self.shown != Shown::List {
+        if self.shown != Shown::List || self.actions.is_shown() {
             return None;
         }
         let base: &blitz_dom::BaseDocument = &self.doc;
@@ -500,6 +683,25 @@ impl PaletteDoc {
                     .collect();
                 s.foot_hints.push(parts.join(" "));
             }
+        }
+        if !off(self.fa) {
+            s.foot_hints.push("Actions Ctrl K".into());
+        }
+        s.actions = self.actions.snapshot(&dom);
+        if !s.actions.is_empty() || self.actions.is_shown() {
+            s.actions_title = self.actions.title(&dom);
+            s.actions_filter = self.actions.filter(&dom);
+        }
+        s.caret_in_filter = self.actions.is_shown() && off(self.caret);
+        s.split = self.preview.is_shown();
+        if s.split {
+            (s.preview_title, s.preview_text, s.preview_stale) = self.preview.snapshot(&dom);
+            s.preview_keys = self.preview.kv_keys(&dom);
+        }
+        if let Some((n, Hover::Row(i))) = self.hovered
+            && dom.has_class(n, "hov")
+        {
+            s.hovered.push(i);
         }
         s.body = if !off(self.skel) {
             "loading".into()

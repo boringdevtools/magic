@@ -34,6 +34,8 @@ pub struct ModeMeta {
     pub recents: bool,
     /// As-you-type delay (plugin modes, 0-500).
     pub debounce_ms: u32,
+    /// Reserve the split preview column for the whole mode (manifest `preview`).
+    pub preview: bool,
 }
 
 /// A query for one mode. `main` = the unprefixed search.
@@ -347,7 +349,7 @@ pub fn meta(id: &str, prefix: &str, title: &str, placeholder: &str) -> ModeMeta 
 /// A static list so `magic` does not link the built-in modes; palette-base
 /// `reserved_prefixes_match_base` keeps it in sync (one line per new prefix).
 pub const RESERVED_PREFIXES: &[&str] = &[
-    "a", "c", "h", "i", "k", "m", "n", "o", "s", "t", "u", "w", "z",
+    "a", "c", "h", "i", "k", "m", "n", "o", "s", "t", "u", "v", "w", "y", "z",
 ];
 
 /// [`RESERVED_PREFIXES`] as owned strings.
