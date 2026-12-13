@@ -212,8 +212,26 @@ pub fn palette_toml(theme: Option<&str>) -> String {
         ));
     }
     t.push_str("[plugins]\nenabled = [\"kaihuman\"]\n");
+    t.push_str(QUICKLINKS);
     t
 }
+
+/// Quicklinks of the mock (`[[quicklink]]`, root search; the fake `xdg-open` logs the url).
+const QUICKLINKS: &str = "\n[[quicklink]]\nname = \"Search docs.rs\"\nurl = \"https://docs.rs/releases/search?query={query}\"\nalias = \"rs\"\n\n[[quicklink]]\nname = \"Crates.io\"\nurl = \"https://crates.io/search?q={query}\"\nalias = \"crate\"\n";
+
+/// Clipboard history of the mock (mode `v`; the watcher never runs in mock mode).
+pub const CLIPBOARD: &[(&str, bool)] = &[
+    ("cargo nextest run -p magic-palette -E 'test(/e2e/)'", true),
+    ("https://magic.boringdevtools.com/palette", false),
+    (
+        "Thanks, the demo looks great. Shipping it on Monday.",
+        false,
+    ),
+    (
+        "fn main() {\n    println!(\"hello from the clipboard\");\n}\n",
+        false,
+    ),
+];
 
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
@@ -265,6 +283,14 @@ impl Mock {
         )?;
         install_kaihuman(&root.join("data"))?;
         let now = now_secs();
+        let mut clip = palette_base::clipboard::store::Store::default();
+        for (i, (text, pin)) in CLIPBOARD.iter().enumerate().rev() {
+            clip.add(text, now - 60 * i as i64, 100, 30);
+            if *pin {
+                clip.toggle_pin(text);
+            }
+        }
+        clip.save(&root.join("state/magic/palette/clipboard.json"))?;
         let canned = fixture_repo::API
             .iter()
             .map(|(k, v)| (k.to_string(), fixture_repo::expand_times(v, now)))
@@ -342,6 +368,7 @@ impl Mock {
             "KAIHUMAN_GITHUB_TOKEN_FILE",
             "VISUAL",
             "EDITOR",
+            "SWAYSOCK",
         ] {
             e.insert(k.to_string(), None);
         }

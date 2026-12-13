@@ -116,3 +116,52 @@ fn mock_headless_fixture_rows_write_roundtrip_and_isolation() {
     drop(mock);
     assert!(!root.exists(), "root removed on exit");
 }
+
+/// Plan palette-7 section 11: `magic palette demo` shows every new mode with data. Each mode is
+/// asked through `query --json --mode <id>` with the mock's environment (fake bins first on
+/// PATH, fake rates/Claude server, seeded `.desktop` files, files and clipboard history).
+#[test]
+fn mock_demo_has_rows_for_every_new_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mock = Mock::prepare(&tmp.path().join("mock"), &Options::default()).unwrap();
+    let query = |mode: &str, text: &str| {
+        let mut c = std::process::Command::new(BIN);
+        c.args(["query", "--json", "--mode", mode, "--", text]);
+        for (k, v) in mock.env() {
+            match v {
+                Some(v) => c.env(k, v),
+                None => c.env_remove(k),
+            };
+        }
+        let o = c.output().unwrap();
+        String::from_utf8_lossy(&o.stdout).into_owned() + &String::from_utf8_lossy(&o.stderr)
+    };
+    let cases: &[(&str, &str, &str)] = &[
+        ("apps", "editor", "Text Editor"),
+        ("windows", "", "Release notes"),
+        ("system", "", "Power off"),
+        ("clipboard", "", "magic.boringdevtools.com"),
+        ("symbols", "grinning", "😀"),
+        ("convert", "2+3*4", "14"),
+        ("convert", "10 usd in eur", "EUR"),
+        ("network", "", "Work VPN"),
+        ("files", "meeting", "meeting-notes.md"),
+        ("web", "rs serde", "Search docs.rs"),
+        ("usage", "", "%"),
+    ];
+    let mut failed = Vec::new();
+    for (mode, text, want) in cases {
+        // currency fetches on the first ask; the second one reads the cache
+        let mut out = query(mode, text);
+        if !out.contains(want) {
+            std::thread::sleep(Duration::from_millis(500));
+            out = query(mode, text);
+        }
+        if !out.contains(want) {
+            failed.push(format!("{mode} {text:?}: want {want:?} in\n{out}"));
+        }
+    }
+    let hidden = query("apps", "hidden");
+    assert!(!hidden.contains("Hidden Helper"), "{hidden}");
+    assert!(failed.is_empty(), "{}", failed.join("\n---\n"));
+}

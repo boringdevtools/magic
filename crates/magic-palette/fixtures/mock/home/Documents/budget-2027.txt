@@ -1,0 +1,4 @@
+Budget 2027
+
+rent 1200
+tools 300

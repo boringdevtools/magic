@@ -152,7 +152,8 @@ pub fn spawn() {
     for p in problems(&cfg) {
         eprintln!("{p}");
     }
-    if !should_bind(&cfg) {
+    // The mock (`magic palette demo`) shows its seeded history and never records the real one.
+    if !should_bind(&cfg) || crate::mock::active() {
         return;
     }
     let (max, days) = limits(&cfg);

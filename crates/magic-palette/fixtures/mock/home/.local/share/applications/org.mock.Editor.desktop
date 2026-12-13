@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Text Editor
+GenericName=Editor
+Comment=Edit plain text files
+Exec=mock-editor %F
+Icon=accessories-text-editor
+Categories=Utility;TextEditor;
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=mock-editor --new-window

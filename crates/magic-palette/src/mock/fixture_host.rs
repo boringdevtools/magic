@@ -54,6 +54,30 @@ pub const HOME: &[(&str, &str)] = &[
         "home/.claude/.credentials.json",
         include_str!("../../fixtures/mock/home/.claude/.credentials.json"),
     ),
+    (
+        "home/.local/share/applications/org.mock.Editor.desktop",
+        include_str!("../../fixtures/mock/home/.local/share/applications/org.mock.Editor.desktop"),
+    ),
+    (
+        "home/.local/share/applications/org.mock.Browser.desktop",
+        include_str!("../../fixtures/mock/home/.local/share/applications/org.mock.Browser.desktop"),
+    ),
+    (
+        "home/.local/share/applications/org.mock.Top.desktop",
+        include_str!("../../fixtures/mock/home/.local/share/applications/org.mock.Top.desktop"),
+    ),
+    (
+        "home/.local/share/applications/org.mock.Hidden.desktop",
+        include_str!("../../fixtures/mock/home/.local/share/applications/org.mock.Hidden.desktop"),
+    ),
+    (
+        "home/Documents/meeting-notes.md",
+        include_str!("../../fixtures/mock/home/Documents/meeting-notes.md"),
+    ),
+    (
+        "home/Documents/budget-2027.txt",
+        include_str!("../../fixtures/mock/home/Documents/budget-2027.txt"),
+    ),
 ];
 
 /// Env vars to set for the daemon, values may contain `{root}` (mock root dir) and `{api}` (fake
@@ -71,6 +95,12 @@ pub const ENV: &[(&str, &str)] = &[
     ("MAGIC_PALETTE_MOCK_LOG", "{root}/mock.log"),
     ("MAGIC_PALETTE_MOCK_STATE", "{root}/state"),
     ("TERMINAL", "foot"),
+    // calc currency: fake Frankfurter on the mock server.
+    ("MAGIC_PALETTE_RATES_URL", "{api}/rates/latest?base=EUR"),
+    // apps: only the seeded .desktop files, never the host's.
+    ("XDG_DATA_DIRS", "{root}/home/.local/share"),
+    // windows/system/apps: the fake hyprctl answers (never the real compositor).
+    ("HYPRLAND_INSTANCE_SIGNATURE", "mock"),
 ];
 
 #[cfg(test)]

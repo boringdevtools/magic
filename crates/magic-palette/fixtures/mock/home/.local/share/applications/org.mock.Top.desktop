@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=System Monitor
+Comment=Processes in a terminal
+Exec=htop
+Terminal=true
+Icon=utilities-system-monitor
+Categories=System;
