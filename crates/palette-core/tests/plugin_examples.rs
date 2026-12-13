@@ -312,7 +312,7 @@ fn todo_exec_python() {
         matches!(&a[0], PluginMsg::Items { items, empty_text: Some(_), .. } if items.is_empty())
     );
 
-    // global action without inputs -> prompt; with inputs -> stored, refresh, toast
+    // global action without inputs -> prompt; with inputs -> stored, toast
     let a = action(m.as_mut(), 2, "add", None, &[]);
     let PluginMsg::Prompt {
         action: act, steps, ..
@@ -326,10 +326,7 @@ fn todo_exec_python() {
         ("text", StepKind::Text)
     );
     let a = action(m.as_mut(), 3, "add", None, &[("text", "buy milk")]);
-    assert!(
-        matches!(&a[0], PluginMsg::Effect { effect: Effect::Refresh { mode }, .. } if mode == "todo.todo")
-    );
-    assert!(matches!(&a[1], PluginMsg::Done { toast: Some(t), .. } if t == "added"));
+    assert!(matches!(a.as_slice(), [PluginMsg::Done { toast: Some(t), .. }] if t == "added"));
     action(m.as_mut(), 4, "add", None, &[("text", "call mum")]);
 
     // preview of item "1": kv
@@ -352,13 +349,8 @@ fn todo_exec_python() {
     assert!(
         matches!(&a[0], PluginMsg::Effect { effect: Effect::Copy { text, .. }, .. } if text == "buy milk")
     );
-    assert!(matches!(
-        &a[1],
-        PluginMsg::Effect {
-            effect: Effect::Hide,
-            ..
-        }
-    ));
+    // done without a toast: the host hides the palette
+    assert!(matches!(&a[1], PluginMsg::Done { toast: None, .. }));
 
     // through the engine: the shortcut of a `confirm` action asks first; "y" + Enter sends it
     let (_host, modes, _rx) = rig.build(&["todo"]);

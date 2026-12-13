@@ -82,25 +82,22 @@ def action(m):
         new_id = str(max([int(t["id"]) for t in todos] + [0]) + 1)
         todos.append({"id": new_id, "text": inputs["text"].strip(), "done": False})
         save(todos)
-        send({"type": "effect", "do": "refresh", "mode": "todo.todo"})
+        # done with a toast: the host shows it and re-queries what the palette shows
         send({"type": "done", "id": m["id"], "toast": "added"})
         return
     t = next((t for t in todos if t["id"] == item), None)
     if t is None:
         send({"type": "error", "id": m["id"], "message": "no such todo"})
         return
-    if act == "default":  # Enter: copy the text, then hide the palette
+    if act == "default":  # Enter: copy the text; done without a toast hides the palette
         send({"type": "effect", "do": "copy", "text": t["text"]})
-        send({"type": "effect", "do": "hide"})
         send({"type": "done", "id": m["id"]})
     elif act == "toggle":
         t["done"] = not t["done"]
         save(todos)
-        send({"type": "effect", "do": "refresh", "mode": "todo.todo"})
         send({"type": "done", "id": m["id"], "toast": "done" if t["done"] else "reopened"})
     elif act == "delete":  # the host asked "Delete this todo?" before sending this
         save([x for x in todos if x["id"] != item])
-        send({"type": "effect", "do": "refresh", "mode": "todo.todo"})
         send({"type": "done", "id": m["id"], "toast": "deleted"})
     else:
         send({"type": "error", "id": m["id"], "message": f"unknown action {act}"})
