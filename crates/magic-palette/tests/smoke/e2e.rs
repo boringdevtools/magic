@@ -638,9 +638,15 @@ fn e2e_actions_panel() {
     sway.run("wtype", &["-s", "500", "cop"]);
     std::thread::sleep(Duration::from_millis(800));
     sway.run("wtype", &["-s", "500", "-k", "Return"]);
-    wait_for("panel copy", Duration::from_secs(10), || {
-        clip() != "sentinel"
-    });
+    let t = Instant::now();
+    while clip() == "sentinel" {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "nothing copied through the panel\n{}",
+            d.log()
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     let sym = clip();
     eprintln!("panel copied: {sym:?}");
     assert!(!sym.is_empty() && !sym.is_ascii(), "{sym:?}");
