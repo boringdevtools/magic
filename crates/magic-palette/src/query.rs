@@ -217,6 +217,49 @@ pub fn parse_args(args: &[String]) -> Result<(Option<String>, bool, Plugins, Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Plan palette-7 section 11: every prefix of the core built-ins, the base modes, the tool
+    /// prefixes and the bundled kaihuman plugin is unique; kaihuman claims no reserved prefix.
+    #[test]
+    fn prefixes_unique_builtin_base_kaihuman() {
+        use palette_core::modes::{RESERVED_PREFIXES, TOOL_PREFIXES};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/kaihuman");
+        let kh = palette_core::host::registry::load_manifest(&dir).expect("kaihuman manifest");
+        let kh: Vec<(String, String)> = kh
+            .modes
+            .iter()
+            .filter(|d| !d.prefix.is_empty())
+            .map(|d| (format!("kaihuman.{}", d.id), d.prefix.clone()))
+            .collect();
+        assert!(!kh.is_empty());
+        let mut all: Vec<(String, String)> = palette_base::metas()
+            .into_iter()
+            .filter(|m| !m.prefix.is_empty())
+            .map(|m| (m.id, m.prefix))
+            .chain(
+                TOOL_PREFIXES
+                    .iter()
+                    .map(|p| (format!("tool {p}"), p.to_string())),
+            )
+            .chain(kh.iter().cloned())
+            .collect();
+        all.sort_by(|a, b| a.1.cmp(&b.1));
+        for w in all.windows(2) {
+            assert_ne!(w[0].1, w[1].1, "prefix clash: {:?} vs {:?}", w[0], w[1]);
+        }
+        for (id, p) in &kh {
+            assert!(
+                !RESERVED_PREFIXES.contains(&p.as_str()),
+                "{id} >{p} is reserved"
+            );
+        }
+        let net = palette_base::metas()
+            .into_iter()
+            .find(|m| m.id == "network");
+        if let Some(m) = net {
+            assert_eq!(m.prefix, "y");
+        }
+    }
     use palette_core::modes::{Links, ModeMeta, Query, Sink};
     use palette_core::proto::Item;
 
