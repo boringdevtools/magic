@@ -2328,6 +2328,9 @@ impl Engine {
             toast: self.toast.clone(),
             first: self.offset,
             total: self.entries.len(),
+            panel: self.panel().cloned(),
+            preview: self.preview().cloned().filter(|_| self.split()),
+            split: self.split(),
         }
     }
 

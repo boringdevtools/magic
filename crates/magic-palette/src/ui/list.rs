@@ -6,6 +6,7 @@ use blitz_dom::NodeId;
 use cascivo_blitz::Dom;
 use palette_core::model::{MAX_ROWS, Row};
 
+use super::ellipsis::Fit;
 use super::rows::{RowNodes, window};
 use super::theme::Metrics;
 
@@ -55,7 +56,14 @@ impl ListNodes {
     }
 
     /// `prefix`: the mode chip (icon tile fallback).
-    pub fn set(&mut self, dom: &mut Dom, rows: &[Row], selected: Option<usize>, prefix: &str) {
+    pub fn set(
+        &mut self,
+        dom: &mut Dom,
+        rows: &[Row],
+        selected: Option<usize>,
+        prefix: &str,
+        mut fit: Option<&mut Fit>,
+    ) {
         let rows = &rows[..rows.len().min(MAX_ROWS)];
         let (first, last) = window(rows, selected, self.first, &self.metrics);
         // The section the first shown row is in (the engine names it on the first model row).
@@ -69,13 +77,26 @@ impl ListNodes {
             if idx < last {
                 let r = &rows[idx];
                 section = r.section.as_deref().or(section);
-                slot.set(dom, r, selected == Some(idx), prefix, section);
+                slot.set(
+                    dom,
+                    r,
+                    selected == Some(idx),
+                    prefix,
+                    section,
+                    fit.as_deref_mut(),
+                );
             } else if i < self.shown.max(last - first) {
                 slot.hide(dom);
             }
         }
         self.first = first;
         self.shown = last - first;
+    }
+
+    /// The row rect node (`.main`) of model row `idx` when shown (hover).
+    pub fn main_of(&self, idx: usize) -> Option<NodeId> {
+        let slot = idx.checked_sub(self.first)?;
+        (slot < self.shown).then(|| self.pool[slot].main)
     }
 
     /// Hide every shown row (empty state, skeleton).

@@ -2870,6 +2870,8 @@ dependencies = [
  "smithay-client-toolkit",
  "tempfile",
  "toml 1.2.3+spec-1.1.0",
+ "unicode-segmentation",
+ "unicode-width",
  "wayland-protocols",
  "winit",
 ]
