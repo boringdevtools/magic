@@ -314,7 +314,7 @@ impl LayerShell {
             if buffers::set_viewport(doc, panel.w, panel.h, scale) {
                 doc.resolve(0.0);
             }
-            let rgba = self.painter.paint(doc, panel.w, panel.h, scale);
+            let (rgba, _) = self.painter.paint_kept(doc, panel.w, panel.h, scale);
             buffers::composite(canvas, stride as usize, panel, rgba, DIM);
         } else {
             buffers::fill(canvas, stride as usize, panel, DIM);

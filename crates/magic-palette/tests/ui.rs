@@ -632,3 +632,35 @@ fn ui_preedit_at_the_caret_hides_the_placeholder() {
     let s = d.snapshot();
     assert_eq!((s.preedit.as_str(), s.placeholder.as_str()), ("", "Search"));
 }
+
+/// Perf regression guard (warm show of the root with app rows): an unchanged document keeps its
+/// pixels; any change (selection, text, preedit, size) paints again and matches a fresh paint.
+#[test]
+fn ui_paint_kept_until_the_document_changes() {
+    use magic_palette::shell::buffers::Painter;
+    let mut d = doc();
+    let m = list(vec![row("Alpha"), row("Beta")], Some(0));
+    d.apply(&m);
+    let mut p = Painter::default();
+    assert!(p.paint_kept(d.document(), 720, 460, 1.0).1, "first paint");
+    d.apply(&m);
+    assert!(!p.paint_kept(d.document(), 720, 460, 1.0).1, "same model");
+    assert!(p.paint_kept(d.document(), 720, 400, 1.0).1, "size");
+    assert!(p.paint_kept(d.document(), 720, 400, 2.0).1, "scale");
+    let moved = list(vec![row("Alpha"), row("Beta")], Some(1));
+    d.apply(&moved);
+    let (px, painted) = p.paint_kept(d.document(), 720, 460, 1.0);
+    let px = px.to_vec();
+    assert!(painted, "selection moved");
+    assert_eq!(
+        px,
+        Painter::default().paint(d.document(), 720, 460, 1.0),
+        "fresh"
+    );
+    d.set_preedit("x");
+    d.apply(&moved);
+    assert!(p.paint_kept(d.document(), 720, 460, 1.0).1, "preedit");
+    // a plain paint in between invalidates the kept pixels
+    p.paint(d.document(), 720, 460, 1.0);
+    assert!(p.paint_kept(d.document(), 720, 460, 1.0).1, "after paint");
+}
