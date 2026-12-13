@@ -4,11 +4,12 @@
 
 pub mod apps;
 pub mod ask;
+pub mod calc;
 pub mod claude;
-pub mod convert;
+pub mod clipboard;
+pub mod emoji;
 pub mod files;
 pub mod network;
-pub mod symbols;
 pub mod system;
 pub mod tools;
 pub mod translate;
@@ -33,7 +34,8 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("usage", "u"),
     ("windows", "h"),
     ("system", "z"),
-    ("network", "v"),
+    ("clipboard", "v"),
+    ("network", "y"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -65,7 +67,7 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
                 "A color, number, sum, date, quantity (5 km) or text: Enter copies",
             )
         },
-        convert::new,
+        calc::new,
     );
     add(
         meta(
@@ -74,7 +76,7 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
             "Symbols",
             "Search arrows, math, currency, emoji, kaomoji",
         ),
-        symbols::new,
+        emoji::new,
     );
     add(
         ModeMeta {
@@ -139,10 +141,20 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         ),
         system::new,
     );
-    // Lane E (plan palette-7): network `v` (VPN up/down, Linux), web quicklinks (no prefix).
+    // Lane D (plan palette-7): clipboard history `v` (emoji and calc are the old ids above).
+    add(
+        meta(
+            "clipboard",
+            "v",
+            "Clipboard",
+            "Search the clipboard history: Enter pastes",
+        ),
+        clipboard::new,
+    );
+    // Lane E (plan palette-7): network `y` (VPN up/down, Linux), web quicklinks (no prefix).
     if cfg!(target_os = "linux") {
         add(
-            meta("network", "v", "Network", "Connect or disconnect a VPN"),
+            meta("network", "y", "Network", "Connect or disconnect a VPN"),
             network::new,
         );
     }
@@ -209,6 +221,7 @@ mod tests {
             "apps",
             "windows",
             "system",
+            "clipboard",
             "web",
             "runner",
         ];

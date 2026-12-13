@@ -421,3 +421,38 @@ fn e2e_builtin_editor_braindump_and_edit_file() {
         assert!(p95 <= 16.0 * factor, "key→paint p95 {p95} ms\n{line}");
     }
 }
+
+/// Plan palette-7 F3 [GUI]: the layer shell's clipboard watcher (ext/wlr data-control on its
+/// own connection) records three `wl-copy` calls; mode `v` lists three rows.
+#[test]
+fn e2e_clipboard_wl_copy_3() {
+    use palette_base::clipboard::{rows, store::Store};
+    if !have("wl-copy") {
+        eprintln!("skip: wl-copy not installed");
+        return;
+    }
+    let Some(sway) = Sway::start() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    let dirs = setup(r, "[clipboard]\nmax = 50\n");
+    let file = dirs.state.join("magic/palette/clipboard.json");
+    let d = spawn_daemon(&sway, &dirs, r, Path::new("/bin/true"));
+    let sock_path = sway.runtime.path().join("magic/palette.sock");
+    // The watcher binds right after the layer shell connects; give it a moment.
+    std::thread::sleep(Duration::from_millis(500));
+    for (i, text) in ["first copy", "second copy", "third copy"]
+        .iter()
+        .enumerate()
+    {
+        sway.run("wl-copy", &[text]);
+        wait_for("clipboard recorded", Duration::from_secs(5), || {
+            Store::load(&file).entries.len() == i + 1
+        });
+    }
+    let entries = Store::load(&file).entries;
+    let texts: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
+    assert_eq!(texts, ["third copy", "second copy", "first copy"]);
+    assert_eq!(rows(&entries, "", 0).len(), 3);
+    let log = quit(d, &sock_path);
+    assert!(!log.contains("clipboard history off"), "{log}");
+}

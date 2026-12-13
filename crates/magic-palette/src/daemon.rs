@@ -57,7 +57,13 @@ impl Fx for CoreFx {
         let plugin = mode.split('.').next().unwrap_or(mode);
         match effect {
             E::OpenUrl { url } => open::open_url(url).map(|_| None),
-            E::Copy { text, .. } => clip::copy(text).map(|_| None),
+            E::Copy { text, secret, .. } => {
+                #[cfg(target_os = "linux")]
+                if *secret {
+                    crate::shell::clip_watch::skip_next(text);
+                }
+                clip::copy(text).map(|_| None)
+            }
             E::Notify { title, body } => {
                 notify::notify(title, body);
                 Ok(None)

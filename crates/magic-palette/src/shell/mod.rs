@@ -7,6 +7,8 @@
 #[cfg(target_os = "linux")]
 pub mod buffers;
 #[cfg(target_os = "linux")]
+pub mod clip_watch;
+#[cfg(target_os = "linux")]
 pub mod keymap;
 #[cfg(target_os = "linux")]
 pub mod layer;

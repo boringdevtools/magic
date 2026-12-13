@@ -4,15 +4,23 @@
 //! units (and pixels) answer in the main search when the text is clearly a conversion; behind
 //! `>k` plain integers, Lorem ipsum and letter case join. Enter copies (`copy` = title).
 
-pub mod calc;
 pub mod color;
+pub mod currency;
+pub mod generators;
+pub mod history;
+pub mod math;
+pub mod percent;
 pub mod text;
 pub mod time;
+pub mod tz;
 pub mod units;
 
 use palette_core::proto::Item;
 
-use palette_core::modes::{Ctx, Mode, ModeMeta, Query, Sink};
+use std::path::PathBuf;
+
+use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
+use palette_core::proto::{Effect, ItemAction};
 
 /// One result row: title = value, subtitle = what it is, Enter copies the value.
 fn item(id: &str, value: String, subtitle: String) -> Item {
@@ -43,11 +51,21 @@ pub fn conversion_items(query: &str, all: bool) -> Vec<Item> {
     if text.is_empty() {
         return Vec::new();
     }
+    // `=` at the root: calculator only (also `>k = 2+3`).
+    if let Some(expr) = text.strip_prefix('=') {
+        let expr = expr.trim();
+        let mut r = grouped("Math", percent::percent_items(expr));
+        r.extend(grouped("Math", math::math_items(expr)));
+        return r;
+    }
     let mut read = Vec::new();
+    read.extend(grouped("Generate", generators::generator_items(text)));
     read.extend(grouped("Color", color::color_items(text)));
-    read.extend(grouped("Math", calc::math_items(text)));
-    read.extend(grouped("Number", calc::number_items(text, all)));
+    read.extend(grouped("Math", percent::percent_items(text)));
+    read.extend(grouped("Math", math::math_items(text)));
+    read.extend(grouped("Number", math::number_items(text, all)));
     read.extend(grouped("Time", time::time_items(text)));
+    read.extend(grouped("Time", tz::tz_items(text)));
     read.extend(grouped("Units", units::unit_items(text)));
     if all {
         read.extend(grouped("Lorem ipsum", text::lorem_items(text)));
@@ -239,11 +257,38 @@ impl Cur {
 
 struct Convert {
     meta: ModeMeta,
+    rates: PathBuf,
+    history: PathBuf,
 }
 
 /// Registry constructor (signature frozen).
 pub fn new(ctx: Ctx) -> Box<dyn Mode> {
-    Box::new(Convert { meta: ctx.meta })
+    Box::new(Convert {
+        meta: ctx.meta,
+        rates: ctx.paths.cache.join("rates.json"),
+        history: ctx.paths.state.join("calc-history.json"),
+    })
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// Computed rows (math, percent, currency, time zone) copy through the mode so the result lands
+/// in the history: id `convert:<kind>=<value>`, one `copy` action.
+fn with_history_action(mut i: Item) -> Item {
+    let kind = i.id.strip_prefix("convert:").unwrap_or("");
+    if matches!(kind, "math" | "percent" | "currency" | "tz") {
+        i.id = format!("{}={}", i.id, i.title);
+        i.actions = vec![ItemAction {
+            id: "copy".into(),
+            title: "Copy".into(),
+            ..Default::default()
+        }];
+    }
+    i
 }
 
 impl Mode for Convert {
@@ -252,7 +297,63 @@ impl Mode for Convert {
     }
 
     fn query(&mut self, q: &Query, sink: Sink) {
-        sink.items(conversion_items(&q.text, !q.main));
+        let text = q.text.trim();
+        if text.is_empty() && !q.main {
+            let rows: Vec<Item> = history::load(&self.history)
+                .into_iter()
+                .map(|e| Item {
+                    section: Some("History".into()),
+                    ..item("history", e.value, e.what)
+                })
+                .collect();
+            return sink.items(rows);
+        }
+        let mut rows = conversion_items(&q.text, !q.main);
+        let Some(cur) = currency::parse_query(text) else {
+            return sink.items(rows.into_iter().map(with_history_action).collect());
+        };
+        let cache = currency::load(&self.rates);
+        let mut with = rows.clone();
+        with.extend(grouped(
+            "Currency",
+            currency::rows(&cur, cache.as_ref(), now()),
+        ));
+        if !currency::needs_fetch(cache.as_ref(), now()) {
+            return sink.items(with.into_iter().map(with_history_action).collect());
+        }
+        // Cache missing or older than 12 h: answer now, refresh off-thread, answer again.
+        sink.more(with.into_iter().map(with_history_action).collect(), true);
+        let path = self.rates.clone();
+        std::thread::spawn(move || {
+            let fresh = currency::fetch(now());
+            if let Some(r) = &fresh {
+                currency::save(&path, r);
+            }
+            let r = fresh.or(cache);
+            rows.extend(grouped("Currency", currency::rows(&cur, r.as_ref(), now())));
+            sink.items(rows.into_iter().map(with_history_action).collect());
+        });
+    }
+
+    fn action(&mut self, a: &ActionReq, sink: Sink) {
+        let Some((kind, value)) = a.item.as_deref().and_then(|i| i.split_once('=')) else {
+            return sink.done(None);
+        };
+        let mut list = history::load(&self.history);
+        history::push(
+            &mut list,
+            history::Entry {
+                value: value.to_string(),
+                what: kind.trim_start_matches("convert:").to_string(),
+            },
+        );
+        history::save(&self.history, &list);
+        sink.effect(Effect::Copy {
+            text: value.to_string(),
+            keep: false,
+            secret: false,
+        });
+        sink.done(None);
     }
 }
 
@@ -389,5 +490,96 @@ mod tests {
         }
         let per = t.elapsed().as_secs_f64() * 1000.0 / (50.0 * qs.len() as f64);
         assert!(per < 2.0, "{per} ms per query");
+    }
+}
+
+#[cfg(test)]
+mod lane_d_tests {
+    use super::*;
+    use palette_core::modes::Answer;
+    use palette_core::paths::{Env, Paths};
+    use palette_core::proto::PluginMsg;
+
+    fn mode(dir: &std::path::Path) -> Convert {
+        let env = Env {
+            state: Some(dir.join("state").to_string_lossy().into()),
+            cache: Some(dir.join("cache").to_string_lossy().into()),
+            ..Env::default()
+        };
+        let paths = Paths::from(&env);
+        Convert {
+            meta: ModeMeta::default(),
+            rates: paths.cache.join("rates.json"),
+            history: paths.state.join("calc-history.json"),
+        }
+    }
+
+    fn ask(m: &mut Convert, text: &str, main: bool) -> Vec<PluginMsg> {
+        let (sink, rx) = Sink::pair(1, "convert");
+        m.query(
+            &Query {
+                id: 1,
+                text: text.into(),
+                main,
+                ..Query::default()
+            },
+            sink,
+        );
+        rx.try_iter().map(|a: Answer| a.msg).collect()
+    }
+
+    #[test]
+    fn equals_prefix_at_root() {
+        assert_eq!(conversion_items("= 2+3*4", false)[0].title, "14");
+        assert_eq!(conversion_items("=20% of 50", false)[0].title, "10");
+        assert!(conversion_items("=hello", false).is_empty());
+        assert!(conversion_items("=", false).is_empty());
+    }
+
+    #[test]
+    fn rows_copy_through_the_mode_into_history() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = mode(d.path());
+        let PluginMsg::Items { items, .. } = &ask(&mut m, "2+3", true)[0] else {
+            panic!()
+        };
+        assert_eq!(items[0].id, "convert:math=5");
+        let (sink, rx) = Sink::pair(2, "convert");
+        m.action(
+            &ActionReq {
+                id: 2,
+                action: "copy".into(),
+                item: Some(items[0].id.clone()),
+                ..Default::default()
+            },
+            sink,
+        );
+        assert!(matches!(
+            &rx.try_iter().next().unwrap().msg,
+            PluginMsg::Effect { effect: Effect::Copy { text, .. }, .. } if text == "5"
+        ));
+        let PluginMsg::Items { items, .. } = &ask(&mut m, "", false)[0] else {
+            panic!()
+        };
+        assert_eq!(items[0].title, "5");
+        assert_eq!(items[0].section.as_deref(), Some("History"));
+    }
+
+    #[test]
+    fn mode_answers_currency_from_a_fresh_cache() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = mode(d.path());
+        let r = currency::parse_rates(
+            r#"{"base":"EUR","date":"2026-01-15","rates":{"USD":1.25}}"#,
+            now(),
+        )
+        .unwrap();
+        currency::save(&m.rates, &r);
+        let msgs = ask(&mut m, "100 usd to eur", true);
+        assert_eq!(msgs.len(), 1, "fresh cache: no refresh round");
+        let PluginMsg::Items { items, more, .. } = &msgs[0] else {
+            panic!()
+        };
+        assert!(!more && items.iter().any(|i| i.title == "80 EUR"));
     }
 }
