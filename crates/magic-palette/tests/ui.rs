@@ -896,7 +896,13 @@ fn hover_never_moves_selection() {
         .map(|y| y as f32)
         .find(|y| d.row_at(360.0, *y) == Some(2))
         .unwrap();
+    let mut p = magic_palette::shell::buffers::Painter::default();
+    p.paint_kept(d.document(), 720, 460, 1.0);
     assert!(d.hover(360.0, y + 4.0));
+    assert!(
+        p.paint_kept(d.document(), 720, 460, 1.0).1,
+        "hover repaints"
+    );
     assert!(!d.hover(360.0, y + 5.0), "same row: no repaint");
     let s = d.snapshot();
     assert_eq!(s.hovered, [2]);
