@@ -183,7 +183,7 @@ impl LayerShell {
     /// Connect to `$WAYLAND_DISPLAY`; fails when the compositor has no `zwlr_layer_shell_v1`.
     pub fn connect() -> Result<Self> {
         let conn = Connection::connect_to_env().context("connect to the Wayland display")?;
-        Self::with_connection(conn).inspect(|_| super::clip_watch::spawn())
+        Self::with_connection(conn)
     }
 
     /// Connect to the compositor socket at `path` (tests: a private headless sway).
@@ -314,7 +314,7 @@ impl LayerShell {
             if buffers::set_viewport(doc, panel.w, panel.h, scale) {
                 doc.resolve(0.0);
             }
-            let rgba = self.painter.paint(doc, panel.w, panel.h, scale);
+            let (rgba, _) = self.painter.paint_kept(doc, panel.w, panel.h, scale);
             buffers::composite(canvas, stride as usize, panel, rgba, DIM);
         } else {
             buffers::fill(canvas, stride as usize, panel, DIM);
