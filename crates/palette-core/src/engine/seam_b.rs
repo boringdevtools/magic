@@ -135,6 +135,25 @@ impl Engine {
         });
     }
 
+    /// Close the panel when what it was opened on is gone: a late answer opened a prompt, a
+    /// detail or another list, or the selected row is no longer its item.
+    fn panel_check(&mut self) {
+        let Some(p) = &self.b.panel else {
+            return;
+        };
+        let gone = self.prompt.is_some()
+            || self.detail.is_some()
+            || match &p.target {
+                Some((mode, item)) => self
+                    .selected_item()
+                    .is_none_or(|(m, it)| m != *mode || it.id != item.id),
+                None => !matches!(self.level, Level::Main),
+            };
+        if gone {
+            self.b.panel = None;
+        }
+    }
+
     fn panel_refilter(&mut self) {
         if let Some(p) = &mut self.b.panel {
             p.view.rows = panel::filter(&p.all, &p.view.filter);
@@ -215,6 +234,7 @@ impl Engine {
 
     /// Typed text while the panel is open goes to its filter. `true` = used.
     pub(super) fn b_insert(&mut self, s: &str) -> bool {
+        self.panel_check();
         let Some(p) = &mut self.b.panel else {
             return false;
         };
@@ -226,6 +246,7 @@ impl Engine {
     /// First look at every key (the open panel eats keys). `Some(used)` ends the key.
     pub(super) fn b_key(&mut self, c: Command) -> Option<bool> {
         let toggle = matches!(c, Command::Shortcut(k) if same_key(panel::PANEL_KEY, k));
+        self.panel_check();
         let Some(p) = &mut self.b.panel else {
             if toggle && self.prompt.is_none() && self.detail.is_none() {
                 self.panel_open();
@@ -279,6 +300,7 @@ impl Engine {
         if !self.open {
             return;
         }
+        self.panel_check();
         let cur = match (&self.level, self.entries.get(self.selected)) {
             (
                 Level::Mode(_),
@@ -336,6 +358,17 @@ impl Engine {
             kv,
             stale: false,
         });
+    }
+
+    /// A terminal non-preview answer (`done`, `error`) to the pending preview: no preview for
+    /// that item, so drop the stale text. `true` = it was the preview's id.
+    pub(super) fn b_preview_failed(&mut self, id: u64) -> bool {
+        if self.b.pending.as_ref().is_none_or(|(p, _)| *p != id) {
+            return false;
+        }
+        self.b.pending = None;
+        self.b.view = None;
+        true
     }
 
     /// When lane B next needs `b_poll` (preview settle timer); never while hidden.

@@ -1186,6 +1186,12 @@ impl Engine {
             let id = *id;
             return self.b_preview_answer(id, msg);
         }
+        if msg.is_terminal()
+            && let Some(id) = msg.id()
+            && self.b_preview_failed(id)
+        {
+            return;
+        }
         match msg {
             PluginMsg::Effect { rid, effect } => return self.effect(a.mode, rid, effect),
             PluginMsg::Editor { .. } => {

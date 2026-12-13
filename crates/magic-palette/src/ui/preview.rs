@@ -33,12 +33,20 @@ pub fn kv_html(text: &str, kv: &[(String, String)]) -> String {
     out
 }
 
+type Drawn = (
+    String,
+    Option<String>,
+    PreviewFormat,
+    String,
+    Vec<(String, String)>,
+);
+
 pub struct PreviewNodes {
     pub root: NodeId,
     title: NodeId,
     body: NodeId,
-    /// (item, format, text, kv len) last drawn: skips the inner HTML rebuild.
-    last: Option<(String, PreviewFormat, String, usize)>,
+    /// What was last drawn: skips the inner HTML rebuild.
+    last: Option<Drawn>,
     shown: bool,
 }
 
@@ -71,7 +79,13 @@ impl PreviewNodes {
             return;
         };
         dom.set_attr(self.root, "class", if p.stale { "stale" } else { "" });
-        let key = (p.item.clone(), p.format, p.text.clone(), p.kv.len());
+        let key = (
+            p.item.clone(),
+            p.title.clone(),
+            p.format,
+            p.text.clone(),
+            p.kv.clone(),
+        );
         if self.last.as_ref() == Some(&key) {
             return;
         }

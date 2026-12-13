@@ -849,6 +849,10 @@ fn preview_kv_table() {
     let s = d.snapshot();
     assert_eq!(s.preview_keys, ["Exec", "File"]);
     assert!(s.preview_text.contains("firefox %u"));
+    // same item, a changed value: redrawn
+    m.preview.as_mut().unwrap().kv[0].1 = "firefox --new".into();
+    d.apply(&m);
+    assert!(d.snapshot().preview_text.contains("firefox --new"));
 }
 
 #[test]
@@ -907,8 +911,24 @@ fn hover_never_moves_selection() {
     let s = d.snapshot();
     assert_eq!(s.hovered, [2]);
     assert!(s.rows[0].selected && !s.rows[2].selected);
+    // a repaint of the list (typing, answers) keeps the fill under the resting pointer
+    let mut m = list((0..5).map(|i| row(&format!("q{i}"))).collect(), Some(0));
+    d.apply(&m);
+    assert_eq!(d.snapshot().hovered, [2]);
+    m.panel = Some(panel(3, 0));
+    d.apply(&m);
+    assert!(
+        d.snapshot().hovered.is_empty(),
+        "panel open: list hover dropped"
+    );
+    m.panel = None;
+    d.apply(&m);
+    assert!(d.hover(360.0, y + 4.0));
     assert!(d.hover(360.0, 2.0)); // the input bar: hover cleared
     assert!(d.snapshot().hovered.is_empty());
+    assert!(d.hover(360.0, y + 4.0));
+    assert!(d.clear_hover(), "hide / show drop the fill");
+    assert!(d.snapshot().hovered.is_empty() && !d.clear_hover());
 }
 
 #[test]

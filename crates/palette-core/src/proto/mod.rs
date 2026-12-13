@@ -149,11 +149,11 @@ pub enum Verdict {
 /// that never ends a cancelled id must not grow the set; a forgotten id then reads as `Unknown`).
 pub const MAX_STALE: usize = 64;
 
-/// Open request ids of one plugin: a newer `query` for the same mode makes the older one stale,
-/// and every id ends with exactly one terminal message.
 /// [`Inflight`] slot of `preview` requests (no mode id has a control char).
 const PREVIEW_SLOT: &str = "\u{1f}preview";
 
+/// Open request ids of one plugin: a newer `query` for the same mode (or a newer `preview`) makes
+/// the older one stale, and every id ends with exactly one terminal message.
 #[derive(Debug, Default)]
 pub struct Inflight {
     open: BTreeMap<u64, Option<String>>,

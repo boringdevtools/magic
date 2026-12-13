@@ -645,6 +645,8 @@ impl App {
 
     fn hide(&mut self, shell: &mut dyn Shell) {
         self.set_preedit(shell, "");
+        // the pointer is elsewhere when the palette shows again (no Leave event reaches here)
+        self.doc.clear_hover();
         if self.engine.is_open() {
             self.engine.hide();
         }

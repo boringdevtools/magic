@@ -15,6 +15,8 @@ struct Fake {
     log: Log,
     /// Preview answers wait this long (on a thread).
     latency: Duration,
+    /// Actions on item `c` are held here (a slow plugin).
+    held: Arc<Mutex<Option<Sink>>>,
 }
 
 impl Mode for Fake {
@@ -29,6 +31,10 @@ impl Mode for Fake {
             .lock()
             .unwrap()
             .push(format!("action {} {:?}", a.action, a.item));
+        if a.item.as_deref() == Some("c") {
+            *self.held.lock().unwrap() = Some(sink);
+            return;
+        }
         sink.done(None);
     }
     fn preview(&mut self, item: &str, sink: Sink) {
@@ -78,11 +84,13 @@ fn items() -> Vec<Item> {
 struct T {
     e: Engine,
     log: Log,
+    held: Arc<Mutex<Option<Sink>>>,
 }
 
 impl T {
     fn with(latency: Duration, mode_preview: bool) -> T {
         let log: Log = Arc::default();
+        let held: Arc<Mutex<Option<Sink>>> = Arc::default();
         let m = |id: &str, prefix: &str, main: bool, items: Vec<Item>| {
             Box::new(Fake {
                 meta: ModeMeta {
@@ -96,6 +104,7 @@ impl T {
                 items,
                 log: log.clone(),
                 latency,
+                held: held.clone(),
             }) as Box<dyn Mode>
         };
         let modes = vec![
@@ -105,7 +114,7 @@ impl T {
         ];
         let mut e = Engine::new(modes, None);
         e.show();
-        T { e, log }
+        T { e, log, held }
     }
     fn new() -> T {
         T::with(Duration::ZERO, false)
@@ -322,4 +331,54 @@ fn key_commit_unaffected_by_late_preview() {
     std::thread::sleep(Duration::from_millis(250));
     t.e.pump();
     assert!(t.e.preview().is_none_or(|p| p.item != "a" || p.stale));
+}
+
+#[test]
+fn panel_closes_when_a_late_answer_opens_a_prompt() {
+    let mut t = T::in_mode();
+    t.key("down").key("down").key("enter"); // Gamma: the action is held (slow plugin)
+    t.key("ctrl+k");
+    assert!(t.e.panel().is_some());
+    let sink = t.held.lock().unwrap().take().expect("held action");
+    sink.send(PluginMsg::Prompt {
+        id: sink.id(),
+        title: "Rename".into(),
+        action: "rename".into(),
+        item: Some("c".into()),
+        steps: vec![crate::proto::PromptStep {
+            name: "n".into(),
+            label: "Name".into(),
+            kind: crate::proto::StepKind::Text,
+            placeholder: None,
+            value: None,
+            choices: Vec::new(),
+            word: None,
+        }],
+    });
+    t.e.pump();
+    assert!(t.e.panel().is_none(), "the prompt replaces the panel");
+    t.typ("new");
+    assert_eq!(t.e.text(), "new", "typing goes to the prompt");
+}
+
+#[test]
+fn preview_error_clears_the_stale_view() {
+    let mut t = T::in_mode();
+    t.later(100);
+    t.key("down"); // b: stale until its answer
+    assert!(t.e.preview().unwrap().stale);
+    // the request for b fails instead of answering
+    t.e.b.at = None;
+    t.e.b.pending = Some((999, "b".into()));
+    t.e.sender()
+        .send(Answer {
+            mode: "things".into(),
+            msg: PluginMsg::Error {
+                id: Some(999),
+                message: "boom".into(),
+            },
+        })
+        .unwrap();
+    t.e.pump();
+    assert!(t.e.preview().is_none(), "no stale text forever");
 }

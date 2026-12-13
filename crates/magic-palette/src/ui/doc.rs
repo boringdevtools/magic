@@ -549,11 +549,26 @@ impl PaletteDoc {
         // a hover node may have been re-used for another row: drop the fill on view changes
         if let Some((n, h)) = self.hovered
             && (matches!(h, Hover::Action(_)) && !self.actions.is_shown()
-                || matches!(h, Hover::Row(_)) && !list)
+                || matches!(h, Hover::Row(_)) && (!list || self.actions.is_shown()))
         {
             dom.set_class(n, "hov", false);
             self.hovered = None;
         }
+        // `set` rewrote the row classes: put the fill back on the node under the pointer
+        if let Some((n, _)) = self.hovered {
+            dom.set_class(n, "hov", true);
+        }
+    }
+
+    /// Drop the hover fill (palette shown / hidden: the pointer is elsewhere by then). `true`
+    /// when a fill was drawn.
+    pub fn clear_hover(&mut self) -> bool {
+        let Some((n, _)) = self.hovered.take() else {
+            return false;
+        };
+        self.doc.dom().set_class(n, "hov", false);
+        self.doc.resolve(0.0);
+        true
     }
 
     /// Pointer motion at panel point `(x, y)`: the row (or panel action) under it gets the
