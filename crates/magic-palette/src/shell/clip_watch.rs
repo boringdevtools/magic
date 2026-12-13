@@ -119,7 +119,7 @@ fn record(path: &Path, text: &str, max: usize, days: u32) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    if let Err(e) = Store::update(path, |s| s.add(text, now, max, days)) {
+    if let Err(e) = Store::record(path, text, now, max, days) {
         eprintln!("magic-palette: clipboard history: {e}");
     }
 }
