@@ -146,9 +146,32 @@ pub fn composite(canvas: &mut [u8], stride: usize, at: Rect, rgba: &[u8], under:
 pub struct Painter {
     renderer: Option<(VelloCpuImageRenderer, u32, u32)>,
     rgba: Vec<u8>,
+    /// `(w, h, scale bits)` the pixels in `rgba` show, while the document is unchanged.
+    kept: Option<(u32, u32, u64)>,
 }
 
 impl Painter {
+    /// [`paint`](Self::paint), unless `doc` has no DOM change (Blitz `has_changes`, which every
+    /// mutation sets; the palette has no transitions, hover or scroll state) since the last call
+    /// at the same size and scale: then the kept pixels. A warm show of an unchanged palette
+    /// skips its ~2-3 ms paint. `true` = painted.
+    pub fn paint_kept(
+        &mut self,
+        doc: &mut blitz_dom::BaseDocument,
+        w: u32,
+        h: u32,
+        scale: f64,
+    ) -> (&[u8], bool) {
+        let key = (w, h, scale.to_bits());
+        if self.kept == Some(key) && !doc.has_changes() {
+            return (&self.rgba, false);
+        }
+        doc.clear_changes();
+        self.paint(doc, w, h, scale);
+        self.kept = Some(key);
+        (&self.rgba, true)
+    }
+
     /// Paint `doc` (already resolved for a `w` x `h` px viewport at `scale`). Returns RGBA.
     pub fn paint(
         &mut self,
@@ -165,6 +188,7 @@ impl Painter {
             }
         };
         r.reset();
+        self.kept = None;
         self.rgba.clear();
         self.rgba.resize(w as usize * h as usize * 4, 0);
         r.render(
