@@ -270,6 +270,35 @@ pub fn new(ctx: Ctx) -> Box<dyn Mode> {
     })
 }
 
+/// Seconds to wait after a failed currency fetch.
+const FETCH_BACKOFF: i64 = 60;
+static FETCH_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static FETCH_FAILED_AT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(i64::MIN);
+
+/// Pure guard: a fetch may start when none runs and the last failure is past the backoff.
+fn may_fetch(busy: bool, failed_at: i64, now: i64) -> bool {
+    !busy && now.saturating_sub(failed_at) >= FETCH_BACKOFF
+}
+
+/// True when the caller won the right to fetch (at most one in flight).
+fn fetch_begin(now: i64) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    if !may_fetch(FETCH_BUSY.load(SeqCst), FETCH_FAILED_AT.load(SeqCst), now) {
+        return false;
+    }
+    FETCH_BUSY
+        .compare_exchange(false, true, SeqCst, SeqCst)
+        .is_ok()
+}
+
+fn fetch_end(ok: bool, now: i64) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if !ok {
+        FETCH_FAILED_AT.store(now, SeqCst);
+    }
+    FETCH_BUSY.store(false, SeqCst);
+}
+
 fn now() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -322,10 +351,15 @@ impl Mode for Convert {
             return sink.items(with.into_iter().map(with_history_action).collect());
         }
         // Cache missing or older than 12 h: answer now, refresh off-thread, answer again.
+        if !fetch_begin(now()) {
+            // A fetch is running or failed lately: answer from the cache only.
+            return sink.items(with.into_iter().map(with_history_action).collect());
+        }
         sink.more(with.into_iter().map(with_history_action).collect(), true);
         let path = self.rates.clone();
         std::thread::spawn(move || {
             let fresh = currency::fetch(now());
+            fetch_end(fresh.is_some(), now());
             if let Some(r) = &fresh {
                 currency::save(&path, r);
             }
@@ -360,6 +394,14 @@ impl Mode for Convert {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn currency_single_fetch_in_flight() {
+        assert!(may_fetch(false, i64::MIN, 1000));
+        assert!(!may_fetch(true, i64::MIN, 1000), "one already runs");
+        assert!(!may_fetch(false, 1000, 1030), "inside the backoff");
+        assert!(may_fetch(false, 1000, 1060), "backoff over");
+    }
     use palette_core::modes::Answer;
     use palette_core::paths::{Env, Paths};
     use palette_core::proto::PluginMsg;

@@ -315,7 +315,13 @@ fn deepl_answer(req: &Seen) -> (u16, String, String) {
     not_found()
 }
 
+/// Fake Frankfurter `latest?base=EUR` (calc currency); fixed date, so the demo shows a stale note.
+pub const RATES: &str = r#"{"amount":1.0,"base":"EUR","date":"2026-12-11","rates":{"CHF":0.94,"CZK":25.12,"GBP":0.84,"JPY":162.4,"PLN":4.27,"USD":1.08}}"#;
+
 fn answer(st: &mut State, req: &Seen) -> (u16, String, String) {
+    if req.method == "GET" && req.path == "/rates/latest" {
+        return (200, String::new(), RATES.into());
+    }
     if req.path == "/deepl" || req.path.starts_with("/deepl/") {
         return deepl_answer(req);
     }

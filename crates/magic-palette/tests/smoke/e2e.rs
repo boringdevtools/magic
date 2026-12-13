@@ -457,6 +457,152 @@ fn e2e_clipboard_wl_copy_3() {
     assert!(!log.contains("clipboard history off"), "{log}");
 }
 
+/// The sway IPC socket (`SWAYSOCK`) of `sway`.
+fn sway_ipc(sway: &Sway) -> PathBuf {
+    std::fs::read_dir(sway.runtime.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| {
+            p.file_name()
+                .is_some_and(|n| n.to_string_lossy().starts_with("sway-ipc"))
+        })
+        .expect("sway ipc socket")
+}
+
+/// A foot window titled `title` running `sh -c script`; waits until sway maps it.
+fn foot(sway: &Sway, title: &str, script: &str) -> Child {
+    let c = sway
+        .cmd("foot")
+        .args(["--title", title, "--app-id", title, "sh", "-c", script])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("spawn foot");
+    wait_for("foot window", Duration::from_secs(10), || {
+        tree(sway).contains(&format!("\"app_id\": \"{title}\""))
+    });
+    c
+}
+
+/// The focused node's `app_id` (sway tree).
+fn focused_app_id(sway: &Sway) -> Option<String> {
+    let o = sway
+        .cmd("swaymsg")
+        .args(["-t", "get_tree", "-r"])
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).ok()?;
+    fn walk(n: &serde_json::Value) -> Option<String> {
+        if n["focused"].as_bool() == Some(true) {
+            return n["app_id"].as_str().map(str::to_string);
+        }
+        for k in ["nodes", "floating_nodes"] {
+            for c in n[k].as_array().into_iter().flatten() {
+                if let Some(f) = walk(c) {
+                    return Some(f);
+                }
+            }
+        }
+        None
+    }
+    walk(&v)
+}
+
+/// Plan palette-7 U9 [GUI]: emoji row + Enter → `type_text` (wtype) types into the window that
+/// had focus before the palette: a raw-mode foot writes the bytes it reads into a file.
+#[test]
+fn e2e_type_text_into_foot() {
+    if !have("foot") {
+        eprintln!("skip: foot not installed");
+        return;
+    }
+    let Some(sway) = Sway::start() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    let dirs = setup(r, "");
+    let out = r.join("typed.txt");
+    let script = format!("stty raw -echo; head -c 4 > '{}'", out.display());
+    let mut term = foot(&sway, "e2e-typed", &script);
+    std::thread::sleep(Duration::from_millis(300));
+    let d = spawn_daemon(&sway, &dirs, r, Path::new("/bin/true"));
+    let sock_path = sway.runtime.path().join("magic/palette.sock");
+    sock::send(&sock_path, &Cmd::Toggle).expect("socket");
+    wait_for("show", Duration::from_secs(5), || d.log().contains("show "));
+    sway.run("wtype", &["-s", "500", ">s grinning face"]);
+    std::thread::sleep(Duration::from_millis(400));
+    sway.run("wtype", &["-s", "500", "-k", "Return"]);
+    let t = Instant::now();
+    while !std::fs::metadata(&out).is_ok_and(|m| m.len() >= 4) {
+        assert!(
+            t.elapsed() < Duration::from_secs(10),
+            "nothing typed into foot\n{}\n--- tree\n{}",
+            d.log(),
+            tree(&sway)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let typed = std::fs::read_to_string(&out).unwrap();
+    eprintln!("typed into foot: {typed:?}");
+    assert_eq!(typed, "😀", "{}", d.log());
+    let _ = term.kill();
+    let _ = term.wait();
+    quit(d, &sock_path);
+}
+
+/// Plan palette-7 F2 [GUI]: two foot windows; `>h` lists both, Enter on the unfocused one
+/// focuses it (`swaymsg [con_id=…] focus`).
+#[test]
+fn e2e_windows_focus() {
+    if !have("foot") {
+        eprintln!("skip: foot not installed");
+        return;
+    }
+    let Some(sway) = Sway::start() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    let dirs = setup(r, "");
+    let mut one = foot(&sway, "e2e-one", "sleep 60");
+    let mut two = foot(&sway, "e2e-two", "sleep 60");
+    wait_for("two focused", Duration::from_secs(5), || {
+        focused_app_id(&sway).as_deref() == Some("e2e-two")
+    });
+    let log = r.join("daemon.stderr");
+    let child = sway
+        .cmd(BIN)
+        .args(["daemon", "--debug"])
+        .env("HOME", &dirs.home)
+        .env("XDG_CONFIG_HOME", &dirs.config)
+        .env("XDG_DATA_HOME", &dirs.data)
+        .env("XDG_STATE_HOME", &dirs.state)
+        .env("XDG_CACHE_HOME", &dirs.cache)
+        .env("MAGIC_PALETTE_SHELL", "layer")
+        .env("SWAYSOCK", sway_ipc(&sway))
+        .env_remove("HYPRLAND_INSTANCE_SIGNATURE")
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(&log).unwrap())
+        .spawn()
+        .expect("spawn daemon");
+    let d = Daemon { child, log };
+    let sock_path = sway.runtime.path().join("magic/palette.sock");
+    wait_for("daemon socket", Duration::from_secs(10), || {
+        sock_path.exists()
+    });
+    sock::send(&sock_path, &Cmd::Toggle).expect("socket");
+    wait_for("show", Duration::from_secs(5), || d.log().contains("show "));
+    sway.run("wtype", &["-s", "500", ">h e2e-one"]);
+    std::thread::sleep(Duration::from_millis(500));
+    sway.run("wtype", &["-s", "500", "-k", "Return"]);
+    wait_for("one focused", Duration::from_secs(5), || {
+        focused_app_id(&sway).as_deref() == Some("e2e-one")
+    });
+    for c in [&mut one, &mut two] {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    quit(d, &sock_path);
+}
+
 /// Plan palette-7 B2 [GUI]: Ctrl+K opens the actions panel on a symbol row, typed text filters
 /// it (`cop` → Copy), Enter runs the host Copy: the symbol lands on the real clipboard.
 #[test]

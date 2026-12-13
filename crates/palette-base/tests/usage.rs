@@ -334,8 +334,12 @@ fn a_failed_refresh_leaves_the_credentials_and_shows_the_error() {
 #[test]
 fn a_failed_write_back_never_deletes_the_credentials() {
     let mut r = rig(true, Some(0));
-    // The temporary name is taken by a directory, so the write-back cannot succeed.
-    std::fs::create_dir(r.claude_dir.join(".credentials.json.tmp")).unwrap();
+    // Every temporary name (`.<file>.<pid>.<n>.tmp`) is taken by a directory, so the write-back
+    // cannot succeed.
+    for n in 0..512 {
+        let name = format!("..credentials.json.{}.{n}.tmp", std::process::id());
+        std::fs::create_dir(r.claude_dir.join(name)).unwrap();
+    }
     let before = creds_doc(&r.claude_dir);
     let items = last_items(&query(&mut r, 1));
     assert_eq!(creds_doc(&r.claude_dir), before);
