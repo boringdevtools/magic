@@ -43,6 +43,7 @@ html { scroll-padding-top: calc(var(--mg-nav-h) + 1rem); }
 }
 .mg-glyph[data-tool="ee"] { --_c: var(--cascivo-chart-1); }
 .mg-glyph[data-tool="eee"] { --_c: var(--cascivo-chart-2); }
+.mg-glyph[data-tool="pal"] { --_c: var(--cascivo-chart-1); }
 .mg-glyph[data-tool="rr"] { --_c: var(--cascivo-chart-3); }
 .mg-glyph[data-tool="bt"] { --_c: var(--cascivo-chart-5); }
 .mg-glyph[data-tool="share"] { --_c: var(--cascivo-chart-8); }
@@ -233,3 +234,19 @@ html { scroll-padding-top: calc(var(--mg-nav-h) + 1rem); }
 .mg-footer { border-top: 1px solid var(--cascivo-color-border); padding-block: var(--cascivo-space-8); }
 .mg-footer-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cascivo-space-4) var(--cascivo-space-6); }
 .mg-footer-links { display: flex; gap: var(--cascivo-space-4); margin-inline-start: auto; }
+
+/* palette section */
+.mg-modes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--cascivo-space-2); }
+.mg-modes b { font-family: var(--cascivo-font-mono); }
+.mg-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cascivo-space-4); margin-block: var(--cascivo-space-8); }
+.mg-points .cv-card-card { display: flex; flex-direction: column; gap: var(--cascivo-space-3); min-width: 0; }
+.mg-points p { margin: 0; line-height: var(--cascivo-leading-relaxed); color: var(--cascivo-color-text-subtle); }
+.mg-points .mg-shot { margin-top: auto; border: 1px solid var(--cascivo-color-border); border-radius: var(--cascivo-radius-md); overflow: hidden; }
+.mg-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cascivo-space-4); margin: 0 0 var(--cascivo-space-6); }
+.mg-stats div { padding: var(--cascivo-space-4); border: 1px solid var(--cascivo-color-border); border-radius: var(--cascivo-radius-md); }
+.mg-stats dt { font-size: var(--cascivo-text-sm); color: var(--cascivo-color-text-muted); }
+.mg-stats dd { margin: 0; font-family: var(--cascivo-font-mono); font-size: var(--cascivo-text-xl); }
+@media (max-width: 52rem) {
+  .mg-points { grid-template-columns: minmax(0, 1fr); }
+  .mg-stats { grid-template-columns: minmax(0, 1fr); }
+}

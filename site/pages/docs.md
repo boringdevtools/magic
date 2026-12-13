@@ -372,7 +372,7 @@ structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, instal
 
 ## palette: command palette
 
-A keyboard launcher for the desktop: web search, conversions, symbols, local files, translation, Wi-Fi and Claude Code sessions are built in; more modes come from plugins. The UI is a separate binary, `magic-palette` (Blitz, CPU renderer). It stays resident as a daemon, so a toggle shows a frame in a few milliseconds. `magic` only talks to it over a socket.
+A keyboard launcher for the desktop. Built in: apps, windows, system actions, clipboard history, network (VPN), calculator and converter, emoji and symbols, local files, DeepL translate, Wi-Fi, Claude usage, web search and quicklinks; more modes come from plugins (the bundled `kaihuman` plugin and marketplaces). The UI is a separate binary, `magic-palette` (Blitz, CPU renderer). It stays resident as a daemon, so a warm toggle shows a frame in under a millisecond. `magic` only talks to it over a socket. Plugin authors: [plugin docs](https://github.com/boringdevtools/magic/blob/main/docs/plugins/README.md).
 
 ```bash
 cargo install --locked --git https://github.com/boringdevtools/magic magic-palette   # until releases ship it
@@ -394,13 +394,53 @@ for_window [title="^kaihuman-braindump$"] floating enable
 
 On Wayland compositors with the layer-shell protocol (Hyprland, sway, river, KDE) the palette is an overlay with exclusive keyboard focus. Elsewhere (GNOME, X11, macOS) it is a plain undecorated window. `MAGIC_PALETTE_SHELL=layer|winit` forces one.
 
-Type to search. `>` plus a prefix switches the mode (`>k 5 km`, `>s arrow`, `>t fr: hello`); `?` lists every mode. Up/Down move, Tab or Right opens the actions of an item, Enter runs, Backspace on an empty query leaves the mode, Esc hides.
+Type to search. `>` plus a prefix switches the mode (`>k 5 km`, `>v`, `>h firefox`); `?` lists every mode and key. Apps, quicklinks and offers answer in the root search without a prefix.
 
 ```cv
-structured-list Prefix,Mode | (none),web search + bookmarks + offers | a,ask an assistant | k,convert (colors; numbers; sums; dates; units) | s,symbols; emoji; kaomoji | o,local files (c: content; a: all) | t,DeepL translate | w,Wi-Fi (nmcli; Linux) | c,Claude Code session for a repo | m n i,link tools from palette.toml
+structured-list Key,Action | Up / Down,move (the list wraps) | Enter,run the selected row | Ctrl+K,actions panel of the selected row (type to filter; Ctrl+K or Esc closes) | Tab or Right,open the entries under the selected row | Alt+P,pin or unpin (pins lead the empty list) | Alt+1 .. Alt+9,choose row 1 to 9 (a plain digit in a choice step) | Backspace on an empty query,leave the mode | Esc,back one step; at the root hide
 ```
 
-Settings are in `~/.config/magic/palette/palette.toml`: engines, assistants, link tools, `terminal`, `[modes] x = false`. The DeepL key comes from `DEEPL_AUTH_KEY`, the `deepl.env` file in `~/.config/envvars/`, or the OS keyring (“Set the DeepL API key…” in `>t`).
+```cv
+structured-list Prefix,Mode | (none),apps; web search; quicklinks; bookmarks and offers | a,ask an assistant | k,calc: math; percent; units; currency; dates and time zones; uuid sha256 b64 jwt json | s,symbols; emoji; kaomoji | o,local files (c: content; a: all) with a split preview | t,DeepL translate | w,Wi-Fi (nmcli; Linux) | c,Claude Code session for a repo | u,Claude usage | h,windows: focus or close (Hyprland; sway) | z,system: reboot; poweroff; logout; power profile | v,clipboard history: paste; copy; pin; delete | y,network: VPN up or down (nmcli; Linux) | m n i,link tools from palette.toml | other letters,plugin modes (kaihuman: b p f j and more)
+```
+
+Ranking: a root row you chose before ranks higher, with a half-life of 14 days (`$XDG_STATE_HOME/magic/palette/usage.json`, mode 0600; "Reset ranking" in the root actions clears it). A plugin mode counts only when its manifest sets `frecency = true`. Inside a mode the last 10 choices come first while nothing is typed. The split preview appears inside a mode whose rows have one.
+
+Settings are in `~/.config/magic/palette/palette.toml`:
+
+```toml
+theme = "auto"                 # a cascivo theme name, or auto (system dark/light)
+terminal = "foot"              # for run-in-terminal rows (else $TERMINAL, ghostty, foot, kitty, alacritty)
+editor = "builtin"             # or "external": $VISUAL/$EDITOR in a terminal
+default = true                 # use the default marketplace (this repository)
+[modes]
+wifi = false                   # <mode id> = false turns a mode off
+[base]
+disable = ["network"]          # built-in modes not registered at all
+[alias]
+ff = "apps:firefox.desktop"    # item (mode:item), mode id or a URL with {query}
+[prefix]
+wifi = "wf"                    # change a mode's prefix; "" removes it
+[fallback]
+order = ["search", "run"]      # what Enter does when nothing matches
+[[quicklink]]
+name = "Issues"
+url = "https://github.com/boringdevtools/magic/issues?q={query}"
+alias = "iss"
+[clipboard]
+history = true                 # false = no history
+max = 200                      # 1 to 1000
+days = 30
+[input]
+paste_key = "ctrl+v"           # key sent when a row pastes
+[theme.overrides]              # instead of theme = "...": [theme] name/dark/light
+radius = 8
+density = "compact"
+```
+
+Also `[[engine]]`, `[[assistant]]`, `[[tool]]` (search engines, assistants, link tools), `[[marketplace]]` and `[plugins]`. A bad value is one message on stderr and the rest applies. The theme overrides take 15 color tokens (`#rgb[a]`), `radius` 0 to 32, `font`, `font_size` 10 to 24, `density` and `opacity` 0.3 to 1. `magic palette theme list` shows the 12 themes; `magic palette theme set <name>` writes the key, and a running palette follows. `auto` re-reads the system color scheme every 30 s. The DeepL key comes from `DEEPL_AUTH_KEY`, the file `deepl.env` in `~/.config/envvars/`, or the OS keyring ("Set the DeepL API key..." in `>t`).
+
+`magic palette demo` runs the palette on sample data (fake GitHub, no network, keyring or real files; everything is gone on exit). Add `--theme <name>`.
 
 ```sh
 magic palette query --json "12*7"        # run a query without the UI
