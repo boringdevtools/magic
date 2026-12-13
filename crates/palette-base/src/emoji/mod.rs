@@ -116,6 +116,12 @@ pub(crate) fn emoji() -> &'static [Emoji] {
     })
 }
 
+/// Base emoji that have skin-tone children (built once; a scan per row was O(n²), ~10 ms).
+fn parents() -> &'static std::collections::HashSet<&'static str> {
+    static SET: OnceLock<std::collections::HashSet<&'static str>> = OnceLock::new();
+    SET.get_or_init(|| emoji().iter().filter_map(|e| e.parent).collect())
+}
+
 fn emoji_item(e: &Emoji) -> Item {
     Item {
         id: format!("emoji:{}", e.ch),
@@ -123,7 +129,7 @@ fn emoji_item(e: &Emoji) -> Item {
         subtitle: (!e.keywords.is_empty()).then(|| e.keywords.to_string()),
         section: Some(e.group.to_string()),
         copy: Some(e.ch.to_string()),
-        children: e.parent.is_none() && emoji().iter().any(|c| c.parent == Some(e.ch)),
+        children: e.parent.is_none() && parents().contains(e.ch),
         actions: vec![
             ItemAction {
                 id: "type".into(),
@@ -176,7 +182,7 @@ fn index() -> &'static [Indexed] {
 /// Most rows a query answers with (the host keeps the plugin's order when `score` is set).
 const MAX_HITS: usize = 300;
 
-/// Empty query: every row in table order. Else every word in the name first (best score 2),
+/// Empty query: the first `MAX_ITEMS` rows in table order (all the engine keeps). Else every word in the name first (best score 2),
 /// then words spread over name and keywords (score 1); both in table order, pre-lowercased
 /// haystacks so a query stays well under a millisecond.
 pub fn search(query: &str) -> Vec<Item> {
@@ -186,7 +192,12 @@ pub fn search(query: &str) -> Vec<Item> {
         .map(String::from)
         .collect();
     if words.is_empty() {
-        return items();
+        // The engine keeps at most `MAX_ITEMS` rows of a slot: clone no more than that.
+        return index()
+            .iter()
+            .take(palette_core::engine::window::MAX_ITEMS)
+            .map(|e| e.item.clone())
+            .collect();
     }
     let (mut by_name, mut by_kw) = (Vec::new(), Vec::new());
     for e in index() {
@@ -259,6 +270,10 @@ impl Mode for Symbols {
 
 /// Registry constructor (signature frozen).
 pub fn new(ctx: palette_core::modes::Ctx) -> Box<dyn palette_core::modes::Mode> {
+    // Build the search index off the key path (~5 ms): the first `>s` key finds it ready.
+    std::thread::spawn(|| {
+        index();
+    });
     Box::new(Symbols(ctx.meta))
 }
 
@@ -317,7 +332,7 @@ mod tests {
     }
 
     #[test]
-    fn mode_answers_all_rows() {
+    fn mode_answers_what_the_engine_keeps() {
         let meta = ModeMeta {
             id: "symbols".into(),
             prefix: "s".into(),
@@ -338,7 +353,12 @@ mod tests {
         match &a[0].msg {
             PluginMsg::Items {
                 items, more: false, ..
-            } => assert!(items.len() > REF_ROWS + 1800),
+            } => {
+                // symbols first, then emoji, capped at the engine's slot size
+                assert_eq!(items.len(), palette_core::engine::window::MAX_ITEMS);
+                assert!(items.len() < super::items().len());
+                assert!(items[REF_ROWS].id.starts_with("emoji:"));
+            }
             o => panic!("{o:?}"),
         }
     }

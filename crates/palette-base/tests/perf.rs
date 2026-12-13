@@ -66,3 +66,18 @@ fn perf_emoji_query() {
     println!("emoji query: {ms:.3} ms");
     assert!(ms <= 0.5 * factor(), "{ms} ms");
 }
+
+#[test]
+#[ignore = "release perf run"]
+fn perf_emoji_empty_query() {
+    // `>s` answers every row: no O(n²) work, cold or warm (was ~12 ms per key).
+    let start = Instant::now();
+    let n = palette_base::emoji::search("").len();
+    let first = start.elapsed().as_secs_f64() * 1e3;
+    let start = Instant::now();
+    assert_eq!(palette_base::emoji::search(" ").len(), n);
+    let warm = start.elapsed().as_secs_f64() * 1e3;
+    println!("emoji empty query: first {first:.3} ms, warm {warm:.3} ms ({n} rows)");
+    assert!(first <= 6.0 * factor(), "{first} ms");
+    assert!(warm <= 0.5 * factor(), "{warm} ms");
+}

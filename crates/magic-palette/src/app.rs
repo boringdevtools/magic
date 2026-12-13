@@ -429,7 +429,9 @@ impl App {
     pub fn prewarm(&mut self) {
         let rows = (0..palette_core::model::MAX_ROWS)
             .map(|i| palette_core::model::Row {
-                title: format!("Prewarm row {i} — ÄÖÜ äöü ß 0123456789 ↵ ›"),
+                // Emoji and symbol glyphs load their fallback families (fontconfig) here, not
+                // on the first `>s` key.
+                title: format!("Prewarm row {i} — ÄÖÜ äöü ß 0123456789 ↵ › 😀 👍🏽 🇩🇪 ツ ₹ ∑ →"),
                 subtitle: Some("subtitle · https://example.org/path?q=1".into()),
                 section: (i == 0).then(|| "Section".into()),
                 matched: vec![0, 1, 2],
