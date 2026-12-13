@@ -17,6 +17,7 @@ Desktop command palette (companion binary, Wayland layer shell or a plain window
 marketplaces, kaihuman bundled): `cargo install --locked --git https://github.com/boringdevtools/magic magic-palette`,
 then bind `magic palette toggle` in your compositor (Hyprland: `bind = SUPER, SPACE, exec, magic palette toggle`).
 See [Docs › palette](https://magic.boringdevtools.com/docs/#palette).
+Writing a plugin: [docs/plugins](docs/plugins/README.md).
 Built-in editor: `magic palette edit <file> [--wait]` opens a file in a palette window (autosave);
 `EDITOR="magic palette edit --wait"` works for tools that run `$EDITOR`.
 Try it offline with sample data (no network, keyring, GitHub or real files; everything is gone on
