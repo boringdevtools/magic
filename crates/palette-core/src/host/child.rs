@@ -81,6 +81,13 @@ pub struct Config {
     pub input: bool,
 }
 
+/// Mode id for a plugin effect outside an open request (or from one of its editor views). It
+/// keeps the `<plugin>.` form of an in-request mode id: the daemon treats ids without a `.` as
+/// trusted built-ins (`fx::secret::secret_set_for`), so the bare plugin name must never be used.
+pub fn plugin_effect_mode(plugin: &str) -> String {
+    format!("{plugin}.")
+}
+
 /// `type_text` without `[permissions] input` = the error the plugin gets back.
 pub fn effect_denied(effect: &Effect, input: bool) -> Option<&'static str> {
     (matches!(effect, Effect::TypeText { .. }) && !input)
@@ -611,7 +618,12 @@ impl Sup {
                 let msg = PluginMsg::Effect { rid, effect };
                 match self.order.last().and_then(|i| self.open.get(i)) {
                     Some(o) => o.sink.send(msg),
-                    None => self.event(msg),
+                    None => {
+                        let _ = self.events.send(Answer {
+                            mode: plugin_effect_mode(&self.cfg.name),
+                            msg,
+                        });
+                    }
                 }
                 return;
             }
@@ -1153,8 +1165,60 @@ mod tests {
             name: EventName::Show,
         });
         let ev = t.events.recv_timeout(Duration::from_secs(2)).unwrap();
-        assert_eq!(ev.mode, "fake");
+        assert_eq!(ev.mode, "fake.");
         assert!(matches!(ev.msg, PluginMsg::Effect { .. }), "{ev:?}");
+        t.p.shutdown();
+    }
+
+    #[test]
+    fn unrequested_secret_set_is_attributed_to_the_plugin() {
+        use crate::fx::secret::{MemStore, SecretStore, secret_set_for};
+        let t = cfg_with(&[("FAKE_SHOW", "secret_set")], |_| {});
+        t.p.start();
+        let ready = t.events.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(ready.msg, PluginMsg::Ready { .. }), "{ready:?}");
+        t.p.send(HostMsg::Event {
+            name: EventName::Show,
+        });
+        let ev = loop {
+            let ev = t.events.recv_timeout(Duration::from_secs(2)).unwrap();
+            if matches!(ev.msg, PluginMsg::Effect { .. }) {
+                break ev;
+            }
+        };
+        let PluginMsg::Effect { effect, .. } = &ev.msg else {
+            unreachable!()
+        };
+        let Effect::SecretSet { name, value, .. } = effect else {
+            panic!("{effect:?}")
+        };
+        // The daemon runs it under `ev.mode`: a bare name would pass as a built-in.
+        let m = MemStore::default();
+        let e = secret_set_for(&m, &ev.mode, name, value.as_deref(), &[]).unwrap_err();
+        assert_eq!(e, "secret_set needs permission secrets");
+        assert_eq!(m.get("magic-palette/fake", "tok").unwrap(), None);
+        t.p.shutdown();
+    }
+
+    #[test]
+    fn unrequested_type_text_without_input_is_denied() {
+        let t = cfg_with(&[("FAKE_SHOW", "type_text")], |_| {});
+        t.p.start();
+        let ready = t.events.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(matches!(ready.msg, PluginMsg::Ready { .. }), "{ready:?}");
+        t.p.send(HostMsg::Event {
+            name: EventName::Show,
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !recv_log(&t).contains("type_text needs permission input") {
+            assert!(Instant::now() < deadline, "{}", recv_log(&t));
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(
+            t.events
+                .try_iter()
+                .all(|a| !matches!(a.msg, PluginMsg::Effect { .. }))
+        );
         t.p.shutdown();
     }
 

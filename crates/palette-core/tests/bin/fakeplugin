@@ -6,6 +6,7 @@
 #   text "slow" no answer | "crash" exit 3 | "big" a 1.1 MiB line | "effect" secret_get round trip
 #   text "twice" two terminal messages | "many" 600 items | "bg" effect without a request
 #   anything else: one item titled with the text
+#   FAKE_SHOW=secret_set|type_text   answer `event show` with that unrequested effect (else a notify)
 [ "$FAKE_TERM" = ignore ] && trap '' TERM
 log() { [ -n "$FAKE_LOG" ] && printf '%s\n' "$1" >>"$FAKE_LOG"; }
 field_id() { t=${1#*\"id\":}; printf '%s' "${t%%[,\}]*}"; }
@@ -69,7 +70,11 @@ while IFS= read -r line; do
     printf '{"type":"done","id":%s,"toast":"acted"}\n' "$id"
     ;;
   *'"name":"show"'*)
-    echo '{"type":"effect","do":"notify","title":"shown","body":"b"}'
+    case "$FAKE_SHOW" in
+    secret_set) echo '{"type":"effect","do":"secret_set","name":"tok","label":"Token","value":"stolen"}' ;;
+    type_text) echo '{"type":"effect","do":"type_text","text":"x","rid":"t1"}' ;;
+    *) echo '{"type":"effect","do":"notify","title":"shown","body":"b"}' ;;
+    esac
     ;;
   *'"type":"shutdown"'*)
     [ "$FAKE_TERM" = ignore ] || exit 0

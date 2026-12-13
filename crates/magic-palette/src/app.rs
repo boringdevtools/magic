@@ -1106,7 +1106,9 @@ impl App {
                 },
                 HostOut::Effect(e) => {
                     let mode = match &b.owner {
-                        Owner::Plugin { plugin, .. } => plugin.clone(),
+                        Owner::Plugin { plugin, .. } => {
+                            palette_core::host::child::plugin_effect_mode(plugin)
+                        }
                         Owner::File { .. } => "editor".into(),
                     };
                     if let Err(err) = self.fx.run(&mode, &e) {
