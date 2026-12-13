@@ -21,7 +21,7 @@ pub const PALETTE_SETTINGS_PATH: &str = ".kh/command-palette.settings.json";
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Settings {
-    /// Use the default marketplace (`boringdevtools/palette-plugins` or `MAGIC_PALETTE_DEFAULT_URL`).
+    /// Use the default marketplace (`boringdevtools/magic` or `MAGIC_PALETTE_DEFAULT_URL`).
     #[serde(default = "yes")]
     pub default: bool,
     #[serde(default, rename = "marketplace")]
