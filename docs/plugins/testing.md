@@ -66,7 +66,7 @@ never presses Enter and runs no effects: test actions with level 2 or 4.
 
 After editing the plugin: commit in `$T/market`, then `magic palette plugin update todo --yes`.
 Editing the installed copy instead makes it `changed` (`plugin list`) and every start shows the row
-`plugin todo: files changed, run \`magic palette plugin update\``; `plugin update` restores it.
+``plugin todo: files changed, run `magic palette plugin update` ``; `plugin update` restores it.
 
 `cli` commands: `magic palette plugin run stamp -- now` (exit = `done.code`; unknown command →
 exit 2 `stamp: commands: now`).

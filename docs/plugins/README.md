@@ -22,8 +22,10 @@ in this repo). Agents: read [AGENT.md](AGENT.md) first; it is the whole contract
 | Rust plugin shipped inside `magic-palette` (`--plugin <name>`)         | `runtime = "bundled"`     | child (`magic-palette --plugin`) | Rust                                                         | this repo only (kaihuman) |
 | a built-in mode, no plugin machinery                                   | palette-base mode         | none (in-process)                | Rust                                                         | this repo only            |
 
-Declarative cannot have `[[action]]`, `[[view]]`, `[cli]` or `background`. Permissions are enforced
-only for declarative plugins; exec/bundled ones run with the user's rights (consent shows them).
+Declarative cannot have `[[action]]`, `[[view]]`, `[cli]` or `background`. Exec/bundled plugins run with the
+user's rights: of their permissions only `input` (for `type_text`) is enforced; the rest is shown at
+consent. Declarative plugins only do what the host does for them (static `run` argv0 must be in
+`permissions.run`).
 
 ## 60-second quickstart (exec plugin)
 

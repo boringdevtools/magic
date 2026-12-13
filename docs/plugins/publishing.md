@@ -87,13 +87,13 @@ lower-cased, `.git` stripped. Default marketplace `default` = `boringdevtools/ma
 | command                                      | effect                                                                                                                                         |
 | -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | `marketplace add <url> [--name N] [--ref R]` | clone, show `marketplace <name>` / url / ref / commit / index / plugins, ask, add to `palette.toml` `[[marketplace]]` + lock `[market.<name>]` |
-| `marketplace list`                           | `name\turl\tref                                                                                                                                | HEAD` per line (stdout) |
+| `marketplace list`                           | one line per market on stdout, tab-separated: name, url, ref (or `HEAD`)                                                                       |
 | `marketplace remove <name>`                  | drops it; installed plugins stay; `remove default` sets `default = false`                                                                      |
 | `plugin install <name>[@market]`             | without `@market`: configured markets in order, then `default`; consent; installs **disabled**                                                 |
 | `plugin update [name]`                       | re-fetch, consent with a `git diff --no-index` of old vs new; no name = every locked plugin                                                    |
 | `plugin remove <name>`                       | deletes the dir + lock entry, drops it from `enabled`                                                                                          |
 | `plugin enable <name>` / `disable <name>`    | edits `palette.toml [plugins] enabled`; enable re-checks sha256, manifest, prefix clashes                                                      |
-| `plugin list`                                | `name\tmarket\tversion\tenabled                                                                                                                | disabled\tok            | changed | broken` (stdout) |
+| `plugin list`                                | one line per plugin on stdout, tab-separated: name, market, version, `enabled` or `disabled`, `ok` / `changed` / `broken`                      |
 | `plugin lint [dir]`                          | `plugin.toml` and/or every entry of `palette-index.toml` in `dir` (default `.`)                                                                |
 | `plugin run <name> -- <cmd> [args…]`         | run a `[cli]` command (see protocol)                                                                                                           |
 
@@ -149,7 +149,7 @@ commit = "<40 hex>"
 ```
 
 Every plugin start re-hashes the installed dir; a mismatch shows the row
-`plugin <name>: files changed, run \`magic palette plugin update\``, `plugin list`says`changed`,
+``plugin <name>: files changed, run `magic palette plugin update` ``, `plugin list` says `changed`,
 `enable`/`run` exit 4.
 
 ## Exit codes

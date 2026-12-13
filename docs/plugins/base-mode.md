@@ -42,7 +42,7 @@ Effect, PromptStep, StepKind, DetailFormat, PreviewFormat, Badge, Tone}`, `Ctx {
 `ModeMeta { id, prefix, title, placeholder, main, submit, history, recents, debounce_ms, preview }`;
 build it with `palette_core::modes::meta(id, prefix, title, placeholder)` (sets `recents: true`,
 the rest off) and struct update: `ModeMeta { main: true, ..meta("x", "x", "X", "") }`. Built-in ids
-have no `.` (plugins are `<plugin>.<id>`); they are trusted for `secret_set` with a value.
+have no `.` (plugins are `<plugin>.<id>`); inside a request they are trusted for `secret_set` with a value (`fx::secret::secret_set_for`).
 
 ## Steps
 

@@ -69,7 +69,7 @@ empty? }]`, or `[[mode.item]]` with `title`, `subtitle?` and exactly one of `url
 3. Requests with `id`: `query`, `children`, `action`, `preview`, `cli`. Each id gets **exactly one**
    terminal answer: `items` (`more:false`), `prompt`, `detail`, `preview`, `done`, or `error` with `id`.
 4. Answer unknown/unused requests with `{"type":"done","id":N}`; never stay silent
-   (10 s → "plugin X is not answering" row).
+   (10 s → "plugin X is not answering" row; it stays above later rows unless you send `replace:true`).
 5. `cancel{id}`: the host dropped that id (newer query for the mode); stop work, no answer needed.
 6. Ignore `event` (`show`/`hide`/`tick`), `effect_result` you did not ask for, unknown fields.
 7. Exit on `shutdown` or stdin EOF (SIGTERM after 2 s, SIGKILL after 4 s).
@@ -132,18 +132,18 @@ item:prompt.item, inputs:{name:value}}` with a new id.
 
 `{"type":"effect","do":…,"rid"?}`; with `rid` you get `effect_result`.
 
-| do                                                               | fields                     | notes                                          |
-| ---------------------------------------------------------------- | -------------------------- | ---------------------------------------------- |
-| `open_url`                                                       | `url`                      | http/https/mailto                              |
-| `copy`                                                           | `text`, `keep?`, `secret?` | cap `clipboard`                                |
-| `notify`                                                         | `title`, `body`            | cap `notify`                                   |
-| `run_terminal`                                                   | `argv`                     | cap `terminal`                                 |
-| `run_background`                                                 | `argv`, `notify?`          | result `{code,last_stderr}`                    |
-| `secret_get`                                                     | `name`                     | string\|null; keyring `magic-palette/<plugin>` |
-| `secret_set`                                                     | `name`, `label`            | not available to plugins yet (error)           |
-| `save_as`                                                        | `suggested`, `text`        | path\|null, never overwrites                   |
-| `hide` / `set_query{text}` / `refresh{mode}` / `open_view{view}` |                            | host UI                                        |
-| `type_text`                                                      | `text`, `how: type\|paste` | cap `type_text` + `permissions.input`          |
+| do                                                               | fields                     | notes                                              |
+| ---------------------------------------------------------------- | -------------------------- | -------------------------------------------------- |
+| `open_url`                                                       | `url`                      | http/https/mailto                                  |
+| `copy`                                                           | `text`, `keep?`, `secret?` | cap `clipboard`                                    |
+| `notify`                                                         | `title`, `body`            | cap `notify`                                       |
+| `run_terminal`                                                   | `argv`                     | cap `terminal`                                     |
+| `run_background`                                                 | `argv`, `notify?`          | result `{code,last_stderr}`                        |
+| `secret_get`                                                     | `name`                     | string\|null; keyring `magic-palette/<plugin>`     |
+| `secret_set`                                                     | `name`, `label`            | not available to plugins (error); do not send      |
+| `save_as`                                                        | `suggested`, `text`        | saved path; never overwrites; failure = `ok:false` |
+| `hide` / `set_query{text}` / `refresh{mode}` / `open_view{view}` |                            | host UI                                            |
+| `type_text`                                                      | `text`, `how: type\|paste` | cap `type_text` + `permissions.input`              |
 
 Check `hello.caps` before optional features: `confirm`, `preview`, `type_text`, `row_images`
 (`CAPS_OPTIONAL`). `magic palette query` runs no effects.
