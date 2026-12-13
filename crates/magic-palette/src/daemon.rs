@@ -399,6 +399,12 @@ mod tests {
         }
         assert_eq!(a.snapshot().prefix, "k");
         a.event(&mut sh, key("enter"));
+        // The action answers from the mode's thread too ("Convert · 84…" while in flight).
+        let t = std::time::Instant::now();
+        while fx.0.lock().unwrap().is_empty() && t.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+            a.event(&mut sh, ShellEvent::Wake);
+        }
         let done = fx.0.lock().unwrap().clone();
         assert_eq!(
             done,
