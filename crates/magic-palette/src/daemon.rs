@@ -5,6 +5,7 @@
 
 use std::collections::VecDeque;
 use std::os::unix::net::UnixListener;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use anyhow::{Result, bail};
@@ -204,7 +205,13 @@ fn winit() -> Result<Box<dyn Shell>> {
 /// Queue one socket request for the shell thread. `edit`: the file is checked here so the
 /// client gets the reason (too large, not UTF-8); with `wait` the reply comes when the editor
 /// window of that file closes.
-fn request(req: sock::Request, queue: &Queue, waker: &dyn Wake, waits: &Waits) -> Reply {
+fn request(
+    req: sock::Request,
+    queue: &Queue,
+    waker: &dyn Wake,
+    waits: &Waits,
+    inflight: &AtomicUsize,
+) -> Reply {
     let mut rx = None;
     if let Cmd::Edit { path, wait, .. } = &req.cmd {
         let p = std::path::PathBuf::from(path);
@@ -225,10 +232,25 @@ fn request(req: sock::Request, queue: &Queue, waker: &dyn Wake, waits: &Waits) -
     queue.lock().unwrap().push_back(req);
     waker.wake();
     match rx {
-        Some(rx) => rx
-            .recv()
-            .unwrap_or_else(|_| Reply::Err("the palette daemon quit".into())),
+        // Not counted while it waits for the window: the shell may quit meanwhile.
+        Some(rx) => {
+            inflight.fetch_sub(1, Ordering::SeqCst);
+            let r = rx
+                .recv()
+                .unwrap_or_else(|_| Reply::Err("the palette daemon quit".into()));
+            inflight.fetch_add(1, Ordering::SeqCst);
+            r
+        }
         None => Reply::Ok,
+    }
+}
+
+/// After the shell loop: let connection threads write their replies (`quit` itself, a request
+/// queued just before it) before the process exits; at most 1 s.
+fn drain(inflight: &AtomicUsize) {
+    let t = std::time::Instant::now();
+    while inflight.load(Ordering::SeqCst) > 0 && t.elapsed() < std::time::Duration::from_secs(1) {
+        std::thread::sleep(std::time::Duration::from_millis(1));
     }
 }
 
@@ -263,16 +285,23 @@ pub fn serve(shell: &mut dyn Shell, listener: UnixListener, cfg: AppConfig) -> R
     let queue: Queue = Arc::new(Mutex::new(VecDeque::new()));
     let waits = Waits::default();
     let waker = shell.waker();
+    let inflight = Arc::new(AtomicUsize::new(0));
     {
         let (queue, waker, waits) = (queue.clone(), waker.clone(), waits.clone());
+        let inflight = inflight.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming() {
                 let Ok(stream) = stream else { continue };
                 // One thread per connection: `edit --wait` holds its connection until the
                 // window closes.
                 let (queue, waker, waits) = (queue.clone(), waker.clone(), waits.clone());
+                let inflight = inflight.clone();
+                inflight.fetch_add(1, Ordering::SeqCst);
                 std::thread::spawn(move || {
-                    let _ = sock::handle(stream, |req| request(req, &queue, &*waker, &waits));
+                    let _ = sock::handle(stream, |req| {
+                        request(req, &queue, &*waker, &waits, &inflight)
+                    });
+                    inflight.fetch_sub(1, Ordering::SeqCst);
                 });
             }
         });
@@ -288,7 +317,11 @@ pub fn serve(shell: &mut dyn Shell, listener: UnixListener, cfg: AppConfig) -> R
     }
     let r = shell.run(&mut app);
     app.shutdown();
-    r.map(|_| app.report.clone())
+    let report = app.report.clone();
+    // Dropping the app drops `waits`: `edit --wait` clients get "the palette daemon quit".
+    drop(app);
+    drain(&inflight);
+    r.map(|_| report)
 }
 
 #[cfg(test)]
@@ -363,6 +396,29 @@ mod tests {
             assert!(rep.show_local[1] <= Duration::from_millis(30), "{rep:?}");
             assert!(rep.show_local[0] <= Duration::from_millis(150), "{rep:?}");
         }
+    }
+
+    #[test]
+    fn daemon_drain_waits_for_replies_in_flight() {
+        let n = Arc::new(AtomicUsize::new(1));
+        let n2 = n.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            n2.fetch_sub(1, Ordering::SeqCst);
+        });
+        let t = std::time::Instant::now();
+        drain(&n);
+        assert!(
+            t.elapsed() >= Duration::from_millis(50),
+            "{:?}",
+            t.elapsed()
+        );
+        assert_eq!(n.load(Ordering::SeqCst), 0);
+        // capped: a stuck connection does not hold the exit
+        let stuck = AtomicUsize::new(1);
+        let t = std::time::Instant::now();
+        drain(&stuck);
+        assert!(t.elapsed() < Duration::from_secs(2));
     }
 
     fn app(p: &Paths, fx: RecordFx) -> (App, NullShell) {
