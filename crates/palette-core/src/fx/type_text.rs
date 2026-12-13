@@ -167,10 +167,29 @@ pub fn run_with(
             if let Some(s) = &sock {
                 c.env("YDOTOOL_SOCKET", s);
             }
+            if let Some(l) = utf8_ctype(|k| std::env::var(k).ok()) {
+                c.env("LC_CTYPE", l);
+            }
             let _ = c.status();
         }
     });
     Ok(serde_json::json!({"typed": true}))
+}
+
+/// `LC_CTYPE` to give the key tool when the daemon's locale is not UTF-8 (a bare systemd unit or
+/// `env -i`): wtype rejects non-ASCII text under the C locale ("Failed to deencode input argv").
+/// `None` = the effective locale (`LC_ALL` > `LC_CTYPE` > `LANG`) is UTF-8 already.
+pub fn utf8_ctype(var: impl Fn(&str) -> Option<String>) -> Option<&'static str> {
+    let eff = ["LC_ALL", "LC_CTYPE", "LANG"]
+        .iter()
+        .find_map(|k| var(k).filter(|v| !v.is_empty()))
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    if eff.contains("utf-8") || eff.contains("utf8") {
+        None
+    } else {
+        Some("C.UTF-8")
+    }
 }
 
 #[cfg(test)]
@@ -185,6 +204,25 @@ mod tests {
         wtype: false,
         ydotool: true,
     };
+
+    #[test]
+    fn key_tool_gets_utf8_ctype_under_c_locale() {
+        fn env(pairs: &'static [(&'static str, &'static str)]) -> impl Fn(&str) -> Option<String> {
+            move |k| {
+                pairs
+                    .iter()
+                    .find(|(n, _)| *n == k)
+                    .map(|(_, v)| v.to_string())
+            }
+        }
+        assert_eq!(utf8_ctype(env(&[])), Some("C.UTF-8"));
+        assert_eq!(utf8_ctype(env(&[("LANG", "C")])), Some("C.UTF-8"));
+        assert_eq!(utf8_ctype(env(&[("LANG", "de_DE.UTF-8")])), None);
+        assert_eq!(utf8_ctype(env(&[("LC_ALL", "en_US.utf8")])), None);
+        // LC_ALL wins over a UTF-8 LANG
+        let posix = env(&[("LC_ALL", "POSIX"), ("LANG", "en_US.UTF-8")]);
+        assert_eq!(utf8_ctype(posix), Some("C.UTF-8"));
+    }
 
     #[test]
     fn type_plan_wtype() {
