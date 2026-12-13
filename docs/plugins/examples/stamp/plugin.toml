@@ -1,0 +1,21 @@
+# Exec plugin in POSIX sh: one process, JSON lines on stdin/stdout.
+schema = 1
+protocol = 1
+name = "stamp"
+version = "0.1.0"
+summary = "Example exec plugin in sh: the current time in a few formats, Enter copies"
+runtime = "exec"
+exec = ["sh", "./stamp.sh"]
+idle_secs = 60
+
+[permissions]
+run = ["date"]
+
+[[mode]]
+id = "stamp"
+prefix = "ts"
+title = "Timestamps"
+placeholder = "Filter formats"
+
+[cli]
+commands = ["now"]
