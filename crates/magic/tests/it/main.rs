@@ -1,6 +1,8 @@
 //! The one integration-test binary of this crate: a module per topic.
 
 mod common;
+mod drive;
+mod drive_real;
 mod e2e;
 mod edit;
 mod eee;
