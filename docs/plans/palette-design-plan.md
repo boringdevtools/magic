@@ -301,6 +301,7 @@ every row; uppercase tracked crumb â†’ grey prefix chip; muted one-line footer â
 bold labels.
 
 Done:
+
 - Theme `kaihuman` (`EXTRA` beside the cascivo `PALETTES`, `palette_core::theme::EXTRA_THEMES`) is
   the default and the `auto` dark side: `0d0d0d 111111 1c1c1c 2a2a2a 333333 f5f5f5 8a8a8a 7dd3a7
   0d0d0d 7dd3a7 e5c07b e06c75 61afef 7dd3a7 171717`, monospace 13, radius 0. Every text pair is

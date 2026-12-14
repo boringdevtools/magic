@@ -138,6 +138,7 @@ fn ui_chip_shows_the_mode_title_and_the_footer_keeps_the_note() {
             ..Input::default()
         },
         status: Some("Todos".into()),
+        crumb: Some("Todos".into()),
         ..UiModel::default()
     };
     d.apply(&m);
@@ -146,7 +147,14 @@ fn ui_chip_shows_the_mode_title_and_the_footer_keeps_the_note() {
         (s.prefix.as_str(), s.crumb.as_str(), s.status.as_str()),
         ("t", "Todos", "")
     );
+    // A parent title with ` · ` stays in the chip.
+    m.status = Some("Todos › a · b".into());
+    m.crumb = Some("Todos › a · b".into());
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!((s.crumb.as_str(), s.status.as_str()), ("Todos › a · b", ""));
     m.status = Some("Todos › done · Loading…".into());
+    m.crumb = Some("Todos › done".into());
     d.apply(&m);
     let s = d.snapshot();
     assert_eq!(
@@ -155,6 +163,7 @@ fn ui_chip_shows_the_mode_title_and_the_footer_keeps_the_note() {
     );
     // No crumb from the engine: the prefix.
     m.status = None;
+    m.crumb = None;
     d.apply(&m);
     assert_eq!(d.snapshot().crumb, "t");
     // Main search: no chip, the status as it is.

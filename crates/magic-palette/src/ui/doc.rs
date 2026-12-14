@@ -136,11 +136,15 @@ pub fn chip_and_status(m: &UiModel) -> (String, String) {
     if m.input.prefix.is_empty() {
         return (String::new(), status.to_string());
     }
-    match status.split_once(" · ") {
-        Some((crumb, note)) => (crumb.to_string(), note.to_string()),
-        None if status.is_empty() => (m.input.prefix.clone(), String::new()),
-        None => (status.to_string(), String::new()),
+    let crumb = m.crumb.as_deref().unwrap_or("");
+    if crumb.is_empty() {
+        return (m.input.prefix.clone(), status.to_string());
     }
+    let note = status
+        .strip_prefix(crumb)
+        .map(|r| r.strip_prefix(" · ").unwrap_or(r))
+        .unwrap_or(status);
+    (crumb.to_string(), note.to_string())
 }
 
 /// `true` while the engine says the list is loading (status `… Loading…`).
