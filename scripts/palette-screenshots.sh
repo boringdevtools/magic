@@ -174,13 +174,15 @@ MD
   echo "wait 500"
   clear
   for o in 'density = "compact"' 'font_size = 20'; do
-    echo "theme { name = \"dark\", overrides = { $o } }"
+    echo "theme { name = \"kaihuman\", overrides = { $o } }"
     echo "wait 800"
     keys ">p"
     echo "wait 1200"
     case $o in density*) echo "grim $out/density-compact.png" ;; *) echo "grim $out/font-20.png" ;; esac
     clear
   done
+  echo "theme kaihuman"
+  echo "wait 800"
   echo "latency 4000"
   keys ">id"
   echo "wait 300"
@@ -188,7 +190,7 @@ MD
   echo "wait 4500"
   echo "latency 0"
   clear
-  for t in light midnight warm pastel cyberpunk; do
+  for t in dark light midnight warm pastel cyberpunk; do
     echo "theme $t"
     echo "wait 800"
     keys ">p"
@@ -196,7 +198,7 @@ MD
     echo "grim $out/theme-$t.png"
     clear
   done
-  echo "theme dark"
+  echo "theme kaihuman"
   echo "hide"
   echo "edit $tmp/braindump.md"
   echo "wait 2500"

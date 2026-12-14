@@ -23,8 +23,8 @@ Built-in editor: `magic palette edit <file> [--wait]` opens a file in a palette 
 Try it offline with sample data (no network, keyring, GitHub or real files; everything is gone on
 exit): `cargo run -p magic-palette -- --mock` from a clone, or `magic palette demo`. Add
 `--theme <name>` or `--script <file>` (keys, waits, `shot out.png`) for screenshots.
-Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (cascivo themes: `magic palette theme list`,
-`magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity.
+Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (default `kaihuman`, plus the cascivo themes: `magic palette theme list`,
+`magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity, `look` (`flat`/`card`).
 Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, knowledge, business invoices):
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
 Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).
@@ -48,7 +48,7 @@ Mock data (`--mock`), headless sway at scale 2; regenerate with `bash scripts/pa
 | ![Split preview](docs/screenshots/split.png) Split preview (`>o`)         | ![Actions](docs/screenshots/actions.png) Actions panel (`Ctrl K`)         |
 | ![Apps](docs/screenshots/apps.png) Applications (main search)             | ![Clipboard](docs/screenshots/clipboard.png) Clipboard history (`>v`)     |
 | ![Calc](docs/screenshots/calc.png) Calculator (`>k`)                      | ![Emoji](docs/screenshots/emoji.png) Emoji and symbols (`>s`)             |
-| ![Windows](docs/screenshots/windows.png) Windows (`>h`)                   |                                                                           |
+| ![Windows](docs/screenshots/windows.png) Windows (`>h`)                   | ![dark](docs/screenshots/theme-dark.png) Theme `dark` (card look)         |
 
 ## Repo template notes
 
