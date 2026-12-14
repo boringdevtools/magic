@@ -2314,10 +2314,11 @@ impl Engine {
             (None, true) => Some("Loading…".to_string()),
             (None, false) => None,
         };
-        let status = match (&note, self.crumb()) {
+        let crumb = self.crumb();
+        let status = match (&note, &crumb) {
             (Some(n), Some(c)) => Some(format!("{c} · {n}")),
             (Some(n), None) => Some(n.clone()),
-            (None, c) => c,
+            (None, c) => c.clone(),
         };
         UiModel {
             view,
@@ -2337,6 +2338,7 @@ impl Engine {
             panel: self.panel().cloned(),
             preview: self.preview().cloned().filter(|_| self.split()),
             split: self.split(),
+            crumb,
         }
     }
 
