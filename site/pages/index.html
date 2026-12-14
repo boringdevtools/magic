@@ -100,6 +100,99 @@
     </dl>
 
     <p class="mg-flags">Try it with sample data, no network or real files: <code class="cv-code-code" data-size="sm">magic palette demo</code> · Add plugins from any GitHub repo: <code class="cv-code-code" data-size="sm">magic palette marketplace add owner/repo</code> then <code class="cv-code-code" data-size="sm">magic palette plugin install &lt;name&gt;</code> · The bundled <code class="cv-code-code" data-size="sm">kaihuman</code> plugin adds bookmarks, prompts, repos and braindumps · <a class="cv-link-link" data-variant="inline" data-size="md" href="https://github.com/boringdevtools/magic/blob/main/docs/plugins/README.md">Plugin docs</a></p>
+
+    <article class="mg-guide cv-card-card" data-variant="default" data-padding="md" id="kaihuman" aria-labelledby="kaihuman-h">
+      <h3 id="kaihuman-h" class="mg-h3"><span>Use it with kaihuman</span></h3>
+      <p>kaihuman keeps your todos, ideas, bookmarks, prompts and braindumps in a GitHub repository. It ships its own CLI, <code class="cv-code-code" data-size="sm">kh</code>, and an exec plugin that starts <code class="cv-code-code" data-size="sm">kh palette serve</code>, so the palette can search and write that repository. Prerequisites: <code class="cv-code-code" data-size="sm">git</code> and the <a class="cv-link-link" data-variant="inline" data-size="md" href="https://cli.github.com/">GitHub CLI</a>.</p>
+      <ol class="mg-recipe">
+        <li><b>Install magic and magic-palette.</b>
+<pre class="mg-code">curl -fsSL https://magic.boringdevtools.com/install.sh | sh
+cargo install --locked --git https://github.com/boringdevtools/magic magic-palette</pre></li>
+        <li><b>Install kh</b> (<a class="cv-link-link" data-variant="inline" data-size="md" href="https://kaihuman.com/docs/kh-cli/">kh docs</a>), then sign in once and pick your data repository.
+<pre class="mg-code">curl -fsSL https://kaihuman.com/install.sh | KAIHUMAN_BIN=kh sh
+gh auth login
+kh auth login --repo owner/name</pre></li>
+        <li><b>Add the marketplace and the plugin.</b> The plugin installs disabled and asks for consent first (<code class="cv-code-code" data-size="sm">-y</code> skips the question).
+<pre class="mg-code">magic palette marketplace add kaihuman-hq/kaihuman
+magic palette plugin install kaihuman
+magic palette plugin enable kaihuman
+magic palette plugin list</pre></li>
+        <li><b>Bind a key and open the palette:</b> <code class="cv-code-code" data-size="sm">magic palette toggle</code>, and <code class="cv-code-code" data-size="sm">magic palette open kaihuman.braindump</code> for a braindump window.</li>
+      </ol>
+      <p><b>What you get.</b> Modes, entered with <code class="cv-code-code" data-size="sm">&gt;</code> and a prefix:</p>
+      <ul class="mg-modes" aria-label="kaihuman modes"><li><span class="cv-tag-tag" data-variant="default" data-size="sm">bookmarks <b>b</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">prompts <b>p</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">repositories <b>r</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">GitHub search <b>g</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">GitHub work <b>gw</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">repo files <b>f</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">commands <b>x</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">braindumps <b>d</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">capture <b>q</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">business <b>j</b></span></li><li><span class="cv-tag-tag" data-variant="default" data-size="sm">ideas <b>id</b></span></li></ul>
+      <p>Actions (<kbd class="cv-kbd-kbd" data-size="sm">Ctrl+K</kbd>): add a note, switch repository, sync with GitHub, open the console, check the GitHub login. Braindumps open in the built-in editor.</p>
+      <p class="mg-note"><b>Note:</b> the marketplace works once kaihuman pull request <a class="cv-link-link" data-variant="inline" data-size="md" href="https://github.com/kaihuman-hq/kaihuman/pull/239">#239</a> is merged; until then <code class="cv-code-code" data-size="sm">marketplace add</code> answers <code class="cv-code-code" data-size="sm">no palette-index.toml in the marketplace</code>. magic also bundles a <code class="cv-code-code" data-size="sm">kaihuman</code> plugin with the same prefixes: enable only one. Full guide: <a class="cv-link-link" data-variant="inline" data-size="md" href="https://github.com/kaihuman-hq/kaihuman/blob/main/doc/palette-guide.md">palette-guide.md</a>.</p>
+    </article>
+
+    <article class="mg-guide cv-card-card" data-variant="default" data-padding="md" id="plugin" aria-labelledby="plugin-h">
+      <h3 id="plugin-h" class="mg-h3"><span>Write your own plugin</span></h3>
+      <p>A plugin is a folder with a <code class="cv-code-code" data-size="sm">plugin.toml</code>. Pick the smallest runtime that does the job:</p>
+      <div class="mg-table-wrap"><table class="mg-table">
+        <thead><tr><th>Runtime</th><th>Use it for</th><th>You write</th></tr></thead>
+        <tbody>
+          <tr><td><code class="cv-code-code" data-size="sm">declarative</code></td><td>Search links and fixed lists</td><td>TOML only, no process</td></tr>
+          <tr><td><code class="cv-code-code" data-size="sm">exec</code></td><td>Anything computed</td><td>Any language, JSON lines on stdin and stdout</td></tr>
+          <tr><td>base mode</td><td>Built-in modes of the palette</td><td>Rust, inside the magic repository only</td></tr>
+        </tbody>
+      </table></div>
+      <p>A minimal exec plugin: a manifest and a script that answers the <code class="cv-code-code" data-size="sm">hello</code>, <code class="cv-code-code" data-size="sm">query</code> and <code class="cv-code-code" data-size="sm">shutdown</code> messages.</p>
+<pre class="mg-code"># stamp/plugin.toml
+schema = 1
+protocol = 1
+name = "stamp"
+version = "0.1.0"
+summary = "The current time, Enter copies"
+runtime = "exec"
+exec = ["sh", "./stamp.sh"]
+
+[permissions]
+run = ["date"]
+
+[[mode]]
+id = "stamp"
+prefix = "ts"
+title = "Timestamps"</pre>
+<pre class="mg-code">#!/bin/sh
+# stamp/stamp.sh: one JSON object per line in, one per line out
+msg_id() { t=${1#*\"id\":}; printf '%s' "${t%%[,\}]*}"; }
+while IFS= read -r line; do
+  case "$line" in
+  *'"type":"hello"'*) echo '{"type":"ready","v":1}' ;;
+  *'"type":"query"'*)
+    now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+    printf '{"type":"items","id":%s,"items":[{"id":"iso","title":"%s","subtitle":"ISO 8601, UTC","copy":"%s"}],"more":false}\n' \
+      "$(msg_id "$line")" "$now" "$now" ;;
+  *'"type":"shutdown"'*) exit 0 ;;
+  *'"type":"event"'* | *'"type":"cancel"'*) ;;
+  *) printf '{"type":"done","id":%s}\n' "$(msg_id "$line")" ;;
+  esac
+done</pre>
+      <p>Every request with an <code class="cv-code-code" data-size="sm">id</code> gets exactly one final answer. Check the manifest with <code class="cv-code-code" data-size="sm">magic palette plugin lint stamp</code> (prints <code class="cv-code-code" data-size="sm">ok</code>).</p>
+      <p><b>Test it locally</b> with a throwaway home and a <code class="cv-code-code" data-size="sm">file://</code> marketplace; a marketplace is a git repo with a <code class="cv-code-code" data-size="sm">palette-index.toml</code> at its root:</p>
+<pre class="mg-code">T=$(mktemp -d)
+export HOME=$T/home XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state XDG_CACHE_HOME=$T/cache
+export MAGIC_TEACH_ALLOW_FILE=1
+mkdir $T/market &amp;&amp; cp -a stamp palette-index.toml $T/market/
+git -C $T/market init -q -b main &amp;&amp; git -C $T/market add -A &amp;&amp; git -C $T/market commit -qm init
+magic palette marketplace add file://$T/market --yes
+magic palette plugin install stamp --yes
+magic palette plugin enable stamp
+magic palette query --plugins=all --mode ts</pre>
+      <p><b>Publish</b> by pushing that repository. The index lists each plugin with its path and a directory hash:</p>
+<pre class="mg-code">schema = 1
+name = "my-market"
+
+[[plugin]]
+name = "stamp"
+path = "stamp"
+runtime = "exec"
+summary = "The current time, Enter copies"
+version = "0.1.0"
+sha256 = "&lt;64 hex&gt;"</pre>
+      <p>Run <code class="cv-code-code" data-size="sm">magic palette plugin lint .</code> in the repository: it prints the correct hash when the index is stale (exit 4). Re-hash after every change, commit, and users run <code class="cv-code-code" data-size="sm">magic palette marketplace add owner/repo</code>, then <code class="cv-code-code" data-size="sm">plugin install stamp</code>. Installed copies are pinned by commit and sha256.</p>
+      <p class="mg-keys"><a class="cv-link-link" data-variant="inline" data-size="md" href="https://github.com/boringdevtools/magic/blob/main/docs/plugins/AGENT.md">Plugin contract (start here)</a> · <a class="cv-link-link" data-variant="inline" data-size="md" href="https://github.com/boringdevtools/magic/tree/main/docs/plugins">All plugin docs</a> · <a class="cv-link-link" data-variant="inline" data-size="md" href="https://github.com/boringdevtools/magic/tree/main/docs/plugins/examples">Examples</a></p>
+    </article>
   </div>
 </section>
 
