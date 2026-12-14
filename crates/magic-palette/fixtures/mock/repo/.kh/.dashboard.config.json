@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "navbar": ["dashboard", "files", "todos", "ideas", "business"],
+  "files": {
+    "recentlyOpened": [
+      ".kh/work.todos.md",
+      "notes/meeting-2026-12-03.md",
+      ".kh/inbox.todos.md",
+      "log.actionlog.md",
+      ".kh/ideas/offline-sync-queue.md"
+    ],
+    "quickNotes": [".kh/dump.md", "notes/scratch.md"]
+  },
+  "dashboards": [
+    {
+      "id": "main",
+      "name": "Main"
+    },
+    {
+      "id": "life",
+      "name": "Life"
+    }
+  ],
+  "entries": [
+    {
+      "path": ".kh/inbox.todos.md",
+      "dashboard": "main"
+    },
+    {
+      "path": ".kh/work.todos.md",
+      "dashboard": "main"
+    },
+    {
+      "path": "log.actionlog.md",
+      "dashboard": "main"
+    },
+    {
+      "path": ".kh/events.events.csv",
+      "dashboard": "life"
+    },
+    {
+      "path": ".kh/exercise.habit.csv",
+      "dashboard": "life"
+    },
+    {
+      "path": ".kh/home.todos.md",
+      "dashboard": "life",
+      "skipOnMobile": true
+    }
+  ]
+}

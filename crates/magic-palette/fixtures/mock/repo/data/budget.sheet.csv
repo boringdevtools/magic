@@ -1,0 +1,6 @@
+item,planned,actual
+Rent,950,950
+Groceries,350,371.4
+Transport,60,48
+Software,120,134.9
+Total,=SUM(B2:B5),=SUM(C2:C5)

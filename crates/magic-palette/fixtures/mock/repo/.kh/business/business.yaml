@@ -1,0 +1,18 @@
+name: Mira Vogel Studio
+address:
+  city: Hamburg
+  country: DE
+  postcode: "20359"
+  street: Lindenallee 14
+vat_id: DE811234567
+contact:
+  email: mira@vogel-studio.example
+  name: Mira Vogel
+bank:
+  iban: DE89370400440532013000
+jurisdiction: de
+vat_regime: regular
+currency: EUR
+language: en
+payment_terms_days: 14
+default_vat_rate: "19"

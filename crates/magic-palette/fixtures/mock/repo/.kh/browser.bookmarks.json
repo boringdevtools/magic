@@ -1,0 +1,269 @@
+{
+  "bookmarks": [
+    {
+      "id": "b007a1c0-4d2e-4f3a-9b00-c68176a27799",
+      "title": "Rust standard library",
+      "url": "https://doc.rust-lang.org/std/",
+      "tags": ["rust", "docs"],
+      "createdAt": "2026-05-03T09:00:00.000Z",
+      "updatedAt": "2026-05-03T09:00:00.000Z",
+      "useCount": 41,
+      "lastUsedAt": "2026-12-11T09:00:00.000Z",
+      "pinned": true
+    },
+    {
+      "id": "b017a1c0-4d2e-4f3a-9b01-5a37cdff21fc",
+      "title": "Rust by Example",
+      "url": "https://doc.rust-lang.org/rust-by-example/",
+      "tags": ["rust", "learning"],
+      "createdAt": "2026-05-09T09:00:00.000Z",
+      "updatedAt": "2026-05-09T09:00:00.000Z",
+      "useCount": 12,
+      "lastUsedAt": "2026-12-06T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b027a1c0-4d2e-4f3a-9b02-1daac2fc9ae8",
+      "title": "crates.io",
+      "url": "https://crates.io",
+      "tags": ["rust"],
+      "createdAt": "2026-05-15T09:00:00.000Z",
+      "updatedAt": "2026-05-15T09:00:00.000Z",
+      "useCount": 23,
+      "lastUsedAt": "2026-12-01T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b037a1c0-4d2e-4f3a-9b03-1b767959a3a3",
+      "title": "docs.rs",
+      "url": "https://docs.rs",
+      "tags": ["rust", "docs"],
+      "createdAt": "2026-05-21T09:00:00.000Z",
+      "updatedAt": "2026-05-21T09:00:00.000Z",
+      "useCount": 37,
+      "lastUsedAt": "2026-11-26T09:00:00.000Z",
+      "pinned": true
+    },
+    {
+      "id": "b047a1c0-4d2e-4f3a-9b04-382b72ccb46b",
+      "title": "MDN Web Docs",
+      "url": "https://developer.mozilla.org/",
+      "tags": ["web", "docs"],
+      "createdAt": "2026-05-27T09:00:00.000Z",
+      "updatedAt": "2026-05-27T09:00:00.000Z",
+      "useCount": 30,
+      "lastUsedAt": "2026-11-21T09:00:00.000Z",
+      "pinned": true
+    },
+    {
+      "id": "b057a1c0-4d2e-4f3a-9b05-29e3ccd877cf",
+      "title": "Can I use",
+      "url": "https://caniuse.com",
+      "tags": ["web"],
+      "createdAt": "2026-06-02T09:00:00.000Z",
+      "updatedAt": "2026-06-02T09:00:00.000Z",
+      "useCount": 9,
+      "lastUsedAt": "2026-11-16T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b067a1c0-4d2e-4f3a-9b06-f754a0a4d153",
+      "title": "GitHub notifications",
+      "url": "https://github.com/notifications",
+      "tags": ["github"],
+      "createdAt": "2026-06-08T09:00:00.000Z",
+      "updatedAt": "2026-06-08T09:00:00.000Z",
+      "useCount": 88,
+      "lastUsedAt": "2026-11-11T09:00:00.000Z",
+      "pinned": true
+    },
+    {
+      "id": "b077a1c0-4d2e-4f3a-9b07-a6f1ec8802ce",
+      "title": "GitHub pull requests",
+      "url": "https://github.com/pulls",
+      "tags": ["github"],
+      "createdAt": "2026-06-14T09:00:00.000Z",
+      "updatedAt": "2026-06-14T09:00:00.000Z",
+      "useCount": 52,
+      "lastUsedAt": "2026-11-06T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b087a1c0-4d2e-4f3a-9b08-f914453e126c",
+      "title": "SQLite documentation",
+      "url": "https://sqlite.org/docs.html",
+      "tags": ["db", "docs"],
+      "createdAt": "2026-06-20T09:00:00.000Z",
+      "updatedAt": "2026-06-20T09:00:00.000Z",
+      "useCount": 14,
+      "lastUsedAt": "2026-12-11T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b097a1c0-4d2e-4f3a-9b09-3de67f880542",
+      "title": "Hacker News",
+      "url": "https://news.ycombinator.com",
+      "tags": ["news"],
+      "createdAt": "2026-06-26T09:00:00.000Z",
+      "updatedAt": "2026-06-26T09:00:00.000Z",
+      "useCount": 64,
+      "lastUsedAt": "2026-12-06T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b107a1c0-4d2e-4f3a-9b10-0c2b0030bf2f",
+      "title": "Lobsters",
+      "url": "https://lobste.rs",
+      "tags": ["news"],
+      "createdAt": "2026-07-02T09:00:00.000Z",
+      "updatedAt": "2026-07-02T09:00:00.000Z",
+      "useCount": 21,
+      "lastUsedAt": "2026-12-01T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b117a1c0-4d2e-4f3a-9b11-8007475386b7",
+      "title": "Wayland protocol explorer",
+      "url": "https://wayland.app/protocols/",
+      "tags": ["wayland", "docs"],
+      "createdAt": "2026-07-08T09:00:00.000Z",
+      "updatedAt": "2026-07-08T09:00:00.000Z",
+      "useCount": 7,
+      "lastUsedAt": "2026-11-26T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b127a1c0-4d2e-4f3a-9b12-e1657cba6f58",
+      "title": "Arch Wiki",
+      "url": "https://wiki.archlinux.org",
+      "tags": ["linux", "docs"],
+      "createdAt": "2026-07-14T09:00:00.000Z",
+      "updatedAt": "2026-07-14T09:00:00.000Z",
+      "useCount": 45,
+      "lastUsedAt": "2026-11-21T09:00:00.000Z",
+      "pinned": true
+    },
+    {
+      "id": "b137a1c0-4d2e-4f3a-9b13-021f44beb177",
+      "title": "Hyprland wiki",
+      "url": "https://wiki.hyprland.org",
+      "tags": ["linux", "wayland"],
+      "createdAt": "2026-07-20T09:00:00.000Z",
+      "updatedAt": "2026-07-20T09:00:00.000Z",
+      "useCount": 18,
+      "lastUsedAt": "2026-11-16T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b147a1c0-4d2e-4f3a-9b14-343ad4d30218",
+      "title": "Bundesportal: ELSTER",
+      "url": "https://www.elster.de",
+      "tags": ["tax", "admin"],
+      "createdAt": "2026-07-26T09:00:00.000Z",
+      "updatedAt": "2026-07-26T09:00:00.000Z",
+      "useCount": 6,
+      "lastUsedAt": "2026-11-11T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b157a1c0-4d2e-4f3a-9b15-a0c1c86e81c6",
+      "title": "XRechnung standard",
+      "url": "https://xeinkauf.de/xrechnung/",
+      "tags": ["invoices", "docs"],
+      "createdAt": "2026-08-01T09:00:00.000Z",
+      "updatedAt": "2026-08-01T09:00:00.000Z",
+      "useCount": 5,
+      "lastUsedAt": "2026-11-06T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b167a1c0-4d2e-4f3a-9b16-6052ca91849c",
+      "title": "Bank login",
+      "url": "https://www.example-bank.example/login",
+      "tags": ["money"],
+      "createdAt": "2026-08-07T09:00:00.000Z",
+      "updatedAt": "2026-08-07T09:00:00.000Z",
+      "useCount": 33,
+      "lastUsedAt": "2026-12-11T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b177a1c0-4d2e-4f3a-9b17-e05bd4acfc30",
+      "title": "Deutsche Bahn",
+      "url": "https://www.bahn.de",
+      "tags": ["travel"],
+      "createdAt": "2026-08-13T09:00:00.000Z",
+      "updatedAt": "2026-08-13T09:00:00.000Z",
+      "useCount": 10,
+      "lastUsedAt": "2026-12-06T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b187a1c0-4d2e-4f3a-9b18-71aa932517dc",
+      "title": "OpenStreetMap",
+      "url": "https://www.openstreetmap.org",
+      "tags": ["maps"],
+      "createdAt": "2026-08-19T09:00:00.000Z",
+      "updatedAt": "2026-08-19T09:00:00.000Z",
+      "useCount": 16,
+      "lastUsedAt": "2026-12-01T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b197a1c0-4d2e-4f3a-9b19-0cd4e96a510e",
+      "title": "Excalidraw",
+      "url": "https://excalidraw.com",
+      "tags": ["tools", "diagrams"],
+      "createdAt": "2026-08-25T09:00:00.000Z",
+      "updatedAt": "2026-08-25T09:00:00.000Z",
+      "useCount": 11,
+      "lastUsedAt": "2026-11-26T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b207a1c0-4d2e-4f3a-9b20-c34cf19ba83a",
+      "title": "Typst documentation",
+      "url": "https://typst.app/docs/",
+      "tags": ["tools", "docs"],
+      "createdAt": "2026-08-31T09:00:00.000Z",
+      "updatedAt": "2026-08-31T09:00:00.000Z",
+      "useCount": 8,
+      "lastUsedAt": "2026-11-21T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b217a1c0-4d2e-4f3a-9b21-e89dbeb4e99d",
+      "title": "Lowdown on local-first software",
+      "url": "https://www.inkandswitch.com/local-first/",
+      "tags": ["reading", "sync"],
+      "createdAt": "2026-09-06T09:00:00.000Z",
+      "updatedAt": "2026-09-06T09:00:00.000Z",
+      "useCount": 3,
+      "lastUsedAt": "2026-11-16T09:00:00.000Z",
+      "pinned": false
+    },
+    {
+      "id": "b227a1c0-4d2e-4f3a-9b22-bf9b94f03820",
+      "title": "Fastmail",
+      "url": "https://app.fastmail.example",
+      "tags": ["mail"],
+      "createdAt": "2026-09-12T09:00:00.000Z",
+      "updatedAt": "2026-09-12T09:00:00.000Z",
+      "useCount": 70,
+      "lastUsedAt": "2026-11-11T09:00:00.000Z",
+      "pinned": true
+    },
+    {
+      "id": "b237a1c0-4d2e-4f3a-9b23-93546f23c818",
+      "title": "Cloud console",
+      "url": "https://console.cloud.example",
+      "tags": ["work"],
+      "createdAt": "2026-09-18T09:00:00.000Z",
+      "updatedAt": "2026-09-18T09:00:00.000Z",
+      "useCount": 19,
+      "lastUsedAt": "2026-11-06T09:00:00.000Z",
+      "pinned": false
+    }
+  ],
+  "updatedAt": "2026-12-11T09:00:00.000Z"
+}

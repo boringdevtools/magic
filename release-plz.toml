@@ -12,3 +12,16 @@ pr_labels = ["release"]
 [[package]]
 name = "magic"
 changelog_path = "crates/magic/CHANGELOG.md"
+
+# The palette crates ride on magic's git tags (v<version> belongs to magic): no own versions.
+[[package]]
+name = "palette-core"
+release = false
+
+[[package]]
+name = "palette-kaihuman"
+release = false
+
+[[package]]
+name = "magic-palette"
+release = false

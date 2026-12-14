@@ -1,0 +1,2 @@
+{"type":"hello","v":1,"host":"magic-palette/0.1.0","locale":"en-US","dirs":{"config":"/home/u/.config/magic/palette/plugins/kaihuman","data":"/home/u/.local/share/magic/palette/plugins/kaihuman","state":"/home/u/.local/state/magic/palette/plugins/kaihuman","cache":"/home/u/.cache/magic/palette/plugins/kaihuman"},"caps":["editor","save_as","secrets","terminal","notify","clipboard"]}
+{"type":"hello","v":1,"host":"magic/0.1.11","locale":"de-DE","dirs":{"config":"c","data":"d","state":"s","cache":"k"},"caps":["tty"]}

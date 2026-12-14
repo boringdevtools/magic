@@ -1,0 +1,58 @@
+number: RE-2026-0001
+draft_id: 01M5VQ08M0REJ012Q2BVBTZ1RJ
+type_code: 380
+issue_date: 2026-10-26
+due_date: 2026-11-09
+jurisdiction: de
+kind: invoice
+client: acme-gmbh
+project: dashboard
+currency: EUR
+language: en
+service_period:
+  end: 2026-10-31
+  start: 2026-10-01
+lines:
+  - description: "Dispatcher dashboard: data model and timetable view"
+    quantity: "7.5"
+    unit: HUR
+    unit_price: 9500
+    vat_category: S
+    vat_rate: "19"
+seller:
+  address:
+    city: Hamburg
+    country: DE
+    postcode: "20359"
+    street: Lindenallee 14
+  contact:
+    email: mira@vogel-studio.example
+    name: Mira Vogel
+  name: Mira Vogel Studio
+  vat_id: DE811234567
+buyer:
+  address:
+    city: Hamburg
+    country: DE
+    postcode: "20457"
+    street: Speicherstrasse 22
+  contact:
+    email: sven.hartmann@acme-logistik.example
+    name: Sven Hartmann
+  name: Acme Logistik GmbH
+  vat_id: DE812345678
+payment:
+  iban: DE89370400440532013000
+  means_code: "58"
+  reference: RE-2026-0001
+totals:
+  breakdown:
+    - category: S
+      rate: "19"
+      tax: 13538
+      taxable: 71250
+  gross: 84788
+  net: 71250
+  vat: 13538
+legal_notes: []
+retain_until: 2034-12-31

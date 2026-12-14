@@ -1,0 +1,27 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "inputs": ["src/**", "Cargo.toml", "$TURBO_ROOT$/Cargo.toml", "$TURBO_ROOT$/Cargo.lock"],
+      "outputs": ["$TURBO_ROOT$/target/release/kh"]
+    },
+    "lint": {
+      "inputs": ["src/**", "tests/**", "Cargo.toml", "$TURBO_ROOT$/Cargo.toml", "$TURBO_ROOT$/Cargo.lock"]
+    },
+    "format:check": { "inputs": ["src/**", "tests/**", "Cargo.toml"] },
+    "typecheck": {
+      "inputs": ["src/**", "tests/**", "Cargo.toml", "$TURBO_ROOT$/Cargo.toml", "$TURBO_ROOT$/Cargo.lock"]
+    },
+    "test": {
+      "inputs": [
+        "src/**",
+        "tests/**",
+        "Cargo.toml",
+        "$TURBO_ROOT$/Cargo.toml",
+        "$TURBO_ROOT$/Cargo.lock",
+        "$TURBO_ROOT$/crates/palette-kaihuman/tests/it/fake_github.rs"
+      ]
+    }
+  }
+}

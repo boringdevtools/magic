@@ -1,0 +1,77 @@
+{
+  "searchEngines": [
+    {
+      "name": "DuckDuckGo",
+      "url": "https://duckduckgo.com/",
+      "params": [
+        {
+          "key": "q",
+          "value": "{query}"
+        }
+      ]
+    },
+    {
+      "name": "Crates",
+      "url": "https://crates.io/search",
+      "params": [
+        {
+          "key": "q",
+          "value": "{query}"
+        }
+      ]
+    },
+    {
+      "name": "Wikipedia",
+      "url": "https://en.wikipedia.org/w/index.php",
+      "params": [
+        {
+          "key": "search",
+          "value": "{query}"
+        }
+      ]
+    }
+  ],
+  "assistants": [
+    {
+      "name": "Claude",
+      "url": "https://claude.ai/new",
+      "params": [
+        {
+          "key": "q",
+          "value": "{query}"
+        }
+      ]
+    }
+  ],
+  "tools": [
+    {
+      "prefix": "l",
+      "name": "Cloud logs",
+      "description": "Search the log explorer for what is typed",
+      "url": "https://console.cloud.example/logs",
+      "params": [
+        {
+          "key": "query",
+          "value": "{query}",
+          "empty": "*"
+        },
+        {
+          "key": "range",
+          "value": "1h"
+        }
+      ]
+    },
+    {
+      "prefix": "e",
+      "name": "Errors",
+      "description": "Open the error tracker filtered by the query",
+      "url": "https://errors.example/issues",
+      "params": [
+        {
+          "key": "q",
+          "value": "is:unresolved {query}"
+        }
+      ]
+    }
+  ]
+}

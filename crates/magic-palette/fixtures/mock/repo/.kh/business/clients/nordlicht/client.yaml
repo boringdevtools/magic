@@ -1,0 +1,12 @@
+name: Nordlicht Verlag
+address:
+  street: Holstenstrasse 9
+  postcode: "24103"
+  city: Kiel
+  country: DE
+vat_id: DE823456789
+contacts:
+  - name: Ines Albrecht
+    email: ines.albrecht@nordlicht-verlag.example
+payment_terms_days: 30
+stage: active

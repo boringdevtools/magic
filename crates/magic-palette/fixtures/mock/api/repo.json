@@ -1,0 +1,11 @@
+{
+  "id": 700100001,
+  "name": "notes",
+  "full_name": "demo/notes",
+  "private": true,
+  "owner": { "login": "demo" },
+  "description": "Private notes, todos and client records (kaihuman repo)",
+  "default_branch": "main",
+  "html_url": "https://github.com/demo/notes",
+  "permissions": { "admin": true, "push": true, "pull": true }
+}

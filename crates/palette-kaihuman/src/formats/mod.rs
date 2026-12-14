@@ -1,0 +1,41 @@
+//! Pure format ports of REF `packages/formats` (T4.2-T4.5), extended by kh (kh-cli-plan T0).
+//! Module list frozen after kh T0; owners in docs/plans/kh-cli-plan.md section 7.
+
+pub mod action_log;
+pub mod board_overview;
+pub mod bookmarks;
+pub mod braindumps;
+pub mod business;
+pub mod commands;
+pub mod consumption;
+pub mod csv;
+pub mod dashboard;
+pub mod dates;
+pub mod enc;
+pub mod entries;
+pub mod events;
+pub mod habits;
+pub mod ideas;
+pub mod kb;
+pub mod kinds;
+pub mod merge;
+pub mod prompts;
+pub mod read_later;
+pub mod reschedule;
+pub mod rss;
+pub mod safe_url;
+pub mod settings;
+pub mod share_crypto;
+pub mod sheet;
+pub mod stocks;
+pub mod streams;
+pub mod task_board;
+pub mod time_tracking;
+pub mod timezones;
+pub mod todo_board;
+pub mod todo_repeat;
+pub mod todo_views;
+pub mod todos;
+pub mod travel;
+pub mod vacation;
+pub mod wiki_links;

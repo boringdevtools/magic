@@ -1,7 +1,7 @@
 //! Compositor window lookup for the grim backend (Hyprland, sway): pure parsing and
 //! matching, plus a thin cached runner around `hyprctl` / `swaymsg`.
 
-use anyhow::{Context, Result, bail};
+use crate::{Context, Error, Result};
 use serde_json::Value;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -115,10 +115,10 @@ fn run(cmd: &str, args: &[&str]) -> Result<String> {
         .output()
         .with_context(|| format!("run {cmd} (missing?)"))?;
     if !o.status.success() {
-        bail!(
+        return Err(Error::new(format!(
             "{cmd} failed: {}",
             String::from_utf8_lossy(&o.stderr).trim()
-        );
+        )));
     }
     Ok(String::from_utf8_lossy(&o.stdout).into_owned())
 }
@@ -281,10 +281,10 @@ pub fn pick<'a>(cs: &'a [Client], q: &str) -> Result<(&'a Client, Option<String>
             .join(", ")
     };
     match m.as_slice() {
-        [] => bail!(
+        [] => Err(Error::new(format!(
             "no window matches {q:?}; candidates: {}",
             names(&cs.iter().collect::<Vec<_>>())
-        ),
+        ))),
         [c] => Ok((c, None)),
         many => Ok((
             many[0],

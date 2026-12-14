@@ -1,0 +1,41 @@
+# Declarative plugin: no process. The host builds the rows from this file.
+schema = 1
+protocol = 1
+name = "quicklinks"
+version = "0.1.0"
+summary = "Example declarative plugin: a search link mode and a list of static items"
+runtime = "declarative"
+
+[permissions]
+net = ["developer.mozilla.org", "docs.rs"]
+run = ["notify-send"]
+
+# Link mode: one row "MDN: <typed text>"; Enter opens the url with {query} filled in.
+[[mode]]
+id = "mdn"
+prefix = "md"
+title = "MDN"
+placeholder = "Search MDN"
+url = "https://developer.mozilla.org/en-US/search"
+params = [{ key = "q", value = "{query}" }]
+
+# Static list: the host fuzzy-filters the items on title + subtitle.
+[[mode]]
+id = "links"
+prefix = "ql"
+title = "Quick links"
+placeholder = "Filter links"
+
+[[mode.item]]
+title = "docs.rs"
+subtitle = "Rust crate docs"
+url = "https://docs.rs/"
+
+[[mode.item]]
+title = "Copy my e-mail signature"
+copy = "-- \nsent from the palette"
+
+[[mode.item]]
+title = "Say hello"
+subtitle = "notify-send in the background"
+run = ["notify-send", "quicklinks", "hello"]

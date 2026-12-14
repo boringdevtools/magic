@@ -1,0 +1,14 @@
+{
+  "name": "@boringdevtools/palette-kaihuman",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "lint": "cargo clippy -p palette-kaihuman --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p palette-kaihuman --check",
+    "typecheck": "cargo check -p palette-kaihuman --all-targets",
+    "test": "cargo nextest run -p palette-kaihuman --no-tests=pass"
+  },
+  "dependencies": {
+    "@boringdevtools/palette-core": "workspace:*"
+  }
+}

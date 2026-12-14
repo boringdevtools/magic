@@ -1,0 +1,80 @@
+{
+  "number": "RE-2026-0003",
+  "draft_id": "01M5KA3Q00W16BGNTZ49EKRX00",
+  "type_code": 380,
+  "issue_date": "2026-10-27",
+  "due_date": "2026-11-10",
+  "jurisdiction": "de",
+  "kind": "invoice",
+  "client": "acme-gmbh",
+  "project": "website",
+  "currency": "EUR",
+  "language": "de",
+  "service_period": {
+    "start": "2026-10-01",
+    "end": "2026-10-25"
+  },
+  "lines": [
+    {
+      "description": "Software development for Wiener Beispiel GmbH",
+      "quantity": "10",
+      "unit": "HUR",
+      "unit_price": 9500,
+      "vat_category": "AE",
+      "vat_rate": "0"
+    }
+  ],
+  "seller": {
+    "name": "Kai Mustermann",
+    "address": {
+      "street": "Musterstrasse 1",
+      "postcode": "10115",
+      "city": "Berlin",
+      "country": "DE"
+    },
+    "vat_id": "DE123456789",
+    "contact": {
+      "name": "Kai Mustermann",
+      "email": "kai@example.com",
+      "phone": "+49 30 1234567"
+    },
+    "electronic_address": "kai@example.com"
+  },
+  "buyer": {
+    "name": "Wiener Beispiel GmbH",
+    "address": {
+      "street": "Ringstrasse 12",
+      "postcode": "1010",
+      "city": "Wien",
+      "country": "AT"
+    },
+    "vat_id": "ATU12345678",
+    "electronic_address": "einkauf@beispiel.example"
+  },
+  "payment": {
+    "means_code": "58",
+    "iban": "DE89370400440532013000",
+    "bic": "COBADEFFXXX",
+    "reference": "RE-2026-0003"
+  },
+  "totals": {
+    "net": 95000,
+    "vat": 0,
+    "gross": 95000,
+    "breakdown": [
+      {
+        "category": "AE",
+        "rate": "0",
+        "taxable": 95000,
+        "tax": 0,
+        "exemption_reason": "Steuerschuldnerschaft des Leistungsempfängers (Reverse Charge)"
+      }
+    ]
+  },
+  "legal_notes": [
+    "Steuerschuldnerschaft des Leistungsempfängers (Reverse Charge)."
+  ],
+  "retain_until": "2034-12-31",
+  "time_entries": [],
+  "buyer_reference": "PO-4711"
+}

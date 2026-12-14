@@ -1,0 +1,11 @@
+id: 01M9MQP1M0ZP2028JFG11EGC42
+date: 2026-11-02
+supplier: Deutsche Bahn
+description: Train to Hamburg, Acme workshop
+category: travel
+net: 9346
+vat: 654
+gross: 10000
+vat_rate: "7"
+client: acme-gmbh
+project: dashboard

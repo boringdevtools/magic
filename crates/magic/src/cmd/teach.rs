@@ -3,10 +3,10 @@
 //! uses no network. Exit codes: 0 ok, 1 error, 2 usage, 3 no such doc, 4 integrity.
 mod args;
 mod doc;
-mod git;
+pub(crate) mod git;
 mod guide;
 mod helpparse;
-mod index;
+pub(crate) mod index;
 mod market;
 mod new;
 mod openapi;

@@ -43,6 +43,7 @@ html { scroll-padding-top: calc(var(--mg-nav-h) + 1rem); }
 }
 .mg-glyph[data-tool="ee"] { --_c: var(--cascivo-chart-1); }
 .mg-glyph[data-tool="eee"] { --_c: var(--cascivo-chart-2); }
+.mg-glyph[data-tool="pal"] { --_c: var(--cascivo-chart-1); }
 .mg-glyph[data-tool="rr"] { --_c: var(--cascivo-chart-3); }
 .mg-glyph[data-tool="bt"] { --_c: var(--cascivo-chart-5); }
 .mg-glyph[data-tool="share"] { --_c: var(--cascivo-chart-8); }
@@ -228,8 +229,44 @@ html { scroll-padding-top: calc(var(--mg-nav-h) + 1rem); }
 }
 .mg-doc pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 .mg-doc .cv-structured-list-list { margin-block: var(--cascivo-space-4); overflow-x: auto; }
+/* long paths wrap instead of widening the page or the table at 390 px */
+.mg-doc .cv-structured-list-headerCell, .mg-doc .cv-structured-list-cell { min-width: 0; overflow-wrap: anywhere; }
+.mg-doc :not(pre) > code { overflow-wrap: anywhere; }
 
 /* footer */
 .mg-footer { border-top: 1px solid var(--cascivo-color-border); padding-block: var(--cascivo-space-8); }
 .mg-footer-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cascivo-space-4) var(--cascivo-space-6); }
 .mg-footer-links { display: flex; gap: var(--cascivo-space-4); margin-inline-start: auto; }
+
+/* palette section */
+.mg-modes { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--cascivo-space-2); }
+.mg-modes b { font-family: var(--cascivo-font-mono); }
+.mg-points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cascivo-space-4); margin-block: var(--cascivo-space-8); }
+.mg-points .cv-card-card { display: flex; flex-direction: column; gap: var(--cascivo-space-3); min-width: 0; }
+.mg-points p { margin: 0; line-height: var(--cascivo-leading-relaxed); color: var(--cascivo-color-text-subtle); }
+.mg-points .mg-shot { margin-top: auto; border: 1px solid var(--cascivo-color-border); border-radius: var(--cascivo-radius-md); overflow: hidden; }
+.mg-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--cascivo-space-4); margin: 0 0 var(--cascivo-space-6); }
+.mg-stats div { padding: var(--cascivo-space-4); border: 1px solid var(--cascivo-color-border); border-radius: var(--cascivo-radius-md); }
+.mg-stats dt { font-size: var(--cascivo-text-sm); color: var(--cascivo-color-text-muted); }
+.mg-stats dd { margin: 0; font-family: var(--cascivo-font-mono); font-size: var(--cascivo-text-xl); }
+@media (max-width: 52rem) {
+  .mg-points { grid-template-columns: minmax(0, 1fr); }
+  .mg-stats { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* palette guides: kaihuman worked example, write a plugin */
+.mg-guide { display: flex; flex-direction: column; gap: var(--cascivo-space-4); margin-block: var(--cascivo-space-8); min-width: 0; }
+.mg-guide p, .mg-guide li { margin: 0; line-height: var(--cascivo-leading-relaxed); color: var(--cascivo-color-text-subtle); }
+.mg-recipe { margin: 0; padding-inline-start: 1.5rem; display: flex; flex-direction: column; gap: var(--cascivo-space-4); min-width: 0; }
+.mg-recipe li { min-width: 0; }
+.mg-code {
+  margin: var(--cascivo-space-2) 0 0; padding: var(--cascivo-space-3) var(--cascivo-space-4); overflow-x: auto; max-inline-size: 100%;
+  font-family: var(--cascivo-font-mono); font-size: var(--cascivo-text-xs); line-height: 1.6;
+  background: var(--cascivo-color-surface, transparent); color: var(--cascivo-color-text);
+  border: 1px solid var(--cascivo-color-border); border-radius: var(--cascivo-radius-md);
+}
+.mg-note { padding: var(--cascivo-space-3) var(--cascivo-space-4); border: 1px solid var(--cascivo-color-border); border-radius: var(--cascivo-radius-md); }
+.mg-table-wrap { overflow-x: auto; max-inline-size: 100%; }
+.mg-table { border-collapse: collapse; inline-size: 100%; font-size: var(--cascivo-text-sm); }
+.mg-table th, .mg-table td { text-align: start; padding: var(--cascivo-space-2) var(--cascivo-space-3); border-bottom: 1px solid var(--cascivo-color-border); vertical-align: top; }
+.mg-table th { color: var(--cascivo-color-text-muted); font-weight: 600; }

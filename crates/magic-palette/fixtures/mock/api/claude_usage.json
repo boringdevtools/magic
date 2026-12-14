@@ -1,0 +1,16 @@
+{
+  "rate_limit_tier": "default_claude_max_5x",
+  "five_hour": { "utilization": 38.0, "resets_at": "{{+2h40m}}" },
+  "seven_day": { "utilization": 54.5, "resets_at": "{{+3d4h}}" },
+  "seven_day_opus": null,
+  "seven_day_sonnet": { "utilization": 21.0, "resets_at": "{{+3d4h}}" },
+  "seven_day_oauth_apps": null,
+  "extra_usage": {
+    "is_enabled": true,
+    "monthly_limit": 5000,
+    "used_credits": 1250,
+    "utilization": 25.0,
+    "currency": "USD",
+    "decimal_places": 2
+  }
+}

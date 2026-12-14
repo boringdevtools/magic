@@ -1,0 +1,17 @@
+#!/bin/sh
+# Mock stub: never touches the real program. Logs "<program> <args>" to $MAGIC_PALETTE_MOCK_LOG.
+if [ -n "$MAGIC_PALETTE_MOCK_LOG" ]; then
+  { printf "%s" "${0##*/}"; for a in "$@"; do printf " %s" "$a"; done; printf "\n"; } >> "$MAGIC_PALETTE_MOCK_LOG"
+fi
+case "${0##*/} $1" in
+  "hyprctl clients")
+    cat <<'JSON'
+[{"address":"0x5a1","mapped":true,"hidden":false,"at":[0,0],"size":[960,1080],"workspace":{"id":1,"name":"1"},"class":"foot","title":"~/src/magic: cargo test","focusHistoryID":1},
+ {"address":"0x5b2","mapped":true,"hidden":false,"at":[960,0],"size":[960,1080],"workspace":{"id":1,"name":"1"},"class":"firefox","title":"Release notes - Mozilla Firefox","focusHistoryID":0},
+ {"address":"0x5c3","mapped":true,"hidden":false,"at":[0,0],"size":[1920,1080],"workspace":{"id":2,"name":"2"},"class":"org.gnome.Nautilus","title":"Documents","focusHistoryID":2}]
+JSON
+    ;;
+  "hyprctl monitors") echo "[]" ;;
+  "swaymsg -t") echo "{}" ;;
+esac
+exit 0

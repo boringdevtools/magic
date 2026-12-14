@@ -8,5 +8,9 @@
     "format:check": "cargo fmt -p magic --check",
     "typecheck": "cargo check -p magic --all-targets",
     "test": "cargo nextest run -p magic"
+  },
+  "dependencies": {
+    "@boringdevtools/magic-sys": "workspace:*",
+    "@boringdevtools/palette-core": "workspace:*"
   }
 }

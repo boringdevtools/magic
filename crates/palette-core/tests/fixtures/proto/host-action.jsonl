@@ -1,0 +1,3 @@
+{"type":"action","id":5,"action":"default","item":"bm:42"}
+{"type":"action","id":6,"action":"sync-now"}
+{"type":"action","id":7,"action":"login","inputs":{"repo":"acme/notes","token":"ghp_x"}}

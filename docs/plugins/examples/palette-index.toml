@@ -1,0 +1,26 @@
+schema = 1
+name = "examples"
+
+[[plugin]]
+name = "quicklinks"
+path = "quicklinks"
+runtime = "declarative"
+summary = "Example declarative plugin: a search link mode and a list of static items"
+version = "0.1.0"
+sha256 = "56c11cc1a17e6b63378da44a3f656cfbbad057e889c234f6bfbd27e89c1784ac"
+
+[[plugin]]
+name = "stamp"
+path = "stamp"
+runtime = "exec"
+summary = "Example exec plugin in sh: the current time in a few formats, Enter copies"
+version = "0.1.0"
+sha256 = "9792f3751bfa205b1081ba63baebc3ca8d9f04ea6eb094c2d4bd3f2610af33c7"
+
+[[plugin]]
+name = "todo"
+path = "todo"
+runtime = "exec"
+summary = "Example exec plugin in Python: a todo list with preview, actions and confirm"
+version = "0.1.0"
+sha256 = "702cbeb37149e444291b552ed8fca077c2305c5db051e92ff3bdade1b248583d"

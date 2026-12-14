@@ -1,0 +1,164 @@
+{
+  "items": [
+    {
+      "id": "88bc18c861faeefa",
+      "url": "https://example.org/boring-technology",
+      "name": "The case for boring technology",
+      "status": "read",
+      "tags": ["engineering"],
+      "readMinutes": 9,
+      "createdAt": 1793520000000,
+      "updatedAt": 1793523600000
+    },
+    {
+      "id": "d72694886b7f8858",
+      "url": "https://example.org/local-first",
+      "name": "Local-first software: you own your data",
+      "status": "new",
+      "tags": ["sync", "reading"],
+      "readMinutes": 25,
+      "createdAt": 1793606400000,
+      "updatedAt": 1793610000000
+    },
+    {
+      "id": "26904314d30f559b",
+      "url": "https://example.org/sqlite-wal",
+      "name": "SQLite WAL mode in practice",
+      "status": "new",
+      "tags": ["db"],
+      "readMinutes": 11,
+      "createdAt": 1793692800000,
+      "updatedAt": 1793696400000
+    },
+    {
+      "id": "7f8491cf2ebbebb2",
+      "url": "https://example.org/time-zones",
+      "name": "What every developer should know about time zones",
+      "status": "new",
+      "tags": ["dev"],
+      "readMinutes": 14,
+      "createdAt": 1793779200000,
+      "updatedAt": 1793782800000
+    },
+    {
+      "id": "557fce7c20f554ca",
+      "url": "https://example.org/paid-on-time",
+      "name": "Writing invoices that get paid on time",
+      "status": "read",
+      "tags": ["business"],
+      "readMinutes": 7,
+      "createdAt": 1793865600000,
+      "updatedAt": 1793869200000
+    },
+    {
+      "id": "2c4f198095a9cfdd",
+      "url": "https://example.org/layer-shell",
+      "name": "A tour of the Wayland layer shell",
+      "status": "new",
+      "tags": ["wayland"],
+      "readMinutes": 18,
+      "createdAt": 1793952000000,
+      "updatedAt": 1793955600000
+    },
+    {
+      "id": "2ba4a3cd946dc023",
+      "url": "https://example.org/token-bucket",
+      "name": "Notes on rate limiting with token buckets",
+      "status": "new",
+      "tags": ["dev"],
+      "readMinutes": 8,
+      "createdAt": 1794038400000,
+      "updatedAt": 1794042000000
+    },
+    {
+      "id": "03ba38c8c9841a26",
+      "url": "https://example.org/solo-company",
+      "name": "How to run a one person company",
+      "status": "new",
+      "tags": ["business"],
+      "readMinutes": 20,
+      "createdAt": 1794124800000,
+      "updatedAt": 1794128400000
+    },
+    {
+      "id": "0ba9c7fe8835c445",
+      "url": "https://example.org/xrechnung-anatomy",
+      "name": "The anatomy of an XRechnung document",
+      "status": "new",
+      "tags": ["invoices"],
+      "readMinutes": 13,
+      "createdAt": 1794211200000,
+      "updatedAt": 1794214800000
+    },
+    {
+      "id": "1863e2ce9e0cbdde",
+      "url": "https://example.org/typst-vs-latex",
+      "name": "Typst vs LaTeX for client documents",
+      "status": "read",
+      "tags": ["tools"],
+      "readMinutes": 6,
+      "createdAt": 1794297600000,
+      "updatedAt": 1794301200000
+    },
+    {
+      "id": "2d696311e16b20ad",
+      "url": "https://example.org/csv-export",
+      "name": "Why your CSV export is wrong",
+      "status": "new",
+      "tags": ["dev", "data"],
+      "readMinutes": 5,
+      "createdAt": 1794384000000,
+      "updatedAt": 1794387600000
+    },
+    {
+      "id": "987fffd7ea837e56",
+      "url": "https://example.org/deep-work",
+      "name": "Deep work in a notification world",
+      "status": "read",
+      "tags": ["focus"],
+      "readMinutes": 12,
+      "createdAt": 1794470400000,
+      "updatedAt": 1794474000000
+    },
+    {
+      "id": "0d275e329bc05577",
+      "url": "https://example.org/rust-async",
+      "name": "Rust async, the quiet parts",
+      "status": "new",
+      "tags": ["rust"],
+      "readMinutes": 22,
+      "createdAt": 1794556800000,
+      "updatedAt": 1794560400000
+    },
+    {
+      "id": "a6ed4090bf40249d",
+      "url": "https://example.org/freelance-vat",
+      "name": "A guide to freelance VAT in Germany",
+      "status": "new",
+      "tags": ["tax", "business"],
+      "readMinutes": 16,
+      "createdAt": 1794643200000,
+      "updatedAt": 1794646800000
+    },
+    {
+      "id": "2244f8e37a475f19",
+      "url": "https://example.org/wm-keyboard",
+      "name": "Mastering keyboard-driven window managers",
+      "status": "new",
+      "tags": ["linux"],
+      "readMinutes": 10,
+      "createdAt": 1794729600000,
+      "updatedAt": 1794733200000
+    },
+    {
+      "id": "ed7172fb0495ed95",
+      "url": "https://example.org/cache-postmortem",
+      "name": "Postmortem: the day the cache lied",
+      "status": "new",
+      "tags": ["engineering"],
+      "readMinutes": 15,
+      "createdAt": 1794816000000,
+      "updatedAt": 1794819600000
+    }
+  ]
+}

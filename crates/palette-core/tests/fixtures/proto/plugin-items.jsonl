@@ -1,0 +1,3 @@
+{"type":"items","id":1,"items":[{"id":"bm:1","title":"magic","subtitle":"github.com/boringdevtools/magic","url":"https://github.com/boringdevtools/magic","recent":true}],"more":true,"replace":true}
+{"type":"items","id":1,"items":[{"id":"r:1","title":"boringdevtools/magic","icon":"repo","badge":{"text":"3 PRs","tone":"warn"},"section":"Repos","score":0.5,"children":true,"actions":[{"id":"default","title":"Open"},{"id":"copy-url","title":"Copy URL","key":"ctrl+c"}]},{"id":"t:1","title":"Copy me","copy":"text"}],"more":false,"replace":false}
+{"type":"items","id":2,"items":[],"more":false,"replace":true,"empty_text":"No bookmarks yet"}

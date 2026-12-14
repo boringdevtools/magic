@@ -1,0 +1,15 @@
+{
+  "name": "@boringdevtools/kh",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "cargo build --release -p kh",
+    "lint": "cargo clippy -p kh --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p kh --check",
+    "typecheck": "cargo check -p kh --all-targets",
+    "test": "cargo nextest run -p kh"
+  },
+  "dependencies": {
+    "@boringdevtools/palette-kaihuman": "workspace:*"
+  }
+}

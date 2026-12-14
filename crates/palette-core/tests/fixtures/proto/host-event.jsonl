@@ -1,0 +1,3 @@
+{"type":"event","name":"show"}
+{"type":"event","name":"hide"}
+{"type":"event","name":"tick"}

@@ -1,0 +1,13 @@
+[package]
+name = "palette-edit"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "magic palette: pure text-editing core of the built-in editor (no UI, no protocol types)"
+
+[lints]
+workspace = true
+
+[dependencies]
+unicode-segmentation = "1.13.3"
+unicode-width = "0.2.3"

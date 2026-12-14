@@ -1,0 +1,5 @@
+Standup, Thursday
+
+- palette: preview pane done, screenshots next
+- kh: invoice export reviewed
+- blocked: nothing

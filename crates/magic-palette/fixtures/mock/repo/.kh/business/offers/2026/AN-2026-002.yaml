@@ -1,0 +1,50 @@
+number: AN-2026-002
+draft_id: 01M8XJ3JM0Z44PJFAC99RK1NJA
+type_code: null
+issue_date: 2026-12-03
+jurisdiction: de
+kind: offer
+client: bergwind
+project: web-shop
+currency: EUR
+language: en
+lines:
+  - description: "Web shop concept: workshops, structure, wireframes"
+    quantity: "1"
+    unit: C62
+    unit_price: 480000
+    vat_category: S
+    vat_rate: "19"
+valid_until: 2026-12-31
+seller:
+  address:
+    city: Hamburg
+    country: DE
+    postcode: "20359"
+    street: Lindenallee 14
+  contact:
+    email: mira@vogel-studio.example
+    name: Mira Vogel
+  name: Mira Vogel Studio
+  vat_id: DE811234567
+buyer:
+  address:
+    city: Garmisch-Partenkirchen
+    country: DE
+    postcode: "82467"
+    street: Marienplatz 3
+  contact:
+    email: tobias.lenz@bergwind-outdoor.example
+    name: Tobias Lenz
+  name: Bergwind Outdoor GmbH
+totals:
+  breakdown:
+    - category: S
+      rate: "19"
+      tax: 91200
+      taxable: 480000
+  gross: 571200
+  net: 480000
+  vat: 91200
+legal_notes: []
+retain_until: 2034-12-31

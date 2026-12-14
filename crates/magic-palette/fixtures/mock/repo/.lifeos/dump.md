@@ -1,0 +1,2 @@
+- 2026-11-30 migrated notes to the .kh folder
+- 2026-11-02 try out the new dashboard layout

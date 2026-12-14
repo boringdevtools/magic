@@ -1,0 +1,6 @@
+client: nordlicht
+name: Spring catalogue and ebooks
+status: active
+rate:
+  per: hour
+  amount: 8500

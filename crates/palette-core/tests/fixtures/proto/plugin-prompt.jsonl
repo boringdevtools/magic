@@ -1,0 +1,2 @@
+{"type":"prompt","id":7,"title":"Log in","action":"login","steps":[{"name":"repo","label":"Repository","kind":"text","placeholder":"owner/name","value":"acme/notes"},{"name":"token","label":"GitHub token","kind":"masked"}]}
+{"type":"prompt","id":9,"title":"Delete braindump","action":"delete","item":"dump:7","steps":[{"name":"how","label":"What","kind":"choice","choices":[{"id":"local","title":"This device"},{"id":"all","title":"Everywhere"}]},{"name":"ok","label":"Type delete","kind":"confirm","word":"delete"}]}

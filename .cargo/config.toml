@@ -7,3 +7,77 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.sha2]
 opt-level = 3
+
+# magic-palette release build (scripts/palette-build.sh, plan palette-7 lane P). The root
+# Cargo.toml is template-owned; a profile in this local file is the seed route.
+[profile.palette]
+inherits = "release"
+strip = "symbols"
+lto = "fat"
+codegen-units = 1
+[profile.palette.package.stylo]
+opt-level = "s"
+[profile.palette.package.selectors]
+opt-level = "s"
+[profile.palette.package.cssparser]
+opt-level = "s"
+[profile.palette.package.html5ever]
+opt-level = "s"
+[profile.palette.package.markup5ever]
+opt-level = "s"
+[profile.palette.package.xml5ever]
+opt-level = "s"
+[profile.palette.package.usvg]
+opt-level = "s"
+[profile.palette.package.image]
+opt-level = "s"
+[profile.palette.package.image-webp]
+opt-level = "s"
+[profile.palette.package.gif]
+opt-level = "s"
+[profile.palette.package.zune-jpeg]
+opt-level = "s"
+[profile.palette.package.zbus]
+opt-level = "s"
+[profile.palette.package.regex-automata]
+opt-level = "s"
+[profile.palette.package.regex-syntax]
+opt-level = "s"
+[profile.palette.package.rustls]
+opt-level = "s"
+[profile.palette.package.rustls-webpki]
+opt-level = "s"
+[profile.palette.package.toml]
+opt-level = "s"
+[profile.palette.package.toml_parser]
+opt-level = "s"
+[profile.palette.package.icu_segmenter]
+opt-level = "s"
+[profile.palette.package.icu_normalizer]
+opt-level = "s"
+[profile.palette.package.icu_properties]
+opt-level = "s"
+[profile.palette.package.icu_collections]
+opt-level = "s"
+[profile.palette.package.icu_locale_core]
+opt-level = "s"
+[profile.palette.package.icu_provider]
+opt-level = "s"
+[profile.palette.package.secret-service]
+opt-level = "s"
+[profile.palette.package.tokio]
+opt-level = "s"
+[profile.palette.package.ureq]
+opt-level = "s"
+[profile.palette.package.ureq-proto]
+opt-level = "s"
+[profile.palette.package.winit-x11]
+opt-level = "s"
+[profile.palette.package.x11rb]
+opt-level = "s"
+[profile.palette.package.x11rb-protocol]
+opt-level = "s"
+[profile.palette.package.roxmltree]
+opt-level = "s"
+[profile.palette.package.jiff]
+opt-level = "s"

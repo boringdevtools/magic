@@ -1,0 +1,11 @@
+id: 01M9MQP1M0R8PJVVKKE1V8C0V7
+date: 2026-12-05
+supplier: Cafe Hafenblick
+description: Client lunch, Bergwind kickoff
+category: meals
+net: 5850
+vat: 1112
+gross: 6962
+vat_rate: "19"
+client: bergwind
+project: web-shop

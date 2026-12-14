@@ -1,0 +1,14 @@
+id: 01M9MQP1M046CZWSCPXMYE7DFN
+kind: invoice
+client: nordlicht
+project: catalogue
+service_period:
+  start: 2026-12-01
+  end: 2026-12-31
+lines:
+  - description: "Spring catalogue: proof corrections round two"
+    quantity: "1.5"
+    unit: HUR
+    unit_price: 8500
+    vat_category: S
+    vat_rate: "19"

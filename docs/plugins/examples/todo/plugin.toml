@@ -1,0 +1,24 @@
+# Exec plugin in Python: preview pane, row actions, a confirm question, a prompt, effects.
+schema = 1
+protocol = 1
+name = "todo"
+version = "0.1.0"
+summary = "Example exec plugin in Python: a todo list with preview, actions and confirm"
+runtime = "exec"
+exec = ["python3", "./todo.py"]
+
+[permissions]
+fs = ["$XDG_DATA_HOME/magic/palette/plugins/todo"]
+
+[[mode]]
+id = "todo"
+prefix = "td"
+title = "Todo"
+placeholder = "Filter todos"
+preview = true
+
+# Global action: listed in the root search as "Add a todo"; it targets mode "todo".
+[[action]]
+id = "add"
+title = "Add a todo"
+mode = "todo"

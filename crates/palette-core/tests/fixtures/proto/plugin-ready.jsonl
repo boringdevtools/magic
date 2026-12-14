@@ -1,0 +1,3 @@
+{"type":"ready","v":1}
+{"type":"ready","v":1,"contribute":{"tools":[{"name":"Logs","prefix":"l","url":"https://logs.example.com/search","params":[{"key":"q","value":"level:error AND \"{query}\"","empty":"level:error"}],"description":"Search the logs"}]}}
+{"type":"ready","v":1,"contribute":{"engines":[{"name":"Kagi","url":"https://kagi.com/search?q={query}"}],"assistants":[{"name":"Claude","url":"https://claude.ai/new?q={query}"}]}}

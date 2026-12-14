@@ -18,7 +18,7 @@ struct Cli {
 }
 
 const OVERVIEW: &str = "First time? Run `magic doctor` to check your setup and see what to install.
-Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, dr).
+Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, pal, dr).
 Per-tool help: `magic <tool> --help`. Update: `magic update`.";
 
 #[derive(Subcommand)]
@@ -56,6 +56,9 @@ enum Cmd {
     /// tch  tool pages for agents (auth, tasks, gotchas)
     #[command(disable_help_flag = true, visible_alias = "tch")]
     Teach(Raw),
+    /// pal  command palette (toggle, query, plugins, marketplace)
+    #[command(disable_help_flag = true, visible_alias = "pal")]
+    Palette(Raw),
     /// dr   encrypted two-way folder sync (rclone bisync)
     #[command(disable_help_flag = true, visible_alias = "dr")]
     Drive(Raw),
@@ -90,6 +93,7 @@ fn alias(name: &str) -> Option<Handler> {
         "sy" => Some(cmd::sync::run),
         "slk" => Some(cmd::slack::run),
         "tch" => Some(cmd::teach::run),
+        "pal" => Some(cmd::palette::run),
         "dr" => Some(cmd::drive::run),
         _ => None,
     }
@@ -137,6 +141,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Sync(r) => cmd::sync::run(r.args),
         Cmd::Slack(r) => cmd::slack::run(r.args),
         Cmd::Teach(r) => cmd::teach::run(r.args),
+        Cmd::Palette(r) => cmd::palette::run(r.args),
         Cmd::Drive(r) => cmd::drive::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),
