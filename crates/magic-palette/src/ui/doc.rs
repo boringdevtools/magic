@@ -44,7 +44,7 @@ fn skeleton(theme: &Theme) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>{css}</style></head><body>\
 <div id=\"panel\">\
-<div id=\"bar\"><span id=\"chip\" class=\"off\"></span><span id=\"pre\"></span>\
+<div id=\"bar\"><span id=\"chip\" class=\"off\"></span><span id=\"csep\" class=\"off\">&#8250;</span><span id=\"pre\"></span>\
 <span id=\"pe\" class=\"off\" style=\"text-decoration:underline\"></span><span id=\"caret\"></span>\
 <span id=\"post\"></span><span id=\"ph\"></span><span id=\"cnt\" class=\"off\"></span></div>\
 <div id=\"body\">\
@@ -113,6 +113,36 @@ pub fn actions_hint(m: &UiModel) -> bool {
                 .is_some_and(|r| !r.note))
 }
 
+/// The bar's mode chip and the footer status from the engine's status line
+/// (`crumb · note`): in a mode the chip shows the crumb (mode title, `Title › parent`; the prefix
+/// when there is none) and the footer keeps only the note. A prompt drops its crumb
+/// (`Title · label (n/m)`, already in the pane and the bar's `n / m`) and keeps the values so far
+/// and any note.
+pub fn chip_and_status(m: &UiModel) -> (String, String) {
+    let status = m.status.as_deref().unwrap_or("");
+    if let View::Prompt(p) = &m.view {
+        let step = format!(" ({}/{})", p.step + 1, p.steps);
+        let rest = match status.find(&step) {
+            Some(i) => {
+                let r = &status[i + step.len()..];
+                r.strip_prefix(" — ")
+                    .or_else(|| r.strip_prefix(" · "))
+                    .unwrap_or(r)
+            }
+            None => status,
+        };
+        return (String::new(), rest.to_string());
+    }
+    if m.input.prefix.is_empty() {
+        return (String::new(), status.to_string());
+    }
+    match status.split_once(" · ") {
+        Some((crumb, note)) => (crumb.to_string(), note.to_string()),
+        None if status.is_empty() => (m.input.prefix.clone(), String::new()),
+        None => (status.to_string(), String::new()),
+    }
+}
+
 /// `true` while the engine says the list is loading (status `… Loading…`).
 fn loading(m: &UiModel) -> bool {
     matches!(m.view, View::List) && m.status.as_deref().is_some_and(|s| s.ends_with("Loading…"))
@@ -153,7 +183,10 @@ fn list_w(split: bool) -> f32 {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Snapshot {
     pub view: String,
+    /// The mode prefix (`b`), empty in the main search; [`Snapshot::crumb`] is what the chip draws.
     pub prefix: String,
+    /// The bar's mode chip text (mode title, else the prefix); empty when hidden.
+    pub crumb: String,
     /// Text before the caret + after the caret, as drawn (dots when masked).
     pub input_before: String,
     pub input_after: String,
@@ -203,6 +236,8 @@ pub struct RowSnap {
     /// The section header sits inside the selected rect (bug F1; must stay false).
     pub section_selected: bool,
     pub icon: String,
+    /// Tone dot before the title (`ok`, `warn`, `bad`, `info`); empty when hidden.
+    pub dot: String,
     pub bad: bool,
     pub children: bool,
     pub hint: String,
@@ -211,6 +246,9 @@ pub struct RowSnap {
 pub struct PaletteDoc {
     doc: InteractiveDocument,
     chip: NodeId,
+    csep: NodeId,
+    /// `UiModel.input.prefix` of the last frame (the chip shows the crumb instead).
+    prefix: String,
     pre: NodeId,
     pe: NodeId,
     post: NodeId,
@@ -276,6 +314,7 @@ impl PaletteDoc {
         };
         let (chip, pre, post, ph) = (q("#chip")?, q("#pre")?, q("#post")?, q("#ph")?);
         let pe = q("#pe")?;
+        let csep = q("#csep")?;
         let (status, toast) = (q("#status")?, q("#toast")?);
         let (v_list, v_prompt, v_detail) = (q("#v-list")?, q("#v-prompt")?, q("#v-detail")?);
         let list = ListNodes::lookup(&dom, theme.metrics())
@@ -306,6 +345,8 @@ impl PaletteDoc {
         let mut me = Self {
             doc,
             chip,
+            csep,
+            prefix: String::new(),
             pre,
             pe,
             post,
@@ -325,7 +366,7 @@ impl PaletteDoc {
             caret,
             actions,
             preview,
-            fit: Fit::new(0.0, 0.0, list_w(false)),
+            fit: Fit::new(0.0, 0.0, list_w(false), theme.row_chrome()),
             split: false,
             hovered: None,
             v_list,
@@ -421,8 +462,13 @@ impl PaletteDoc {
             .map_or(text.len(), |(i, _)| i);
         dom.set_text(self.pre, &text[..at]);
         dom.set_text(self.post, &text[at..]);
-        dom.set_class(self.chip, "off", m.input.prefix.is_empty());
-        dom.set_text(self.chip, &m.input.prefix);
+        let (crumb, status) = chip_and_status(m);
+        dom.set_class(self.chip, "off", crumb.is_empty());
+        dom.set_class(self.csep, "off", crumb.is_empty());
+        dom.set_text(self.chip, &crumb);
+        if self.prefix != m.input.prefix {
+            self.prefix.clone_from(&m.input.prefix);
+        }
         let composing = !dom.has_class(self.pe, "off");
         let ph_on = m.input.text.is_empty() && !composing;
         dom.set_class(self.ph, "off", !ph_on);
@@ -513,7 +559,7 @@ impl PaletteDoc {
         dom.set_class(self.cnt, "off", count.is_empty());
         dom.set_text(self.cnt, &count);
         // Footer.
-        dom.set_text(self.status, m.status.as_deref().unwrap_or(""));
+        dom.set_text(self.status, &status);
         // A toast replaces the status; a tone glyph keeps tone from being colour only.
         dom.set_class(self.status, "off", m.toast.is_some());
         match &m.toast {
@@ -659,7 +705,8 @@ impl PaletteDoc {
         };
         let mut s = Snapshot {
             view: view.into(),
-            prefix: if off(self.chip) {
+            prefix: self.prefix.clone(),
+            crumb: if off(self.chip) {
                 String::new()
             } else {
                 dom.text(self.chip)
@@ -762,6 +809,11 @@ impl PaletteDoc {
                         selected: q(".main").is_some_and(|c| dom.has_class(c, "sel")),
                         section_selected,
                         icon: q(".ico").map(|t| dom.text(t)).unwrap_or_default(),
+                        dot: q(".dot")
+                            .filter(|c| !dom.has_class(*c, "off"))
+                            .and_then(|c| dom.attr(c, "class"))
+                            .and_then(|c| c.split_whitespace().nth(1).map(String::from))
+                            .unwrap_or_default(),
                         bad: dom.has_class(n, "bad"),
                         children: q(".chev").is_some_and(|c| !dom.has_class(c, "off")),
                         hint: RowNodes::hint_text(&dom, n),

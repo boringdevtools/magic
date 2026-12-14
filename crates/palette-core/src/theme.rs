@@ -13,8 +13,10 @@ use serde::{Deserialize, Serialize};
 /// `theme = "auto"`: follow the system dark/light preference.
 pub const AUTO: &str = "auto";
 /// Used when nothing is set, the name is unknown or `auto` cannot tell.
-pub const DEFAULT_DARK: &str = "dark";
+pub const DEFAULT_DARK: &str = "kaihuman";
 pub const DEFAULT_LIGHT: &str = "light";
+/// Themes beyond the cascivo ones (palettes in `magic-palette` `ui/theme.rs` `EXTRA`), in order.
+pub const EXTRA_THEMES: &[&str] = &["kaihuman"];
 
 /// Color tokens, in cascivo role order (`bg` … `selection`).
 pub const COLOR_TOKENS: [&str; 15] = [
@@ -35,7 +37,15 @@ pub const COLOR_TOKENS: [&str; 15] = [
     "selection",
 ];
 /// Non-color tokens.
-pub const STYLE_TOKENS: [&str; 6] = ["radius", "font", "font_size", "density", "opacity", "blur"];
+pub const STYLE_TOKENS: [&str; 7] = [
+    "radius",
+    "font",
+    "font_size",
+    "density",
+    "opacity",
+    "look",
+    "blur",
+];
 
 /// Every token name a theme override (or a plugin talking about colors) may use.
 /// CSS variables the palette derives from the color tokens (not settable; design plan 2.3).
@@ -70,10 +80,10 @@ pub enum ThemeSetting {
 #[derive(Debug, Clone, Default, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ThemeTable {
-    /// Theme name or `auto` (missing = `dark`).
+    /// Theme name or `auto` (missing = `kaihuman`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
-    /// With `auto`: the theme for a dark system (default `dark`).
+    /// With `auto`: the theme for a dark system (default `kaihuman`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dark: Option<String>,
     /// With `auto`: the theme for a light system (default `light`).
@@ -131,6 +141,15 @@ pub enum Density {
     Comfortable,
 }
 
+/// `look`: row structure. `card` = inset rounded rows with icon tiles and a filled mode chip;
+/// `flat` = full-bleed rows, a full-height selection bar, no tiles, an uppercase crumb.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Look {
+    #[default]
+    Card,
+    Flat,
+}
+
 /// Validated `[theme.overrides]`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Overrides {
@@ -145,6 +164,7 @@ pub struct Overrides {
     pub density: Option<Density>,
     /// Panel background opacity (0.3..=1).
     pub opacity: Option<f32>,
+    pub look: Option<Look>,
 }
 
 /// `#rgb`, `#rrggbb` or `#rrggbbaa`.
@@ -227,6 +247,11 @@ pub fn parse_overrides(map: &BTreeMap<String, toml::Value>) -> (Overrides, Vec<S
                 Some("comfortable") => o.density = Some(Density::Comfortable),
                 _ => problems
                     .push("theme.overrides.density: want compact, normal or comfortable".into()),
+            },
+            "look" => match v.as_str() {
+                Some("card") => o.look = Some(Look::Card),
+                Some("flat") => o.look = Some(Look::Flat),
+                _ => problems.push("theme.overrides.look: want card or flat".into()),
             },
             "blur" => problems.push(
                 "theme.overrides.blur: not supported (background blur is up to the compositor)"
@@ -321,7 +346,7 @@ mod tests {
     use super::*;
     use crate::settings::Settings;
 
-    const KNOWN: &[&str] = &["dark", "light", "midnight", "pastel"];
+    const KNOWN: &[&str] = &["dark", "kaihuman", "light", "midnight", "pastel"];
 
     fn setting(toml: &str) -> ThemeSetting {
         Settings::parse(toml).unwrap().theme.unwrap()
@@ -343,7 +368,7 @@ mod tests {
             let s = Settings::parse(&format!("terminal = \"foot\"\n{bad}")).unwrap();
             assert_eq!(s.terminal.as_deref(), Some("foot"));
             let (n, p) = pick_name(s.theme.as_ref(), KNOWN, || None);
-            assert_eq!(n, "dark");
+            assert_eq!(n, DEFAULT_DARK);
             assert!(p[0].contains("theme: want"), "{p:?}");
         }
         // Round trip (the CLI rewrites palette.toml).
@@ -384,6 +409,7 @@ font = "Inter, sans-serif"
 font_size = 16
 density = "compact"
 opacity = 0.9
+look = "flat"
 blur = 10
 shadow = 1
 "##,
@@ -396,41 +422,47 @@ shadow = 1
         assert_eq!(o.font_size, Some(16.0));
         assert_eq!(o.density, Some(Density::Compact));
         assert_eq!(o.opacity, Some(0.9));
+        assert_eq!(o.look, Some(Look::Flat));
         let p = p.join("\n");
         for want in ["overrides.bg", "radius", "blur", "unknown token"] {
             assert!(p.contains(want), "{want}: {p}");
         }
         let (_, p) = parse_overrides(&setting(
-            "[theme.overrides]\nfont = \"x;}*{color:red\"\ndensity = \"huge\"\nfont_size = \"big\"\n",
+            "[theme.overrides]\nfont = \"x;}*{color:red\"\ndensity = \"huge\"\nfont_size = \"big\"\nlook = \"round\"\n",
         )
         .overrides()
         .unwrap()
         .clone());
-        assert_eq!(p.len(), 3, "{p:?}");
+        assert_eq!(p.len(), 4, "{p:?}");
+        assert!(
+            p.iter().any(|l| l.contains("look: want card or flat")),
+            "{p:?}"
+        );
     }
 
     #[test]
     fn name_choice_auto_and_fallback() {
         let never = || -> Option<bool> { panic!("asked the system for a fixed name") };
-        assert_eq!(pick_name(None, KNOWN, never).0, "dark");
+        assert_eq!(DEFAULT_DARK, "kaihuman");
+        assert_eq!(pick_name(None, KNOWN, never).0, "kaihuman");
         let s = setting("theme = \"Midnight\"");
         assert_eq!(
             pick_name(Some(&s), KNOWN, never),
             ("midnight".into(), vec![])
         );
         let (n, p) = pick_name(Some(&setting("theme = \"nope\"")), KNOWN, never);
-        assert_eq!(n, "dark");
+        assert_eq!(n, "kaihuman");
         assert!(p[0].contains("unknown"), "{p:?}");
         let auto = setting("theme = \"auto\"");
         assert_eq!(pick_name(Some(&auto), KNOWN, || Some(false)).0, "light");
-        assert_eq!(pick_name(Some(&auto), KNOWN, || Some(true)).0, "dark");
-        assert_eq!(pick_name(Some(&auto), KNOWN, || None).0, "dark");
+        assert_eq!(pick_name(Some(&auto), KNOWN, || Some(true)).0, "kaihuman");
+        assert_eq!(pick_name(Some(&auto), KNOWN, || None).0, "kaihuman");
         let pair = setting("[theme]\nname = \"auto\"\ndark = \"midnight\"\nlight = \"pastel\"\n");
         assert_eq!(pick_name(Some(&pair), KNOWN, || Some(true)).0, "midnight");
         assert_eq!(pick_name(Some(&pair), KNOWN, || Some(false)).0, "pastel");
         // Overrides only: the default theme.
         let only = setting("[theme.overrides]\naccent = \"#123\"\n");
-        assert_eq!(pick_name(Some(&only), KNOWN, never).0, "dark");
+        assert_eq!(pick_name(Some(&only), KNOWN, never).0, "kaihuman");
     }
 
     #[test]
@@ -454,6 +486,6 @@ shadow = 1
         assert_eq!(scheme_from(None, None, None, Some("Dark\n")), Some(true));
         assert_eq!(scheme_from(None, Some("''"), None, None), None);
         assert_eq!(scheme_from(None, None, None, None), None);
-        assert_eq!(tokens().count(), 21);
+        assert_eq!(tokens().count(), 22);
     }
 }

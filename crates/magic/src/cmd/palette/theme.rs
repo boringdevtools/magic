@@ -7,10 +7,12 @@ use palette_core::paths::Paths;
 
 use super::market::{coded, load_settings, save_settings};
 
-/// Theme names `set` accepts: `auto` plus the cascivo themes.
+/// Theme names `set` accepts: `auto`, the cascivo themes and the palette's own
+/// (`palette_core::theme::EXTRA_THEMES`, e.g. the default `kaihuman`).
 pub fn names() -> Vec<&'static str> {
     std::iter::once(palette_core::theme::AUTO)
         .chain(cascivo_tui::Theme::names().iter().copied())
+        .chain(palette_core::theme::EXTRA_THEMES.iter().copied())
         .collect()
 }
 
@@ -43,7 +45,7 @@ pub fn set(t: &mut toml::Table, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `list` lines: `* name` for the current one (default `dark`).
+/// `list` lines: `* name` for the current one (default `kaihuman`).
 pub fn list_lines(t: &toml::Table) -> Vec<String> {
     let cur = current(t).unwrap_or_else(|| palette_core::theme::DEFAULT_DARK.into());
     names()
@@ -82,6 +84,10 @@ mod tests {
         let mut t = table("terminal = \"foot\"\n");
         set(&mut t, "Midnight").unwrap();
         assert_eq!(current(&t).as_deref(), Some("midnight"));
+        set(&mut t, "kaihuman").unwrap();
+        assert_eq!(current(&t).as_deref(), Some("kaihuman"));
+        set(&mut t, "Midnight").unwrap();
+        assert_eq!(current(&t).as_deref(), Some("midnight"));
         let mut t = table("[theme]\nname = \"dark\"\n[theme.overrides]\naccent = \"#f00\"\n");
         set(&mut t, "auto").unwrap();
         let s = toml::to_string(&t).unwrap();
@@ -95,8 +101,10 @@ mod tests {
     #[test]
     fn list_marks_current() {
         let l = list_lines(&table(""));
-        assert!(l.contains(&"* dark".to_string()) && l.contains(&"  auto".to_string()));
-        assert_eq!(l.len(), cascivo_tui::Theme::names().len() + 1);
+        assert!(l.contains(&"* kaihuman".to_string()) && l.contains(&"  auto".to_string()));
+        assert!(l.contains(&"  dark".to_string()));
+        assert_eq!(l.len(), cascivo_tui::Theme::names().len() + 2);
+        assert_eq!(l.len(), 14, "auto + 13 themes");
         let l = list_lines(&table("theme = \"warm\""));
         assert!(l.contains(&"* warm".to_string()));
     }
