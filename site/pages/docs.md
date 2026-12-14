@@ -468,6 +468,8 @@ magic palette edit --wait --title Commit "$f"  # blocks until the window closes
 
 kaihuman (`kaihuman-hq/kaihuman`) keeps todos, ideas, bookmarks, prompts and braindumps in a GitHub repository. It ships its own CLI, `kh`, and an exec plugin that starts `kh palette serve`. Needs `git` and the GitHub CLI `gh`. Docs for `kh`: [kaihuman.com/docs/kh-cli](https://kaihuman.com/docs/kh-cli/).
 
+Not released yet: `kh`, the plugin and the marketplace index land with kaihuman pull request [#239](https://github.com/kaihuman-hq/kaihuman/pull/239). Until it is merged and a `kh-v…` release exists, `install.sh` installs the `kaihuman` TUI instead of `kh`, the docs page and guide links are not live, and `marketplace add` answers `no palette-index.toml in the marketplace`; build `kh` from that branch with `cargo install --locked --path apps/kh` in a clone.
+
 ```sh
 curl -fsSL https://magic.boringdevtools.com/install.sh | sh
 cargo install --locked --git https://github.com/boringdevtools/magic magic-palette
@@ -483,10 +485,10 @@ magic palette open kaihuman.braindump    # bind this and `magic palette toggle` 
 ```
 
 ```cv
-structured-list Prefix,Mode | b,bookmarks | p,prompts | r,repositories | g,GitHub search | gw,GitHub work | f,repo files | x,commands | d,braindumps | q,capture | j,business (also in the root search) | id,ideas
+structured-list Prefix,Mode | b,bookmarks (also in the root search) | p,prompts | r,repositories | g,GitHub search | gw,GitHub work | f,repo files | x,commands | d,braindumps | q,capture | j,business (also in the root search) | id,ideas
 ```
 
-Global actions (`Ctrl+K`): add a note, switch repository, sync with GitHub, open the console, check the GitHub login (`gh`). The marketplace works once kaihuman pull request [#239](https://github.com/kaihuman-hq/kaihuman/pull/239) is merged; before that `marketplace add` answers `no palette-index.toml in the marketplace`. magic also bundles a `kaihuman` plugin with the same prefixes: enable only one. More: [palette-guide.md](https://github.com/kaihuman-hq/kaihuman/blob/main/doc/palette-guide.md).
+Global actions (`Ctrl+K`): add a note, switch repository, sync with GitHub, open the console, check the GitHub login (`gh`). magic also bundles a `kaihuman` plugin with the same prefixes: enable only one. More: [palette-guide.md](https://github.com/kaihuman-hq/kaihuman/blob/main/doc/palette-guide.md).
 
 ### Write your own plugin
 
@@ -496,7 +498,7 @@ A plugin is a folder with a `plugin.toml`. Contract for agents and people: [AGEN
 structured-list Runtime,Use it for,You write | declarative,search links and fixed lists,TOML only; no process | exec,anything computed,any language; JSON lines on stdin and stdout | base mode,built-in modes of the palette,Rust inside the magic repository only
 ```
 
-A minimal exec plugin (from `docs/plugins/examples/stamp`):
+A minimal exec plugin (a shortened `docs/plugins/examples/stamp`):
 
 ```toml
 # stamp/plugin.toml
@@ -529,7 +531,7 @@ while IFS= read -r line; do
     printf '{"type":"items","id":%s,"items":[{"id":"iso","title":"%s","subtitle":"ISO 8601, UTC","copy":"%s"}],"more":false}\n' \
       "$(msg_id "$line")" "$now" "$now" ;;
   *'"type":"shutdown"'*) exit 0 ;;
-  *'"type":"event"'* | *'"type":"cancel"'*) ;;
+  *'"type":"event"'* | *'"type":"effect_result"'* | *'"type":"cancel"'* | *'"type":"editor"'*) ;;
   *) printf '{"type":"done","id":%s}\n' "$(msg_id "$line")" ;;
   esac
 done
@@ -537,21 +539,21 @@ done
 
 Every request with an `id` gets exactly one final answer; stdout carries protocol lines only, stderr goes to `daemon.log`. Check the manifest with `magic palette plugin lint stamp` (prints `ok`).
 
-Test locally with a throwaway home and a `file://` marketplace (a git repo with `palette-index.toml` at its root; `MAGIC_TEACH_ALLOW_FILE=1` allows local paths):
+Test locally with a throwaway home and a `file://` marketplace: a git repo with `palette-index.toml` (below) at its root, its `sha256` set to the value `magic palette plugin lint .` prints. `MAGIC_TEACH_ALLOW_FILE=1` allows local paths; the commit runs before `HOME` changes, so git still finds your name:
 
 ```sh
 T=$(mktemp -d)
-export HOME=$T/home XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state XDG_CACHE_HOME=$T/cache
-export MAGIC_TEACH_ALLOW_FILE=1
 mkdir $T/market && cp -a stamp palette-index.toml $T/market/
 git -C $T/market init -q -b main && git -C $T/market add -A && git -C $T/market commit -qm init
+export HOME=$T/home XDG_CONFIG_HOME=$T/cfg XDG_DATA_HOME=$T/data XDG_STATE_HOME=$T/state XDG_CACHE_HOME=$T/cache
+export MAGIC_TEACH_ALLOW_FILE=1
 magic palette marketplace add file://$T/market --yes
 magic palette plugin install stamp --yes
 magic palette plugin enable stamp
 magic palette query --plugins=all --mode ts     # rows of the mode, no UI
 ```
 
-After an edit: commit in the marketplace repo, then `magic palette plugin update stamp --yes`.
+After an edit: copy it into `$T/market`, run `magic palette plugin lint .` there and put the printed `sha256` into the index, commit, then `magic palette plugin update stamp --yes` (a stale hash stops it with exit 4).
 
 Publish by pushing the repository. `palette-index.toml` lists each plugin; `name`, `version`, `summary` and `runtime` must equal the manifest:
 
@@ -565,10 +567,10 @@ path = "stamp"
 runtime = "exec"
 summary = "The current time, Enter copies"
 version = "0.1.0"
-sha256 = "<64 hex>"    # sha256 of the plugin directory
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"    # any 64 hex digits, then the value lint prints
 ```
 
-`magic palette plugin lint .` in the repository prints the correct `sha256` when the index is stale (exit 4); re-hash after every change. Users then run `magic palette marketplace add owner/repo` and `magic palette plugin install stamp`. See [publishing.md](https://github.com/boringdevtools/magic/blob/main/docs/plugins/publishing.md) and [testing.md](https://github.com/boringdevtools/magic/blob/main/docs/plugins/testing.md).
+`magic palette plugin lint .` in the repository prints the correct `sha256` when the index holds a different one (exit 4; a value that is not 64 hex digits is only an error, exit 1); re-hash after every change. Users then run `magic palette marketplace add owner/repo` and `magic palette plugin install stamp`. See [publishing.md](https://github.com/boringdevtools/magic/blob/main/docs/plugins/publishing.md) and [testing.md](https://github.com/boringdevtools/magic/blob/main/docs/plugins/testing.md).
 
 <a id="storage"></a>
 

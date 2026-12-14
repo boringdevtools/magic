@@ -229,6 +229,9 @@ html { scroll-padding-top: calc(var(--mg-nav-h) + 1rem); }
 }
 .mg-doc pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 .mg-doc .cv-structured-list-list { margin-block: var(--cascivo-space-4); overflow-x: auto; }
+/* long paths wrap instead of widening the page or the table at 390 px */
+.mg-doc .cv-structured-list-headerCell, .mg-doc .cv-structured-list-cell { min-width: 0; overflow-wrap: anywhere; }
+.mg-doc :not(pre) > code { overflow-wrap: anywhere; }
 
 /* footer */
 .mg-footer { border-top: 1px solid var(--cascivo-color-border); padding-block: var(--cascivo-space-8); }
