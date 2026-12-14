@@ -9,7 +9,7 @@ use tempfile::TempDir;
 
 use crate::common::{code, err, out};
 
-const AGENT: &str = "Before using an unfamiliar CLI or API, run \"magic teach <tool>\" once; exit 3 = no doc, use --help.\n";
+const AGENT: &str = "Before using an unfamiliar CLI or API, run \"magic teach <tool>\" once; exit 3 = no doc, use --help. To write a doc: \"magic teach guide\".\n";
 
 fn fixture(rel: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -257,7 +257,10 @@ fn lint_all_and_file() {
         "{e}"
     );
     assert!(
-        e.contains(&format!("{}: error: ", w.overlay_path("ghost").display())),
+        e.contains(&format!(
+            "{}: warning: no doc ghost found; checked shape only",
+            w.overlay_path("ghost").display()
+        )),
         "{e}"
     );
     // explicit file

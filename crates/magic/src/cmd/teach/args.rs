@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use super::types::Section;
 
 pub const USAGE: &str = "usage: magic teach <tool>[@market] [--section vars|auth|tasks|gotchas|output|commands|endpoints]
-       magic teach list | search <q> | lint [file] | trust [--revoke] | agent | -h|--help
+       magic teach list | search <q> | lint [file] | trust [--revoke] | agent | guide | -h|--help
        magic teach marketplace add <git-url|owner/repo> [--name N] [--ref R] [--yes] | list | remove <name>
        magic teach install <tool>[@market][#<sha40>] [--yes] | update [tool] [--yes] | remove <tool>[@market]
        magic teach index [dir]
@@ -26,6 +26,7 @@ pub enum Action {
         revoke: bool,
     },
     Agent,
+    Guide,
     Help,
     MarketAdd {
         url: String,
@@ -66,6 +67,7 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
         "-h" | "--help" => no_more(rest, Action::Help),
         "list" => no_more(rest, Action::List),
         "agent" => no_more(rest, Action::Agent),
+        "guide" => no_more(rest, Action::Guide),
         "search" => {
             let (pos, _) = scan(rest, &[])?;
             Ok(Action::Search(one(&pos, "search", "<q>")?))
@@ -324,6 +326,7 @@ mod tests {
     fn simple_commands() {
         assert_eq!(p("list"), Ok(Action::List));
         assert_eq!(p("agent"), Ok(Action::Agent));
+        assert_eq!(p("guide"), Ok(Action::Guide));
         assert_eq!(p("-h"), Ok(Action::Help));
         assert_eq!(p("--help"), Ok(Action::Help));
         assert_eq!(p("x -h"), Ok(Action::Help));
@@ -427,6 +430,8 @@ mod tests {
             "@m",
             "list extra",
             "agent now",
+            "guide now",
+            "guide --help x",
             "-h extra",
             "search",
             "search a b",

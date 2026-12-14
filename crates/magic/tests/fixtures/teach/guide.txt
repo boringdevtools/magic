@@ -1,0 +1,91 @@
+# magic teach guide: writing a tool doc
+
+A doc is one TOML file (schema 1) that teaches an agent a CLI or HTTP API: auth, local
+values, tasks, gotchas. `magic teach <tool>` prints it. Docs hold no secrets, only var names.
+
+## Files
+- Local doc:       $XDG_CONFIG_HOME/magic/teach/docs/<tool>.toml
+- User overlay:    $XDG_CONFIG_HOME/magic/teach/overlays/<tool>.toml
+- Project overlay: .magic/teach/<tool>.toml (ignored until `magic teach trust`)
+- Marketplace repo (git): docs/<tool>.toml, overlays/<tool>.toml, teach-index.toml
+
+## Doc schema (* = required)
+top: schema* name* kind* summary* doc_version* tool_version var auth task gotcha output command api endpoint
+[auth] steps check
+[output] json_flag errors paging
+[api] base_url* auth* token_var*
+[[var]] name* description* example default secret kind
+[[task]] title* run* parse
+[[gotcha]] text*
+[[command]] name* summary*
+[[endpoint]] method* path* summary*
+Unknown keys are lint warnings. `name` must equal the file stem; doc_version >= 1.
+Reserved names (subcommands): list search lint trust agent marketplace install update remove index new guide help
+
+## Caps and rules
+- File at most 12 KiB. Entries: var 12, list var 4, task 15, gotcha 10, auth.steps 6, command 40, endpoint 40.
+- Every string: one line, at most 300 bytes, no control, bidi or zero-width characters.
+- No `TODO` in any string. No backtick in auth.steps, auth.check, output.json_flag, task run/parse.
+- doc name: [a-z0-9][a-z0-9-]{0,39}. var name: [a-z][a-z0-9_]{0,31}, unique.
+- var default / plain overlay value: [A-Za-z0-9._:/@+=,-]{1,128} (no spaces).
+
+## kind = "cli" | "api"
+- cli: may have [[command]] (at most 40); no [api], no [[endpoint]].
+- api: needs [api] and [[endpoint]] (at most 40); no [[command]].
+  api.base_url starts with https:// (no whitespace, quotes, backtick, $ or \).
+  api.auth = bearer | basic | header:<Name> (Name: [A-Za-z0-9-]).
+  api.token_var names a [[var]] with secret = true.
+  endpoint.method is one of GET POST PUT PATCH DELETE HEAD; endpoint.path starts with /.
+
+## Variables
+- {{var}} is substituted only in: auth.steps, auth.check, api.base_url, task run/parse,
+  gotcha text. Elsewhere it is a lint warning. Undeclared {{x}} is an error.
+- Local values come from overlays (market < user < project) or a var default; a secret shows as $ENV.
+- secret = true: no default; the overlay gives only a reference, never the value:
+    token = { env = "NAME" }   or   token = { ee = "file", env = "NAME" }
+  env matches [A-Z_][A-Z0-9_]*. Plain values starting with xoxp- xoxb- ghp_ github_pat_ sk- eyJ AKIA are rejected.
+- kind = "list" (default "string"): at most 4 per doc, not secret, no default,
+  never substituted ({{list}} is an error). Overlay value replaces lower scopes whole:
+    tenants = [ { name = "acme", value = "acme.eu.example.com", note = "read-only", env = "ACME_SECRET" } ]
+  at most 20 entries ([] = none); name [a-z0-9][a-z0-9._-]{0,39}, unique;
+  value plain charset, no token prefix; note at most 120 bytes; env a reference name.
+
+## Overlays (local values, extra tasks and gotchas; same format everywhere)
+[vars] sets declared vars only; [[task]] / [[gotcha]] add lines.
+At most 5 tasks and 5 gotchas per overlay.
+Scopes: market (from `install`) < user < project. For a var the highest scope wins; lists
+append in order doc, market, user, project. Project overlays need `magic teach trust`.
+Several marketplaces setting one var: the first in config order wins (`default` is last).
+
+## Minimal example (mytool.toml)
+  schema = 1
+  name = "mytool"
+  kind = "cli"
+  summary = "One line: what the tool does"
+  doc_version = 1
+
+  [[var]]
+  name = "region"
+  description = "Cloud region"
+  example = "eu-west-1"
+
+  [auth]
+  steps = ["Run mytool login once; it opens a browser."]
+  check = "mytool whoami"
+
+  [[task]]
+  title = "List items"
+  run = "mytool list --region {{region}}"
+
+  [[gotcha]]
+  text = "Pass --json for machine output; the default table is for humans."
+
+## Workflow
+1. magic teach new <tool> --from-help   (or --from-openapi <file|->) writes a draft; no TODO may stay
+2. edit the file; magic teach lint <file>   (errors exit 1; fix warnings too)
+3. magic teach <tool>   check the page
+Share: magic teach index (writes teach-index.toml) -> git push ->
+magic teach marketplace add <git-url> -> magic teach install <tool>@<market>
+
+## Exit codes
+0 ok, 1 error or lint failure, 2 usage, 3 no such doc (or overlay without its doc), 4 integrity
