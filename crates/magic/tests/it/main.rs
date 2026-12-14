@@ -3,6 +3,7 @@
 mod common;
 mod e2e;
 mod edit;
+mod eee;
 mod exec;
 mod key;
 mod migrate;
