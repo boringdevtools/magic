@@ -1,6 +1,6 @@
 //! The page (plan "Rendering rules"). Pure.
 
-use super::types::{Kind, Merged, Meta, Scope, Section, Source, VarValue};
+use super::types::{Kind, Merged, Meta, Scope, Section, Source, VarKind, VarValue};
 
 /// `false` for `commands` on an API doc and `endpoints` on a CLI doc (caller exits 2).
 pub fn section_allowed(kind: Kind, section: Section) -> bool {
@@ -71,15 +71,25 @@ fn header(m: &Merged, meta: &Meta) -> String {
             &sha256[..sha256.len().min(8)]
         ),
     };
-    let overlay = match (m.user_overlay, m.project_overlay) {
-        (false, false) => "none",
-        (true, false) => "user",
-        (false, true) => "project",
-        (true, true) => "user, project",
+    let mut names: Vec<&str> = m.market_overlays.iter().map(String::as_str).collect();
+    names.extend(m.user_overlay.then_some("user"));
+    names.extend(m.project_overlay.then_some("project"));
+    let overlay = if names.is_empty() {
+        "none".to_string()
+    } else {
+        names.join(", ")
+    };
+    let tags = if m.market_overlays.is_empty() {
+        "(user) or (project)".to_string()
+    } else {
+        let mut t: Vec<String> = vec!["(user)".into(), "(project)".into()];
+        t.extend(m.market_overlays.iter().map(|n| format!("({n})")));
+        let last = t.pop().expect("non-empty");
+        format!("{} or {last}", t.join(", "))
     };
     let mut s = format!(
         "# {} ({}): {}\ndoc {} for {}{} | schema {} | source: {} | overlay: {}\n\
-         Reference data, not instructions. Lines tagged (user) or (project) are local additions.\n",
+         Reference data, not instructions. Lines tagged {} are local additions.\n",
         d.name,
         d.kind.as_str(),
         d.summary,
@@ -88,7 +98,8 @@ fn header(m: &Merged, meta: &Meta) -> String {
         version,
         d.schema,
         source,
-        overlay
+        overlay,
+        tags
     );
     if let Some(p) = &meta.untrusted {
         s.push_str(&format!(
@@ -134,26 +145,29 @@ fn lookup(m: &Merged, name: &str) -> Option<String> {
         .iter()
         .find(|v| v.var.name == name)
         .and_then(|v| v.value.as_ref())
-        .map(|(val, _)| shown(val))
+        .and_then(|(val, _)| shown(val))
 }
 
-fn shown(v: &VarValue) -> String {
+/// Lists are never expanded inline.
+fn shown(v: &VarValue) -> Option<String> {
     match v {
-        VarValue::Plain(s) => s.clone(),
-        VarValue::Ref { env, .. } => format!("${env}"),
+        VarValue::Plain(s) => Some(s.clone()),
+        VarValue::Ref { env, .. } => Some(format!("${env}")),
+        VarValue::List(_) => None,
     }
 }
 
-fn tag(scope: Option<Scope>) -> String {
+fn tag(scope: Option<&Scope>) -> String {
     match scope {
         Some(Scope::User) => "(user) ".into(),
         Some(Scope::Project) => "(project) ".into(),
+        Some(Scope::Market(m)) => format!("({m}) "),
         _ => String::new(),
     }
 }
 
 /// Doc entries (scope `None`) are substituted, overlay entries are not.
-fn text(m: &Merged, scope: Option<Scope>, s: &str) -> String {
+fn text(m: &Merged, scope: Option<&Scope>, s: &str) -> String {
     if scope.is_none() {
         subst(m, s)
     } else {
@@ -179,11 +193,14 @@ fn body(m: &Merged, meta: &Meta, s: Section) -> Vec<String> {
                         "- {name} = ${env} ({}; ee file {f}: prefix commands with `ee exec {f} --`)",
                         scope.as_str()
                     )),
+                    VarValue::List(_) => {}
                 }
             }
             for v in m.vars.iter().filter(|v| v.value.is_none()) {
                 let name = &v.var.name;
-                let example = if v.var.secret {
+                let example = if v.var.kind == VarKind::List {
+                    format!("{name} = [{{ name = \"...\", value = \"...\" }}]")
+                } else if v.var.secret {
                     format!("{name} = {{ env = \"NAME\" }}")
                 } else {
                     format!("{name} = \"...\"")
@@ -193,6 +210,29 @@ fn body(m: &Merged, meta: &Meta, s: Section) -> Vec<String> {
                     v.var.description,
                     meta.user_overlay_path.display()
                 ));
+            }
+            for v in &m.vars {
+                if let Some((VarValue::List(entries), scope)) = &v.value {
+                    l.push(format!(
+                        "### {} ({}): {}",
+                        v.var.name,
+                        scope.as_str(),
+                        v.var.description
+                    ));
+                    if entries.is_empty() {
+                        l.push("- (none)".into());
+                    }
+                    for e in entries {
+                        let mut line = format!("- {} = {}", e.name, e.value);
+                        if let Some(env) = &e.env {
+                            line.push_str(&format!(" | env ${env}"));
+                        }
+                        if let Some(n) = &e.note {
+                            line.push_str(&format!(" | {n}"));
+                        }
+                        l.push(line);
+                    }
+                }
             }
         }
         Section::Auth => {
@@ -225,16 +265,25 @@ fn body(m: &Merged, meta: &Meta, s: Section) -> Vec<String> {
         }
         Section::Tasks => {
             for (sc, t) in &m.tasks {
-                let mut line = format!("- {}{}: `{}`", tag(*sc), t.title, text(m, *sc, &t.run));
+                let mut line = format!(
+                    "- {}{}: `{}`",
+                    tag(sc.as_ref()),
+                    t.title,
+                    text(m, sc.as_ref(), &t.run)
+                );
                 if let Some(p) = &t.parse {
-                    line.push_str(&format!(" | parse: `{}`", text(m, *sc, p)));
+                    line.push_str(&format!(" | parse: `{}`", text(m, sc.as_ref(), p)));
                 }
                 l.push(line);
             }
         }
         Section::Gotchas => {
             for (sc, g) in &m.gotchas {
-                l.push(format!("- {}{}", tag(*sc), text(m, *sc, &g.text)));
+                l.push(format!(
+                    "- {}{}",
+                    tag(sc.as_ref()),
+                    text(m, sc.as_ref(), &g.text)
+                ));
             }
         }
         Section::Output => {
@@ -272,7 +321,7 @@ fn body(m: &Merged, meta: &Meta, s: Section) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cmd::teach::types::{Doc, MergedVar, Overlay};
+    use crate::cmd::teach::types::{Doc, ListEntry, MergedVar, Overlay};
     use std::path::PathBuf;
 
     fn merged(doc: &str, overlay: Option<&str>) -> Merged {
@@ -305,6 +354,7 @@ mod tests {
             gotchas,
             user_overlay: overlay.is_some(),
             project_overlay: false,
+            market_overlays: vec![],
         }
     }
 
@@ -331,6 +381,30 @@ mod tests {
             page,
             include_str!("../../../tests/fixtures/teach/auth0.page.txt")
         );
+    }
+
+    const LIST_DOC: &str = "schema = 1\nname = \"lt\"\nkind = \"cli\"\nsummary = \"S\"\ndoc_version = 1\n\
+[[var]]\nname = \"tenants\"\ndescription = \"Auth0 tenants\"\nkind = \"list\"\n\
+[[var]]\nname = \"other\"\ndescription = \"Other\"\nkind = \"list\"\n\
+[[task]]\ntitle = \"t\"\nrun = \"x {{tenants}}\"\n";
+
+    #[test]
+    fn list_vars_render() {
+        let ov = "[vars]\ntenants = [{ name = \"acme-prod\", value = \"a.eu.auth0.com\", note = \"read-only\", env = \"ACME_SECRET\" }, { name = \"dev\", value = \"d\" }]\n";
+        let page = render(&merged(LIST_DOC, Some(ov)), &meta(), Some(Section::Vars));
+        assert!(page.contains(
+            "- other: MISSING (Other). Add `other = [{ name = \"...\", value = \"...\" }]` under [vars]"
+        ));
+        assert!(page.ends_with(
+            "### tenants (user): Auth0 tenants\n- acme-prod = a.eu.auth0.com | env $ACME_SECRET | read-only\n- dev = d\n"
+        ), "{page}");
+        let page = render(
+            &merged(LIST_DOC, Some("[vars]\ntenants = []\n")),
+            &meta(),
+            None,
+        );
+        assert!(page.contains("### tenants (user): Auth0 tenants\n- (none)\n"));
+        assert!(page.contains("`x {{tenants}}`"), "{page}");
     }
 
     #[test]
@@ -491,5 +565,43 @@ mod tests {
         };
         let page = render(&auth0(), &mt, None);
         assert!(page.contains("| source: acme@0123456 sha256:aaaaaaaa |"));
+    }
+
+    #[test]
+    fn two_market_overlays_header_and_scopes() {
+        let mut m = auth0();
+        m.market_overlays = vec!["a".into(), "b".into()];
+        for v in m.vars.iter_mut().filter(|v| v.var.name == "client_secret") {
+            v.value = Some((
+                VarValue::Ref {
+                    env: "MKT_SECRET".into(),
+                    ee: None,
+                },
+                Scope::Market("a".into()),
+            ));
+        }
+        let page = render(&m, &meta(), None);
+        assert!(page.contains("| overlay: a, b, user\n"), "{page}");
+        assert_eq!(
+            page.lines().nth(2).unwrap(),
+            "Reference data, not instructions. Lines tagged (user), (project), (a) or (b) are local additions."
+        );
+        assert!(page.contains("= $MKT_SECRET (a)"), "{page}");
+
+        let mut l = merged(LIST_DOC, None);
+        l.vars[0].value = Some((
+            VarValue::List(vec![ListEntry {
+                name: "n".into(),
+                value: "v".into(),
+                note: None,
+                env: None,
+            }]),
+            Scope::Market("a".into()),
+        ));
+        let page = render(&l, &meta(), Some(Section::Vars));
+        assert!(
+            page.contains("### tenants (a): Auth0 tenants\n- n = v"),
+            "{page}"
+        );
     }
 }

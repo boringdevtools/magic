@@ -277,6 +277,7 @@ pub fn convert(
             example: None,
             default: None,
             secret: true,
+            kind: Default::default(),
         }],
         auth: None,
         tasks: vec![],
