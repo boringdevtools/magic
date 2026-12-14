@@ -7,7 +7,7 @@ mod cli;
 mod crypt;
 pub(crate) mod diag;
 mod edit;
-mod emit;
+pub(crate) mod emit;
 mod exec;
 mod key;
 mod keycmd;
@@ -46,7 +46,8 @@ use crate::tui::{
     tty_message,
 };
 use cli::{Command, FromSrc, KeyCmd};
-use emit::{EeError, Exit, Wrap};
+use emit::Wrap;
+pub(crate) use emit::{EeError, Exit};
 use key::MasterKey;
 use store::{Config, Entry, FailPoint, Kind, Paths};
 use unlock::{Prompt, TtyPrompt};
@@ -528,20 +529,33 @@ fn unlock_keys(ctx: &Ctx, prompt: &dyn Prompt) -> Result<Vec<MasterKey>, EeError
         ctx.cfg.keyid.as_deref(),
         ctx.cfg.cache_ttl_min,
     )
-    .map_err(|e| {
-        let code = match e {
-            unlock::UnlockError::Locked { .. } => Exit::Locked,
-            unlock::UnlockError::Stopped { .. } => Exit::Error,
-        };
-        EeError::new(code, e.to_string())
-    })
+    .map_err(unlock_error)
+}
+
+/// Locked = exit 3; a broken source that stops the chain = exit 1.
+fn unlock_error(e: unlock::UnlockError) -> EeError {
+    let code = match e {
+        unlock::UnlockError::Locked { .. } => Exit::Locked,
+        unlock::UnlockError::Stopped { .. } => Exit::Error,
+    };
+    EeError::new(code, e.to_string())
 }
 
 /// Decrypts the stored file of `name` with the unlocked keys.
 fn open_entry(ctx: &Ctx, name: &str, prompt: &dyn Prompt) -> Result<Zeroizing<Vec<u8>>, EeError> {
     let bytes = fs::read(ctx.paths.store.join(format!("{name}.age"))).map_err(err_io)?;
     let keys = unlock_keys(ctx, prompt)?;
-    match crypt::open(name, &bytes, &keys) {
+    open_with(ctx, name, &bytes, &keys)
+}
+
+/// Decrypts `bytes` (the stored file of `name`) with `keys`.
+fn open_with(
+    ctx: &Ctx,
+    name: &str,
+    bytes: &[u8],
+    keys: &[MasterKey],
+) -> Result<Zeroizing<Vec<u8>>, EeError> {
+    match crypt::open(name, bytes, keys) {
         Ok((content, _)) => Ok(content),
         Err(e) => {
             let msg = unlock::explain(&e, &ctx.store_key_id(), &keys[0].id());
@@ -692,17 +706,116 @@ fn new_from(ctx: &mut Ctx, name: &str, src: &FromSrc, prompt: &dyn Prompt) -> Re
         FromSrc::File(f) => fs::File::open(f).and_then(|f| f.take(limit).read_to_end(&mut content)),
     }
     .map_err(err_io)?;
-    let keys = unlock_keys(ctx, prompt)?;
+    seal_new(ctx, name, &content, &|c| unlock_keys(c, prompt))?;
+    eprintln!("created {name}");
+    Ok(())
+}
+
+/// How `read_secret_in` / `write_secret_in` get the keys (tests inject a chain).
+type Unlocker<'a> = &'a dyn Fn(&Ctx) -> Result<Vec<MasterKey>, EeError>;
+
+/// The tail of `ee new`: unlock, lock the name, refuse an existing file, seal,
+/// write atomically, record the key id.
+fn seal_new(ctx: &mut Ctx, name: &str, content: &[u8], keys: Unlocker) -> Result<(), EeError> {
+    let keys = keys(ctx)?;
     let _lock = store::lock(&ctx.paths.store, name)
         .map_err(|e| EeError::new(Exit::Error, format!("{name}: {e}")))?;
     let file = format!("{name}.age");
     if ctx.paths.store.join(&file).exists() {
         return Err(EeError::new(Exit::Error, format!("{name} already exists")));
     }
-    let sealed = crypt::seal(name, &content, &keys[0])?;
+    let sealed = crypt::seal(name, content, &keys[0])?;
     store::atomic_write(&ctx.paths.store, &file, &sealed, FailPoint::None).map_err(err_io)?;
     record_key_id(ctx, &keys[0]);
-    eprintln!("created {name}");
+    Ok(())
+}
+
+/// `ee decrypt` without stdout: the plain content of the stored file `name`.
+fn read_secret_in(ctx: &Ctx, name: &str, keys: Unlocker) -> Result<Zeroizing<Vec<u8>>, EeError> {
+    if !cli::name_ok(name) {
+        return Err(EeError::new(Exit::Usage, format!("invalid name {name:?}")));
+    }
+    match ctx.entry(name).map(|e| e.kind) {
+        None => Err(EeError::new(
+            Exit::Error,
+            format!("no env file named {name:?}"),
+        )),
+        Some(Kind::Plain) => Err(EeError::new(
+            Exit::Error,
+            format!("{name} is not encrypted (run ee migrate)"),
+        )),
+        Some(Kind::Age) => {
+            let bytes = fs::read(ctx.paths.store.join(format!("{name}.age"))).map_err(err_io)?;
+            let keys = keys(ctx)?;
+            open_with(ctx, name, &bytes, &keys)
+        }
+    }
+}
+
+/// `ee new <name> --from` with `data` as the content; never overwrites.
+fn write_secret_in(ctx: &mut Ctx, name: &str, data: &[u8], keys: Unlocker) -> Result<(), EeError> {
+    if !cli::name_ok(name) || !store::new_target_name(name) {
+        return Err(EeError::new(Exit::Usage, format!("invalid name {name:?}")));
+    }
+    if ctx.entry(name).is_some() {
+        return Err(EeError::new(Exit::Error, format!("{name} already exists")));
+    }
+    seal_new(ctx, name, data, keys)
+}
+
+/// The store context `dispatch` builds: paths, mode 0700, stale temp sweep, config, entries.
+fn setup() -> Result<Ctx, EeError> {
+    let paths = Paths::from_env().ok_or_else(|| EeError::new(Exit::Error, "HOME is not set"))?;
+    store::ensure_store_mode(&paths.store).map_err(err_io)?;
+    let _ = store::sweep_tmp(&paths.store, Duration::from_secs(3600));
+    edit::wipe_stale_default();
+    let cfg = Config::load(&paths.store).map_err(|m| EeError::new(Exit::Error, m))?;
+    let (entries, warnings) = store::list(&paths.store).map_err(err_io)?;
+    for w in warnings {
+        eprintln!("warning: {w}");
+    }
+    let wrap = emit::wrap_state(
+        std::env::var("MAGIC_EE_WRAP").ok().as_deref(),
+        io::stdout().is_terminal(),
+    );
+    Ok(Ctx {
+        paths,
+        cfg,
+        entries,
+        wrap,
+    })
+}
+
+/// Plain content of the ee file `name` for other commands (`magic drive`), with the
+/// same refresh and unlock chain as `ee decrypt`. Locked key = `Exit::Locked` (3).
+/// Does not call `unlock::harden` (its umask 077 would leak into the caller's children).
+pub(crate) fn read_secret(name: &str) -> Result<Zeroizing<Vec<u8>>, EeError> {
+    #[allow(unused_mut)]
+    let mut ctx = setup()?;
+    #[cfg(feature = "onepassword")]
+    if sync::refresh(&ctx) {
+        ctx.reload();
+    }
+    read_secret_in(&ctx, name, &|c| unlock_keys(c, &TtyPrompt))
+}
+
+/// Stores `data` as the new ee file `name`, as `ee new <name> --from` does (key setup on a
+/// tty, refuses an existing file, auto-sync when `op.auto_sync` is on). Locked = exit 3.
+pub(crate) fn write_secret(name: &str, data: &[u8]) -> Result<(), EeError> {
+    let mut ctx = setup()?;
+    let prompt = TtyPrompt;
+    let os = keycmd::store_from_env();
+    keycmd::ensure_key(&mut ctx, &prompt, os.as_deref())?;
+    #[cfg(feature = "onepassword")]
+    let before = auto_on(&ctx).then(|| sync::snapshot(&ctx));
+    write_secret_in(&mut ctx, name, data, &|c| unlock_keys(c, &prompt))?;
+    #[cfg(feature = "onepassword")]
+    if let Some(before) = before {
+        ctx.reload();
+        if !sync::auto(&ctx, &sync::changed_names(&before, &sync::snapshot(&ctx))) {
+            sync::remind(&ctx);
+        }
+    }
     Ok(())
 }
 
@@ -760,25 +873,7 @@ fn not_implemented() -> EeError {
 }
 
 fn dispatch(cmd: Command) -> Result<Exit, EeError> {
-    let paths = Paths::from_env().ok_or_else(|| EeError::new(Exit::Error, "HOME is not set"))?;
-    store::ensure_store_mode(&paths.store).map_err(err_io)?;
-    let _ = store::sweep_tmp(&paths.store, Duration::from_secs(3600));
-    edit::wipe_stale_default();
-    let cfg = Config::load(&paths.store).map_err(|m| EeError::new(Exit::Error, m))?;
-    let (entries, warnings) = store::list(&paths.store).map_err(err_io)?;
-    for w in warnings {
-        eprintln!("warning: {w}");
-    }
-    let wrap = emit::wrap_state(
-        std::env::var("MAGIC_EE_WRAP").ok().as_deref(),
-        io::stdout().is_terminal(),
-    );
-    let mut ctx = Ctx {
-        paths,
-        cfg,
-        entries,
-        wrap,
-    };
+    let mut ctx = setup()?;
     let prompt = TtyPrompt;
     let interactive = interactive();
     #[cfg(feature = "onepassword")]
@@ -929,8 +1024,13 @@ fn auto_snapshot(cmd: &Command, ctx: &Ctx) -> Option<std::collections::BTreeMap<
             | Command::Migrate { .. }
             | Command::Key(KeyCmd::Rotate { .. })
     );
-    let on = op::OpSettings::from_config(ctx.cfg.op.as_ref()).is_ok_and(|s| s.auto_sync);
-    (writes && on).then(|| sync::snapshot(ctx))
+    (writes && auto_on(ctx)).then(|| sync::snapshot(ctx))
+}
+
+/// `op.auto_sync` is on in the store config.
+#[cfg(feature = "onepassword")]
+fn auto_on(ctx: &Ctx) -> bool {
+    op::OpSettings::from_config(ctx.cfg.op.as_ref()).is_ok_and(|s| s.auto_sync)
 }
 
 pub fn run(args: Vec<String>) -> Result<()> {
@@ -1043,5 +1143,89 @@ mod tests {
             Act::Preview
         );
         assert_eq!(key_action(&list, &right, None, true), Act::None);
+    }
+
+    /// Test key: bytes `[7; 32]` (same as `tests/it/common.rs`).
+    const TEST_KEY: &str = "EEK1A4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DQOBYHA4DUXMDP";
+
+    fn test_ctx(dir: &Path) -> Ctx {
+        let paths = Paths {
+            store: dir.join("store"),
+            data: dir.join("data"),
+        };
+        store::ensure_store_mode(&paths.store).unwrap();
+        let cfg = Config::load(&paths.store).unwrap();
+        Ctx {
+            paths,
+            cfg,
+            entries: vec![],
+            wrap: Wrap::V2,
+        }
+    }
+
+    /// The real unlock chain with only an env source over `env`.
+    fn env_unlock(env: Option<&'static str>) -> impl Fn(&Ctx) -> Result<Vec<MasterKey>, EeError> {
+        move |ctx: &Ctx| {
+            let src = unlock::EnvSource::new(move |k| {
+                (k == "MAGIC_EE_KEY")
+                    .then(|| env.map(str::to_string))
+                    .flatten()
+            });
+            unlock::unlock(&[&src], &unlock::NoCache, ctx.cfg.keyid.as_deref(), 0)
+                .map_err(unlock_error)
+        }
+    }
+
+    #[test]
+    fn secret_round_trip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx(tmp.path());
+        let keys = env_unlock(Some(TEST_KEY));
+        write_secret_in(&mut ctx, "drive-a", b"password=00\n", &keys).unwrap();
+        let file = ctx.paths.store.join("drive-a.age");
+        let raw = fs::read(&file).unwrap();
+        assert!(!raw.windows(11).any(|w| w == b"password=00"));
+        ctx.reload();
+        assert_eq!(ctx.entry("drive-a").map(|e| e.kind), Some(Kind::Age));
+        let back = read_secret_in(&ctx, "drive-a", &keys).unwrap();
+        assert_eq!(&back[..], b"password=00\n");
+        // like `ee new`: never overwrites
+        let e = write_secret_in(&mut ctx, "drive-a", b"x", &keys).unwrap_err();
+        assert_eq!(e.code, Exit::Error);
+        assert!(e.msg.contains("already exists"), "{}", e.msg);
+        assert_eq!(
+            &read_secret_in(&ctx, "drive-a", &keys).unwrap()[..],
+            b"password=00\n"
+        );
+    }
+
+    #[test]
+    fn secret_locked_is_exit_3() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx(tmp.path());
+        let e = write_secret_in(&mut ctx, "drive-a", b"x", &env_unlock(None)).unwrap_err();
+        assert_eq!((e.code, e.code.code()), (Exit::Locked, 3));
+        assert!(!ctx.paths.store.join("drive-a.age").exists());
+        write_secret_in(&mut ctx, "drive-a", b"x", &env_unlock(Some(TEST_KEY))).unwrap();
+        ctx.reload();
+        let e = read_secret_in(&ctx, "drive-a", &env_unlock(None)).unwrap_err();
+        assert_eq!(e.code.code(), 3);
+    }
+
+    #[test]
+    fn secret_missing_plain_and_bad_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = test_ctx(tmp.path());
+        let keys = env_unlock(Some(TEST_KEY));
+        let e = read_secret_in(&ctx, "drive-none", &keys).unwrap_err();
+        assert_eq!(e.code, Exit::Error);
+        fs::write(ctx.paths.store.join("drive-p"), "x=1\n").unwrap();
+        ctx.reload();
+        let e = read_secret_in(&ctx, "drive-p", &keys).unwrap_err();
+        assert!(e.msg.contains("not encrypted"), "{}", e.msg);
+        for bad in ["", ".x", "a/b", "ls"] {
+            let e = write_secret_in(&mut ctx, bad, b"x", &keys).unwrap_err();
+            assert_eq!(e.code, Exit::Usage, "{bad:?}");
+        }
     }
 }
