@@ -150,12 +150,23 @@ pub fn chrome_argv(
             .find(|b| which(b))?
             .to_string(),
     };
-    Some(vec![
-        bin,
-        format!("--profile-directory={chrome_profile}"),
-        url.into(),
-    ])
+    Some(
+        ["sh", "-c", DETACH]
+            .map(String::from)
+            .into_iter()
+            .chain([
+                bin,
+                format!("--profile-directory={chrome_profile}"),
+                url.into(),
+            ])
+            .collect(),
+    )
 }
+
+/// Starts `"$0" "$@"` detached (`setsid -f`, else a background subshell) so the host's
+/// `run_background` returns at once instead of waiting for the browser; the arguments are
+/// never part of the script.
+pub const DETACH: &str = r#"setsid -f "$0" "$@" >/dev/null 2>&1 || ("$0" "$@" >/dev/null 2>&1 &)"#;
 
 /// Cloud url for a session.
 pub fn cloud_url(repo: &str, prompt: &str) -> String {
@@ -256,7 +267,14 @@ mod tests {
         let has = |names: &'static [&'static str]| move |b: &str| names.contains(&b);
         assert_eq!(
             chrome_argv("https://u", "Profile 1", None, &has(&["chromium"])).unwrap(),
-            ["chromium", "--profile-directory=Profile 1", "https://u"]
+            [
+                "sh",
+                "-c",
+                DETACH,
+                "chromium",
+                "--profile-directory=Profile 1",
+                "https://u"
+            ]
         );
         assert_eq!(
             chrome_argv(
@@ -265,13 +283,54 @@ mod tests {
                 None,
                 &has(&["google-chrome-stable", "chromium"])
             )
-            .unwrap()[0],
+            .unwrap()[3],
             "google-chrome-stable"
         );
         assert_eq!(
-            chrome_argv("u", "D", Some("/opt/chrome"), &has(&[])).unwrap()[0],
+            chrome_argv("u", "D", Some("/opt/chrome"), &has(&[])).unwrap()[3],
             "/opt/chrome"
         );
         assert!(chrome_argv("u", "D", None, &has(&[])).is_none());
+    }
+
+    /// The host runs it as `bash -c <command_string>` and waits: it must return before a
+    /// long-running browser exits, and pass arguments through untouched.
+    #[cfg(unix)]
+    #[test]
+    fn chrome_command_detaches() {
+        let t = tempfile::tempdir().unwrap();
+        let out = t.path().join("args");
+        let bin = t.path().join("fake-chrome");
+        std::fs::write(
+            &bin,
+            format!(
+                "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}.tmp'; mv '{0}.tmp' '{0}'; sleep 5\n",
+                out.display()
+            ),
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let url = "https://x/?a=1&b='$(touch nope)'";
+        let argv = chrome_argv(url, "Profile 1", bin.to_str(), &|_| false).unwrap();
+        let start = std::time::Instant::now();
+        let st = std::process::Command::new("bash")
+            .args(["-c", &palette_core::fx::command_string(&argv)])
+            .current_dir(t.path())
+            .output()
+            .unwrap();
+        assert!(st.status.success());
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+        for _ in 0..50 {
+            if out.exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        assert_eq!(
+            std::fs::read_to_string(&out).unwrap(),
+            format!("--profile-directory=Profile 1\n{url}\n")
+        );
+        assert!(!t.path().join("nope").exists());
     }
 }

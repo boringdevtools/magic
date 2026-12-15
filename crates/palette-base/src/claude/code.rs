@@ -970,8 +970,8 @@ mod tests {
                 effect: Effect::RunBackground { argv, .. },
                 ..
             } => assert_eq!(
-                argv,
-                &[
+                argv[3..],
+                [
                     "chromium",
                     "--profile-directory=Profile 1",
                     "https://claude.ai/code?prompt=add+tests&repo=renamed/a&branch=main"
