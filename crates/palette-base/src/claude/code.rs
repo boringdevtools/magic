@@ -14,11 +14,18 @@
 //! `https://claude.ai/code?prompt=<q>&repo=<owner/name>&branch=main` (REF `claudeCodeUrl`) in
 //! the profile's `chrome_profile` (`<chrome> --profile-directory=<p> <url>`), else the default
 //! browser.
+//!
+//! Presets (`[[preset]]` in `claude.toml`, `palette_core::claude_conf::Preset`) lead `>c` and
+//! show in the main search: one Enter starts the session, the typed text (row id, after the
+//! preset name when the first word names it) is appended to the preset's `prompt`; nothing typed
+//! + `ask_text` = one text step. A preset problem is one row; the other presets still work.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-use palette_core::claude_conf::{ClaudeToml, Profile, effective};
+use palette_core::claude_conf::{
+    ClaudeToml, Preset, Profile, effective, expand_home, load_toml, toml_path,
+};
 use palette_core::modes::{ActionReq, Mode, ModeMeta, Query, Sink};
 use palette_core::proto::{Choice, Effect, Item, ItemAction, PromptStep, StepKind};
 use serde_json::{Value, json};
@@ -287,6 +294,124 @@ pub fn head_items(recent: &[Session], repos: &[String], query: &str) -> Vec<Item
     v
 }
 
+const PRESET: &str = "claude-code:p:";
+
+/// Row id of preset `name` with the text to append (kept in the id: actions carry no query).
+fn preset_id(name: &str, text: &str) -> String {
+    format!("{PRESET}{}", json!({"n": name, "t": text}))
+}
+
+fn preset_row(p: &Preset, text: &str, section: &str) -> Item {
+    let mut sub: Vec<String> = vec![if p.cloud() { "cloud" } else { "local" }.into()];
+    sub.extend(p.model.clone());
+    sub.extend(p.repo.clone());
+    let prompt = p.full_prompt(text);
+    if !prompt.is_empty() {
+        sub.push(prompt);
+    } else if p.ask_text {
+        sub.push("asks for the text".into());
+    }
+    Item {
+        id: preset_id(&p.name, text),
+        title: p.title.clone().unwrap_or_else(|| p.name.clone()),
+        subtitle: Some(sub.join(" · ")),
+        section: Some(section.into()),
+        score: Some(0.0),
+        ephemeral: true,
+        ..Item::default()
+    }
+}
+
+/// Preset rows. `>c` (`main` false): every preset; the one named by the first word comes first
+/// and gets the rest as its text, the others get the whole query. Main search: nothing while
+/// empty; the preset named by the first word (text = the rest), else presets whose name or title
+/// contains the query (no text).
+pub fn preset_items(presets: &[&Preset], query: &str, main: bool) -> Vec<Item> {
+    let q = query.trim();
+    let (first, rest) = q.split_once(char::is_whitespace).unwrap_or((q, ""));
+    let named = presets
+        .iter()
+        .position(|p| !first.is_empty() && p.name.eq_ignore_ascii_case(first));
+    if main {
+        if q.is_empty() {
+            return Vec::new();
+        }
+        if let Some(i) = named {
+            return vec![preset_row(presets[i], rest, "Claude Code")];
+        }
+        let lower = q.to_lowercase();
+        return presets
+            .iter()
+            .filter(|p| {
+                p.name.to_lowercase().contains(&lower)
+                    || p.title
+                        .as_deref()
+                        .is_some_and(|t| t.to_lowercase().contains(&lower))
+            })
+            .map(|p| preset_row(p, "", "Claude Code"))
+            .collect();
+    }
+    let mut v: Vec<Item> = Vec::new();
+    if let Some(i) = named {
+        v.push(preset_row(presets[i], rest, "Presets"));
+    }
+    v.extend(
+        presets
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| Some(*i) != named)
+            .map(|(_, p)| preset_row(p, q, "Presets")),
+    );
+    v
+}
+
+/// The session preset `p` starts (`conf` = the effective file, the preset already checked).
+/// Cloud repos become `owner/name` (`Err` names the preset otherwise).
+pub fn preset_session(conf: &ClaudeToml, p: &Preset, home: &Path) -> Result<Session, String> {
+    let profile = match &p.profile {
+        Some(n) => conf.profile(n),
+        None if conf.profiles.len() == 1 => conf.profiles.first(),
+        None => None,
+    };
+    let repo = p.repo.clone().unwrap_or_default();
+    let cloud = p.cloud();
+    let (repo, dir) = if cloud {
+        let r = github_repo(&repo)
+            .or_else(|| is_repo_name(repo.trim()).then(|| repo.trim().to_string()))
+            .ok_or_else(|| {
+                format!(
+                    "preset {:?}: cloud repo must be owner/name or a github.com url",
+                    p.name
+                )
+            })?;
+        (r, None)
+    } else {
+        let d = expand_home(repo.trim(), home).display().to_string();
+        (repo, Some(d))
+    };
+    Ok(Session {
+        profile: profile.map(|x| x.name.clone()),
+        cloud,
+        model: if cloud {
+            None
+        } else {
+            p.model
+                .clone()
+                .or_else(|| profile.and_then(|x| conf.model_of(x)))
+                .or_else(|| conf.defaults.model.clone())
+        },
+        repo,
+        preset: Some(p.name.clone()),
+        dir,
+        prompt: p.prompt.clone().filter(|x| !x.trim().is_empty()),
+        chrome: if cloud {
+            p.chrome_profile.clone()
+        } else {
+            None
+        },
+    })
+}
+
 fn choice_step(name: &str, label: &str, choices: Vec<(String, String)>) -> PromptStep {
     PromptStep {
         name: name.into(),
@@ -420,12 +545,20 @@ impl ClaudeCode {
             Ok(p) => p,
             Err(e) => return sink.error(e),
         };
+        let prompt = s.full_prompt(prompt);
+        let prompt = prompt.as_str();
         if s.cloud {
             let url = sessions::cloud_url(&s.repo, prompt);
-            let chrome = profile.and_then(|p| {
-                let cp = p.chrome_profile.as_deref()?;
-                sessions::chrome_argv(&url, cp, conf.chrome_bin_of(p).as_deref(), &self.which)
-            });
+            let cp = s
+                .chrome
+                .as_deref()
+                .or_else(|| profile.and_then(|p| p.chrome_profile.as_deref()));
+            let bin = match profile {
+                Some(p) => conf.chrome_bin_of(p),
+                None => conf.defaults.chrome_bin.clone(),
+            };
+            let chrome =
+                cp.and_then(|cp| sessions::chrome_argv(&url, cp, bin.as_deref(), &self.which));
             match chrome {
                 Some(argv) => sink.effect(Effect::RunBackground {
                     argv,
@@ -434,13 +567,19 @@ impl ClaudeCode {
                 None => sink.effect(Effect::OpenUrl { url }),
             }
         } else {
-            let Some(dir) = repo_dirs(&self.env)
-                .into_iter()
-                .find(|(r, _)| *r == s.repo)
-                .map(|(_, d)| d)
-                .filter(|d| d.is_dir())
-            else {
-                return sink.error(format!("no local checkout of {} (eee history)", s.repo));
+            let dir = match &s.dir {
+                Some(d) => Some(PathBuf::from(d)).filter(|d| d.is_dir()),
+                None => repo_dirs(&self.env)
+                    .into_iter()
+                    .find(|(r, _)| *r == s.repo)
+                    .map(|(_, d)| d)
+                    .filter(|d| d.is_dir()),
+            };
+            let Some(dir) = dir else {
+                return sink.error(match &s.dir {
+                    Some(d) => format!("{d} is not a directory"),
+                    None => format!("no local checkout of {} (eee history)", s.repo),
+                });
             };
             let home = self.env.home.clone().unwrap_or_else(|| PathBuf::from("."));
             let cfg = profile.and_then(|p| sessions::config_env(&p.config_dir, &home));
@@ -547,8 +686,49 @@ impl ClaudeCode {
             cloud,
             model,
             repo,
+            ..Session::default()
         };
         self.launch(&s, &prompt, sink);
+    }
+
+    /// Enter on a preset row (`text` from the row id) or the answer of its text step.
+    fn preset(&self, name: &str, text: Option<&str>, ask: bool, sink: &Sink) {
+        let conf = match self.conf() {
+            Ok(c) => c,
+            Err(e) => return sink.error(e),
+        };
+        let Some(p) = conf.presets.iter().find(|p| p.name == name) else {
+            return sink.error(format!("preset {name} is not in claude.toml any more"));
+        };
+        if let Some(e) = conf.preset_problem(p) {
+            return sink.error(e);
+        }
+        let text = text.unwrap_or_default();
+        if ask && p.ask_text && text.trim().is_empty() {
+            let label = match p.prompt.as_deref() {
+                Some(pre) if !pre.trim().is_empty() => format!("Text after {pre}"),
+                _ => "Prompt".into(),
+            };
+            return sink.prompt(
+                p.title.as_deref().unwrap_or(&p.name),
+                "cc_preset",
+                Some(json!({"n": name}).to_string()),
+                vec![PromptStep {
+                    name: "text".into(),
+                    label,
+                    kind: StepKind::Text,
+                    placeholder: Some("Enter = start without it".into()),
+                    value: None,
+                    choices: Vec::new(),
+                    word: None,
+                }],
+            );
+        }
+        let home = self.env.home.clone().unwrap_or_else(|| PathBuf::from("."));
+        match preset_session(&conf, p, &home) {
+            Ok(s) => self.launch(&s, text, sink),
+            Err(e) => sink.error(e),
+        }
     }
 }
 
@@ -558,18 +738,41 @@ impl Mode for ClaudeCode {
     }
 
     fn query(&mut self, q: &Query, sink: Sink) {
+        if q.main {
+            // Main search: presets only, and no file read beyond claude.toml when it has none.
+            let has = load_toml(&toml_path(&self.config))
+                .and_then(Result::ok)
+                .is_some_and(|t| !t.presets.is_empty());
+            let conf = if has { self.conf().ok() } else { None };
+            let items = conf.map_or_else(Vec::new, |c| {
+                preset_items(&c.presets_checked().0, &q.text, true)
+            });
+            return sink.items(items);
+        }
         self.last = q.text.clone();
         let repos = repos(&self.env);
         let mut items = Vec::new();
-        if let Err(e) = self.conf() {
-            items.push(Item {
+        match self.conf() {
+            Err(e) => items.push(Item {
                 id: "claude-code:conf".into(),
                 title: "claude.toml has an error".into(),
                 subtitle: Some(e),
                 score: Some(0.0),
                 ephemeral: true,
                 ..Item::default()
-            });
+            }),
+            Ok(c) => {
+                let (ok, bad) = c.presets_checked();
+                items.extend(bad.into_iter().enumerate().map(|(i, e)| Item {
+                    id: format!("claude-code:problem:{i}"),
+                    title: "claude.toml preset problem".into(),
+                    subtitle: Some(e),
+                    score: Some(0.0),
+                    ephemeral: true,
+                    ..Item::default()
+                }));
+                items.extend(preset_items(&ok, &q.text, false));
+            }
         }
         if repos.is_empty() {
             let file = self
@@ -590,9 +793,26 @@ impl Mode for ClaudeCode {
         match a.action.as_str() {
             "cc_where" => return self.where_chosen(a, &sink),
             "cc_go" => return self.go(a, &sink),
+            "cc_preset" => {
+                let n = parse_state(a).and_then(|v| v["n"].as_str().map(String::from));
+                let text = a.inputs.get("text").map(String::as_str);
+                return match n {
+                    Some(n) => self.preset(&n, text, false, &sink),
+                    None => sink.error("lost the preset; start again"),
+                };
+            }
             _ => {}
         }
         let item = a.item.as_deref().unwrap_or_default();
+        if let Some(v) = item
+            .strip_prefix(PRESET)
+            .and_then(|j| serde_json::from_str::<Value>(j).ok())
+        {
+            return match v["n"].as_str() {
+                Some(n) => self.preset(n, v["t"].as_str(), true, &sink),
+                None => sink.error("unknown preset"),
+            };
+        }
         if let Some(key) = item.strip_prefix(RECENT) {
             let Some(s) = serde_json::from_str::<Value>(key)
                 .ok()
@@ -753,6 +973,7 @@ mod tests {
             cloud: false,
             model: Some("opus".into()),
             repo: "o/a".into(),
+            ..Session::default()
         };
         let head = head_items(std::slice::from_ref(&s), &repos, "o/b go");
         assert_eq!(head.len(), 2);
@@ -1064,5 +1285,161 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    const PRESETS: &str = "[[profile]]\nname = \"work\"\nconfig_dir = \"~/.claude-work\"\nchrome_profile = \"Profile 1\"\nmodel = \"sonnet\"\n\n[[profile]]\nname = \"home\"\nconfig_dir = \"~/.claude\"\n\n[[preset]]\nname = \"demo\"\ntitle = \"Demo skill\"\nprofile = \"work\"\nwhere = \"local\"\nrepo = \"~/github.com/org/c\"\nmodel = \"opus\"\nprompt = \"/my-demo-skill\"\nask_text = true\n\n[[preset]]\nname = \"web\"\nprofile = \"work\"\nwhere = \"cloud\"\nrepo = \"https://github.com/o/r.git\"\nchrome_profile = \"Profile 3\"\n\n[[preset]]\nname = \"bad\"\nprofile = \"nope\"\nwhere = \"local\"\nrepo = \"/x\"\n";
+
+    fn query_main(m: &mut ClaudeCode, text: &str) -> Vec<Item> {
+        let (sink, rx) = Sink::pair(1, "claude_code");
+        m.query(
+            &Query {
+                id: 1,
+                text: text.into(),
+                main: true,
+                ..Query::default()
+            },
+            sink,
+        );
+        match rx.try_recv().unwrap().msg {
+            PluginMsg::Items { items, .. } => items,
+            o => panic!("{o:?}"),
+        }
+    }
+
+    fn argv_of(msgs: &[PluginMsg]) -> Vec<String> {
+        match msgs.first() {
+            Some(PluginMsg::Effect {
+                effect: Effect::RunTerminal { argv } | Effect::RunBackground { argv, .. },
+                ..
+            }) => argv.clone(),
+            o => panic!("{o:?}"),
+        }
+    }
+
+    #[test]
+    fn preset_rows_in_c_and_main_search() {
+        let (_t, env) = fixture();
+        let mut m = mode(env, Some(PRESETS));
+        let items = query(&mut m, "");
+        assert_eq!(items[0].title, "claude.toml preset problem");
+        assert!(
+            items[0]
+                .subtitle
+                .as_deref()
+                .unwrap()
+                .contains("unknown profile")
+        );
+        assert_eq!(items[1].title, "Demo skill");
+        assert_eq!(items[2].title, "web");
+        assert_eq!(items[3].id, NEW);
+        // the first word names a preset: it leads and the rest is its text
+        let items = query(&mut m, "web fix the login bug");
+        assert_eq!(items[1].title, "web");
+        assert!(
+            items[1]
+                .subtitle
+                .as_deref()
+                .unwrap()
+                .ends_with("fix the login bug")
+        );
+        assert!(
+            items[2]
+                .subtitle
+                .as_deref()
+                .unwrap()
+                .ends_with("/my-demo-skill web fix the login bug")
+        );
+        // main search: nothing while empty, by name (text = rest) or by title
+        assert!(query_main(&mut m, "").is_empty());
+        let it = query_main(&mut m, "demo fix it");
+        assert_eq!(it.len(), 1);
+        assert!(
+            it[0]
+                .subtitle
+                .as_deref()
+                .unwrap()
+                .ends_with("/my-demo-skill fix it")
+        );
+        assert_eq!(query_main(&mut m, "skill")[0].title, "Demo skill");
+        assert!(query_main(&mut m, "bad").is_empty());
+        assert!(query_main(&mut m, "zzz").is_empty());
+        // no presets: main search reads nothing more and shows nothing
+        let (_t2, env2) = fixture();
+        assert!(query_main(&mut mode(env2, Some(TOML)), "work").is_empty());
+    }
+
+    #[test]
+    fn preset_launches_local_with_text_and_asks_without() {
+        let (_t, env) = fixture();
+        let home = env.home.clone().unwrap();
+        let mut m = mode(env, Some(PRESETS));
+        let text = r#"fix "it" $HOME `id`"#;
+        let it = query(&mut m, &format!("demo {text}"));
+        let msgs = run(&mut m, "default", Some(it[1].id.clone()), &[]);
+        let dir = home.join("github.com/org/c").display().to_string();
+        let cfg = format!("CLAUDE_CONFIG_DIR={}", home.join(".claude-work").display());
+        let want_prompt = format!("/my-demo-skill {text}");
+        assert_eq!(
+            argv_of(&msgs)[4..],
+            [
+                dir.as_str(),
+                "env",
+                &cfg,
+                "claude",
+                "--model",
+                "opus",
+                &want_prompt
+            ]
+        );
+        assert!(matches!(msgs.last(), Some(PluginMsg::Done { .. })));
+        // recorded with the preset; relaunch from recents appends the new text
+        let items = query(&mut m, "");
+        let rec = items
+            .iter()
+            .find(|i| i.section.as_deref() == Some("Recent sessions"))
+            .unwrap();
+        assert_eq!(rec.title, "demo · work · local · opus · ~/github.com/org/c");
+        query(&mut m, "again");
+        let argv = argv_of(&run(&mut m, "default", Some(rec.id.clone()), &[]));
+        assert_eq!(argv.last().unwrap(), "/my-demo-skill again");
+        // nothing typed + ask_text: a text step, then launch
+        let it = query(&mut m, "");
+        let (action, item, steps) = prompt_of(&run(&mut m, "default", Some(it[1].id.clone()), &[]));
+        assert_eq!(
+            (action.as_str(), steps),
+            ("cc_preset", vec!["text".to_string()])
+        );
+        let argv = argv_of(&run(&mut m, "cc_preset", item.clone(), &[("text", "go")]));
+        assert_eq!(argv.last().unwrap(), "/my-demo-skill go");
+        let argv = argv_of(&run(&mut m, "cc_preset", item, &[("text", "")]));
+        assert_eq!(argv.last().unwrap(), "/my-demo-skill");
+    }
+
+    #[test]
+    fn preset_cloud_uses_its_chrome_profile_and_prompt() {
+        let (_t, env) = fixture();
+        let mut m = mode(env, Some(PRESETS));
+        let it = query_main(&mut m, "web add tests");
+        let argv = argv_of(&run(&mut m, "default", Some(it[0].id.clone()), &[]));
+        assert_eq!(
+            argv[3..],
+            [
+                "chromium",
+                "--profile-directory=Profile 3",
+                "https://claude.ai/code?prompt=add+tests&repo=o/r&branch=main"
+            ]
+        );
+        // a bad preset refuses with its problem
+        let msgs = run(&mut m, "default", Some(preset_id("bad", "")), &[]);
+        assert!(matches!(&msgs[..], [PluginMsg::Error { .. }]));
+        // a cloud repo that is no github repo
+        let conf =
+            conf_of("[[preset]]\nname = \"x\"\nwhere = \"cloud\"\nrepo = \"gitlab.com/a/b/c\"\n");
+        let p = &conf.presets[0];
+        assert!(preset_session(&conf, p, Path::new("/h")).is_err());
+    }
+
+    fn conf_of(t: &str) -> ClaudeToml {
+        palette_core::claude_conf::parse_toml(t).unwrap()
     }
 }

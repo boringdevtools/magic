@@ -71,6 +71,55 @@ pub struct ClaudeToml {
     pub defaults: Defaults,
     #[serde(default, rename = "profile")]
     pub profiles: Vec<Profile>,
+    /// `[[preset]]`: one Enter starts a defined session (`>c` and the main search). Checked per
+    /// preset by [`ClaudeToml::preset_problem`], so one bad preset leaves the others usable.
+    #[serde(default, rename = "preset")]
+    pub presets: Vec<Preset>,
+}
+
+/// A defined `>c` session. `repo`: local = a directory (`~` allowed); cloud = `owner/name` or a
+/// github.com url. `prompt` + the typed text (one space between) is the initial prompt.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Preset {
+    pub name: String,
+    pub title: Option<String>,
+    /// A `[[profile]]` name; None = as the launcher does without a choice (the only profile, or
+    /// Claude's default dir).
+    pub profile: Option<String>,
+    /// `local` | `cloud`.
+    #[serde(rename = "where")]
+    pub place: Option<String>,
+    pub repo: Option<String>,
+    /// Local only; else the profile's model, then `[defaults] model`.
+    pub model: Option<String>,
+    pub prompt: Option<String>,
+    /// Nothing typed: ask for the text in a prompt step (else start at once).
+    #[serde(default)]
+    pub ask_text: bool,
+    /// Cloud: overrides the profile's `chrome_profile`.
+    pub chrome_profile: Option<String>,
+}
+
+impl Preset {
+    pub fn cloud(&self) -> bool {
+        self.place.as_deref() == Some("cloud")
+    }
+
+    /// `prompt` and `text` joined by one space (either may be empty).
+    pub fn full_prompt(&self, text: &str) -> String {
+        join_prompt(self.prompt.as_deref().unwrap_or_default(), text)
+    }
+}
+
+/// `pre` and `text`, trimmed, joined by one space (either may be empty).
+pub fn join_prompt(pre: &str, text: &str) -> String {
+    let (pre, text) = (pre.trim(), text.trim());
+    match (pre.is_empty(), text.is_empty()) {
+        (true, _) => text.to_string(),
+        (false, true) => pre.to_string(),
+        (false, false) => format!("{pre} {text}"),
+    }
 }
 
 /// Values a profile falls back to.
@@ -147,6 +196,54 @@ impl ClaudeToml {
             .collect()
     }
 
+    /// What is wrong with preset `p` (None = usable). Checks the name (and that it is the first
+    /// preset with it), `where`, `repo`, `profile` (against `self.profiles`, so call it on the
+    /// [`effective`] file) and model on a cloud preset.
+    pub fn preset_problem(&self, p: &Preset) -> Option<String> {
+        let n = &p.name;
+        if !name_ok(n) {
+            return Some(format!("preset name {n:?}: use letters, digits, - _"));
+        }
+        if !self
+            .presets
+            .iter()
+            .find(|x| x.name == *n)
+            .is_some_and(|x| std::ptr::eq(x, p))
+        {
+            return Some(format!("preset {n:?} is listed twice"));
+        }
+        match p.place.as_deref() {
+            Some("local" | "cloud") => {}
+            Some(w) => return Some(format!("preset {n:?}: where = {w:?}, use local or cloud")),
+            None => return Some(format!("preset {n:?}: missing where (local or cloud)")),
+        }
+        if p.repo.as_deref().is_none_or(|r| r.trim().is_empty()) {
+            return Some(format!("preset {n:?}: missing repo"));
+        }
+        if let Some(pr) = &p.profile
+            && self.profile(pr).is_none()
+        {
+            return Some(format!("preset {n:?}: unknown profile {pr:?}"));
+        }
+        if p.cloud() && p.model.is_some() {
+            return Some(format!("preset {n:?}: model is for local presets only"));
+        }
+        None
+    }
+
+    /// Usable presets in file order, and one problem line per other preset.
+    pub fn presets_checked(&self) -> (Vec<&Preset>, Vec<String>) {
+        let mut ok = Vec::new();
+        let mut bad = Vec::new();
+        for p in &self.presets {
+            match self.preset_problem(p) {
+                None => ok.push(p),
+                Some(e) => bad.push(e),
+            }
+        }
+        (ok, bad)
+    }
+
     pub fn profile(&self, name: &str) -> Option<&Profile> {
         self.profiles.iter().find(|p| p.name == name)
     }
@@ -166,6 +263,7 @@ impl ClaudeToml {
     pub fn from_accounts(accounts: &[(String, String)]) -> ClaudeToml {
         ClaudeToml {
             defaults: Defaults::default(),
+            presets: Vec::new(),
             profiles: accounts
                 .iter()
                 .map(|(n, d)| Profile {
@@ -181,6 +279,7 @@ impl ClaudeToml {
     pub fn with_accounts(&self, accounts: &[(String, String)]) -> ClaudeToml {
         let mut out = ClaudeToml::from_accounts(accounts);
         out.defaults = self.defaults.clone();
+        out.presets = self.presets.clone();
         for p in &mut out.profiles {
             if let Some(old) = self.profile(&p.name) {
                 let dir = std::mem::take(&mut p.config_dir);
@@ -228,6 +327,25 @@ pub fn render_toml(t: &ClaudeToml) -> String {
             if let Some(v) = v {
                 s.push_str(&format!("{k} = {}\n", q(v)));
             }
+        }
+    }
+    for p in &t.presets {
+        s.push_str(&format!("\n[[preset]]\nname = {}\n", q(&p.name)));
+        for (k, v) in [
+            ("title", &p.title),
+            ("profile", &p.profile),
+            ("where", &p.place),
+            ("repo", &p.repo),
+            ("model", &p.model),
+            ("prompt", &p.prompt),
+            ("chrome_profile", &p.chrome_profile),
+        ] {
+            if let Some(v) = v {
+                s.push_str(&format!("{k} = {}\n", q(v)));
+            }
+        }
+        if p.ask_text {
+            s.push_str("ask_text = true\n");
         }
     }
     s
@@ -577,6 +695,76 @@ config_dir = "~/.claude"
         ] {
             assert!(parse_toml(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn presets_parse_check_and_render() {
+        let text = r#"
+[[profile]]
+name = "work"
+config_dir = "~/.claude-work"
+
+[[preset]]
+name = "demo"
+title = "Demo skill"
+profile = "work"
+where = "local"
+repo = "~/src/demo"
+model = "opus"
+prompt = "/my-demo-skill"
+ask_text = true
+
+[[preset]]
+name = "web"
+where = "cloud"
+repo = "o/r"
+chrome_profile = "Profile 2"
+
+[[preset]]
+name = "ghost"
+profile = "nope"
+where = "local"
+repo = "/x"
+
+[[preset]]
+name = "cm"
+where = "cloud"
+repo = "o/r"
+model = "opus"
+
+[[preset]]
+name = "norepo"
+where = "local"
+
+[[preset]]
+name = "demo"
+where = "local"
+repo = "/y"
+"#;
+        let t = parse_toml(text).unwrap();
+        assert_eq!(t.presets.len(), 6);
+        let (ok, bad) = t.presets_checked();
+        let names: Vec<&str> = ok.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["demo", "web"]);
+        assert_eq!(
+            bad,
+            [
+                "preset \"ghost\": unknown profile \"nope\"",
+                "preset \"cm\": model is for local presets only",
+                "preset \"norepo\": missing repo",
+                "preset \"demo\" is listed twice",
+            ]
+        );
+        assert!(ok[0].ask_text && !ok[0].cloud() && ok[1].cloud());
+        assert_eq!(ok[0].full_prompt(" fix it "), "/my-demo-skill fix it");
+        assert_eq!(ok[0].full_prompt(""), "/my-demo-skill");
+        assert_eq!(ok[1].full_prompt("x"), "x");
+        assert_eq!(parse_toml(&render_toml(&t)).unwrap(), t);
+        // usage setup keeps presets
+        assert_eq!(t.with_accounts(&[]).presets, t.presets);
+        assert!(parse_toml("[[preset]]\nname = \"a\"\ncolor = 1").is_err());
+        let w = parse_toml("[[preset]]\nname = \"a\"\nwhere = \"moon\"\nrepo = \"x\"").unwrap();
+        assert!(w.presets_checked().1[0].contains("use local or cloud"));
     }
 
     #[test]

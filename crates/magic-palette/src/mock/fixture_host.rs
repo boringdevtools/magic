@@ -97,6 +97,11 @@ pub const HOME: &[(&str, &str)] = &[
         "config/magic/github.toml",
         include_str!("../../fixtures/mock/config/magic/github.toml"),
     ),
+    // claude_code (`>c`, main search): two presets.
+    (
+        "config/magic/claude.toml",
+        include_str!("../../fixtures/mock/config/magic/claude.toml"),
+    ),
     // find (`>gr`): a second default folder.
     (
         "home/notes/ideas.md",

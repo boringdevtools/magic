@@ -156,6 +156,12 @@ fn mock_demo_has_rows_for_every_new_mode() {
         ("env", "", "legacy"),
         ("github", "", "Approve all 1 PR ready"),
         ("github", "dark", "Add dark mode toggle"),
+        ("claude_code", "", "Demo skill in notes"),
+        (
+            "claude_code",
+            "demo fix the login bug",
+            "/my-demo-skill fix the login bug",
+        ),
     ];
     let mut failed = Vec::new();
     for (mode, text, want) in cases {

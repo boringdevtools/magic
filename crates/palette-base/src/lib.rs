@@ -128,6 +128,8 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         ModeMeta {
             // Own recents: `claude-sessions.json` rows lead the list.
             recents: false,
+            // `[[preset]]` rows in the main search.
+            main: true,
             ..meta(
                 "claude_code",
                 "c",
