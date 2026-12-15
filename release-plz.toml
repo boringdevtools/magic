@@ -13,7 +13,9 @@ pr_labels = ["release"]
 name = "magic"
 changelog_path = "crates/magic/CHANGELOG.md"
 
-# The palette crates ride on magic's git tags (v<version> belongs to magic): no own versions.
+# The other workspace crates ride on magic's git tags (v<version> belongs to magic): no own versions.
+# Every crate not listed here must exist at the last tag, else release-plz fails with
+# "cannot find package" (kh and the palette crates were added after v0.1.12).
 [[package]]
 name = "palette-core"
 release = false
@@ -24,4 +26,20 @@ release = false
 
 [[package]]
 name = "magic-palette"
+release = false
+
+[[package]]
+name = "kh"
+release = false
+
+[[package]]
+name = "magic-sys"
+release = false
+
+[[package]]
+name = "palette-base"
+release = false
+
+[[package]]
+name = "palette-edit"
 release = false
