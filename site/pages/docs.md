@@ -406,10 +406,11 @@ structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, instal
 
 ## palette: command palette
 
-A keyboard launcher for the desktop. Built in: apps, windows, system actions, clipboard history, network (VPN), calculator and converter, emoji and symbols, local files, DeepL translate, Wi-Fi, Claude usage, web search and quicklinks; more modes come from plugins (the bundled `kaihuman` plugin and marketplaces). The UI is a separate binary, `magic-palette` (Blitz, CPU renderer). It stays resident as a daemon, so a warm toggle shows a frame in under a millisecond. `magic` only talks to it over a socket. Plugin authors: [plugin docs](https://github.com/boringdevtools/magic/blob/main/docs/plugins/README.md).
+A keyboard launcher for the desktop. Built in: apps, windows, system actions, clipboard history, network (VPN), calculator and converter, emoji and symbols, local files, DeepL translate, Wi-Fi, Claude usage, web search and quicklinks; more modes come from plugins (the bundled `kaihuman` plugin and marketplaces). The UI is a separate binary, `magic-palette` (Blitz, CPU renderer); it ships in the same release archive as `magic`, so the install script and `magic update` install and update both. It stays resident as a daemon, so a warm toggle shows a frame in under a millisecond. `magic` only talks to it over a socket. Plugin authors: [plugin docs](https://github.com/boringdevtools/magic/blob/main/docs/plugins/README.md).
 
 ```bash
-cargo install --locked --git https://github.com/boringdevtools/magic magic-palette   # until releases ship it
+# magic-palette comes with magic (install.sh, `magic update`); from source instead:
+# cargo install --locked --git https://github.com/boringdevtools/magic magic-palette
 magic doctor            # palette section: binary, libraries, layer shell, bind lines
 magic palette toggle    # starts the daemon on first use
 ```
@@ -505,8 +506,7 @@ kaihuman (`kaihuman-hq/kaihuman`) keeps todos, ideas, bookmarks, prompts and bra
 Not released yet: `kh`, the plugin and the marketplace index land with kaihuman pull request [#239](https://github.com/kaihuman-hq/kaihuman/pull/239). Until it is merged and a `kh-v…` release exists, `install.sh` installs the `kaihuman` TUI instead of `kh`, the docs page and guide links are not live, and `marketplace add` answers `no palette-index.toml in the marketplace`; build `kh` from that branch with `cargo install --locked --path apps/kh` in a clone.
 
 ```sh
-curl -fsSL https://magic.boringdevtools.com/install.sh | sh
-cargo install --locked --git https://github.com/boringdevtools/magic magic-palette
+curl -fsSL https://magic.boringdevtools.com/install.sh | sh   # includes magic-palette
 curl -fsSL https://kaihuman.com/install.sh | KAIHUMAN_BIN=kh sh
 gh auth login
 kh auth login --repo owner/name          # your kaihuman data repository
