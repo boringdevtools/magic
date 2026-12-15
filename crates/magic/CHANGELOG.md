@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.16](https://github.com/boringdevtools/magic/compare/v0.1.15...v0.1.16) - 2026-12-15
+
+### Added
+
+- *(palette)* >pr GitHub mode, >c Claude launcher + claude.toml, >u 429 backoff, config docs ([#46](https://github.com/boringdevtools/magic/pull/46))
+
 ## [0.1.15](https://github.com/boringdevtools/magic/compare/v0.1.14...v0.1.15) - 2026-12-15
 
 ### Added
