@@ -1,4 +1,4 @@
-//! Built-in mode: workspaces (`e`): every Hyprland / sway workspace with its window count and
+//! Built-in mode: workspaces (`ws`): every Hyprland / sway workspace with its window count and
 //! window titles; Enter switches to it. Busiest first (then id), empty ones last. Hyprland:
 //! `hyprctl dispatch workspace <id>`, and for a Lua config (where `dispatch` evaluates Lua, see
 //! `docs/agents/project.md`) the retry `hl.dsp.focus({ workspace = "<id>" })` (Lua spelling

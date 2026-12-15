@@ -1,4 +1,4 @@
-//! Built-in mode: plugin manager (`l`): every base mode (`[base] disable`) and every installed
+//! Built-in mode: plugin manager (`pl`): every base mode (`[base] disable`) and every installed
 //! plugin (bundled or from a marketplace) with its state (enabled / disabled / broken). Enter
 //! toggles it through `palette_core::manage` (the code `magic palette plugin enable|disable`
 //! uses), then restarts the daemon: modes are built once at start, so a live swap of a running
@@ -252,7 +252,7 @@ mod tests {
     fn base_rows_skip_plumbing_and_show_state() {
         let metas = vec![
             meta("search", "", "Search", ""),
-            meta("plugins", "l", "Plugins", ""),
+            meta("plugins", "pl", "Plugins", ""),
             meta("wifi", "w", "Wi-Fi", "Join a network"),
             meta("files", "o", "Files", "Find a file"),
         ];

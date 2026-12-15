@@ -40,8 +40,8 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("system", "z"),
     ("clipboard", "v"),
     ("network", "y"),
-    ("workspaces", "e"),
-    ("plugins", "l"),
+    ("workspaces", "ws"),
+    ("plugins", "pl"),
     ("find", "gr"),
     ("repos", "eee"),
     ("env", "ee"),
@@ -159,7 +159,7 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
     add(
         meta(
             "workspaces",
-            "e",
+            "ws",
             "Workspaces",
             "Switch workspace (busiest first)",
         ),
@@ -168,7 +168,7 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
     add(
         meta(
             "plugins",
-            "l",
+            "pl",
             "Plugins",
             "Enable or disable a plugin or built-in mode",
         ),
@@ -380,5 +380,42 @@ mod tests {
         e.show();
         e.set_text(">s arrow");
         assert!(e.all_rows().iter().all(|row| !row.title.contains('→')));
+    }
+
+    /// Regression: base prefixes `e`/`l` shadowed kaihuman's contributed link tools (the engine
+    /// drops a tool whose prefix a mode claims).
+    #[test]
+    fn link_tools_e_l_survive_base_modes() {
+        use palette_core::proto::LinkEntry;
+        let paths = Paths::from(&Env::default());
+        let mut r = Registry::new();
+        register(&mut r, &paths, &BaseCfg::default());
+        let mut e =
+            palette_core::engine::state::Engine::new(r.build(&paths, &Links::default()), None);
+        let tool = |p: &str| LinkEntry {
+            name: p.to_uppercase(),
+            prefix: Some(p.into()),
+            url: "https://x/{query}".into(),
+            params: vec![],
+            description: None,
+        };
+        e.set_links(&Links {
+            engines: vec![],
+            assistants: vec![],
+            tools: vec![tool("e"), tool("l")],
+        });
+        e.show();
+        for p in ["e", "l"] {
+            e.hide();
+            e.show();
+            e.set_text(&format!(">{p} q"));
+            assert_eq!(e.model().input.prefix, p, "tool >{p} dropped");
+        }
+        for p in ["ws", "pl"] {
+            e.hide();
+            e.show();
+            e.set_text(&format!(">{p} "));
+            assert_eq!(e.model().input.prefix, p, "mode >{p} not entered");
+        }
     }
 }
