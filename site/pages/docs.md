@@ -481,6 +481,56 @@ density = "compact"
 
 Also `[[engine]]`, `[[assistant]]`, `[[tool]]` (search engines, assistants, link tools), `[[marketplace]]` and `[plugins]`. A bad theme, input or link value is one message on stderr and the rest applies; an unknown key or a wrong type makes the palette ignore palette.toml (one stderr line). `theme = "<name>"` alone also works instead of the `[theme]` table. The theme overrides take 15 color tokens (`#rgb[a]`), `radius` 0 to 32, `font`, `font_size` 10 to 24, `density` and `opacity` 0.3 to 1. `magic palette theme list` shows the 12 themes; `magic palette theme set <name>` writes the key, and a running palette follows; it also picks up edited `[[engine]]`, `[[assistant]]`, `[[tool]]`, `[alias]`, `[prefix]` and `[fallback]` (other keys need `magic palette quit`). `auto` re-reads the system color scheme every 30 s. The DeepL key comes from `DEEPL_AUTH_KEY`, the file `deepl.env` in `~/.config/envvars/`, or the OS keyring ("Set the DeepL API key..." in `>t`).
 
+#### Configuration reference
+
+Every key of `palette.toml`. An unknown key or a wrong type makes the palette ignore the whole file (one line on stderr), so check `~/.local/state/magic/palette/daemon.log` after an edit. Most keys are read when the palette starts: run `magic palette quit` after an edit (the next toggle starts it again). A running palette picks up `theme`, `[[engine]]`, `[[assistant]]`, `[[tool]]`, `[alias]`, `[prefix]` and `[fallback]` by itself.
+
+structured-list Key,Default,What it does | terminal,$TERMINAL then ghostty foot kitty alacritty,terminal for rows that run in a terminal | editor,builtin,"builtin" (palette editor window) or "external" ($VISUAL/$EDITOR in the terminal) | default,true,use the default plugin marketplace (this repository) | theme,kaihuman,"<name>" or "auto"; or the [theme] table | [theme] name / dark / light,,theme; with name = "auto": the themes for a dark and a light system | [theme.overrides],,15 colors (bg surface surface2 border border_strong fg muted accent accent_fg success warning danger info focus selection: #rgb or #rgba); radius 0-32; font; font_size 10-24; density (compact; normal; comfortable); opacity 0.3-1; look (flat; card) | [modes] <id> = false,all on,hides a mode (it stays loaded) | [base] disable,[],built-in modes not loaded at all | [plugins] enabled,[],installed plugins that run (magic palette plugin enable/disable or >pl write it) | [[marketplace]] name / url / ref,,a plugin marketplace (magic palette marketplace add writes it) | [alias] <word>,,"mode:item" (one row); a mode id (opens it as >word); or a URL with {query} | [prefix] <mode id>,,a new prefix for a mode; "" removes it | [fallback] order,search then run,what Enter does when nothing matches: search; search:<engine>; a mode id; run | [[quicklink]] name / url / alias,,a root row that opens url; alias + text fills {query} | [[engine]] [[assistant]] [[tool]],built-ins,name\, prefix\, url\, description\, params = [{ key\, value\, empty }]; the same name replaces a built-in; {query} is the typed text | [clipboard] history / max / days,true / 200 / 30,clipboard history of >v (max 1-1000; pinned entries never expire) | [input] paste_key,ctrl+v,key a row sends to paste (ctrl+v or shift+insert) | [search] dirs,~/Documents ~/notes ~/Notes ~/Desktop (those that exist),folders >gr searches (~/ works) | [search] exclude,[],extra name globs left out (* only); .git; node_modules; target; dot names and simple .gitignore lines are always out | [search] max_size_kb,1024,bigger files are matched by name only | [search] hidden,false,also dot files and dot folders
+
+Mode ids for `[modes]`, `[base] disable` and `[prefix]`: `search`, `ask`, `tools`, `convert` (>k), `symbols`, `files`, `translate`, `wifi`, `claude_code`, `usage`, `apps`, `windows`, `workspaces`, `plugins`, `system`, `clipboard`, `network`, `web` (quicklinks), `find` (>gr), `repos` (>eee), `env` (>ee), `runner`. Plugin modes are `<plugin>.<id>`, for example `kaihuman.bookmarks`.
+
+A full example:
+
+```toml
+terminal = "ghostty"
+theme = "auto"
+[theme.overrides]
+accent = "#7fd1b9"
+font_size = 14
+density = "compact"
+[modes]
+symbols = false
+[plugins]
+enabled = ["kaihuman@kaihuman"]
+[[marketplace]]
+name = "kaihuman"
+url = "https://github.com/kaihuman-hq/kaihuman"
+[alias]
+gh = "https://github.com/search?q={query}"
+term = "apps:com.mitchellh.ghostty.desktop"
+[prefix]
+translate = "tr"
+[fallback]
+order = ["search:duckduckgo", "run"]
+[[engine]]
+name = "DuckDuckGo"
+url = "https://duckduckgo.com/"
+params = [{ key = "q", value = "{query}" }]
+[[tool]]
+name = "Crates"
+prefix = "cr"
+url = "https://crates.io/search?q={query}"
+[search]
+dirs = ["~/notes", "~/github.com"]
+exclude = ["*.lock", "*.min.js"]
+```
+
+Other files:
+
+structured-list File,What it holds | ~/.config/magic/palette/claude-usage.conf,accounts for >u: one name = <claude config dir> per line (for example work = ~/.claude and private = ~/.claude-private); magic palette usage setup writes it\, magic palette usage status checks it | ~/.config/envvars/deepl.env,DEEPL_AUTH_KEY for >t (or the env variable; or the OS keyring) | ~/.config/eee/history; favorites,what >eee ranks and pins | ~/.local/state/magic/palette/usage.json,ranking of rows you chose ("Reset ranking" in the root actions clears it) | ~/.cache/magic/palette/claude-usage.json,last Claude usage per account
+
+Environment variables: `MAGIC_PALETTE_SHELL` (`layer`, `winit` or `null`), `MAGIC_PALETTE_COLOR_SCHEME` (`dark` or `light`, for `theme = "auto"`), `MAGIC_PALETTE_MAGIC_BIN` (the `magic` binary >eee and >ee run), `DEEPL_AUTH_KEY`, `OMARCHY_CLAUDE_USAGE_CONF` (another accounts file for >u), `MAGIC_PALETTE_TRACE=1` (one stderr line per rendered view).
+
 `magic palette demo` runs the palette on sample data (fake GitHub, no network, keyring or real files; everything is gone on exit). Add `--theme <name>`.
 
 ```sh
