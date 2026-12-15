@@ -2225,21 +2225,19 @@ impl Engine {
                 target: Target::Note,
             });
         }
-        if empty && l.slot.done {
-            if answered && self.note.is_none() {
-                let t = l
-                    .slot
-                    .empty_text
-                    .clone()
-                    .unwrap_or_else(|| "No matches.".into());
-                self.entries.push(Entry {
-                    row: Row {
-                        note: true,
-                        ..plain_row(t, None)
-                    },
-                    target: Target::Note,
-                });
-            }
+        if empty && l.slot.done && answered && self.note.is_none() {
+            let t = l
+                .slot
+                .empty_text
+                .clone()
+                .unwrap_or_else(|| "No matches.".into());
+            self.entries.push(Entry {
+                row: Row {
+                    note: true,
+                    ..plain_row(t, None)
+                },
+                target: Target::Note,
+            });
         }
     }
 
