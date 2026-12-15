@@ -12,24 +12,31 @@ pr_labels = ["release"]
 [[package]]
 name = "magic"
 changelog_path = "crates/magic/CHANGELOG.md"
+# The release archive also ships magic-palette and the crates it is built from: their commits
+# count as magic's, so a palette-only change still opens a release PR. This needs them processed
+# (and tagged, below): release-plz ignores commits of `release = false` packages here.
+changelog_include = ["magic-palette", "palette-core", "palette-base", "palette-edit", "palette-kaihuman", "magic-sys"]
 
-# The other workspace crates ride on magic's git tags (v<version> belongs to magic): no own versions.
-# release-plz still looks each one up at the tag `git_tag_name` gives for its version: with the
-# workspace default, a 0.1.0 crate maps to magic's old `v0.1.0`, where it doesn't exist ("cannot
-# find package"). An own tag name that is never created makes it a new, unreleased crate.
+# The other workspace crates have no releases of their own (v<version> belongs to magic). The ones
+# shipped in magic's archive get an own tag per version (no GitHub release, no changelog) so
+# release-plz knows which of their commits a magic release already contains. `kh` is not shipped
+# here and stays unprocessed: an own tag name that is never created keeps it a new, unreleased crate.
 [[package]]
 name = "palette-core"
-release = false
+git_release_enable = false
+changelog_update = false
 git_tag_name = "palette-core-v{{ version }}"
 
 [[package]]
 name = "palette-kaihuman"
-release = false
+git_release_enable = false
+changelog_update = false
 git_tag_name = "palette-kaihuman-v{{ version }}"
 
 [[package]]
 name = "magic-palette"
-release = false
+git_release_enable = false
+changelog_update = false
 git_tag_name = "magic-palette-v{{ version }}"
 
 [[package]]
@@ -39,15 +46,18 @@ git_tag_name = "kh-v{{ version }}"
 
 [[package]]
 name = "magic-sys"
-release = false
+git_release_enable = false
+changelog_update = false
 git_tag_name = "magic-sys-v{{ version }}"
 
 [[package]]
 name = "palette-base"
-release = false
+git_release_enable = false
+changelog_update = false
 git_tag_name = "palette-base-v{{ version }}"
 
 [[package]]
 name = "palette-edit"
-release = false
+git_release_enable = false
+changelog_update = false
 git_tag_name = "palette-edit-v{{ version }}"
