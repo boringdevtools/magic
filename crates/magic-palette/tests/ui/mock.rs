@@ -216,3 +216,43 @@ fn mock_launched_app_leads_the_empty_root() {
         matches!(child.try_wait(), Ok(Some(_)))
     });
 }
+
+/// Parity G8: a `[[tool]]` added to `palette.toml` works after `reload` (no daemon restart).
+#[test]
+fn mock_reload_applies_new_link_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("mock");
+    let mock = Mock::prepare(&root, &Options::default()).unwrap();
+    let err = tmp.path().join("daemon.stderr");
+    let mut child = mock
+        .daemon(std::path::Path::new(BIN), false)
+        .env("MAGIC_PALETTE_SHELL", "null")
+        .env("MAGIC_PALETTE_TRACE", "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(&err).unwrap())
+        .spawn()
+        .unwrap();
+    assert!(mock.wait_socket(&mut child, Duration::from_secs(20)));
+    let file = mock.settings_file();
+    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    text.push_str(
+        "\n[[tool]]\nname = \"Logs\"\nprefix = \"zl\"\nurl = \"https://logs.example/?q={query}\"\n",
+    );
+    std::fs::write(&file, text).unwrap();
+    mock.run_script(&[
+        Step::Send(Cmd::Reload),
+        Step::Send(Cmd::Show),
+        key("text:>zl boom"),
+    ])
+    .unwrap();
+    wait_until("the new tool answers", 20, || {
+        std::fs::read_to_string(&err)
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l.contains(r#"first="Logs “boom”""#))
+    });
+    mock.run_script(&[Step::Send(Cmd::Quit)]).unwrap();
+    wait_until("daemon exit", 10, || {
+        matches!(child.try_wait(), Ok(Some(_)))
+    });
+}
