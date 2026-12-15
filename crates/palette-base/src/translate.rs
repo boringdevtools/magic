@@ -385,7 +385,11 @@ impl Translate {
             .cfg
             .history()
             .into_iter()
-            .map(|t| Item::new(format!("h:{t}"), t))
+            .map(|t| Item {
+                section: Some("Recent".into()),
+                subtitle: Some("⏎ translate again".into()),
+                ..Item::new(format!("h:{t}"), t)
+            })
             .collect();
         let mut set = Item::new(SET_KEY, "Set the DeepL API key…");
         set.subtitle = Some(
@@ -757,6 +761,9 @@ mod tests {
             panic!()
         };
         assert_eq!(items[0].title, "Guten Morgen");
+        // parity G6: history rows read as the original's ("Recent", "⏎ translate again")
+        assert_eq!(items[0].section.as_deref(), Some("Recent"));
+        assert_eq!(items[0].subtitle.as_deref(), Some("⏎ translate again"));
         assert_eq!(items.last().unwrap().title, "Set the DeepL API key…");
     }
 

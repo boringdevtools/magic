@@ -81,7 +81,12 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
     add(
         ModeMeta {
             submit: true,
-            ..meta("files", "o", "Local files", "File name, c: content, a: all")
+            ..meta(
+                "files",
+                "o",
+                "Local files",
+                "A file name — c: contents too, a: the whole disk · ⏎ searches",
+            )
         },
         files::new,
     );
@@ -99,7 +104,14 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         translate::new,
     );
     if cfg!(target_os = "linux") {
-        add(meta("wifi", "w", "Wi-Fi", "Search networks"), wifi::new);
+        // Fixed order (connected first, then signal): chosen networks never jump to "Recent".
+        add(
+            ModeMeta {
+                recents: false,
+                ..meta("wifi", "w", "Wi-Fi", "Search networks — ⏎ connects")
+            },
+            wifi::new,
+        );
     }
     add(
         meta(
@@ -111,12 +123,15 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         claude::code::new,
     );
     add(
-        meta(
-            "usage",
-            "u",
-            "Claude usage",
-            "Rate-limit windows per account",
-        ),
+        ModeMeta {
+            recents: false,
+            ..meta(
+                "usage",
+                "u",
+                "Claude usage",
+                "Rate-limit windows per account",
+            )
+        },
         claude::usage::new,
     );
     // Lane C (plan palette-7): apps (no prefix), windows `h`, system `z`.
@@ -235,6 +250,16 @@ mod tests {
         assert_eq!(modes.len(), want.len());
         for (m, id) in modes.iter().zip(&want) {
             assert_eq!(m.meta().id, *id);
+        }
+    }
+
+    /// Parity G3: modes with a fixed order keep chosen rows out of "Recent".
+    #[test]
+    fn fixed_order_modes_have_no_recents() {
+        for m in metas() {
+            if ["wifi", "usage", "tools", "convert"].contains(&m.id.as_str()) {
+                assert!(!m.recents, "{}", m.id);
+            }
         }
     }
 
