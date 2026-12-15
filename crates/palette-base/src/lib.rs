@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod emoji;
 pub mod files;
 pub mod network;
+pub mod plugins;
 pub mod system;
 pub mod tools;
 pub mod translate;
@@ -38,6 +39,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("clipboard", "v"),
     ("network", "y"),
     ("workspaces", "e"),
+    ("plugins", "l"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -145,6 +147,15 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
     );
     add(
         meta(
+            "plugins",
+            "l",
+            "Plugins",
+            "Enable or disable a plugin or built-in mode",
+        ),
+        plugins::new,
+    );
+    add(
+        meta(
             "system",
             "z",
             "System",
@@ -232,6 +243,7 @@ mod tests {
             "apps",
             "windows",
             "workspaces",
+            "plugins",
             "system",
             "clipboard",
             "web",

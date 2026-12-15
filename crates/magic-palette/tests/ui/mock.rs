@@ -140,6 +140,7 @@ fn mock_demo_has_rows_for_every_new_mode() {
         ("apps", "editor", "Text Editor"),
         ("windows", "", "Release notes"),
         ("workspaces", "", "2 windows: ~/src/magic"),
+        ("plugins", "", "kaihuman"),
         ("system", "", "Power off"),
         ("clipboard", "", "magic.boringdevtools.com"),
         ("symbols", "grinning", "😀"),

@@ -59,7 +59,7 @@ pub fn rows(wss: &[Workspace]) -> Vec<Item> {
                     text: "current".into(),
                     tone: Tone::Ok,
                 }),
-                ..Item::new(&ws_id(w), &title)
+                ..Item::new(ws_id(w), &title)
             }
         })
         .collect()

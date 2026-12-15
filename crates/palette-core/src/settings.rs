@@ -753,7 +753,7 @@ paste_key = "ctrl+v"
             tools: vec![
                 tool(|t| {
                     t.name = "Logs".into();
-                    t.prefix = Some("l".into());
+                    t.prefix = Some("j".into());
                 }),
                 tool(|t| t.prefix = Some("k".into())), // built-in `k`: left out
             ],
@@ -772,7 +772,7 @@ paste_key = "ctrl+v"
         assert!(m.engines.iter().all(|e| e.name != "Bad"));
         assert_eq!(m.assistants.last().map(|e| e.name.as_str()), Some("Ask"));
         let prefixes: Vec<_> = m.tools.iter().filter_map(|t| t.prefix.as_deref()).collect();
-        assert_eq!(prefixes, ["m", "n", "i", "l"]);
+        assert_eq!(prefixes, ["m", "n", "i", "j"]);
         assert_eq!(m.tools[1].name, "My npm");
     }
 
@@ -801,7 +801,7 @@ url = "https://kagi.com/search?q={query}"
 
 [[tool]]
 name = "Logs"
-prefix = "l"
+prefix = "j"
 url = "https://logs.test/?q={query}"
 "#,
         )
@@ -814,7 +814,7 @@ url = "https://logs.test/?q={query}"
         assert_eq!(s.editor, EditorChoice::External);
         let l = s.links(&[]);
         assert_eq!(l.engines.last().map(|e| e.name.as_str()), Some("Kagi"));
-        assert_eq!(l.tools.last().and_then(|t| t.prefix.as_deref()), Some("l"));
+        assert_eq!(l.tools.last().and_then(|t| t.prefix.as_deref()), Some("j"));
     }
 
     #[test]
