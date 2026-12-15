@@ -372,7 +372,7 @@ structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, instal
 
 ## palette: command palette
 
-A keyboard launcher for the desktop. Built in: apps, windows, system actions, clipboard history, network (VPN), calculator and converter, emoji and symbols, local files, DeepL translate, Wi-Fi, Claude usage, web search and quicklinks; more modes come from plugins (the bundled `kaihuman` plugin and marketplaces). The UI is a separate binary, `magic-palette` (Blitz, CPU renderer). It stays resident as a daemon, so a warm toggle shows a frame in under a millisecond. `magic` only talks to it over a socket. Plugin authors: [plugin docs](https://github.com/boringdevtools/magic/blob/main/docs/plugins/README.md).
+A keyboard launcher for the desktop. Built in: apps, windows, system actions, clipboard history, network (VPN), calculator and converter, emoji and symbols, local files, folder search (names and contents), eee repos, ee env files, DeepL translate, Wi-Fi, Claude usage, web search and quicklinks; more modes come from plugins (the bundled `kaihuman` plugin and marketplaces). The UI is a separate binary, `magic-palette` (Blitz, CPU renderer). It stays resident as a daemon, so a warm toggle shows a frame in under a millisecond. `magic` only talks to it over a socket. Plugin authors: [plugin docs](https://github.com/boringdevtools/magic/blob/main/docs/plugins/README.md).
 
 ```bash
 cargo install --locked --git https://github.com/boringdevtools/magic magic-palette   # until releases ship it
@@ -401,7 +401,7 @@ structured-list Key,Action | Up / Down,move (the list wraps) | Enter,run the sel
 ```
 
 ```cv
-structured-list Prefix,Mode | (none),apps; calc; web search; quicklinks; bookmarks and offers | a,ask an assistant | k,calc: math; percent; units; currency; dates and time zones; uuid sha256 b64 jwt json | s,symbols; emoji; kaomoji | o,local files (c: content; a: all) with a split preview | t,DeepL translate | w,Wi-Fi (nmcli; Linux) | c,Claude Code session for a repo | u,Claude usage | h,windows: focus or close (Hyprland; sway) | z,system: reboot; poweroff; logout; power profile | v,clipboard history: paste; copy; pin; delete | y,network: VPN up or down (nmcli; Linux) | m n i,link tools from palette.toml | other letters,plugin modes (kaihuman: b p f j and more)
+structured-list Prefix,Mode | (none),apps; calc; web search; quicklinks; bookmarks and offers | a,ask an assistant | k,calc: math; percent; units; currency; dates and time zones; uuid sha256 b64 jwt json | s,symbols; emoji; kaomoji | o,local files (c: content; a: all) with a split preview | t,DeepL translate | w,Wi-Fi (nmcli; Linux) | c,Claude Code session for a repo | u,Claude usage | h,windows: focus or close (Hyprland; sway) | z,system: reboot; poweroff; logout; power profile | v,clipboard history: paste; copy; pin; delete | y,network: VPN up or down (nmcli; Linux) | l,search folders: file names and lines in the [search] dirs; Enter opens (a line: $EDITOR at that line); Ctrl+K copy path; reveal; palette editor | eee,eee repos (ranked like eee): Enter = terminal in the repo; Ctrl+K file manager; CLI explorer; copy path | ee,ee env files: Tab lists the variables masked; Enter copies one value (kept out of clipboard history); Ctrl+K reveal | m n i,link tools from palette.toml | other letters,plugin modes (kaihuman: b p f j and more)
 ```
 
 Ranking: a row you chose before ranks higher within its tier, in every mode, with a half-life of 14 days (`$XDG_STATE_HOME/magic/palette/usage.json`, mode 0600; "Reset ranking" in the root actions clears it). Plugin rows with their own score count only when the manifest sets `frecency = true`. Inside a mode the last 10 choices come first while nothing is typed. The split preview appears inside a mode whose rows have one.
@@ -432,6 +432,11 @@ max = 200                      # 1 to 1000
 days = 30
 [input]
 paste_key = "ctrl+v"           # key sent when a row pastes
+[search]
+dirs = ["~/Documents", "~/notes"]  # default: those of ~/Documents ~/notes ~/Notes ~/Desktop that exist
+exclude = ["*.log"]            # name globs; VCS dirs, node_modules, target, hidden names and simple .gitignore lines are always out
+max_size_kb = 1024             # contents of larger files are not searched
+hidden = false
 [theme]
 name = "auto"                  # a cascivo theme name, or auto (system dark/light); also dark/light
 [theme.overrides]
