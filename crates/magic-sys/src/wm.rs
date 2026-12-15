@@ -427,6 +427,159 @@ impl Follower {
     }
 }
 
+/// One window of a [`Workspace`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WsWindow {
+    pub class: String,
+    pub title: String,
+}
+
+/// A workspace with its windows. `id` is Hyprland's workspace id / sway's `num` (-1 for a
+/// sway workspace without a number); special/scratchpad workspaces are not listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Workspace {
+    pub id: i64,
+    pub name: String,
+    pub windows: Vec<WsWindow>,
+    pub focused: bool,
+}
+
+/// `hyprctl workspaces -j` + `clients -j` (+ `activeworkspace -j` for the focused id).
+pub fn parse_hypr_workspaces(
+    workspaces: &str,
+    clients: &str,
+    active_id: Option<i64>,
+) -> Result<Vec<Workspace>> {
+    let ws: Value = serde_json::from_str(workspaces).context("parse hyprctl workspaces")?;
+    let cs: Value = serde_json::from_str(clients).context("parse hyprctl clients")?;
+    let mut out: Vec<Workspace> = Vec::new();
+    for w in ws.as_array().context("hyprctl: expected a JSON array")? {
+        let Some(id) = w["id"].as_i64().filter(|i| *i > 0) else {
+            continue; // special workspaces have negative ids
+        };
+        out.push(Workspace {
+            id,
+            name: s(w, "name"),
+            windows: Vec::new(),
+            focused: active_id == Some(id),
+        });
+    }
+    for c in cs.as_array().context("hyprctl: expected a JSON array")? {
+        if c["mapped"].as_bool() == Some(false) || c["hidden"].as_bool() == Some(true) {
+            continue;
+        }
+        let Some(id) = c["workspace"]["id"].as_i64() else {
+            continue;
+        };
+        if let Some(w) = out.iter_mut().find(|w| w.id == id) {
+            w.windows.push(WsWindow {
+                class: s(c, "class"),
+                title: s(c, "title"),
+            });
+        }
+    }
+    Ok(out)
+}
+
+/// `swaymsg -t get_workspaces` + `get_tree`.
+pub fn parse_sway_workspaces(workspaces: &str, tree: &str) -> Result<Vec<Workspace>> {
+    let ws: Value = serde_json::from_str(workspaces).context("parse swaymsg workspaces")?;
+    let tree: Value = serde_json::from_str(tree).context("parse swaymsg tree")?;
+    let mut out: Vec<Workspace> = ws
+        .as_array()
+        .context("swaymsg: expected a JSON array")?
+        .iter()
+        .map(|w| Workspace {
+            id: w["num"].as_i64().unwrap_or(-1),
+            name: s(w, "name"),
+            windows: Vec::new(),
+            focused: w["focused"].as_bool().unwrap_or(false),
+        })
+        .collect();
+    fn find(n: &Value, out: &mut Vec<Workspace>) {
+        if n["type"].as_str() == Some("workspace") {
+            let mut cs = Vec::new();
+            walk_sway(n, &mut cs);
+            if let Some(w) = out.iter_mut().find(|w| w.name == s(n, "name")) {
+                w.windows = cs
+                    .into_iter()
+                    .map(|c| WsWindow {
+                        class: c.class,
+                        title: c.title,
+                    })
+                    .collect();
+            }
+            return;
+        }
+        for k in ["nodes", "floating_nodes"] {
+            for c in n[k].as_array().into_iter().flatten() {
+                find(c, out);
+            }
+        }
+    }
+    find(&tree, &mut out);
+    Ok(out)
+}
+
+impl Wm {
+    pub fn workspaces(self) -> Result<Vec<Workspace>> {
+        match self {
+            Wm::Hypr => {
+                let active = run("hyprctl", &["activeworkspace", "-j"])
+                    .ok()
+                    .and_then(|j| serde_json::from_str::<Value>(&j).ok())
+                    .and_then(|v| v["id"].as_i64());
+                parse_hypr_workspaces(
+                    &run("hyprctl", &["workspaces", "-j"])?,
+                    &run("hyprctl", &["clients", "-j"])?,
+                    active,
+                )
+            }
+            Wm::Sway => parse_sway_workspaces(
+                &run("swaymsg", &["-t", "get_workspaces"])?,
+                &run("swaymsg", &["-t", "get_tree"])?,
+            ),
+        }
+    }
+}
+
+#[cfg(test)]
+mod ws_tests {
+    use super::*;
+
+    #[test]
+    fn hypr_workspaces_group_clients() {
+        let w = r#"[{"id":1,"name":"1"},{"id":2,"name":"2"},{"id":3,"name":"web"},{"id":-99,"name":"special:s"}]"#;
+        let c = r#"[{"mapped":true,"hidden":false,"workspace":{"id":1},"class":"foot","title":"a"},
+            {"mapped":true,"hidden":false,"workspace":{"id":1},"class":"fx","title":"b"},
+            {"mapped":false,"hidden":false,"workspace":{"id":2},"class":"x","title":"gone"},
+            {"mapped":true,"hidden":false,"workspace":{"id":-99},"class":"y","title":"sp"}]"#;
+        let r = parse_hypr_workspaces(w, c, Some(3)).unwrap();
+        assert_eq!(r.len(), 3);
+        assert_eq!(r[0].windows.len(), 2);
+        assert!(r[1].windows.is_empty());
+        assert!(r[2].focused && r[2].name == "web");
+    }
+
+    #[test]
+    fn sway_workspaces_from_tree() {
+        let w = r#"[{"num":1,"name":"1","focused":true},{"num":2,"name":"2","focused":false}]"#;
+        let t = r#"{"type":"root","nodes":[{"type":"output","name":"o","nodes":[
+            {"type":"workspace","name":"1","nodes":[{"id":7,"name":"term","app_id":"foot",
+            "rect":{"x":0,"y":0,"width":5,"height":5},"nodes":[],"floating_nodes":[]}],"floating_nodes":[]},
+            {"type":"workspace","name":"2","nodes":[],"floating_nodes":[]}]}]}"#;
+        let r = parse_sway_workspaces(w, t).unwrap();
+        assert_eq!(
+            r[0].windows,
+            [WsWindow {
+                class: "foot".into(),
+                title: "term".into()
+            }]
+        );
+        assert!(r[0].focused && r[1].windows.is_empty());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

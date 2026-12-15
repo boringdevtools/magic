@@ -1,4 +1,4 @@
-//! Built-in mode `find` (`>l`): file names and contents in the folders of `[search]` in
+//! Built-in mode `find` (`>gr`): file names and contents in the folders of `[search]` in
 //! `palette.toml` (default: the existing ones of ~/Documents, ~/notes, ~/Notes, ~/Desktop).
 //!
 //! The folders are walked once into a name index (`walk.rs`; `.git`, `node_modules`, `target`,
@@ -471,7 +471,7 @@ mod tests {
             paths: Paths::from(&Env::default()),
             links: Links::default(),
         });
-        assert_eq!(built.meta().prefix, "l");
+        assert_eq!(built.meta().prefix, "gr");
         Find {
             meta,
             cfg: Arc::new(Config::from(&cfg, home)),

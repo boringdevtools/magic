@@ -91,7 +91,7 @@ pub const HOME: &[(&str, &str)] = &[
         "home/Documents/budget-2027.txt",
         include_str!("../../fixtures/mock/home/Documents/budget-2027.txt"),
     ),
-    // find (`>l`): a second default folder.
+    // find (`>gr`): a second default folder.
     (
         "home/notes/ideas.md",
         include_str!("../../fixtures/mock/home/notes/ideas.md"),

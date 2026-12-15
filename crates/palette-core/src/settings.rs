@@ -74,7 +74,7 @@ pub struct Settings {
     /// `[input] paste_key` for `type_text` paste (lane C validates it).
     #[serde(default, skip_serializing_if = "InputCfg::is_empty")]
     pub input: InputCfg,
-    /// `[search]` folders of the `find` base mode (`>l`).
+    /// `[search]` folders of the `find` base mode (`>gr`).
     #[serde(default, skip_serializing_if = "SearchCfg::is_empty")]
     pub search: SearchCfg,
 }
@@ -796,7 +796,7 @@ hidden = true
             tools: vec![
                 tool(|t| {
                     t.name = "Logs".into();
-                    t.prefix = Some("lg".into());
+                    t.prefix = Some("j".into());
                 }),
                 tool(|t| t.prefix = Some("k".into())), // built-in `k`: left out
             ],
@@ -815,7 +815,7 @@ hidden = true
         assert!(m.engines.iter().all(|e| e.name != "Bad"));
         assert_eq!(m.assistants.last().map(|e| e.name.as_str()), Some("Ask"));
         let prefixes: Vec<_> = m.tools.iter().filter_map(|t| t.prefix.as_deref()).collect();
-        assert_eq!(prefixes, ["m", "n", "i", "lg"]);
+        assert_eq!(prefixes, ["m", "n", "i", "j"]);
         assert_eq!(m.tools[1].name, "My npm");
     }
 
@@ -844,7 +844,7 @@ url = "https://kagi.com/search?q={query}"
 
 [[tool]]
 name = "Logs"
-prefix = "lg"
+prefix = "j"
 url = "https://logs.test/?q={query}"
 "#,
         )
@@ -857,7 +857,7 @@ url = "https://logs.test/?q={query}"
         assert_eq!(s.editor, EditorChoice::External);
         let l = s.links(&[]);
         assert_eq!(l.engines.last().map(|e| e.name.as_str()), Some("Kagi"));
-        assert_eq!(l.tools.last().and_then(|t| t.prefix.as_deref()), Some("lg"));
+        assert_eq!(l.tools.last().and_then(|t| t.prefix.as_deref()), Some("j"));
     }
 
     #[test]

@@ -7,6 +7,7 @@ pub mod engine;
 pub mod fx;
 pub mod host;
 pub mod link;
+pub mod manage;
 pub mod manifest;
 pub mod model;
 pub mod modes;

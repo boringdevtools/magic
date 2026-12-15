@@ -11,6 +11,7 @@ pub mod emoji;
 pub mod files;
 pub mod find;
 pub mod network;
+pub mod plugins;
 pub mod system;
 pub mod tools;
 pub mod tools_magic;
@@ -18,6 +19,7 @@ pub mod translate;
 pub mod web;
 pub mod wifi;
 pub mod windows;
+pub mod workspaces;
 
 use palette_core::modes::{ModeMeta, Registry, meta};
 use palette_core::paths::Paths;
@@ -38,7 +40,9 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("system", "z"),
     ("clipboard", "v"),
     ("network", "y"),
-    ("find", "l"),
+    ("workspaces", "e"),
+    ("plugins", "l"),
+    ("find", "gr"),
     ("repos", "eee"),
     ("env", "ee"),
 ];
@@ -139,6 +143,24 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
     );
     add(
         meta(
+            "workspaces",
+            "e",
+            "Workspaces",
+            "Switch workspace (busiest first)",
+        ),
+        workspaces::new,
+    );
+    add(
+        meta(
+            "plugins",
+            "l",
+            "Plugins",
+            "Enable or disable a plugin or built-in mode",
+        ),
+        plugins::new,
+    );
+    add(
+        meta(
             "system",
             "z",
             "System",
@@ -171,11 +193,11 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         },
         web::new,
     );
-    // Lane SEARCH: folder search `l`, magic tools eee `eee` and ee `ee` (via the `magic` binary).
+    // Lane SEARCH: folder search `gr`, magic tools eee `eee` and ee `ee` (via the `magic` binary).
     add(
         meta(
             "find",
-            "l",
+            "gr",
             "Search folders",
             "File name or text in the [search] folders",
         ),
@@ -251,6 +273,8 @@ mod tests {
             "usage",
             "apps",
             "windows",
+            "workspaces",
+            "plugins",
             "system",
             "clipboard",
             "web",

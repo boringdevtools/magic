@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use palette_core::host::hash::dir_sha256;
 use palette_core::host::registry::{self, Installed, StartError, lock_key};
+use palette_core::manage;
 use palette_core::manifest::{self, Runtime};
 use palette_core::paths::Paths;
 use palette_core::proto::{
@@ -37,6 +38,18 @@ fn manifest_of(inst: &Installed) -> Result<manifest::Manifest> {
         .map_err(|e| coded(1, format!("{}: {}", inst.name, escape_controls(&e))))
 }
 
+/// Map a core toggle failure to the CLI's coded error; detail lines go to stderr first.
+fn fail(f: manage::Fail) -> anyhow::Error {
+    let (last, details) = f
+        .lines
+        .split_last()
+        .map_or(("", &[][..]), |(l, d)| (l.as_str(), d));
+    for d in details {
+        eprintln!("{}", escape_controls(d));
+    }
+    coded(f.code, escape_controls(last))
+}
+
 pub fn enable(spec: &str, paths: &Paths) -> Result<()> {
     enable_with(spec, paths, false)
 }
@@ -56,6 +69,15 @@ fn resolve_entry<'a>(entry: &str, all: &'a [Installed]) -> Option<&'a Installed>
 /// disabled first, with a note, instead of failing on the clash.
 pub fn enable_with(spec: &str, paths: &Paths, swap: bool) -> Result<()> {
     let inst = resolve_installed(paths, spec)?;
+    if !swap {
+        // plain enable: the shared code the palette's plugin manager uses
+        let key = lock_key(&inst.name, &inst.market);
+        match manage::enable(paths, &inst).map_err(fail)? {
+            manage::Done::Changed => eprintln!("enabled {key}"),
+            manage::Done::Unchanged => eprintln!("{} is already enabled", inst.name),
+        }
+        return Ok(());
+    }
     registry::verify(&inst).map_err(|e| changed(&e))?;
     let man = manifest_of(&inst)?;
     let mut settings = load_settings(paths)?;
@@ -145,18 +167,7 @@ pub fn enable_with(spec: &str, paths: &Paths, swap: bool) -> Result<()> {
 
 pub fn disable(spec: &str, paths: &Paths) -> Result<()> {
     let inst = resolve_installed(paths, spec)?;
-    let mut settings = load_settings(paths)?;
-    let list = enabled_list(&settings);
-    let kept: Vec<String> = list
-        .iter()
-        .filter(|e| !entry_matches(e, &inst))
-        .cloned()
-        .collect();
-    if kept.len() == list.len() {
-        return Err(coded(1, format!("{} is not enabled", inst.name)));
-    }
-    set_enabled(&mut settings, &kept);
-    save_settings(paths, &settings)?;
+    manage::disable(paths, &inst).map_err(fail)?;
     eprintln!("disabled {}", lock_key(&inst.name, &inst.market));
     Ok(())
 }
