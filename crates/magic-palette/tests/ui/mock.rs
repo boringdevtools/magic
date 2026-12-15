@@ -148,6 +148,10 @@ fn mock_demo_has_rows_for_every_new_mode() {
         ("files", "meeting", "meeting-notes.md"),
         ("web", "rs serde", "Search docs.rs"),
         ("usage", "", "%"),
+        ("find", "release", "release checklist for the demo"),
+        ("find", "budget", "budget-2027.txt"),
+        ("repos", "magic", "boringdevtools/magic"),
+        ("env", "", "legacy"),
     ];
     let mut failed = Vec::new();
     for (mode, text, want) in cases {

@@ -1,0 +1,18 @@
+#!/bin/sh
+# Mock stub: never touches the real program. Logs "<program> <args>" to $MAGIC_PALETTE_MOCK_LOG.
+# Answers what the palette's eee/ee modes ask: `repo --json`, `env ls`, `env decrypt <name>`.
+if [ -n "$MAGIC_PALETTE_MOCK_LOG" ]; then
+  { printf "%s" "${0##*/}"; for a in "$@"; do printf " %s" "$a"; done; printf "\n"; } >> "$MAGIC_PALETTE_MOCK_LOG"
+fi
+case "$*" in
+  "repo --json")
+    printf '[{"name":"boringdevtools/magic","path":"%s/github.com/boringdevtools/magic","recent":4,"uses":12},' "$HOME"
+    printf '{"name":"mock/dotfiles","path":"%s/github.com/mock/dotfiles","recent":0,"uses":1}]\n' "$HOME" ;;
+  "env ls")
+    printf 'dev\nprod\nlegacy  plain\n' >&2 ;;
+  "env decrypt dev")
+    printf 'API_URL=https://api.example.test\nAPI_TOKEN=mock-token-123\n' ;;
+  "env decrypt prod")
+    echo "error: key is locked" >&2; exit 3 ;;
+  *) exit 0 ;;
+esac
