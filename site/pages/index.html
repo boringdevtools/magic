@@ -105,9 +105,8 @@
       <h3 id="kaihuman-h" class="mg-h3"><span>Use it with kaihuman</span></h3>
       <p>kaihuman keeps your todos, ideas, bookmarks, prompts and braindumps in a GitHub repository. It ships its own CLI, <code class="cv-code-code" data-size="sm">kh</code>, and an exec plugin that starts <code class="cv-code-code" data-size="sm">kh palette serve</code>, so the palette can search and write that repository. Prerequisites: <code class="cv-code-code" data-size="sm">git</code> and the <a class="cv-link-link" data-variant="inline" data-size="md" href="https://cli.github.com/">GitHub CLI</a>.</p>
       <ol class="mg-recipe">
-        <li><b>Install magic and magic-palette.</b>
-<pre class="mg-code">curl -fsSL https://magic.boringdevtools.com/install.sh | sh
-cargo install --locked --git https://github.com/boringdevtools/magic magic-palette</pre></li>
+        <li><b>Install magic</b> (includes magic-palette).
+<pre class="mg-code">curl -fsSL https://magic.boringdevtools.com/install.sh | sh</pre></li>
         <li><b>Install kh</b> (<a class="cv-link-link" data-variant="inline" data-size="md" href="https://kaihuman.com/docs/kh-cli/">kh docs</a>), then sign in once and pick your data repository.
 <pre class="mg-code">curl -fsSL https://kaihuman.com/install.sh | KAIHUMAN_BIN=kh sh
 gh auth login

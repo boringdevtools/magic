@@ -88,20 +88,20 @@ pub fn sha256_hex(data: &[u8]) -> String {
         .collect()
 }
 
-/// Pull the `magic` binary out of a release `.tar.gz` (`magic-<v>-<target>/magic`).
-pub fn extract_binary(targz: &[u8]) -> Result<Vec<u8>> {
+/// Pull the file called `name` out of a release `.tar.gz` (`magic-<v>-<target>/<name>`).
+pub fn extract_file(targz: &[u8], name: &str) -> Result<Option<Vec<u8>>> {
     let gz = flate2::read::GzDecoder::new(targz);
     let mut ar = tar::Archive::new(gz);
     for entry in ar.entries()? {
         let mut e = entry?;
         let p = e.path()?.into_owned();
-        if p.file_name().is_some_and(|f| f == "magic") && e.header().entry_type().is_file() {
+        if p.file_name().is_some_and(|f| f == name) && e.header().entry_type().is_file() {
             let mut buf = Vec::new();
             e.read_to_end(&mut buf)?;
-            return Ok(buf);
+            return Ok(Some(buf));
         }
     }
-    bail!("release archive has no `magic` binary")
+    Ok(None)
 }
 
 fn perm_hint(dir: &Path) -> String {
@@ -111,10 +111,14 @@ fn perm_hint(dir: &Path) -> String {
     )
 }
 
-/// Write `bytes` next to `exe` and rename over it (atomic on one filesystem).
+/// Write `bytes` next to `exe` and rename over it (atomic on one filesystem). The temp name
+/// includes the target's file name so replacing two binaries in one run cannot collide.
 pub fn replace_binary(exe: &Path, bytes: &[u8]) -> Result<()> {
     let dir = exe.parent().context("executable has no parent dir")?;
-    let tmp = dir.join(format!(".magic.new.{}", std::process::id()));
+    let base = exe
+        .file_name()
+        .map_or_else(|| "magic".to_string(), |f| f.to_string_lossy().into_owned());
+    let tmp = dir.join(format!(".{base}.new.{}", std::process::id()));
     let write = || -> std::io::Result<()> {
         let mut f = std::fs::File::create(&tmp)?;
         f.write_all(bytes)?;
@@ -313,6 +317,15 @@ fn confirm(prompt: &str) -> bool {
         && matches!(s.trim().to_ascii_lowercase().as_str(), "" | "y" | "yes")
 }
 
+/// True when no `magic-palette` sits beside the running `magic`.
+fn palette_missing() -> bool {
+    std::env::current_exe()
+        .and_then(|p| p.canonicalize())
+        .ok()
+        .and_then(|p| p.parent().map(|d| !d.join("magic-palette").exists()))
+        .unwrap_or(false)
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
     let a = Args::try_parse_from(std::iter::once("magic update".to_string()).chain(args))
         .unwrap_or_else(|e| e.exit());
@@ -337,7 +350,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
         None => (latest_tag(&ag)?, false),
     };
     let (cur, new) = (parse_version(current), parse_version(&tag));
-    if !pinned && cur >= new {
+    // Installs from before magic-palette shipped in the archive lack it: reinstall the same
+    // release once so `magic update` is the one way to get it.
+    let repair = !pinned && cur == new && !a.check && palette_missing();
+    if !pinned && cur >= new && !repair {
         eprintln!("magic {current} is up to date.");
         return Ok(());
     }
@@ -370,7 +386,9 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Err(e) => return Err(e).context("check install directory"),
     }
 
-    let word = if pinned && cur > new {
+    let word = if repair {
+        "magic-palette is missing: reinstall"
+    } else if pinned && cur > new {
         "Downgrade"
     } else {
         "Update"
@@ -401,7 +419,8 @@ pub fn run(args: Vec<String>) -> Result<()> {
     if got != want {
         bail!("checksum mismatch for {asset} (expected {want}, got {got}); nothing was changed");
     }
-    let bin = extract_binary(&archive)?;
+    let bin = extract_file(&archive, "magic")?.context("release archive has no `magic` binary")?;
+    let palette = extract_file(&archive, "magic-palette")?;
     replace_binary(&exe, &bin)?;
     let made = refresh_links(&dir);
     eprintln!(
@@ -411,6 +430,15 @@ pub fn run(args: Vec<String>) -> Result<()> {
     );
     if !made.is_empty() {
         eprintln!("linked: {}", made.join(" "));
+    }
+    if let Some(pal) = palette {
+        replace_binary(&dir.join("magic-palette"), &pal)?;
+        eprintln!(
+            "updated magic-palette ({})",
+            dir.join("magic-palette").display()
+        );
+        // A running daemon keeps the old code until it restarts; only hint, never kill.
+        eprintln!("restart the palette: magic palette quit");
     }
     Ok(())
 }
@@ -472,9 +500,27 @@ mod tests {
     #[test]
     fn extract() {
         let a = make_targz("magic-0.1.0-x/magic", b"BIN");
-        assert_eq!(extract_binary(&a).unwrap(), b"BIN");
+        assert_eq!(extract_file(&a, "magic").unwrap().unwrap(), b"BIN");
+        assert_eq!(extract_file(&a, "magic-palette").unwrap(), None);
         let none = make_targz("magic-0.1.0-x/readme", b"x");
-        assert!(extract_binary(&none).is_err());
+        assert_eq!(extract_file(&none, "magic").unwrap(), None);
+    }
+
+    #[test]
+    fn extract_palette_beside_magic() {
+        let gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        let mut b = tar::Builder::new(gz);
+        for (n, d) in [("magic", &b"BIN"[..]), ("magic-palette", &b"PAL"[..])] {
+            let mut h = tar::Header::new_gnu();
+            h.set_size(d.len() as u64);
+            h.set_mode(0o755);
+            h.set_cksum();
+            b.append_data(&mut h, format!("magic-0.1.0-x/{n}"), d)
+                .unwrap();
+        }
+        let a = b.into_inner().unwrap().finish().unwrap();
+        assert_eq!(extract_file(&a, "magic").unwrap().unwrap(), b"BIN");
+        assert_eq!(extract_file(&a, "magic-palette").unwrap().unwrap(), b"PAL");
     }
 
     #[cfg(unix)]

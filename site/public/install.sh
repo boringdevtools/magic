@@ -4,7 +4,7 @@
 #   curl -fsSL https://magic.boringdevtools.com/install.sh | sh
 #
 # Downloads a release archive from GitHub, verifies its checksum, installs
-# `magic`, symlinks ee/eee/rr/bt/pp/ap/bk/sy/slk/tch to it, and (unless --no-shell) adds
+# `magic` (and `magic-palette` when the archive has it), symlinks ee/eee/rr/bt/pp/ap/bk/sy/slk/tch to it, and (unless --no-shell) adds
 # `eval "$(magic init <shell>)"` to your shell rc file. Linux and macOS only.
 #
 # Env vars:
@@ -280,6 +280,12 @@ do_install() {
   cp "${tmpdir}/${name}/magic" "${INSTALL_DIR}/.magic.new.$$"
   chmod +x "${INSTALL_DIR}/.magic.new.$$"
   mv -f "${INSTALL_DIR}/.magic.new.$$" "${INSTALL_DIR}/magic"
+  if [ -f "${tmpdir}/${name}/magic-palette" ]; then
+    cp "${tmpdir}/${name}/magic-palette" "${INSTALL_DIR}/.magic-palette.new.$$"
+    chmod +x "${INSTALL_DIR}/.magic-palette.new.$$"
+    mv -f "${INSTALL_DIR}/.magic-palette.new.$$" "${INSTALL_DIR}/magic-palette"
+    log "Installed magic-palette (desktop command palette) to ${INSTALL_DIR}"
+  fi
   for l in $LINKS; do
     ln -sf magic "${INSTALL_DIR}/${l}"
   done
@@ -330,7 +336,7 @@ do_install() {
 }
 
 do_uninstall() {
-  for bin in magic $LINKS; do
+  for bin in magic magic-palette $LINKS; do
     if [ -e "${INSTALL_DIR}/${bin}" ] || [ -L "${INSTALL_DIR}/${bin}" ]; then
       rm -f "${INSTALL_DIR}/${bin}"
       log "removed ${INSTALL_DIR}/${bin}"
