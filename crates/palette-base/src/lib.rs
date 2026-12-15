@@ -123,12 +123,16 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         );
     }
     add(
-        meta(
-            "claude_code",
-            "c",
-            "Claude Code",
-            "Repository for a Claude Code session",
-        ),
+        ModeMeta {
+            // Own recents: `claude-sessions.json` rows lead the list.
+            recents: false,
+            ..meta(
+                "claude_code",
+                "c",
+                "Claude Code",
+                "Claude Code session: local or cloud",
+            )
+        },
         claude::code::new,
     );
     add(

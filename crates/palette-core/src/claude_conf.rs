@@ -47,6 +47,22 @@ pub fn toml_path(config: &Path) -> PathBuf {
         .map_or_else(|| config.join(TOML_NAME), |m| m.join(TOML_NAME))
 }
 
+/// The profiles the launcher uses: `claude.toml`, and when it has no profiles, the accounts of the
+/// older files (same chain as [`find_conf`], fields other than the dir unset). No file at all =
+/// no profiles (the caller uses the default Claude dir). `Err` = an invalid `claude.toml`.
+pub fn effective(config: &Path, omarchy: Option<&Path>) -> Result<ClaudeToml, String> {
+    let mut t = match load_toml(&toml_path(config)) {
+        Some(r) => r?,
+        None => ClaudeToml::default(),
+    };
+    if t.profiles.is_empty()
+        && let Some((_, text)) = find_conf(&conf_candidates(config, omarchy)[1..])
+    {
+        t.profiles = ClaudeToml::from_accounts(&parse_accounts(&text)).profiles;
+    }
+    Ok(t)
+}
+
 /// `claude.toml`: `[defaults]` + `[[profile]]` tables.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -582,6 +598,27 @@ config_dir = "~/.claude"
             Some("Profile 2")
         );
         assert_eq!(merged.defaults.model.as_deref(), Some("opus"));
+    }
+
+    #[test]
+    fn effective_profiles_fall_back_to_the_old_file() {
+        let t = tempfile::tempdir().unwrap();
+        let config = t.path().join("magic/palette");
+        assert!(effective(&config, None).unwrap().profiles.is_empty());
+        std::fs::create_dir_all(&config).unwrap();
+        std::fs::write(config.join(CONF_NAME), "a = ~/a\n").unwrap();
+        std::fs::write(toml_path(&config), "[defaults]\nmodel = \"opus\"\n").unwrap();
+        let e = effective(&config, None).unwrap();
+        assert_eq!(e.accounts(), [("a".to_string(), "~/a".to_string())]);
+        assert_eq!(e.defaults.model.as_deref(), Some("opus"));
+        std::fs::write(
+            toml_path(&config),
+            "[[profile]]\nname = \"b\"\nconfig_dir = \"~/b\"\n",
+        )
+        .unwrap();
+        assert_eq!(effective(&config, None).unwrap().profiles[0].name, "b");
+        std::fs::write(toml_path(&config), "nope = [").unwrap();
+        assert!(effective(&config, None).is_err());
     }
 
     #[test]
