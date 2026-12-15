@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
-use ratatui::crossterm::event::KeyCode;
+use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use ratatui::text::Line;
 
 use crate::tui::util::{
@@ -24,6 +24,7 @@ use crate::tui::{
 const HISTORY_FILE: &str = "history";
 const COUNTS_FILE: &str = "counts";
 const USAGE_LOG_FILE: &str = "usage_log";
+const FAVORITES_FILE: &str = "favorites";
 const CONFIG_DIR: &str = ".config/eee";
 const THREE_DAYS_SECS: u64 = 3 * 24 * 60 * 60;
 
@@ -68,30 +69,151 @@ enum Action {
     Explore,
 }
 
-const USAGE: &str = "usage: eee [-o|--open] [-x|--explore]
+const USAGE: &str = "usage: eee [-o|--open] [-x|--explore] [N]
+       eee --fav [DIR] | --unfav <N|DIR> | --favs
   (default)     pick a repo and cd into it
+  N (1-9)       cd into favorite N without the picker
   -o, --open    open it in the file manager (open / explorer / xdg-open)
   -x, --explore open it in a CLI explorer ($MAGIC_EEE_EXPLORER, else yazi, lf, nnn, ranger, broot)
-  picker: enter = chosen action, ctrl+o = file manager, ctrl+x = CLI explorer";
+  --fav [DIR]   add DIR (default: current dir) to the favorites
+  --unfav N|DIR remove a favorite by number or directory
+  --favs        list the favorites (numbered, on stderr)
+  picker: enter = chosen action, ctrl+o = file manager, ctrl+x = CLI explorer,
+          ctrl+f = toggle favorite, alt+1..9 = pick favorite N";
+
+/// Favorites management requested on the command line.
+#[derive(Debug, PartialEq)]
+enum FavCmd {
+    Add(Option<String>),
+    Remove(String),
+    List,
+}
 
 #[derive(Debug, PartialEq)]
 enum Parsed {
     Run(Action),
+    /// `eee N`: favorite N (1-9) with the action.
+    Jump(usize, Action),
+    Fav(FavCmd),
     Help,
 }
 
 /// Action from argv; `Err` carries the unknown argument.
 fn parse_args(args: &[String]) -> Result<Parsed, String> {
     let mut action = Action::Cd;
-    for a in args {
+    let mut jump = None;
+    let mut it = args.iter().peekable();
+    while let Some(a) = it.next() {
         match a.as_str() {
             "-o" | "--open" => action = Action::Open,
             "-x" | "--explore" => action = Action::Explore,
             "-h" | "--help" => return Ok(Parsed::Help),
+            "--favs" => return Ok(Parsed::Fav(FavCmd::List)),
+            "--fav" => {
+                let dir = it.next_if(|n| !n.starts_with('-')).cloned();
+                return Ok(Parsed::Fav(FavCmd::Add(dir)));
+            }
+            "--unfav" => {
+                return match it.next() {
+                    Some(t) => Ok(Parsed::Fav(FavCmd::Remove(t.clone()))),
+                    None => Err("--unfav".to_string()),
+                };
+            }
+            n if n.len() == 1 && matches!(n.as_bytes()[0], b'1'..=b'9') && jump.is_none() => {
+                jump = Some((n.as_bytes()[0] - b'0') as usize);
+            }
             other => return Err(other.to_string()),
         }
     }
-    Ok(Parsed::Run(action))
+    Ok(match jump {
+        Some(n) => Parsed::Jump(n, action),
+        None => Parsed::Run(action),
+    })
+}
+
+/// Parse the favorites file: one entry per line; blanks and `#` lines skipped.
+fn parse_favs(text: &str) -> Vec<String> {
+    text.lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(String::from)
+        .collect()
+}
+
+fn format_favs(favs: &[String]) -> String {
+    favs.iter().map(|f| format!("{f}\n")).collect()
+}
+
+/// Directory of a favorite: `org/repo` lives under `base`, absolute paths as is.
+fn fav_dir(base: &Path, entry: &str) -> PathBuf {
+    if Path::new(entry).is_absolute() {
+        PathBuf::from(entry)
+    } else {
+        base.join(entry)
+    }
+}
+
+/// Store form of `dir`: `org/repo` when it is exactly `<base>/<org>/<repo>`, else the path.
+fn fav_entry(base: &Path, dir: &Path) -> String {
+    if let Ok(rel) = dir.strip_prefix(base) {
+        let parts: Vec<_> = rel.components().collect();
+        if parts.len() == 2 {
+            return rel.to_string_lossy().into_owned();
+        }
+    }
+    dir.to_string_lossy().into_owned()
+}
+
+/// Add at the end (true) or remove (false) `entry`.
+fn toggle_fav(favs: &mut Vec<String>, entry: &str) -> bool {
+    if let Some(i) = favs.iter().position(|f| f == entry) {
+        favs.remove(i);
+        false
+    } else {
+        favs.push(entry.to_string());
+        true
+    }
+}
+
+fn load_favs(cfg: &Path) -> Vec<String> {
+    fs::read_to_string(cfg.join(FAVORITES_FILE))
+        .map(|t| parse_favs(&t))
+        .unwrap_or_default()
+}
+
+/// Atomic: write a temp file beside the target, then rename.
+fn save_favs(cfg: &Path, favs: &[String]) -> io::Result<()> {
+    fs::create_dir_all(cfg)?;
+    let tmp = cfg.join(format!("{FAVORITES_FILE}.tmp{}", std::process::id()));
+    fs::write(&tmp, format_favs(favs))?;
+    fs::rename(&tmp, cfg.join(FAVORITES_FILE))
+}
+
+/// One picker row: the entry and its favorite number (1-based) if it is one.
+type Row<'a> = (&'a String, Option<usize>);
+
+/// Favorites (matching `query`) first, then the other repos (matching), no duplicates.
+/// `favs` = (number, entry) of the favorites that exist.
+fn ordered_rows<'a>(favs: &'a [(usize, String)], repos: &'a [String], query: &str) -> Vec<Row<'a>> {
+    let mut rows: Vec<Row> = filter_by_substring(favs, query, |f| f.1.as_str())
+        .into_iter()
+        .map(|f| (&f.1, Some(f.0)))
+        .collect();
+    rows.extend(
+        filter_repos(repos, query)
+            .into_iter()
+            .filter(|r| !favs.iter().any(|f| &f.1 == *r))
+            .map(|r| (r, None)),
+    );
+    rows
+}
+
+/// Picker label of a row: `★N name` for favorites.
+fn row_label(name: &str, num: Option<usize>) -> String {
+    match num {
+        Some(n) => format!("\u{2605}{n} {name}"),
+        None => name.to_string(),
+    }
 }
 
 const EXPLORERS: [&str; 5] = ["yazi", "lf", "nnn", "ranger", "broot"];
@@ -258,6 +380,10 @@ struct App {
     report_scroll: usize,
     sort_mode: SortMode,
     freq_counts: HashMap<String, u64>,
+    /// Every favorite in file order (numbers = index + 1), existing or not.
+    favs_all: Vec<String>,
+    /// (number, entry) of the favorites whose directory exists.
+    favs: Vec<(usize, String)>,
 }
 
 impl App {
@@ -271,7 +397,19 @@ impl App {
             report_scroll: 0,
             sort_mode: SortMode::Frequency,
             freq_counts,
+            favs_all: Vec::new(),
+            favs: Vec::new(),
         }
+    }
+
+    fn set_favs(&mut self, all: Vec<String>, base: &Path) {
+        self.favs = all
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| fav_dir(base, e).is_dir())
+            .map(|(i, e)| (i + 1, e.clone()))
+            .collect();
+        self.favs_all = all;
     }
 
     fn toggle_sort(&mut self) {
@@ -283,23 +421,44 @@ impl App {
         self.nav.reset_view();
     }
 
-    fn filtered(&self) -> Vec<&String> {
-        filter_repos(&self.repos, &self.nav.query)
+    fn filtered(&self) -> Vec<Row<'_>> {
+        ordered_rows(&self.favs, &self.repos, &self.nav.query)
     }
 
     fn selected(&self) -> Option<String> {
         self.filtered()
             .get(self.nav.selection)
-            .map(|s| s.to_string())
+            .map(|(s, _)| s.to_string())
+    }
+
+    /// Entry of favorite number `n`, if it exists on disk.
+    fn fav_by_number(&self, n: usize) -> Option<String> {
+        self.favs.iter().find(|f| f.0 == n).map(|f| f.1.clone())
     }
 }
 
-fn pick(cfg: &Path, repos: Vec<String>, default: Action) -> io::Result<Option<(String, Action)>> {
+/// Alt+1..Alt+9 -> 1..9.
+fn alt_digit(k: &ratatui::crossterm::event::KeyEvent) -> Option<usize> {
+    match k.code {
+        KeyCode::Char(c @ '1'..='9') if k.modifiers.contains(KeyModifiers::ALT) => {
+            Some(c as usize - '0' as usize)
+        }
+        _ => None,
+    }
+}
+
+fn pick(
+    cfg: &Path,
+    base: &Path,
+    repos: Vec<String>,
+    default: Action,
+) -> io::Result<Option<(String, Action)>> {
     let hist = cfg.join(HISTORY_FILE);
     let cnt = cfg.join(COUNTS_FILE);
     let ulog = cfg.join(USAGE_LOG_FILE);
     let counts = load_counts(&cnt);
     let mut app = App::new(repos, load_3day_counts(&ulog));
+    app.set_favs(load_favs(cfg), base);
     let mut tty = Tty::open()?;
 
     loop {
@@ -319,14 +478,19 @@ fn pick(cfg: &Path, repos: Vec<String>, default: Action) -> io::Result<Option<(S
                 .enumerate()
                 .skip(app.nav.scroll_offset)
                 .take(body_height(h))
-                .map(|(i, name)| {
+                .map(|(i, (name, num))| {
                     let n = counts.get(name.as_str()).copied().unwrap_or(0);
                     let suffix = if n > 0 {
                         format!(" ({n})")
                     } else {
                         String::new()
                     };
-                    row_line(&pal, name, &suffix, i == app.nav.selection)
+                    row_line(
+                        &pal,
+                        &row_label(name, *num),
+                        &suffix,
+                        i == app.nav.selection,
+                    )
                 })
                 .collect();
             let label = match app.sort_mode {
@@ -342,7 +506,7 @@ fn pick(cfg: &Path, repos: Vec<String>, default: Action) -> io::Result<Option<(S
                 header: app.nav.header(&pal),
                 rows,
                 footer: format!(
-                    "  ↑↓ navigate  enter {verb}  ^o files  ^x explorer  ^r report  ^e sort ({label})  esc quit"
+                    "  ↑↓ navigate  enter {verb}  ^o files  ^x explorer  ^r report  ^e sort ({label})  ^f fav  Alt+1-9  esc quit"
                 ),
                 cursor: Some(app.nav.cursor_col()),
             }
@@ -363,6 +527,20 @@ fn pick(cfg: &Path, repos: Vec<String>, default: Action) -> io::Result<Option<(S
             }
         } else if k.code == KeyCode::Esc {
             return Ok(None);
+        } else if let Some(name) = alt_digit(&k).and_then(|n| app.fav_by_number(n)) {
+            record_usage(&hist, &ulog, &name);
+            increment_count(&cnt, &name);
+            return Ok(Some((name, default)));
+        } else if alt_digit(&k).is_some() {
+            // No such favorite: ignore.
+        } else if is_ctrl(&k, 'f') {
+            if let Some(name) = app.selected() {
+                let mut all = app.favs_all.clone();
+                toggle_fav(&mut all, &name);
+                if save_favs(cfg, &all).is_ok() {
+                    app.set_favs(all, base);
+                }
+            }
         } else if k.code == KeyCode::Enter || is_ctrl(&k, 'o') || is_ctrl(&k, 'x') {
             let action = if is_ctrl(&k, 'o') {
                 Action::Open
@@ -397,14 +575,92 @@ fn cd_line(path: &Path) -> String {
     )
 }
 
+/// Do `action` on `dir`.
+fn act(dir: &Path, action: Action) -> Result<()> {
+    match action {
+        Action::Cd => {
+            crate::tui::util::warn_if_not_wrapped();
+            println!("{}", cd_line(dir));
+            Ok(())
+        }
+        Action::Open => open_in_file_manager(dir),
+        Action::Explore => explore_in_cli(dir),
+    }
+}
+
+fn record_pick(cfg: &Path, name: &str) {
+    record_usage(&cfg.join(HISTORY_FILE), &cfg.join(USAGE_LOG_FILE), name);
+    increment_count(&cfg.join(COUNTS_FILE), name);
+}
+
+fn fail(msg: impl std::fmt::Display) -> ! {
+    eprintln!("eee: {msg}");
+    std::process::exit(1);
+}
+
+fn run_fav(cmd: FavCmd, base: &Path, cfg: &Path) -> Result<()> {
+    let mut favs = load_favs(cfg);
+    let canon_base = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    match cmd {
+        FavCmd::List => {
+            if favs.is_empty() {
+                eprintln!("eee: no favorites (eee --fav [DIR])");
+            }
+            for (i, e) in favs.iter().enumerate() {
+                let note = if fav_dir(base, e).is_dir() {
+                    ""
+                } else {
+                    "  (missing)"
+                };
+                eprintln!("{} \u{2605}  {e}{note}", i + 1);
+            }
+        }
+        FavCmd::Add(dir) => {
+            let arg = dir.as_deref().unwrap_or(".");
+            let Some(d) = fs::canonicalize(arg).ok().filter(|d| d.is_dir()) else {
+                fail(format!("not a directory: {arg}"));
+            };
+            let entry = fav_entry(&canon_base, &d);
+            if let Some(i) = favs.iter().position(|f| *f == entry) {
+                eprintln!("eee: already favorite {}: {entry}", i + 1);
+            } else {
+                favs.push(entry.clone());
+                save_favs(cfg, &favs)?;
+                eprintln!("eee: favorite {}: {entry}", favs.len());
+            }
+        }
+        FavCmd::Remove(target) => {
+            let idx = if !target.is_empty() && target.bytes().all(|b| b.is_ascii_digit()) {
+                target
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|n| *n >= 1 && *n <= favs.len())
+            } else {
+                let mut cands = vec![target.clone()];
+                if let Ok(d) = fs::canonicalize(&target) {
+                    cands.push(fav_entry(&canon_base, &d));
+                }
+                favs.iter().position(|f| cands.contains(f)).map(|i| i + 1)
+            };
+            let Some(n) = idx else {
+                fail(format!("no such favorite: {target}"));
+            };
+            let removed = favs.remove(n - 1);
+            save_favs(cfg, &favs)?;
+            eprintln!("eee: removed favorite {n}: {removed}");
+        }
+    }
+    Ok(())
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
-    let action = match parse_args(&args) {
-        Ok(Parsed::Run(a)) => a,
+    let parsed = match parse_args(&args) {
         Ok(Parsed::Help) => {
             // stderr: the shell wrapper evals stdout.
             eprintln!("{USAGE}");
             return Ok(());
         }
+        Ok(p) => p,
         Err(bad) => {
             eprintln!("eee: unknown argument '{bad}'\n{USAGE}");
             std::process::exit(2);
@@ -413,29 +669,39 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let home = home()?;
     let base: PathBuf = home.join("github.com");
     let cfg = home.join(CONFIG_DIR);
-    if !base.exists() {
-        eprintln!("eee: ~/github.com not found");
-        std::process::exit(1);
-    }
+    let action = match parsed {
+        Parsed::Fav(cmd) => return run_fav(cmd, &base, &cfg),
+        Parsed::Jump(n, action) => {
+            let favs = load_favs(&cfg);
+            let Some(entry) = favs.get(n - 1) else {
+                fail(format!("no favorite {n} (eee --favs)"));
+            };
+            let dir = fav_dir(&base, entry);
+            if !dir.is_dir() {
+                fail(format!("favorite {n} is missing: {}", dir.display()));
+            }
+            record_pick(&cfg, entry);
+            if let Err(e) = act(&dir, action) {
+                fail(e);
+            }
+            return Ok(());
+        }
+        Parsed::Run(a) => a,
+        Parsed::Help => unreachable!(),
+    };
     fs::create_dir_all(&cfg)?;
     let repos = discover_repos(&base);
-    if repos.is_empty() {
-        eprintln!("eee: no repos found in ~/github.com");
+    if repos.is_empty() && load_favs(&cfg).is_empty() {
+        if base.exists() {
+            eprintln!("eee: no repos found in ~/github.com");
+        } else {
+            eprintln!("eee: ~/github.com not found");
+        }
         std::process::exit(1);
     }
-    if let Some((repo, action)) = pick(&cfg, repos, action)? {
+    if let Some((repo, action)) = pick(&cfg, &base, repos, action)? {
         tty_message(&format!("\u{2713} {repo}"));
-        let dir = base.join(&repo);
-        let res = match action {
-            Action::Cd => {
-                crate::tui::util::warn_if_not_wrapped();
-                println!("{}", cd_line(&dir));
-                Ok(())
-            }
-            Action::Open => open_in_file_manager(&dir),
-            Action::Explore => explore_in_cli(&dir),
-        };
-        if let Err(e) = res {
+        if let Err(e) = act(&fav_dir(&base, &repo), action) {
             eprintln!("{e}");
             std::process::exit(1);
         }
@@ -564,5 +830,111 @@ mod tests {
         fs::write(base.join("org/file"), "").unwrap();
         assert_eq!(discover_repos(&base), repos(&["org/alpha", "org/zed"]));
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn parse_args_favorites() {
+        assert_eq!(parse_args(&a(&["3"])), Ok(Parsed::Jump(3, Action::Cd)));
+        assert_eq!(
+            parse_args(&a(&["-o", "2"])),
+            Ok(Parsed::Jump(2, Action::Open))
+        );
+        assert_eq!(parse_args(&a(&["0"])), Err("0".to_string()));
+        assert_eq!(parse_args(&a(&["10"])), Err("10".to_string()));
+        assert_eq!(parse_args(&a(&["--favs"])), Ok(Parsed::Fav(FavCmd::List)));
+        assert_eq!(
+            parse_args(&a(&["--fav"])),
+            Ok(Parsed::Fav(FavCmd::Add(None)))
+        );
+        assert_eq!(
+            parse_args(&a(&["--fav", "/x"])),
+            Ok(Parsed::Fav(FavCmd::Add(Some("/x".into()))))
+        );
+        assert_eq!(
+            parse_args(&a(&["--unfav", "2"])),
+            Ok(Parsed::Fav(FavCmd::Remove("2".into())))
+        );
+        assert_eq!(parse_args(&a(&["--unfav"])), Err("--unfav".to_string()));
+    }
+
+    #[test]
+    fn favs_file_roundtrip_and_skips_blanks() {
+        let favs = parse_favs("org/repo\n\n# c\n  /abs/dir  \n");
+        assert_eq!(favs, repos(&["org/repo", "/abs/dir"]));
+        assert_eq!(format_favs(&favs), "org/repo\n/abs/dir\n");
+    }
+
+    #[test]
+    fn fav_entry_and_dir() {
+        let base = Path::new("/h/github.com");
+        assert_eq!(fav_entry(base, Path::new("/h/github.com/o/r")), "o/r");
+        assert_eq!(
+            fav_entry(base, Path::new("/h/github.com/o/r/sub")),
+            "/h/github.com/o/r/sub"
+        );
+        assert_eq!(
+            fav_entry(base, Path::new("/h/github.com/o")),
+            "/h/github.com/o"
+        );
+        assert_eq!(fav_entry(base, Path::new("/h/dev/my")), "/h/dev/my");
+        assert_eq!(fav_dir(base, "o/r"), Path::new("/h/github.com/o/r"));
+        assert_eq!(fav_dir(base, "/h/dev/my"), Path::new("/h/dev/my"));
+    }
+
+    #[test]
+    fn toggle_fav_adds_at_end_then_removes() {
+        let mut f = repos(&["a/one"]);
+        assert!(toggle_fav(&mut f, "b/two"));
+        assert_eq!(f, repos(&["a/one", "b/two"]));
+        assert!(!toggle_fav(&mut f, "a/one"));
+        assert_eq!(f, repos(&["b/two"]));
+    }
+
+    #[test]
+    fn ordered_rows_puts_favs_first_without_duplicates() {
+        let r = repos(&["a/one", "b/two", "c/three"]);
+        let favs = vec![(1, "c/three".to_string()), (3, "/abs/x".to_string())];
+        let rows = ordered_rows(&favs, &r, "");
+        let names: Vec<&str> = rows.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["c/three", "/abs/x", "a/one", "b/two"]);
+        assert_eq!(rows[0].1, Some(1));
+        assert_eq!(rows[1].1, Some(3));
+        assert_eq!(rows[2].1, None);
+        let rows = ordered_rows(&favs, &r, "THREE");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(row_label("c/three", Some(1)), "\u{2605}1 c/three");
+        assert_eq!(row_label("a/one", None), "a/one");
+    }
+
+    #[test]
+    fn set_favs_numbers_by_file_position_and_skips_missing() {
+        let base = std::env::temp_dir().join(format!("magic-favs-{}", std::process::id()));
+        fs::create_dir_all(base.join("o/here")).unwrap();
+        let mut app = App::new(repos(&["o/here"]), HashMap::new());
+        app.set_favs(repos(&["o/gone", "o/here"]), &base);
+        assert_eq!(app.favs, vec![(2, "o/here".to_string())]);
+        assert_eq!(app.fav_by_number(2), Some("o/here".to_string()));
+        assert_eq!(app.fav_by_number(1), None);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn save_favs_is_atomic_and_loadable() {
+        let cfg = std::env::temp_dir().join(format!("magic-favsave-{}", std::process::id()));
+        save_favs(&cfg, &repos(&["o/r", "/x"])).unwrap();
+        assert_eq!(load_favs(&cfg), repos(&["o/r", "/x"]));
+        assert_eq!(fs::read_dir(&cfg).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(&cfg);
+    }
+
+    #[test]
+    fn alt_digit_only_with_alt() {
+        use ratatui::crossterm::event::KeyEvent;
+        let alt = KeyEvent::new(KeyCode::Char('4'), KeyModifiers::ALT);
+        let plain = KeyEvent::new(KeyCode::Char('4'), KeyModifiers::NONE);
+        let zero = KeyEvent::new(KeyCode::Char('0'), KeyModifiers::ALT);
+        assert_eq!(alt_digit(&alt), Some(4));
+        assert_eq!(alt_digit(&plain), None);
+        assert_eq!(alt_digit(&zero), None);
     }
 }

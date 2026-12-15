@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.14](https://github.com/boringdevtools/magic/compare/v0.1.13...v0.1.14) - 2026-12-15
+
+### Added
+
+- ship magic-palette in the magic release archive ([#42](https://github.com/boringdevtools/magic/pull/42))
+
+## [0.1.13](https://github.com/boringdevtools/magic/compare/v0.1.12...v0.1.13) - 2026-12-15
+
+### Added
+
+- command palette (magic-palette), plugins, kh CLI ([#35](https://github.com/boringdevtools/magic/pull/35))
+
+### Other
+
+- Claude/cool tesla s5kqrl ([#38](https://github.com/boringdevtools/magic/pull/38))
+
+## [0.1.12](https://github.com/boringdevtools/magic/compare/v0.1.11...v0.1.12) - 2026-12-14
+
+### Added
+
+- eee favorites ([#34](https://github.com/boringdevtools/magic/pull/34))
+- feat-teach-overlays-guide ([#33](https://github.com/boringdevtools/magic/pull/33))
+
 ## [0.1.11](https://github.com/boringdevtools/magic/compare/v0.1.10...v0.1.11) - 2026-12-11
 
 ### Added

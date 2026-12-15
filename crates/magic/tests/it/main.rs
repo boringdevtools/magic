@@ -1,8 +1,11 @@
 //! The one integration-test binary of this crate: a module per topic.
 
 mod common;
+mod drive;
+mod drive_real;
 mod e2e;
 mod edit;
+mod eee;
 mod exec;
 mod key;
 mod migrate;
@@ -16,3 +19,4 @@ mod source;
 mod teach;
 mod teach_market;
 mod teach_new;
+mod update;

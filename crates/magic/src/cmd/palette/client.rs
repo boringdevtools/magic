@@ -1,7 +1,7 @@
 //! Socket client for `magic palette toggle|show|hide|quit|open|daemon`, with daemon auto-start.
 //!
 //! Owner: T1.3 (docs/plans/palette-3-plan.md). `magic-palette` is looked up next to the `magic`
-//! executable, then on `$PATH`; missing → the `cargo install` line, exit 1.
+//! executable, then on `$PATH`; missing → the install hint (`magic update`, cargo), exit 1.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -14,8 +14,7 @@ use palette_core::sock::{Cmd, Reply, SendError, send};
 
 use super::Action;
 
-pub const INSTALL_LINE: &str =
-    "cargo install --locked --git https://github.com/boringdevtools/magic magic-palette";
+pub const INSTALL_LINE: &str = "magic update   (or: curl -fsSL https://magic.boringdevtools.com/install.sh | sh)\n  from source: cargo install --locked --git https://github.com/boringdevtools/magic magic-palette";
 
 /// How long auto-start waits for the new daemon's socket.
 const START_WAIT: Duration = Duration::from_secs(5);
@@ -115,8 +114,7 @@ pub fn demo(rest: &[String]) -> i32 {
 pub fn query(mode: Option<&str>, json: bool, plugins: Option<&str>, text: &str) -> i32 {
     let Some(bin) = locate() else {
         eprintln!(
-            "palette: query needs magic-palette (beside magic or on PATH): \
-             cargo install --locked --git https://github.com/boringdevtools/magic magic-palette"
+            "palette: query needs magic-palette (beside magic or on PATH); install it with:\n  {INSTALL_LINE}"
         );
         return 1;
     };

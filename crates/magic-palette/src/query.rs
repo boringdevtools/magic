@@ -18,6 +18,7 @@ use palette_core::manifest::Runtime;
 use palette_core::model::Row;
 use palette_core::modes::{Mode, Registry};
 use palette_core::paths::Paths;
+use palette_core::proto::{Contribute, PluginMsg};
 use palette_core::settings::Settings;
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -95,15 +96,21 @@ pub enum Plugins {
     All,
 }
 
-/// Modes of the enabled plugins as `how` allows, plus the host that keeps their processes.
+/// How long `--plugins=all` waits for every started plugin's `ready` (its `contribute` adds
+/// link tools, engines and assistants, as in the daemon).
+const READY_WAIT: Duration = Duration::from_secs(2);
+
+/// Modes of the enabled plugins as `how` allows, the host that keeps their processes, and
+/// (`All` only: every process plugin is started) the `ready.contribute` blocks that arrived
+/// within [`READY_WAIT`].
 pub fn plugin_modes(
     paths: &Paths,
     s: &Settings,
     how: Plugins,
     exe: Option<std::path::PathBuf>,
-) -> (Host, Vec<Box<dyn Mode>>) {
+) -> (Host, Vec<Box<dyn Mode>>, Vec<Contribute>) {
     if how == Plugins::Off {
-        return (Host::default(), Vec::new());
+        return (Host::default(), Vec::new(), Vec::new());
     }
     let (mut enabled, errors) = registry::enabled(paths, &s.plugins.enabled);
     for e in &errors {
@@ -114,14 +121,27 @@ pub fn plugin_modes(
     }
     let mut cfg = HostConfig::new(paths.clone());
     cfg.bundled_exe = exe;
-    // The receiver is dropped: plugin events not tied to a request have no UI to go to.
-    let (tx, _rx) = std::sync::mpsc::channel();
+    // Only `ready` is read: other plugin events have no UI to go to.
+    let (tx, rx) = std::sync::mpsc::channel();
     let (host, modes) = Host::build(&cfg, enabled, &tx);
     let modes = modes
         .into_iter()
         .filter(|m| s.mode_enabled(&m.meta().id))
         .collect();
-    (host, modes)
+    let mut contributes = Vec::new();
+    if how == Plugins::All {
+        let mut waiting = host.start_all();
+        let end = std::time::Instant::now() + READY_WAIT;
+        while !waiting.is_empty() {
+            let left = end.saturating_duration_since(std::time::Instant::now());
+            let Ok(a) = rx.recv_timeout(left) else { break };
+            if let PluginMsg::Ready { contribute, .. } = a.msg {
+                waiting.retain(|n| *n != a.mode);
+                contributes.extend(contribute);
+            }
+        }
+    }
+    (host, modes, contributes)
 }
 
 /// Run a query; rows plus whether every answer arrived in time.
@@ -154,7 +174,9 @@ pub fn rows_within(
 pub fn run(mode: Option<&str>, json: bool, plugins: Plugins, text: &str) -> i32 {
     let paths = Paths::from_env();
     let s = settings(&paths);
-    let links = s.links(&[]);
+    let (_host, extra, contributes) =
+        plugin_modes(&paths, &s, plugins, std::env::current_exe().ok());
+    let links = s.links(&contributes);
     let mut reg = Registry::new();
     palette_base::register(&mut reg, &paths, &s.base);
     let modes: Vec<Box<dyn Mode>> = reg
@@ -162,7 +184,6 @@ pub fn run(mode: Option<&str>, json: bool, plugins: Plugins, text: &str) -> i32 
         .into_iter()
         .filter(|m| s.mode_enabled(&m.meta().id))
         .collect();
-    let (_host, extra) = plugin_modes(&paths, &s, plugins, std::env::current_exe().ok());
     let mut modes = modes;
     modes.extend(extra);
     let (modes, typed, _submit) = match plan(modes, mode, text) {
@@ -419,9 +440,9 @@ mod tests {
     fn query_plugins_declarative_only() {
         let (tmp, paths, s) = plugin_fixture();
         let links = s.links(&[]);
-        let (_h, modes) = plugin_modes(&paths, &s, Plugins::Off, None);
+        let (_h, modes, _) = plugin_modes(&paths, &s, Plugins::Off, None);
         assert!(modes.is_empty());
-        let (_h, modes) = plugin_modes(&paths, &s, Plugins::Declarative, None);
+        let (_h, modes, _) = plugin_modes(&paths, &s, Plugins::Declarative, None);
         let ids: Vec<_> = modes.iter().map(|m| m.meta().id.clone()).collect();
         assert_eq!(ids, ["decl.d"]);
         let (rows, ok) = rows_within(modes, ">zd ", &links, Duration::from_secs(2));
@@ -436,15 +457,60 @@ mod tests {
     fn query_plugins_all_timeout() {
         let (tmp, paths, s) = plugin_fixture();
         let links = s.links(&[]);
-        let (_h, modes) = plugin_modes(&paths, &s, Plugins::All, None);
+        let (_h, modes, _) = plugin_modes(&paths, &s, Plugins::All, None);
         let ids: Vec<_> = modes.iter().map(|m| m.meta().id.clone()).collect();
         assert_eq!(ids, ["decl.d", "slow.s"]);
         let t = std::time::Instant::now();
         let (_rows, ok) = rows_within(modes, ">zs x", &links, Duration::from_millis(1500));
-        assert!(!ok, "a silent plugin must time out");
-        assert!(t.elapsed() < Duration::from_secs(5));
+        // `--plugins=all` starts it at once: by the query its 3 s hello limit may have passed
+        // (the mode then answers nothing); either way the query never hangs.
+        assert!(
+            !ok || _rows.iter().all(|r| r.note),
+            "a silent plugin gives no rows: {_rows:?}"
+        );
+        assert!(t.elapsed() < Duration::from_secs(5) + READY_WAIT);
         assert!(tmp.path().join("started").exists(), "all runs exec plugins");
     }
+
+    /// Parity M3/P19: a plugin's `ready.contribute` tools reach `query --plugins=all` (help rows
+    /// and routing), as in the daemon.
+    #[test]
+    fn query_plugins_all_merges_contributed_tools() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = temp_paths(tmp.path());
+        let ready = r#"{"type":"ready","v":1,"contribute":{"tools":[{"name":"Logs","prefix":"zl","url":"https://logs.example.com/s?q={query}","description":"Search the logs"}]}}"#;
+        install(
+            &paths,
+            "tooly",
+            TOOLY,
+            &[(
+                "main.sh",
+                &format!("read hello\necho '{ready}'\nsleep 20\n"),
+            )],
+        );
+        let s = Settings::parse("[plugins]\nenabled = [\"tooly\"]\n").unwrap();
+        let (_h, modes, c) = plugin_modes(&paths, &s, Plugins::All, None);
+        assert_eq!(c.len(), 1, "{c:?}");
+        let links = s.links(&c);
+        let mut all = built(&paths, &links);
+        all.extend(modes);
+        let (rows, _) = rows_within(all, "?", &links, Duration::from_secs(2));
+        assert!(
+            rows.iter().any(|r| r.title.contains("zl  Logs")),
+            "{rows:?}"
+        );
+        let (rows, _) = rows_within(
+            built(&paths, &links),
+            ">zl boom",
+            &links,
+            Duration::from_secs(2),
+        );
+        let json = serde_json::to_string(&rows).unwrap();
+        assert!(json.contains("Logs “boom”"), "{json}");
+    }
+
+    const TOOLY: &str = "schema = 1\nprotocol = 1\nname = \"tooly\"\nversion = \"1\"\nsummary = \"s\"\n\
+        runtime = \"exec\"\nexec = [\"sh\", \"main.sh\"]\n[[mode]]\nid = \"t\"\nprefix = \"zt\"\ntitle = \"T\"\n";
 
     #[test]
     fn query_args_plugins_flag() {

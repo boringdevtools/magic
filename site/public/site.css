@@ -229,6 +229,9 @@ html { scroll-padding-top: calc(var(--mg-nav-h) + 1rem); }
 }
 .mg-doc pre code { background: none; border: 0; padding: 0; font-size: inherit; }
 .mg-doc .cv-structured-list-list { margin-block: var(--cascivo-space-4); overflow-x: auto; }
+/* long paths wrap instead of widening the page or the table at 390 px */
+.mg-doc .cv-structured-list-headerCell, .mg-doc .cv-structured-list-cell { min-width: 0; overflow-wrap: anywhere; }
+.mg-doc :not(pre) > code { overflow-wrap: anywhere; }
 
 /* footer */
 .mg-footer { border-top: 1px solid var(--cascivo-color-border); padding-block: var(--cascivo-space-8); }
@@ -250,3 +253,20 @@ html { scroll-padding-top: calc(var(--mg-nav-h) + 1rem); }
   .mg-points { grid-template-columns: minmax(0, 1fr); }
   .mg-stats { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* palette guides: kaihuman worked example, write a plugin */
+.mg-guide { display: flex; flex-direction: column; gap: var(--cascivo-space-4); margin-block: var(--cascivo-space-8); min-width: 0; }
+.mg-guide p, .mg-guide li { margin: 0; line-height: var(--cascivo-leading-relaxed); color: var(--cascivo-color-text-subtle); }
+.mg-recipe { margin: 0; padding-inline-start: 1.5rem; display: flex; flex-direction: column; gap: var(--cascivo-space-4); min-width: 0; }
+.mg-recipe li { min-width: 0; }
+.mg-code {
+  margin: var(--cascivo-space-2) 0 0; padding: var(--cascivo-space-3) var(--cascivo-space-4); overflow-x: auto; max-inline-size: 100%;
+  font-family: var(--cascivo-font-mono); font-size: var(--cascivo-text-xs); line-height: 1.6;
+  background: var(--cascivo-color-surface, transparent); color: var(--cascivo-color-text);
+  border: 1px solid var(--cascivo-color-border); border-radius: var(--cascivo-radius-md);
+}
+.mg-note { padding: var(--cascivo-space-3) var(--cascivo-space-4); border: 1px solid var(--cascivo-color-border); border-radius: var(--cascivo-radius-md); }
+.mg-table-wrap { overflow-x: auto; max-inline-size: 100%; }
+.mg-table { border-collapse: collapse; inline-size: 100%; font-size: var(--cascivo-text-sm); }
+.mg-table th, .mg-table td { text-align: start; padding: var(--cascivo-space-2) var(--cascivo-space-3); border-bottom: 1px solid var(--cascivo-color-border); vertical-align: top; }
+.mg-table th { color: var(--cascivo-color-text-muted); font-weight: 600; }

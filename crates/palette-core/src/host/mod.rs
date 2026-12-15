@@ -262,6 +262,18 @@ impl Host {
         self.plugin(name_or_mode).map(|p| p.send(msg)).is_some()
     }
 
+    /// Start every process plugin now (they start on their first query otherwise); their names.
+    /// Each answers `ready` on the events channel (`query --plugins=all` merges `contribute`).
+    pub fn start_all(&self) -> Vec<String> {
+        self.plugins
+            .values()
+            .map(|p| {
+                p.start();
+                p.name().to_string()
+            })
+            .collect()
+    }
+
     /// `event show|hide` to every running plugin.
     pub fn broadcast(&self, msg: &HostMsg) {
         for p in self.plugins.values() {

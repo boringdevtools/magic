@@ -60,7 +60,9 @@ magic palette query --plugins --mode md flexbox     # --plugins = declarative on
 ```
 
 `query` flags: `--mode <id|prefix>` (mode id `todo.todo` or prefix `td`; a prefixed mode is typed as
-`>td <text>`), `--json`, `--plugins` (declarative only) / `--plugins=all` (exec + bundled run too).
+`>td <text>`), `--json`, `--plugins` (declarative only) / `--plugins=all` (exec + bundled run too:
+all are started first and `ready.contribute` engines, assistants and link tools are merged, as in
+the daemon; it waits ≤ 2 s for the `ready` lines).
 Exit 0 ok, 1 a mode did not answer within 5 s, 2 usage (`unknown mode "x" (modes: …)`). `query`
 never presses Enter and runs no effects: test actions with level 2 or 4.
 
