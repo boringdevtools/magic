@@ -129,6 +129,9 @@ pub struct ClipboardCfg {
     pub max: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub days: Option<u32>,
+    /// Largest image copy kept (MB, 1-100; default 10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_image_mb: Option<u32>,
 }
 
 impl ClipboardCfg {

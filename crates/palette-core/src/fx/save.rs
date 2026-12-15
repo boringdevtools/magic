@@ -41,6 +41,11 @@ pub fn default_dir(home: &Path, user_dirs: Option<&str>) -> PathBuf {
 
 /// Write `text` as `dir/<name>`; when the name is taken, `name (2).ext`, `(3)`… Returns the path.
 pub fn save_in(dir: &Path, suggested: &str, text: &str) -> FxResult<PathBuf> {
+    save_bytes_in(dir, suggested, text.as_bytes())
+}
+
+/// [`save_in`] for bytes (an image from the clipboard history).
+pub fn save_bytes_in(dir: &Path, suggested: &str, bytes: &[u8]) -> FxResult<PathBuf> {
     let name = clean_name(suggested);
     let p = Path::new(&name);
     let stem = p.file_stem().and_then(|s| s.to_str()).unwrap_or("note");
@@ -54,7 +59,7 @@ pub fn save_in(dir: &Path, suggested: &str, text: &str) -> FxResult<PathBuf> {
         let path = dir.join(file);
         match OpenOptions::new().write(true).create_new(true).open(&path) {
             Ok(mut f) => {
-                f.write_all(text.as_bytes())
+                f.write_all(bytes)
                     .map_err(|e| format!("could not write {}: {e}", path.display()))?;
                 return Ok(path);
             }
@@ -66,12 +71,17 @@ pub fn save_in(dir: &Path, suggested: &str, text: &str) -> FxResult<PathBuf> {
 }
 
 pub fn save_as(suggested: &str, text: &str) -> FxResult<PathBuf> {
+    save_bytes_as(suggested, text.as_bytes())
+}
+
+/// [`save_as`] for bytes.
+pub fn save_bytes_as(suggested: &str, bytes: &[u8]) -> FxResult<PathBuf> {
     let h = home();
     let cfg = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| h.join(".config"));
     let ud = std::fs::read_to_string(cfg.join("user-dirs.dirs")).ok();
-    save_in(&default_dir(&h, ud.as_deref()), suggested, text)
+    save_bytes_in(&default_dir(&h, ud.as_deref()), suggested, bytes)
 }
 
 #[cfg(test)]
