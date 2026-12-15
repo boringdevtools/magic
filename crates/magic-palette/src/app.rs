@@ -709,6 +709,14 @@ impl App {
                     self.open_view(&view);
                 }
             }
+            // `magic.<id>`: a built-in mode (`magic palette github open` = `magic.github`).
+            Cmd::Open(view) if view.starts_with("magic.") => {
+                if self.engine.open_mode(&view["magic.".len()..]) {
+                    self.show(shell, Some(r.sent_at_ms));
+                } else {
+                    eprintln!("magic-palette: open {view}: no such built-in mode");
+                }
+            }
             Cmd::Open(view) => self.open_view(&view),
             Cmd::Edit { path, title, .. } => {
                 self.edit_file(shell, Path::new(&path), title, r.sent_at_ms)

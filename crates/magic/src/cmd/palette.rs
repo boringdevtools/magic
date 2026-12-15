@@ -8,6 +8,7 @@ mod add;
 mod client;
 mod consent;
 pub(crate) mod doctor;
+pub(crate) mod github;
 mod market;
 mod plugin_cli;
 mod theme;
@@ -30,11 +31,16 @@ pub const USAGE: &str = "usage: magic palette <command>   (alias: pal)
   plugin install <name> | update [name] | remove <name> | enable <name> | disable <name>
   plugin list | lint [dir] | run <name> -- <argv…>
   usage setup [--account NAME=PATH]… [--force] | status
-                                   Claude usage (`>u`): find your Claude sign-in, write its config
+                                   Claude profiles (`>u`, `>c`): find sign-ins, write claude.toml
+  github status [--sync] [--waybar|--json] | open
+                                   PRs ready for your approval (`>pr`, github.toml; needs gh)
   theme list | set <name>          cascivo themes (or auto); a running palette follows
   demo [--theme T] [--script F]    offline mock palette with sample data (magic-palette --mock)
 
 Exit codes: 0 ok, 1 error, 2 usage, 4 integrity (lock or sha256 mismatch).";
+
+/// `open` target of `github open`: the daemon opens built-in mode `github` for `magic.<id>`.
+pub const GITHUB_VIEW: &str = "magic.github";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
@@ -86,6 +92,10 @@ pub enum Action {
         force: bool,
     },
     UsageStatus,
+    GithubStatus {
+        sync: bool,
+        format: github::Format,
+    },
     ThemeList,
     ThemeSet(String),
     /// Arguments after `demo`, passed to `magic-palette --mock`.
@@ -260,6 +270,27 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
             }
             _ => Err("usage setup [--account NAME=PATH]… [--force] | status".into()),
         },
+        "github" => match rest.split_first() {
+            Some((s, r)) if s == "open" && r.is_empty() => Ok(Action::Open(GITHUB_VIEW.into())),
+            Some((s, r)) if s == "status" => {
+                let (mut sync, mut format) = (false, github::Format::Plain);
+                for a in r {
+                    match a.as_str() {
+                        "--sync" => sync = true,
+                        "--waybar" if format == github::Format::Plain => {
+                            format = github::Format::Waybar
+                        }
+                        "--json" if format == github::Format::Plain => {
+                            format = github::Format::Json
+                        }
+                        "--waybar" | "--json" => return Err("pick one of --waybar, --json".into()),
+                        f => return Err(format!("unknown argument {f}")),
+                    }
+                }
+                Ok(Action::GithubStatus { sync, format })
+            }
+            _ => Err("github status [--sync] [--waybar|--json] | open".into()),
+        },
         "theme" => match rest.split_first() {
             Some((s, r)) if s == "list" && r.is_empty() => Ok(Action::ThemeList),
             Some((s, r)) if s == "set" => one(r, "theme name").map(Action::ThemeSet),
@@ -332,6 +363,9 @@ pub fn run(mut args: Vec<String>) -> Result<()> {
             | Action::UsageSetup { .. }
             | Action::UsageStatus),
         ) => market::finish(market::dispatch(a, yes)),
+        Ok(Action::GithubStatus { sync, format }) => {
+            std::process::exit(github::status(sync, format))
+        }
         Ok(Action::ThemeList) => market::finish(theme::list()),
         Ok(Action::ThemeSet(name)) => market::finish(theme::set_cmd(&name)),
         Ok(Action::Demo(rest)) => std::process::exit(client::demo(&rest)),
@@ -371,6 +405,21 @@ mod tests {
             ("quit", Quit),
             ("daemon", Daemon),
             ("open kaihuman.braindump", Open("kaihuman.braindump".into())),
+            ("github open", Open("magic.github".into())),
+            (
+                "github status --sync --waybar",
+                GithubStatus {
+                    sync: true,
+                    format: github::Format::Waybar,
+                },
+            ),
+            (
+                "github status --json",
+                GithubStatus {
+                    sync: false,
+                    format: github::Format::Json,
+                },
+            ),
             (
                 "edit notes.md",
                 Edit {
@@ -502,6 +551,10 @@ mod tests {
             "usage setup --account nope",
             "usage setup --yes2",
             "usage status x",
+            "github",
+            "github open x",
+            "github status --waybar --json",
+            "github status --nope",
             "plugin frob x",
             "plugin run",
             "plugin run x login",

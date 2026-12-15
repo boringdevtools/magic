@@ -1,0 +1,6 @@
+# Mock github.toml (`>pr`): the fake `gh` answers for acme/web and acme/api.
+[[watch]]
+name = "Ready for review"
+repos = ["acme/web", "acme/api"]
+labels = ["ready-for-review"]
+approve = true

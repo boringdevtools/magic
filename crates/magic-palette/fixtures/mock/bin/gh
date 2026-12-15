@@ -1,0 +1,31 @@
+#!/bin/sh
+# Mock stub: never touches the real program. Logs "<program> <args>" to $MAGIC_PALETTE_MOCK_LOG.
+# `gh api user` -> mock-user; `gh pr list --repo R` -> sample PRs for acme/web and acme/api;
+# `gh pr review` succeeds (logged only).
+if [ -n "$MAGIC_PALETTE_MOCK_LOG" ]; then
+  { printf "%s" "${0##*/}"; for a in "$@"; do printf " %s" "$a"; done; printf "\n"; } >> "$MAGIC_PALETTE_MOCK_LOG"
+fi
+case "$1 $2" in
+  "api user") echo "mock-user" ;;
+  "pr review") exit 0 ;;
+  "pr list")
+    repo=""
+    while [ $# -gt 0 ]; do [ "$1" = "--repo" ] && repo="$2"; shift; done
+    case "$repo" in
+      acme/web)
+        cat <<'JSON'
+[{"number":42,"title":"Add dark mode toggle","url":"https://github.com/acme/web/pull/42","author":{"login":"alice"},"assignees":[],"labels":[{"name":"ready-for-review"}],"isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"SUCCESS"},{"__typename":"CheckRun","name":"e2e","status":"COMPLETED","conclusion":"SKIPPED"}],"body":"Adds a **dark mode** toggle to the settings page.\n\n- persists the choice\n- follows the system by default","updatedAt":"2026-12-14T09:30:00Z","headRefName":"feat/dark-mode","latestReviews":[]},
+ {"number":41,"title":"Bump the router to v7","url":"https://github.com/acme/web/pull/41","author":{"login":"bob"},"assignees":[],"labels":[{"name":"ready-for-review"},{"name":"deps"}],"isDraft":false,"mergeable":"CONFLICTING","mergeStateStatus":"DIRTY","reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"__typename":"CheckRun","name":"build","status":"COMPLETED","conclusion":"FAILURE"}],"body":"Router v7 migration.","updatedAt":"2026-12-13T16:00:00Z","headRefName":"deps/router-7","latestReviews":[]}]
+JSON
+        ;;
+      acme/api)
+        cat <<'JSON'
+[{"number":7,"title":"Rate-limit the login endpoint","url":"https://github.com/acme/api/pull/7","author":{"login":"mock-user"},"assignees":[],"labels":[{"name":"ready-for-review"}],"isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"BLOCKED","reviewDecision":"REVIEW_REQUIRED","statusCheckRollup":[{"__typename":"StatusContext","context":"ci/tests","state":"PENDING"}],"body":"Adds a token bucket per IP.","updatedAt":"2026-12-12T11:00:00Z","headRefName":"feat/rate-limit","latestReviews":[]}]
+JSON
+        ;;
+      *) echo "[]" ;;
+    esac
+    ;;
+  *) ;;
+esac
+exit 0

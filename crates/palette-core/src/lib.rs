@@ -5,6 +5,7 @@
 pub mod claude_conf;
 pub mod engine;
 pub mod fx;
+pub mod github;
 pub mod host;
 pub mod link;
 pub mod manage;

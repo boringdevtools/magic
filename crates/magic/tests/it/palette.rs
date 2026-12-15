@@ -56,7 +56,7 @@ fn sign_in(dir: &Path) {
 }
 
 fn conf(t: &TempDir) -> PathBuf {
-    t.path().join("config/magic/palette/claude-usage.conf")
+    t.path().join("config/magic/claude.toml")
 }
 
 #[test]
@@ -82,12 +82,18 @@ fn usage_setup_detects_the_claude_folder_and_status_reads_it() {
     assert_eq!(code(&o), 0, "{}", err(&o));
     let text = fs::read_to_string(conf(&t)).unwrap();
     assert!(
-        text.contains(&format!("default = {}\n", custom.display())),
+        text.contains(&format!(
+            "name = \"default\"\nconfig_dir = \"{}\"\n",
+            custom.display()
+        )),
         "{text}"
     );
     let xdg_claude = t.path().join("config/claude");
     assert!(
-        text.contains(&format!("claude = {}\n", xdg_claude.display())),
+        text.contains(&format!(
+            "name = \"claude\"\nconfig_dir = \"{}\"\n",
+            xdg_claude.display()
+        )),
         "{text}"
     );
     assert!(!text.contains("SECRET"), "{text}");
@@ -95,7 +101,10 @@ fn usage_setup_detects_the_claude_folder_and_status_reads_it() {
     assert_eq!(code(&o), 0, "{}", err(&o));
     assert!(out(&o).contains("signed in") && !out(&o).contains("SECRET"));
     // a second setup keeps the file unless --force
-    let mine = format!("mine = {}\n", custom.display());
+    let mine = format!(
+        "[[profile]]\nname = \"mine\"\nconfig_dir = \"{}\"\n",
+        custom.display()
+    );
     fs::write(conf(&t), &mine).unwrap();
     let o = magic_with(
         &t,
@@ -127,7 +136,7 @@ fn usage_setup_needs_consent_and_takes_explicit_accounts() {
     assert!(
         fs::read_to_string(conf(&t))
             .unwrap()
-            .contains("work = /opt/c\n")
+            .contains("name = \"work\"\nconfig_dir = \"/opt/c\"\n")
     );
     let o = magic(
         &t,

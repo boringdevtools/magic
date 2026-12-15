@@ -1,16 +1,18 @@
-//! `magic palette usage setup|status`: the accounts file behind `>u` (Claude usage). Detects the
-//! Claude config directories (`$CLAUDE_CONFIG_DIR`, `~/.claude`, `$XDG_CONFIG_HOME/claude`),
-//! checks that each holds an OAuth token (the only thing the mode needs: `.credentials.json`),
-//! and writes `$XDG_CONFIG_HOME/magic/palette/claude-usage.conf`. Detection and the file format
-//! live in `palette_core::claude_conf` (shared with the mode). Never prints a token.
+//! `magic palette usage setup|status`: the Claude profiles behind `>u` (usage) and `>c`
+//! (sessions). Detects the Claude config directories (`$CLAUDE_CONFIG_DIR`, `~/.claude`,
+//! `$XDG_CONFIG_HOME/claude`), checks that each holds an OAuth token (`.credentials.json`), and
+//! writes `$XDG_CONFIG_HOME/magic/claude.toml` (an existing `claude-usage.conf` is converted and
+//! kept). Lists Chrome profile directory names for `chrome_profile`. Detection and the file
+//! formats live in `palette_core::claude_conf` (shared with the modes). Never prints a token.
 //! Exit codes: 0 ok, 1 error / nothing usable, 2 usage, 4 -.
 
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use palette_core::claude_conf::{
-    CONF_NAME, Creds, SETUP_COMMAND, account_names, candidate_dirs, conf_candidates, expand_home,
-    find_conf, parse_accounts, probe, render, tilde,
+    ClaudeToml, Creds, SETUP_COMMAND, account_names, candidate_dirs, chrome_local_states,
+    chrome_profiles_in, conf_candidates, expand_home, find_conf, load_toml, parse_accounts, probe,
+    render_toml, tilde, toml_path,
 };
 use palette_core::paths::Paths;
 
@@ -46,7 +48,24 @@ impl Env {
     }
 
     fn own_conf(&self) -> PathBuf {
-        self.config.join(CONF_NAME)
+        toml_path(&self.config)
+    }
+
+    /// Chrome profile lines (`chrome_profile = "<dir>"`  name) for setup/status, or none.
+    fn chrome_lines(&self) -> Vec<String> {
+        let files = chrome_local_states(self.xdg_config.as_deref(), &self.home);
+        let Some((file, profiles)) = chrome_profiles_in(&files) else {
+            return Vec::new();
+        };
+        let mut v = vec![format!("chrome profiles ({}):", file.display())];
+        v.extend(profiles.iter().map(|(d, n)| {
+            format!(
+                "  chrome_profile = {:?}  {}",
+                escape_controls(d),
+                escape_controls(n)
+            )
+        }));
+        v
     }
 }
 
@@ -129,6 +148,12 @@ fn status_with(env: &Env) -> Result<()> {
         return Err(coded(1, ""));
     };
     println!("config: {}", file.display());
+    if file != env.own_conf() {
+        println!(
+            "note: `{SETUP_COMMAND} --force` converts it to {}",
+            env.own_conf().display()
+        );
+    }
     let mut usable = 0;
     for (name, path) in parse_accounts(&text) {
         let st = state_of(&path, env);
@@ -139,6 +164,9 @@ fn status_with(env: &Env) -> Result<()> {
             escape_controls(&path),
             st.describe()
         );
+    }
+    for l in env.chrome_lines() {
+        println!("{l}");
     }
     if usable == 0 {
         return Err(coded(
@@ -154,11 +182,16 @@ pub fn setup(accounts: &[String], force: bool, yes: bool, paths: &Paths) -> Resu
 }
 
 fn setup_with(env: &Env, flags: &[String], force: bool, yes: bool) -> Result<()> {
-    if !force && let Some((file, _)) = find_conf(&env.candidates()) {
+    let own = env.own_conf();
+    let existing = match load_toml(&own) {
+        Some(Err(e)) => return Err(coded(1, format!("{e} (fix or remove it)"))),
+        Some(Ok(t)) => t,
+        None => ClaudeToml::default(),
+    };
+    if !force && !existing.profiles.is_empty() {
         eprintln!(
-            "already configured: {} (`--force` rewrites {})",
-            file.display(),
-            env.own_conf().display()
+            "already configured: {} (`--force` re-detects; other fields are kept)",
+            own.display()
         );
         return status_with(env);
     }
@@ -166,33 +199,64 @@ fn setup_with(env: &Env, flags: &[String], force: bool, yes: bool) -> Result<()>
         .iter()
         .map(|f| parse_account_flag(f).map_err(|e| coded(2, e)))
         .collect::<Result<_>>()?;
-    let detected = detect(env);
-    let plan = plan_accounts(&detected, &explicit, &env.home);
-    if plan.is_empty() {
-        eprintln!("no signed-in Claude found:");
-        for d in &detected {
-            eprintln!("  {}  {}", d.dir.display(), d.state.describe());
+    // An older accounts file (not claude.toml itself) is converted unless --force or --account.
+    let legacy = (!force && explicit.is_empty())
+        .then(|| find_conf(&env.candidates()[1..]))
+        .flatten();
+    let plan = match &legacy {
+        Some((file, text)) => {
+            eprintln!("converting {} (kept as is)", file.display());
+            parse_accounts(text)
         }
-        return Err(coded(
-            1,
-            "sign in with `claude`, then run `magic palette usage setup` again \
-             (another folder: --account NAME=PATH)",
-        ));
-    }
+        None => {
+            let detected = detect(env);
+            let plan = plan_accounts(&detected, &explicit, &env.home);
+            if plan.is_empty() {
+                eprintln!("no signed-in Claude found:");
+                for d in &detected {
+                    eprintln!("  {}  {}", d.dir.display(), d.state.describe());
+                }
+                return Err(coded(
+                    1,
+                    "sign in with `claude`, then run `magic palette usage setup` again \
+                     (another folder: --account NAME=PATH)",
+                ));
+            }
+            plan
+        }
+    };
     for (name, path) in &plan {
         let st = state_of(path, env);
-        eprintln!("  {name} = {path}  ({})", st.describe());
+        eprintln!(
+            "  {} = {}  ({})",
+            escape_controls(name),
+            escape_controls(path),
+            st.describe()
+        );
         if !st.usable() {
             eprintln!("note: {name} is not signed in; its row will show an error until it is");
         }
     }
-    let file = env.own_conf();
-    consent::confirm(yes, &format!("Write {}?", file.display()))?;
-    write_atomic(&file, render(&plan).as_bytes(), Some(0o600))?;
+    let out = existing.with_accounts(&plan);
+    if let Err(e) = palette_core::claude_conf::parse_toml(&render_toml(&out)) {
+        return Err(coded(
+            1,
+            format!("cannot write a valid {}: {e}", own.display()),
+        ));
+    }
+    consent::confirm(yes, &format!("Write {}?", own.display()))?;
+    write_atomic(&own, render_toml(&out).as_bytes(), Some(0o600))?;
     eprintln!(
-        "wrote {}; open the palette and type `>u` (the daemon needs no restart)",
-        file.display()
+        "wrote {}; open the palette and type `>u` or `>c` (the daemon needs no restart)",
+        own.display()
     );
+    let chrome = env.chrome_lines();
+    if !chrome.is_empty() {
+        eprintln!("for cloud sessions in a Chrome profile, add to a [[profile]]:");
+        for l in chrome {
+            eprintln!("{l}");
+        }
+    }
     Ok(())
 }
 
@@ -308,20 +372,50 @@ mod tests {
         let e = env(t.path());
         sign_in(&t.path().join(".claude"));
         setup_with(&e, &[], false, true).unwrap();
+        assert!(e.own_conf().ends_with("magic/claude.toml"));
         let text = std::fs::read_to_string(e.own_conf()).unwrap();
-        assert!(text.contains("default = ~/.claude\n"), "{text}");
-        // a second run does not rewrite
-        std::fs::write(e.own_conf(), "mine = ~/.claude\n").unwrap();
-        setup_with(&e, &[], false, true).unwrap();
+        let t = palette_core::claude_conf::parse_toml(&text).unwrap();
         assert_eq!(
-            std::fs::read_to_string(e.own_conf()).unwrap(),
-            "mine = ~/.claude\n"
+            t.accounts(),
+            [("default".to_string(), "~/.claude".to_string())]
         );
+        // a second run does not rewrite
+        let mine = "[[profile]]\nname = \"mine\"\nconfig_dir = \"~/.claude\"\nchrome_profile = \"Default\"\n";
+        std::fs::write(e.own_conf(), mine).unwrap();
+        setup_with(&e, &[], false, true).unwrap();
+        assert_eq!(std::fs::read_to_string(e.own_conf()).unwrap(), mine);
+        // --force re-detects; a profile of the same name keeps its other fields
+        setup_with(&e, &["mine=~/.claude".into()], true, true).unwrap();
+        let t =
+            palette_core::claude_conf::parse_toml(&std::fs::read_to_string(e.own_conf()).unwrap())
+                .unwrap();
+        assert_eq!(t.profiles[0].chrome_profile.as_deref(), Some("Default"));
         setup_with(&e, &[], true, true).unwrap();
         assert!(
             std::fs::read_to_string(e.own_conf())
                 .unwrap()
-                .contains("default = ~/.claude")
+                .contains("name = \"default\"")
+        );
+    }
+
+    #[test]
+    fn setup_converts_the_old_conf_and_keeps_it() {
+        let t = tempfile::tempdir().unwrap();
+        let e = env(t.path());
+        std::fs::create_dir_all(&e.config).unwrap();
+        let old = e.config.join(palette_core::claude_conf::CONF_NAME);
+        std::fs::write(&old, "work = ~/.claude-work\nme = ~/.claude\n").unwrap();
+        setup_with(&e, &[], false, true).unwrap();
+        assert!(old.exists());
+        let t =
+            palette_core::claude_conf::parse_toml(&std::fs::read_to_string(e.own_conf()).unwrap())
+                .unwrap();
+        assert_eq!(
+            t.accounts(),
+            [
+                ("work".to_string(), "~/.claude-work".to_string()),
+                ("me".into(), "~/.claude".into())
+            ]
         );
     }
 
@@ -331,6 +425,15 @@ mod tests {
         let e = env(t.path());
         assert!(setup_with(&e, &[], false, true).is_err());
         assert!(!e.own_conf().exists());
+        // an invalid claude.toml is reported, never overwritten
+        std::fs::create_dir_all(e.own_conf().parent().unwrap()).unwrap();
+        std::fs::write(e.own_conf(), "[[profile]]\nname = 1\n").unwrap();
+        sign_in(&t.path().join(".claude"));
+        assert!(setup_with(&e, &[], true, true).is_err());
+        assert_eq!(
+            std::fs::read_to_string(e.own_conf()).unwrap(),
+            "[[profile]]\nname = 1\n"
+        );
     }
 
     #[test]

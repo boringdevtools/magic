@@ -24,6 +24,9 @@ struct Seen {
 struct State {
     usage: (u16, String),
     token: (u16, String),
+    /// Held before the usage answer, so a second query can arrive mid-sync.
+    delay_ms: u64,
+    retry_after: Option<String>,
     log: Vec<Seen>,
 }
 
@@ -52,6 +55,8 @@ impl FakeClaude {
                 json!({"access_token": "new-a", "refresh_token": "new-r", "expires_in": 3600})
                     .to_string(),
             ),
+            delay_ms: 0,
+            retry_after: None,
             log: vec![],
         }));
         let s2 = st.clone();
@@ -114,18 +119,21 @@ fn serve(mut s: TcpStream, st: &Arc<Mutex<State>>) {
         auth,
         body: String::from_utf8_lossy(&buf[head_end..]).into_owned(),
     };
-    let (code, body) = {
+    let (code, body, delay, retry_after) = {
         let mut g = st.lock().unwrap();
         g.log.push(seen);
-        match path.as_str() {
+        let (c, b) = match path.as_str() {
             "/api/oauth/usage" => g.usage.clone(),
             "/v1/oauth/token" => g.token.clone(),
             _ => (404, "{}".into()),
-        }
+        };
+        (c, b, g.delay_ms, g.retry_after.clone())
     };
+    std::thread::sleep(Duration::from_millis(delay));
+    let extra = retry_after.map_or_else(String::new, |v| format!("Retry-After: {v}\r\n"));
     let _ = write!(
         s,
-        "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {code} X\r\nContent-Type: application/json\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
 }
@@ -329,7 +337,9 @@ fn a_failed_refresh_leaves_the_credentials_and_shows_the_error() {
         "{items:?}"
     );
     assert_eq!(creds_doc(&r.claude_dir), before);
-    assert!(!r.cache.exists());
+    // The attempt is cached (no usage in it) so the next keystroke does not fetch again.
+    let cache: Value = serde_json::from_str(&std::fs::read_to_string(&r.cache).unwrap()).unwrap();
+    assert!(cache["accounts"][0].get("usage").is_none());
 }
 
 #[test]
@@ -362,5 +372,158 @@ fn an_all_failed_sync_keeps_the_cached_rows_and_says_why() {
             .unwrap()
             .starts_with("Sync failed: Claude answered 401")
     );
+    assert!(items[1].title.starts_with("Stale: Claude answered 401"));
+    assert!(items[2].title.starts_with("Session (5h)"));
+}
+
+fn send(r: &mut Rig, id: u64) -> std::sync::mpsc::Receiver<palette_core::modes::Answer> {
+    let (sink, rx) = Sink::pair(id, "usage");
+    r.mode.query(
+        &Query {
+            id,
+            main: true,
+            ..Query::default()
+        },
+        sink,
+    );
+    rx
+}
+
+fn final_items(rx: &std::sync::mpsc::Receiver<palette_core::modes::Answer>) -> Vec<Item> {
+    loop {
+        let a = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        if let PluginMsg::Items {
+            items, more: false, ..
+        } = a.msg
+        {
+            return items;
+        }
+    }
+}
+
+fn cache_json(r: &Rig) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(&r.cache).unwrap()).unwrap()
+}
+
+#[test]
+fn a_query_during_a_sync_does_not_fetch_again() {
+    let mut r = rig(true, None);
+    r.fake.st.lock().unwrap().delay_ms = 400;
+    let first = send(&mut r, 1);
+    let second = send(&mut r, 2);
+    let third = send(&mut r, 3);
+    assert_eq!(final_items(&second)[0].title, "Syncing Claude usage…");
+    assert_eq!(final_items(&third)[0].title, "Syncing Claude usage…");
+    // The sync that did start still answers its own sink.
+    assert!(final_items(&first)[0].title.starts_with("Usage synced"));
+    assert_eq!(r.fake.count("/api/oauth/usage"), 1);
+    // The guard is released afterwards.
+    r.advance(6 * 60_000);
+    r.fake.st.lock().unwrap().delay_ms = 0;
+    assert!(
+        final_items(&send(&mut r, 4))[0]
+            .title
+            .starts_with("Usage synced")
+    );
+    assert_eq!(r.fake.count("/api/oauth/usage"), 2);
+}
+
+#[test]
+fn a_failed_account_keeps_its_last_usage_with_a_stale_note() {
+    let mut r = rig(true, None);
+    query(&mut r, 1);
+    r.fake.st.lock().unwrap().usage = (
+        500,
+        json!({"error": {"type": "api_error", "message": "boom"}}).to_string(),
+    );
+    r.advance(6 * 60_000);
+    let items = last_items(&query(&mut r, 2));
+    assert!(items[0].subtitle.as_deref().unwrap().contains("boom"));
+    assert_eq!(
+        items[1].title,
+        "Stale: Claude answered 500 (api_error: boom)"
+    );
+    assert_eq!(
+        items[1].subtitle.as_deref(),
+        Some("Numbers below are from 6 min ago")
+    );
+    assert!(items[2].title.starts_with("Session (5h)"));
+    let c = cache_json(&r);
+    assert_eq!(c["accounts"][0]["usage"]["five_hour"]["utilization"], 40);
+    assert_eq!(c["accounts"][0]["fetchedAt"], T0);
+    // The old numbers stay on the next, fresh-cache view too.
+    r.advance(60_000);
+    let items = last_items(&query(&mut r, 3));
+    assert!(items[0].title.starts_with("Cached usage from 7 min ago"));
+    assert!(items[1].title.starts_with("Stale: "));
+}
+
+#[test]
+fn a_429_backs_off_honouring_retry_after_and_doubles() {
+    let mut r = rig(true, None);
+    {
+        let mut g = r.fake.st.lock().unwrap();
+        g.usage = (429, json!({"error": {"message": "slow down"}}).to_string());
+        g.retry_after = Some("600".into());
+    }
+    let items = last_items(&query(&mut r, 1));
+    assert_eq!(items[0].title, "Could not load usage");
+    assert!(
+        items[0]
+            .subtitle
+            .as_deref()
+            .unwrap()
+            .starts_with("rate limited by Claude, next try in"),
+        "{items:?}"
+    );
+    let c = cache_json(&r);
+    assert_eq!(c["accounts"][0]["retryAt"], T0 + 600_000);
+    assert_eq!(c["accounts"][0]["rl429"], 1);
+    let err = c["accounts"][0]["error"].as_str().unwrap();
+    assert!(err.starts_with("Claude answered 429 (slow down)"), "{err}");
+    assert!(!err.contains("sign in"));
+    // Sync is due after 6 min, but the account is in backoff until 10: no request, no refresh.
+    r.advance(6 * 60_000);
+    let items = last_items(&query(&mut r, 2));
+    assert_eq!(r.fake.count("/api/oauth/usage"), 1);
+    assert_eq!(
+        items[0].subtitle.as_deref(),
+        Some("rate limited by Claude, next try in 4m")
+    );
+    // Past it: one more call, a second 429 doubles the wait (no Retry-After now).
+    r.advance(5 * 60_000);
+    r.fake.st.lock().unwrap().retry_after = None;
+    query(&mut r, 3);
+    assert_eq!(r.fake.count("/api/oauth/usage"), 2);
+    let c = cache_json(&r);
+    assert_eq!(c["accounts"][0]["rl429"], 2);
+    assert_eq!(c["accounts"][0]["retryAt"], T0 + 11 * 60_000 + 600_000);
+    // A success clears the backoff.
+    r.advance(11 * 60_000);
+    r.fake.st.lock().unwrap().usage = (
+        200,
+        json!({"five_hour": {"utilization": 5, "resets_at": "2030-01-01T00:00:00Z"}}).to_string(),
+    );
+    let items = last_items(&query(&mut r, 4));
+    assert!(items[0].title.starts_with("Usage synced"));
+    let c = cache_json(&r);
+    assert!(c["accounts"][0].get("retryAt").is_none());
+    assert!(c["accounts"][0].get("error").is_none());
+}
+
+#[test]
+fn an_old_cache_file_still_loads() {
+    let mut r = rig(true, None);
+    std::fs::create_dir_all(r.cache.parent().unwrap()).unwrap();
+    std::fs::write(
+        &r.cache,
+        json!({"accounts": [{"name": "work", "usage": {"five_hour": {"utilization": 7}}}],
+            "fetchedAt": T0 - 60_000})
+        .to_string(),
+    )
+    .unwrap();
+    let items = last_items(&query(&mut r, 1));
+    assert!(items[0].title.starts_with("Cached usage from 1 min ago"));
     assert!(items[1].title.starts_with("Session (5h)"));
+    assert!(r.fake.requests().is_empty());
 }

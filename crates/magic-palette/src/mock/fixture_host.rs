@@ -8,6 +8,7 @@ pub const BIN: &[(&str, &str)] = &[
     ),
     ("foot", include_str!("../../fixtures/mock/bin/foot")),
     ("ghostty", include_str!("../../fixtures/mock/bin/ghostty")),
+    ("gh", include_str!("../../fixtures/mock/bin/gh")),
     ("git", include_str!("../../fixtures/mock/bin/git")),
     ("kitty", include_str!("../../fixtures/mock/bin/kitty")),
     ("magic", include_str!("../../fixtures/mock/bin/magic")),
@@ -90,6 +91,11 @@ pub const HOME: &[(&str, &str)] = &[
     (
         "home/Documents/budget-2027.txt",
         include_str!("../../fixtures/mock/home/Documents/budget-2027.txt"),
+    ),
+    // github (`>pr`): one watch over the fake `gh`'s repos.
+    (
+        "config/magic/github.toml",
+        include_str!("../../fixtures/mock/config/magic/github.toml"),
     ),
     // find (`>gr`): a second default folder.
     (

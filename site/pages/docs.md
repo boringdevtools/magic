@@ -406,7 +406,7 @@ structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, instal
 
 ## palette: command palette
 
-A keyboard launcher for the desktop. Built in: apps, windows, system actions, clipboard history, network (VPN), calculator and converter, emoji and symbols, local files, folder search (names and contents), eee repos, ee env files, DeepL translate, Wi-Fi, Claude usage, web search and quicklinks; more modes come from plugins (the bundled `kaihuman` plugin and marketplaces). The UI is a separate binary, `magic-palette` (Blitz, CPU renderer); it ships in the same release archive as `magic`, so the install script and `magic update` install and update both. It stays resident as a daemon, so a warm toggle shows a frame in under a millisecond. `magic` only talks to it over a socket. Plugin authors: [plugin docs](https://github.com/boringdevtools/magic/blob/main/docs/plugins/README.md).
+A keyboard launcher for the desktop. Built in: apps, windows, system actions, clipboard history, network (VPN), calculator and converter, emoji and symbols, local files, folder search (names and contents), eee repos, ee env files, DeepL translate, Wi-Fi, Claude Code sessions (local or cloud), Claude usage, web search and quicklinks; more modes come from plugins (the bundled `kaihuman` plugin and marketplaces). The UI is a separate binary, `magic-palette` (Blitz, CPU renderer); it ships in the same release archive as `magic`, so the install script and `magic update` install and update both. It stays resident as a daemon, so a warm toggle shows a frame in under a millisecond. `magic` only talks to it over a socket. Plugin authors: [plugin docs](https://github.com/boringdevtools/magic/blob/main/docs/plugins/README.md).
 
 ```bash
 # magic-palette comes with magic (install.sh, `magic update`); from source instead:
@@ -436,7 +436,7 @@ structured-list Key,Action | Up / Down,move (the list wraps) | Enter,run the sel
 ```
 
 ```cv
-structured-list Prefix,Mode | (none),apps; calc; web search; quicklinks; bookmarks and offers | a,ask an assistant | k,calc: math; percent; units; currency; dates and time zones; uuid sha256 b64 jwt json | s,symbols; emoji; kaomoji | o,local files (c: content; a: all) with a split preview | t,DeepL translate | w,Wi-Fi (nmcli; Linux) | c,Claude Code session for a repo | u,Claude usage | h,windows: focus or close (Hyprland; sway) | ws,workspaces: Hyprland or sway, busiest first, Enter switches | pl,plugin manager: enable or disable a plugin or built-in mode (restarts the palette) | z,system: reboot; poweroff; logout; power profile | v,clipboard history: paste; copy; pin; delete | y,network: VPN up or down (nmcli; Linux) | gr,search folders: file names and lines in the [search] dirs; Enter opens (a line: $EDITOR at that line); Ctrl+K copy path; reveal; palette editor | eee,eee repos (ranked like eee): Enter = terminal in the repo; Ctrl+K file manager; CLI explorer; copy path | ee,ee env files: Tab lists the variables masked; Enter copies one value (kept out of clipboard history); Ctrl+K reveal | m n i e l,link tools from palette.toml (empty: the links you opened last) | other letters,plugin modes (kaihuman: b p f j and more)
+structured-list Prefix,Mode | (none),apps; calc; web search; quicklinks; bookmarks and offers | a,ask an assistant | k,calc: math; percent; units; currency; dates and time zones; uuid sha256 b64 jwt json | s,symbols; emoji; kaomoji | o,local files (c: content; a: all) with a split preview | t,DeepL translate | w,Wi-Fi (nmcli; Linux) | c,Claude Code sessions: recent ones first (one Enter starts it again; Ctrl+D forgets it); New session asks profile; local or cloud; model (local); repo; prompt (what you typed is the prompt) | u,Claude usage | h,windows: focus or close (Hyprland; sway) | ws,workspaces: Hyprland or sway, busiest first, Enter switches | pl,plugin manager: enable or disable a plugin or built-in mode (restarts the palette) | z,system: reboot; poweroff; logout; power profile | v,clipboard history: paste; copy; pin; delete | y,network: VPN up or down (nmcli; Linux) | gr,search folders: file names and lines in the [search] dirs; Enter opens (a line: $EDITOR at that line); Ctrl+K copy path; reveal; palette editor | eee,eee repos (ranked like eee): Enter = terminal in the repo; Ctrl+K file manager; CLI explorer; copy path | ee,ee env files: Tab lists the variables masked; Enter copies one value (kept out of clipboard history); Ctrl+K reveal | pr,GitHub pull requests of your github.toml watches (gh): ready; conflict; mine; approved flags; split preview with checks; Enter opens; Ctrl+K approve; approve all; sync now | m n i e l,link tools from palette.toml (empty: the links you opened last) | other letters,plugin modes (kaihuman: b p f j and more)
 ```
 
 Ranking: a row you chose before ranks higher within its tier, in every mode, with a half-life of 14 days (`$XDG_STATE_HOME/magic/palette/usage.json`, mode 0600; "Reset ranking" in the root actions clears it). Plugin rows with their own score count only when the manifest sets `frecency = true`. Inside a mode the last 10 choices come first while nothing is typed. The split preview appears inside a mode whose rows have one.
@@ -481,6 +481,60 @@ density = "compact"
 
 Also `[[engine]]`, `[[assistant]]`, `[[tool]]` (search engines, assistants, link tools), `[[marketplace]]` and `[plugins]`. A bad theme, input or link value is one message on stderr and the rest applies; an unknown key or a wrong type makes the palette ignore palette.toml (one stderr line). `theme = "<name>"` alone also works instead of the `[theme]` table. The theme overrides take 15 color tokens (`#rgb[a]`), `radius` 0 to 32, `font`, `font_size` 10 to 24, `density` and `opacity` 0.3 to 1. `magic palette theme list` shows the 12 themes; `magic palette theme set <name>` writes the key, and a running palette follows; it also picks up edited `[[engine]]`, `[[assistant]]`, `[[tool]]`, `[alias]`, `[prefix]` and `[fallback]` (other keys need `magic palette quit`). `auto` re-reads the system color scheme every 30 s. The DeepL key comes from `DEEPL_AUTH_KEY`, the file `deepl.env` in `~/.config/envvars/`, or the OS keyring ("Set the DeepL API key..." in `>t`).
 
+#### Configuration reference
+
+Every key of `palette.toml`. An unknown key or a wrong type makes the palette ignore the whole file (one line on stderr), so check `~/.local/state/magic/palette/daemon.log` after an edit. Most keys are read when the palette starts: run `magic palette quit` after an edit (the next toggle starts it again). A running palette picks up `theme`, `[[engine]]`, `[[assistant]]`, `[[tool]]`, `[alias]`, `[prefix]` and `[fallback]` by itself.
+
+structured-list Key,Default,What it does | terminal,$TERMINAL then ghostty foot kitty alacritty,terminal for rows that run in a terminal | editor,builtin,"builtin" (palette editor window) or "external" ($VISUAL/$EDITOR in the terminal) | default,true,use the default plugin marketplace (this repository) | theme,kaihuman,"<name>" or "auto"; or the [theme] table | [theme] name / dark / light,,theme; with name = "auto": the themes for a dark and a light system | [theme.overrides],,15 colors (bg surface surface2 border border_strong fg muted accent accent_fg success warning danger info focus selection: #rgb or #rgba); radius 0-32; font; font_size 10-24; density (compact; normal; comfortable); opacity 0.3-1; look (flat; card) | [modes] <id> = false,all on,hides a mode (it stays loaded) | [base] disable,[],built-in modes not loaded at all | [plugins] enabled,[],installed plugins that run (magic palette plugin enable/disable or >pl write it) | [[marketplace]] name / url / ref,,a plugin marketplace (magic palette marketplace add writes it) | [alias] <word>,,"mode:item" (one row); a mode id (opens it as >word); or a URL with {query} | [prefix] <mode id>,,a new prefix for a mode; "" removes it | [fallback] order,search then run,what Enter does when nothing matches: search; search:<engine>; a mode id; run | [[quicklink]] name / url / alias,,a root row that opens url; alias + text fills {query} | [[engine]] [[assistant]] [[tool]],built-ins,name\, prefix\, url\, description\, params = [{ key\, value\, empty }]; the same name replaces a built-in; {query} is the typed text | [clipboard] history / max / days,true / 200 / 30,clipboard history of >v (max 1-1000; pinned entries never expire) | [input] paste_key,ctrl+v,key a row sends to paste (ctrl+v or shift+insert) | [search] dirs,~/Documents ~/notes ~/Notes ~/Desktop (those that exist),folders >gr searches (~/ works) | [search] exclude,[],extra name globs left out (* only); .git; node_modules; target; dot names and simple .gitignore lines are always out | [search] max_size_kb,1024,bigger files are matched by name only | [search] hidden,false,also dot files and dot folders
+
+`github.toml` (`~/.config/magic/github.toml`, read by `>pr` and `magic palette github status`; an unknown key or a bad value shows one row with the problem):
+
+structured-list Key,Default,What it does | me,from gh api user (cached a day),your GitHub login (decides mine and approved by you) | [[watch]] name,,section title; unique | [[watch]] repos,,owner/name list (one gh call per repo) | [[watch]] labels,[],all must be on the PR; [] = any | [[watch]] authors,[],only PRs by these logins; [] = anyone | [[watch]] exclude_authors,[],never PRs by these logins | [[watch]] draft,true,false hides drafts | [[watch]] state,open,open; closed; merged or all | [[watch]] approve,false,PRs of this watch take part in approve all
+
+Mode ids for `[modes]`, `[base] disable` and `[prefix]`: `search`, `ask`, `tools`, `convert` (>k), `symbols`, `files`, `translate`, `wifi`, `claude_code`, `usage`, `apps`, `windows`, `workspaces`, `plugins`, `system`, `clipboard`, `network`, `web` (quicklinks), `find` (>gr), `repos` (>eee), `env` (>ee), `github` (>pr), `runner`. Plugin modes are `<plugin>.<id>`, for example `kaihuman.bookmarks`.
+
+A full example:
+
+```toml
+terminal = "ghostty"
+theme = "auto"
+[theme.overrides]
+accent = "#7fd1b9"
+font_size = 14
+density = "compact"
+[modes]
+symbols = false
+[plugins]
+enabled = ["kaihuman@kaihuman"]
+[[marketplace]]
+name = "kaihuman"
+url = "https://github.com/kaihuman-hq/kaihuman"
+[alias]
+gh = "https://github.com/search?q={query}"
+term = "apps:com.mitchellh.ghostty.desktop"
+[prefix]
+translate = "tr"
+[fallback]
+order = ["search:duckduckgo", "run"]
+[[engine]]
+name = "DuckDuckGo"
+url = "https://duckduckgo.com/"
+params = [{ key = "q", value = "{query}" }]
+[[tool]]
+name = "Crates"
+prefix = "cr"
+url = "https://crates.io/search?q={query}"
+[search]
+dirs = ["~/notes", "~/github.com"]
+exclude = ["*.lock", "*.min.js"]
+```
+
+Other files:
+
+structured-list File,What it holds | ~/.config/magic/claude.toml,Claude profiles for >u and >c: [[profile]] name; config_dir; chrome_profile; model; chrome_bin and an optional [defaults] model; chrome_bin (see below); magic palette usage setup writes it | ~/.config/magic/palette/claude-usage.conf,older accounts file (one name = <claude config dir> per line); read only while claude.toml has no profiles; usage setup converts it and keeps it | ~/.local/state/magic/palette/claude-sessions.json,the last 20 >c sessions (profile; local or cloud; model; repo) | ~/.config/envvars/deepl.env,DEEPL_AUTH_KEY for >t (or the env variable; or the OS keyring) | ~/.config/eee/history; favorites,what >eee ranks and pins | ~/.local/state/magic/palette/usage.json,ranking of rows you chose ("Reset ranking" in the root actions clears it) | ~/.cache/magic/palette/claude-usage.json,last Claude usage per account | ~/.config/magic/github.toml,PR watches for >pr and magic palette github status (see below) | ~/.cache/magic/palette/github.json,open PRs as gh listed them (0600; shared by >pr and the status command; reused for 5 min)
+
+Environment variables: `MAGIC_PALETTE_SHELL` (`layer`, `winit` or `null`), `MAGIC_PALETTE_COLOR_SCHEME` (`dark` or `light`, for `theme = "auto"`), `MAGIC_PALETTE_MAGIC_BIN` (the `magic` binary >eee and >ee run), `DEEPL_AUTH_KEY`, `OMARCHY_CLAUDE_USAGE_CONF` (another accounts file for >u), `MAGIC_PALETTE_TRACE=1` (one stderr line per rendered view).
+
 `magic palette demo` runs the palette on sample data (fake GitHub, no network, keyring or real files; everything is gone on exit). Add `--theme <name>`.
 
 ```sh
@@ -493,9 +547,12 @@ magic palette plugin install kaihuman    # shows manifest + permissions, asks y/
 magic palette plugin list | update [name] | enable <name> | disable <name> | remove <name>
 magic palette plugin lint [dir]          # check a plugin before you publish it
 magic palette plugin run kaihuman -- login
-magic palette usage setup                # Claude usage (>u): find your Claude sign-in and write its config
+magic palette usage setup                # Claude profiles (>u, >c): find your Claude sign-ins, write claude.toml
+magic palette usage status               # profiles, sign-in state, Chrome profile names
 magic palette usage status               # which accounts are signed in
 magic palette open kaihuman.braindump    # open a plugin view
+magic palette github open                # open the palette in >pr (= open magic.github)
+magic palette github status              # PRs ready for your approval, per watch (--json; --waybar)
 magic palette edit notes.md              # a file in the built-in editor, autosaved
 magic palette edit --wait --title Commit "$f"  # blocks until the window closes
 ```
@@ -506,7 +563,53 @@ magic palette edit --wait --title Commit "$f"  # blocks until the window closes
 - Braindumps open in the built-in editor: a normal window titled `kaihuman-braindump` (app id `magic-palette`), autosaved 400 ms after you stop typing. Keys: the usual movement and selection keys, Ctrl+Z/Ctrl+Shift+Z, Ctrl+A/C/X/V, Ctrl+F find, Ctrl+S save, Esc close; Ctrl+N new, Ctrl+O switch, Ctrl+Enter copy all, Ctrl+I make an idea; Ctrl+E hands the text to `$VISUAL`/`$EDITOR` in your terminal. `editor = "external"` in `palette.toml` always uses the terminal editor.
 - `magic palette edit <file> [--title T] [--wait]` edits any UTF-8 text file up to 512 KiB in that window (missing = created on the first save; a CRLF file is written back with CRLF; a symlink keeps pointing at its target). A failed save shows in the status line and makes `--wait` exit 1. With `--wait` it works as `EDITOR`, e.g. `EDITOR="magic palette edit --wait" kh file edit notes/todo.md` or `git config core.editor "magic palette edit --wait"`.
 - `plugin add owner/repo[:plugin]` is the one-command install, for example `magic palette plugin add kaihuman-hq/kaihuman` (add `--name N` or `--ref R` for a new marketplace; `--yes` skips the question). It adds the marketplace when its URL is not configured yet, shows the manifest and permissions once (one `[y/N]`), installs, enables, and restarts a running palette daemon so the plugin is active now (`--no-restart` skips that). A repo with one plugin needs no `:plugin`; with several, the command lists the names and stops. When the plugin has the same name as an enabled one from another marketplace (the bundled `kaihuman@default`), or shares mode prefixes with an enabled bundled plugin, that one is disabled with a note; `magic palette plugin enable <name>@<market>` switches back. `marketplace add` + `plugin install` + `plugin enable` still work step by step.
-- `>u` (Claude usage) needs one config file: `claude-usage.conf` in `~/.config/magic/palette/`, one `name = ~/.claude` line per account. Until it exists the `>u` row says `magic palette usage setup` and Enter copies that command. `magic palette usage setup` looks in `$CLAUDE_CONFIG_DIR`, `~/.claude` and `$XDG_CONFIG_HOME/claude` for a `.credentials.json` with an OAuth token (sign in once with `claude`; on macOS the token is in the Keychain, which the palette cannot read), shows the accounts it will write and asks `[y/N]` (`--yes` skips; `--account NAME=PATH` names a folder yourself; `--force` rewrites an existing file). `usage status` lists the accounts and whether each is signed in (exit 1 if none is), and `magic doctor` reports the same in its palette section. The palette needs no restart.
+- Claude profiles live in one file, `~/.config/magic/claude.toml`; `>u` (usage per profile) and `>c` (sessions) read it. Without profiles there, `>u` and `>c` read the older `claude-usage.conf` (`~/.config/magic/palette/`, then the kaihuman and `$OMARCHY_CLAUDE_USAGE_CONF` files); with nothing at all, `>c` uses Claude's default folder and `>u` shows a row that says `magic palette usage setup` (Enter copies it). `magic palette usage setup` looks in `$CLAUDE_CONFIG_DIR`, `~/.claude` and `$XDG_CONFIG_HOME/claude` for a `.credentials.json` with an OAuth token (sign in once with `claude`; on macOS the token is in the Keychain, which `>u` cannot read), shows the profiles it will write and asks `[y/N]` (`--yes` skips; `--account NAME=PATH` names a folder yourself; `--force` detects again and keeps the other fields of a profile with the same name). An existing `claude-usage.conf` is converted (the old file stays). Setup and `usage status` also list your Chrome profiles (from `~/.config/google-chrome/Local State`, else chromium) with the directory name `chrome_profile` wants. `usage status` lists the profiles and whether each is signed in (exit 1 if none is), and `magic doctor` reports the same in its palette section. The palette needs no restart. Edit the file by hand for the rest:
+
+```toml
+[defaults]
+model = "sonnet"              # local sessions of profiles without their own model
+chrome_bin = "google-chrome"  # default: google-chrome, google-chrome-stable, chromium, chromium-browser (first on PATH)
+
+[[profile]]
+name = "work"                 # letters, digits, - _; unique
+config_dir = "~/.claude-work" # CLAUDE_CONFIG_DIR; ~/.claude = Claude's default (no variable set)
+chrome_profile = "Profile 1"  # cloud sessions open in this Chrome profile (unset: default browser)
+model = "opus"                # listed first in the model question
+
+[[profile]]
+name = "me"
+config_dir = "~/.claude"
+```
+
+- `>c` starts Claude Code sessions for repos from the eee history. Type the prompt (or nothing), then Enter on `New session…` or on a repo: the palette asks the profile (only with two or more), local or cloud, the model (local only: the profile's model, `default` = no `--model`, `opus`, `sonnet`, `haiku`), the repo (unless you chose one) and the prompt (unless you typed one; Enter = none). Local opens your terminal in the repo folder and runs `CLAUDE_CONFIG_DIR=<config_dir> claude --model <m> '<prompt>'`; cloud opens `claude.ai/code` with the repo and prompt, in `chrome_profile` when it is set (`google-chrome --profile-directory=<p> <url>`). Every session you start is listed first next time (`work · local · opus · owner/repo`): one Enter starts it again with what you typed as the prompt; Ctrl+D (or Ctrl+K) forgets it. A local session needs the repo checked out where eee finds it.
+- `>pr` lists the open pull requests of each `[[watch]]` in `~/.config/magic/github.toml`, under the watch's name. It needs the GitHub CLI `gh`, signed in (`gh auth login`); magic keeps no token. A PR is **ready** when it is not a draft, GitHub says it is mergeable (no conflict; `UNKNOWN` while GitHub computes counts as not ready), every check passed or was skipped, and no reviewer requested changes (a required review does not block: that is what your approval gives). Badges: `conflict`, `approve` (ready and you can approve it), `ready`, `approved` (your latest review is an approval) or the first reason it is not ready; `★ mine` in the subtitle = you wrote it or are an assignee. Enter opens the PR in the browser; the split preview shows title, author, labels, mergeable state, review, every check and the description. The list comes from a cache (age in the first row) and is synced behind it once it is 5 min old; `Sync now` (a row, and in Ctrl+K) asks `gh` at once. `Approve N PRs ready` approves, after one question that lists them, every ready PR of a watch with `approve = true` that is not yours and not approved by you yet (`gh pr review <n> --repo R --approve`), then syncs and reports failures; Ctrl+K `Approve` does one PR.
+
+```toml
+# ~/.config/magic/github.toml
+# me = "your-login"          # default: gh api user, asked once a day
+[[watch]]
+name = "Ready for review"     # section title
+repos = ["owner/a", "owner/b"]
+labels = ["ready-for-review"] # all must match; [] = any
+approve = true                # take part in "approve all"
+
+[[watch]]
+name = "Dependencies"
+repos = ["owner/a"]
+authors = ["app/renovate"]    # bots as gh prints them; optional: exclude_authors = [...], draft = false, state = "open"
+```
+
+- `magic palette github status` prints how many PRs you can approve, per watch with `approve = true`, from the same cache (it calls `gh` only when the cache is older than 5 min; `--sync` forces it; never more than one sync at a time). `--json` prints `{total, fetchedAt, error, watches: [{name, approvable, prs: [{repo, number, title, url}]}]}`. `--waybar` prints one line for a waybar `custom` module and always exits 0 (errors go to stderr only): `{"text":"■","class":"pending","tooltip":"3 PRs to approve: owner/a#12, …","alt":"pending"}`, or `{"text":"","class":"none","tooltip":"No PRs to approve"}`. A module:
+
+```json
+"custom/prs": {
+  "exec": "magic palette github status --waybar",
+  "return-type": "json",
+  "interval": 60,
+  "on-click": "magic palette github open"
+}
+```
+
 - `marketplace add` takes the name from the URL and follows the default branch. Editing `palette.toml` from the CLI keeps other keys but drops comments.
 - Exit codes: 0 ok, 1 error, 2 usage, 4 integrity (lock or sha256 mismatch).
 
@@ -622,7 +725,7 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"    #
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts + favorites,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml | palette,palette.toml (settings; marketplaces; enabled plugins),~/.config/magic/palette/ | palette,installed plugins + lock.toml,~/.local/share/magic/palette/ | palette,marketplace clones,~/.cache/magic/palette/src/ | palette,recents + daemon.log,~/.local/state/magic/palette/ | palette,socket,$XDG_RUNTIME_DIR/magic/palette.sock
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts + favorites,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml | palette,palette.toml (settings; marketplaces; enabled plugins),~/.config/magic/palette/ | palette,installed plugins + lock.toml,~/.local/share/magic/palette/ | palette,marketplace clones,~/.cache/magic/palette/src/ | palette,recents + Claude sessions + daemon.log,~/.local/state/magic/palette/ | palette; >u; >c,claude.toml (Claude profiles),~/.config/magic/ | palette; >pr,github.toml (PR watches),~/.config/magic/ | palette; >pr,github.json (PR cache),~/.cache/magic/palette/ | palette,socket,$XDG_RUNTIME_DIR/magic/palette.sock
 ```
 
 Nothing is written outside these directories.

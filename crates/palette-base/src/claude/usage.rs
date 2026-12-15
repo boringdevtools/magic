@@ -1,8 +1,9 @@
 //! Mode: Claude usage (`u`, opt-in; group `claude`).
 //!
 //! Moved from palette-kaihuman (plan palette-7 F18). Rows, pace, reset text, money and age tone
-//! are pure; the mode fetches every account in a thread. It answers only when an accounts file
-//! exists: `$XDG_CONFIG_HOME/magic/palette/claude-usage.conf`, then the read-only fallbacks
+//! are pure; the mode fetches every account in a thread. It answers only when accounts are
+//! configured: the profiles of `$XDG_CONFIG_HOME/magic/claude.toml` (when it has any), else
+//! `$XDG_CONFIG_HOME/magic/palette/claude-usage.conf`, then the read-only fallbacks
 //! `$XDG_CONFIG_HOME/kaihuman/claude-usage.conf` and `$OMARCHY_CLAUDE_USAGE_CONF`
 //! ([`conf_candidates`]). The last good answer is cached (`<cache>/claude-usage.json`); a cache
 //! older than 5 min is shown first and synced behind it (`more`, then the final list).
@@ -449,24 +450,101 @@ fn write_credentials(path: &Path, doc: &Value) -> Result<(), String> {
         .map_err(|e| format!("could not update {}: {e}", path.display()))
 }
 
-/// The last usage fetched with any usage in it.
+/// The last usage fetched per account. Each account entry is `{name, usage?, fetchedAt?, error?,
+/// retryAt?, rl429?}`: `usage` is the last good answer and survives a failed sync (`error` then
+/// sits beside it); `retryAt` (ms) is the 429 backoff, `rl429` the consecutive 429 count. Files
+/// written before this (`{name, usage}` only) still load; their age is the top-level one.
 #[derive(Debug)]
 pub struct UsageCache {
     pub accounts: Value,
+    /// When the newest usage in it was fetched.
     pub fetched_at: u64,
+    /// When a sync last ran, answered or not: the next one waits [`USAGE_SYNC_AFTER_MS`] from it.
+    pub attempted_at: u64,
 }
 
 impl UsageCache {
     fn to_value(&self) -> Value {
-        json!({"accounts": self.accounts, "fetchedAt": self.fetched_at})
+        json!({"accounts": self.accounts, "fetchedAt": self.fetched_at,
+            "attemptedAt": self.attempted_at})
     }
 
     fn from_value(v: &Value) -> Option<UsageCache> {
+        let fetched_at = v.get("fetchedAt")?.as_u64()?;
         Some(UsageCache {
             accounts: v.get("accounts")?.clone(),
-            fetched_at: v.get("fetchedAt")?.as_u64()?,
+            fetched_at,
+            attempted_at: v
+                .get("attemptedAt")
+                .and_then(Value::as_u64)
+                .unwrap_or(fetched_at),
         })
     }
+}
+
+/// A 429 waits at least this long before the next call for that account.
+const BACKOFF_MIN_MS: u64 = 5 * 60_000;
+const BACKOFF_MAX_MS: u64 = 60 * 60_000;
+
+/// How long to leave an account alone after its `n`th consecutive 429: `Retry-After` or 5 min,
+/// whichever is longer, doubling per further 429, capped at 1 h (a longer `Retry-After` wins).
+pub fn backoff_ms(retry_after_s: Option<u64>, n: u64) -> u64 {
+    let ra = retry_after_s.unwrap_or(0).saturating_mul(1000);
+    let base = ra.max(BACKOFF_MIN_MS);
+    let doubled = base.saturating_mul(1 << n.saturating_sub(1).min(10));
+    doubled.min(BACKOFF_MAX_MS.max(ra))
+}
+
+/// Why one account failed; `status` and `retry_after_s` only for an HTTP answer.
+struct AccErr {
+    msg: String,
+    status: Option<u16>,
+    retry_after_s: Option<u64>,
+}
+
+impl From<String> for AccErr {
+    fn from(msg: String) -> Self {
+        AccErr {
+            msg,
+            status: None,
+            retry_after_s: None,
+        }
+    }
+}
+
+/// `Claude answered 429 (rate_limit_error: slow down)`; only 401/403 suggest signing in again.
+fn http_error(status: u16, body: &str) -> String {
+    let err = serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| v.get("error").cloned());
+    let field = |k: &str| {
+        err.as_ref()
+            .and_then(|e| e.get(k))
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    };
+    let detail = match (field("type"), field("message")) {
+        (Some(t), Some(m)) => Some(format!("{t}: {m}")),
+        (None, Some(m)) => Some(m),
+        _ => None,
+    }
+    .map(|d| {
+        let cut: String = d.chars().take(120).collect();
+        if cut.len() < d.len() {
+            format!("{cut}…")
+        } else {
+            cut
+        }
+    });
+    let mut s = format!("Claude answered {status}");
+    if let Some(d) = detail {
+        s.push_str(&format!(" ({d})"));
+    }
+    if matches!(status, 401 | 403) {
+        s.push_str(" — open Claude Code to sign in again");
+    }
+    s
 }
 
 /// Whether a fetch is worth caching: one where every account failed would only hide the last
@@ -494,6 +572,19 @@ struct Shared {
     cache: PathBuf,
     home: PathBuf,
     now: Box<dyn Fn() -> u64 + Send + Sync>,
+    /// One sync at a time: the endpoint rate-limits per token and a query runs per keystroke.
+    syncing: std::sync::atomic::AtomicBool,
+}
+
+/// Clears [`Shared::syncing`] when the sync thread ends, even by panic.
+struct SyncGuard(std::sync::Arc<Shared>);
+
+impl Drop for SyncGuard {
+    fn drop(&mut self) {
+        self.0
+            .syncing
+            .store(false, std::sync::atomic::Ordering::Release);
+    }
 }
 
 /// The Claude usage mode.
@@ -534,6 +625,7 @@ impl Usage {
                 cache,
                 home,
                 now,
+                syncing: std::sync::atomic::AtomicBool::new(false),
             }),
         }
     }
@@ -601,7 +693,7 @@ impl Shared {
             .to_string())
     }
 
-    fn account_usage(&self, http: &ureq::Agent, dir: &Path, now: u64) -> Result<Value, String> {
+    fn account_usage(&self, http: &ureq::Agent, dir: &Path, now: u64) -> Result<Value, AccErr> {
         let token = self.access_token(http, dir, now)?;
         let mut resp = http
             .get(&self.usage_url())
@@ -611,21 +703,30 @@ impl Shared {
             .header("User-Agent", USER_AGENT)
             .call()
             .map_err(net)?;
+        let status = resp.status().as_u16();
         if !resp.status().is_success() {
-            return Err(format!(
-                "Claude answered {} — open Claude Code to sign in again",
-                resp.status().as_u16()
-            ));
+            let retry_after_s = resp
+                .headers()
+                .get("retry-after")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.trim().parse().ok());
+            let body = resp.body_mut().read_to_string().unwrap_or_default();
+            return Err(AccErr {
+                msg: http_error(status, &body),
+                status: Some(status),
+                retry_after_s,
+            });
         }
         let text = resp
             .body_mut()
             .read_to_string()
             .map_err(|e| format!("Could not read the usage: {e}"))?;
-        serde_json::from_str(&text).map_err(|e| format!("Could not read the usage: {e}"))
+        Ok(serde_json::from_str(&text).map_err(|e| format!("Could not read the usage: {e}"))?)
     }
 
-    /// Every account's usage, or why there is none: one failing never hides the others.
-    fn fetch(&self, conf: &str) -> UsageCache {
+    /// Every account's usage, or why there is none: one failing never hides the others, and a
+    /// failure keeps the account's last good usage. An account in 429 backoff is not called.
+    fn fetch(&self, conf: &str, prev: Option<&UsageCache>) -> UsageCache {
         let http: ureq::Agent = ureq::Agent::config_builder()
             .http_status_as_error(false)
             .timeout_global(Some(Duration::from_secs(20)))
@@ -635,26 +736,59 @@ impl Shared {
         let accounts: Vec<Value> = parse_accounts(conf)
             .into_iter()
             .map(|(name, dir)| {
+                let old = prev
+                    .and_then(|p| p.accounts.as_array())
+                    .and_then(|a| a.iter().find(|x| x["name"] == json!(name)));
+                // Entries from an old cache carry no age of their own.
+                let mut entry = old.cloned().unwrap_or_else(|| json!({"name": name}));
+                if entry.get("usage").is_some() && entry.get("fetchedAt").is_none() {
+                    entry["fetchedAt"] = json!(prev.map_or(0, |p| p.fetched_at));
+                }
+                if entry["retryAt"].as_u64().is_some_and(|t| now < t) {
+                    return entry;
+                }
                 match self.account_usage(&http, &expand_home(&dir, &self.home), now) {
-                    Ok(usage) => json!({"name": name, "usage": usage}),
-                    Err(error) => json!({"name": name, "error": error}),
+                    Ok(usage) => json!({"name": name, "usage": usage, "fetchedAt": now}),
+                    Err(e) => {
+                        let o = entry.as_object_mut().expect("an object");
+                        let n = o.get("rl429").and_then(Value::as_u64).unwrap_or(0);
+                        o.remove("retryAt");
+                        o.remove("rl429");
+                        o.insert("error".into(), json!(e.msg));
+                        if e.status == Some(429) {
+                            o.insert("rl429".into(), json!(n + 1));
+                            o.insert(
+                                "retryAt".into(),
+                                json!(now + backoff_ms(e.retry_after_s, n + 1)),
+                            );
+                        }
+                        entry
+                    }
                 }
             })
             .collect();
+        let fetched_at = accounts
+            .iter()
+            .filter_map(|a| a["fetchedAt"].as_u64())
+            .max()
+            .unwrap_or(now);
         UsageCache {
             accounts: Value::Array(accounts),
-            fetched_at: now,
+            fetched_at,
+            attempted_at: now,
         }
     }
 
-    /// Fetches and, when any account answered, stores the cache.
-    fn sync(&self, conf: &str) -> (UsageCache, bool) {
-        let fresh = self.fetch(conf);
-        let good = has_usage(&json!({"accounts": fresh.accounts}));
-        if good {
-            let _ = write_json(&self.cache, &fresh.to_value());
-        }
-        (fresh, good)
+    /// Fetches and stores the cache, also when every account failed (the backoff and the attempt
+    /// time must outlive the query). The flag says whether any account answered.
+    fn sync(&self, conf: &str, prev: Option<&UsageCache>) -> (UsageCache, bool) {
+        let fresh = self.fetch(conf, prev);
+        let answered = fresh.accounts.as_array().is_some_and(|a| {
+            a.iter()
+                .any(|x| x.get("usage").is_some() && x.get("error").is_none())
+        });
+        let _ = write_json(&self.cache, &fresh.to_value());
+        (fresh, answered)
     }
 
     fn cached(&self) -> Option<UsageCache> {
@@ -662,27 +796,52 @@ impl Shared {
     }
 }
 
-fn rows_of(accounts: &Value, now: u64) -> Vec<Item> {
+fn rows_of(accounts: &Value, fetched_at: u64, now: u64) -> Vec<Item> {
     let tz = TimeZone::system();
     accounts
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|a| {
-            usage_rows(
-                a["name"].as_str().unwrap_or("?"),
-                a.get("usage"),
-                a.get("error").and_then(Value::as_str),
-                now as i64,
-                &tz,
-            )
-        })
+        .flat_map(|a| account_rows(a, fetched_at, now, &tz))
         .collect()
+}
+
+/// One cached account: its usage rows, led by a note when the usage is stale or the account is
+/// backing off after a 429.
+fn account_rows(a: &Value, fetched_at: u64, now: u64, tz: &TimeZone) -> Vec<Item> {
+    let name = a["name"].as_str().unwrap_or("?");
+    let error = a.get("error").and_then(Value::as_str).map(|e| {
+        match a
+            .get("retryAt")
+            .and_then(Value::as_u64)
+            .filter(|t| *t > now)
+        {
+            Some(t) => format!(
+                "rate limited by Claude, next try in {}m",
+                (t - now).div_ceil(60_000)
+            ),
+            None => e.to_string(),
+        }
+    });
+    let usage = a.get("usage");
+    let mut rows = usage_rows(name, usage, error.as_deref(), now as i64, tz);
+    if let (Some(_), Some(e)) = (usage, &error) {
+        let age = usage_age(a["fetchedAt"].as_u64().unwrap_or(fetched_at), now);
+        let mut note = Item::new(
+            item_id("usage", &format!("{name}:stale")),
+            format!("Stale: {e}"),
+        );
+        note.subtitle = Some(format!("Numbers below are from {age}"));
+        note.section = rows.first().and_then(|r| r.section.clone());
+        note.url = Some(CLAUDE_USAGE_URL.into());
+        rows.insert(0, note);
+    }
+    rows
 }
 
 fn with_status(c: &UsageCache, now: u64, state: &SyncState) -> Vec<Item> {
     let mut items = vec![usage_status_row(c.fetched_at, now, state)];
-    items.extend(rows_of(&c.accounts, now));
+    items.extend(rows_of(&c.accounts, c.fetched_at, now));
     items
 }
 
@@ -711,9 +870,26 @@ impl Mode for Usage {
         let cached = sh.cached();
         if let Some(c) = cached
             .as_ref()
-            .filter(|c| !usage_needs_sync(c.fetched_at, now))
+            .filter(|c| !usage_needs_sync(c.attempted_at, now))
         {
             sink.items(with_status(c, now, &SyncState::Cached));
+            return;
+        }
+        use std::sync::atomic::Ordering;
+        if sh
+            .syncing
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            // The running sync fills the cache; this query only shows what there is.
+            sink.items(match &cached {
+                Some(c) => with_status(c, now, &SyncState::Syncing),
+                None => {
+                    let mut i = Item::new(item_id("usage", "syncing"), "Syncing Claude usage…");
+                    i.ephemeral = true;
+                    vec![i]
+                }
+            });
             return;
         }
         if let Some(c) = &cached {
@@ -721,15 +897,18 @@ impl Mode for Usage {
         }
         let sh = self.shared.clone();
         std::thread::spawn(move || {
-            let (fresh, good) = sh.sync(&conf);
-            let items = match (good, &cached) {
-                (true, _) => with_status(&fresh, now, &SyncState::Synced),
-                (false, Some(c)) => {
-                    let why = SyncState::Failed(first_error(&fresh.accounts));
-                    with_status(c, now, &why)
-                }
-                (false, None) => rows_of(&fresh.accounts, now),
+            let guard = SyncGuard(sh.clone());
+            let (fresh, answered) = sh.sync(&conf, cached.as_ref());
+            let items = if answered {
+                with_status(&fresh, now, &SyncState::Synced)
+            } else if has_usage(&json!({"accounts": fresh.accounts})) {
+                let why = SyncState::Failed(first_error(&fresh.accounts));
+                with_status(&fresh, now, &why)
+            } else {
+                rows_of(&fresh.accounts, fresh.fetched_at, now)
             };
+            // Released before the answer goes out: the next query may follow at once.
+            drop(guard);
             sink.items(items);
         });
     }
@@ -1028,6 +1207,31 @@ mod tests {
     }
 
     #[test]
+    fn backoff_is_five_minutes_doubling_to_an_hour_and_honours_retry_after() {
+        let m = 60_000;
+        assert_eq!(backoff_ms(None, 1), 5 * m);
+        assert_eq!(backoff_ms(Some(30), 1), 5 * m);
+        assert_eq!(backoff_ms(Some(600), 1), 10 * m);
+        assert_eq!(backoff_ms(None, 2), 10 * m);
+        assert_eq!(backoff_ms(None, 3), 20 * m);
+        assert_eq!(backoff_ms(None, 9), 60 * m);
+        assert_eq!(backoff_ms(Some(7200), 1), 120 * m);
+    }
+
+    #[test]
+    fn http_errors_carry_the_status_and_the_body_message() {
+        let b = r#"{"error":{"type":"rate_limit_error","message":"slow down"}}"#;
+        assert_eq!(
+            http_error(429, b),
+            "Claude answered 429 (rate_limit_error: slow down)"
+        );
+        assert_eq!(http_error(500, "not json"), "Claude answered 500");
+        assert!(http_error(401, "{}").ends_with("sign in again"));
+        let long = json!({"error": {"message": "x".repeat(300)}}).to_string();
+        assert!(http_error(400, &long).chars().count() < 160);
+    }
+
+    #[test]
     fn credentials_are_written_0600() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
@@ -1050,6 +1254,7 @@ mod tests {
         assert_eq!(
             c,
             vec![
+                xdg.join("magic/claude.toml"),
                 config.join("claude-usage.conf"),
                 kai.clone(),
                 omarchy.clone()
