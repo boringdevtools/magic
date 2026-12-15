@@ -32,7 +32,7 @@ pub const USAGE: &str = "usage: magic palette <command>   (alias: pal)
   plugin list | lint [dir] | run <name> -- <argv…>
   usage setup [--account NAME=PATH]… [--force] | status
                                    Claude profiles (`>u`, `>c`): find sign-ins, write claude.toml
-  github status [--sync] [--waybar|--json] | open
+  github status [--sync] [--notify] [--waybar|--json] | open
                                    PRs ready for your approval (`>pr`, github.toml; needs gh)
   theme list | set <name>          cascivo themes (or auto); a running palette follows
   demo [--theme T] [--script F]    offline mock palette with sample data (magic-palette --mock)
@@ -94,6 +94,7 @@ pub enum Action {
     UsageStatus,
     GithubStatus {
         sync: bool,
+        notify: bool,
         format: github::Format,
     },
     ThemeList,
@@ -273,10 +274,11 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
         "github" => match rest.split_first() {
             Some((s, r)) if s == "open" && r.is_empty() => Ok(Action::Open(GITHUB_VIEW.into())),
             Some((s, r)) if s == "status" => {
-                let (mut sync, mut format) = (false, github::Format::Plain);
+                let (mut sync, mut notify, mut format) = (false, false, github::Format::Plain);
                 for a in r {
                     match a.as_str() {
                         "--sync" => sync = true,
+                        "--notify" => notify = true,
                         "--waybar" if format == github::Format::Plain => {
                             format = github::Format::Waybar
                         }
@@ -287,9 +289,13 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
                         f => return Err(format!("unknown argument {f}")),
                     }
                 }
-                Ok(Action::GithubStatus { sync, format })
+                Ok(Action::GithubStatus {
+                    sync,
+                    notify,
+                    format,
+                })
             }
-            _ => Err("github status [--sync] [--waybar|--json] | open".into()),
+            _ => Err("github status [--sync] [--notify] [--waybar|--json] | open".into()),
         },
         "theme" => match rest.split_first() {
             Some((s, r)) if s == "list" && r.is_empty() => Ok(Action::ThemeList),
@@ -363,9 +369,11 @@ pub fn run(mut args: Vec<String>) -> Result<()> {
             | Action::UsageSetup { .. }
             | Action::UsageStatus),
         ) => market::finish(market::dispatch(a, yes)),
-        Ok(Action::GithubStatus { sync, format }) => {
-            std::process::exit(github::status(sync, format))
-        }
+        Ok(Action::GithubStatus {
+            sync,
+            notify,
+            format,
+        }) => std::process::exit(github::status(sync, format, notify)),
         Ok(Action::ThemeList) => market::finish(theme::list()),
         Ok(Action::ThemeSet(name)) => market::finish(theme::set_cmd(&name)),
         Ok(Action::Demo(rest)) => std::process::exit(client::demo(&rest)),
@@ -407,9 +415,10 @@ mod tests {
             ("open kaihuman.braindump", Open("kaihuman.braindump".into())),
             ("github open", Open("magic.github".into())),
             (
-                "github status --sync --waybar",
+                "github status --sync --notify --waybar",
                 GithubStatus {
                     sync: true,
+                    notify: true,
                     format: github::Format::Waybar,
                 },
             ),
@@ -417,6 +426,7 @@ mod tests {
                 "github status --json",
                 GithubStatus {
                     sync: false,
+                    notify: false,
                     format: github::Format::Json,
                 },
             ),

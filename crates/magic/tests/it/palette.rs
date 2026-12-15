@@ -164,3 +164,78 @@ fn doctor_reports_claude_usage() {
         "{s}"
     );
 }
+
+// ---- `magic palette github status --notify` ----
+
+fn fake_bin(dir: &Path, name: &str, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::create_dir_all(dir).unwrap();
+    let f = dir.join(name);
+    fs::write(&f, format!("#!/bin/sh\n{body}\n")).unwrap();
+    fs::set_permissions(&f, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[test]
+fn github_status_notifies_once_per_pr() {
+    let tmp = tempfile::tempdir().unwrap();
+    let bin = tmp.path().join("fakebin");
+    let log = tmp.path().join("notified.log");
+    let pr = |n: u32| {
+        format!(
+            r#"{{"number":{n},"title":"PR {n}","url":"https://github.com/o/a/pull/{n}","author":{{"login":"bob"}},"assignees":[],"labels":[],"isDraft":false,"mergeable":"MERGEABLE","mergeStateStatus":"CLEAN","reviewDecision":"","statusCheckRollup":[],"body":"","updatedAt":"2026-12-01T00:00:00Z","headRefName":"f{n}","latestReviews":[]}}"#
+        )
+    };
+    let list = tmp.path().join("prs.json");
+    fs::write(&list, format!("[{}]", pr(1))).unwrap();
+    fake_bin(&bin, "gh", &format!("cat '{}'", list.display()));
+    fake_bin(
+        &bin,
+        "notify-send",
+        &format!("printf '%s|%s\\n' \"$*\" >> '{}'", log.display()),
+    );
+    fs::create_dir_all(tmp.path().join("config/magic")).unwrap();
+    let cfg = tmp.path().join("config/magic/github.toml");
+    fs::write(
+        &cfg,
+        "me = \"me\"\n[[watch]]\nname = \"w\"\nrepos = [\"o/a\"]\napprove = true\n",
+    )
+    .unwrap();
+    let path = format!("{}:/usr/bin:/bin", bin.display());
+    let run = |extra: &[&str]| {
+        let mut a = vec!["palette", "github", "status", "--sync", "--waybar"];
+        a.extend_from_slice(extra);
+        magic_with(&tmp, &a, &[("PATH", &path)])
+    };
+    // Without --notify: nothing.
+    let o = run(&[]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(!log.exists());
+    // First --notify: one notification; stdout stays the waybar line only.
+    let o = run(&["--notify"]);
+    assert_eq!(out(&o).lines().count(), 1, "{}", out(&o));
+    let l = fs::read_to_string(&log).unwrap();
+    assert!(
+        l.contains("1 PR ready to approve") && l.contains("o/a#1 PR 1"),
+        "{l}"
+    );
+    // Again: once per PR.
+    run(&["--notify"]);
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
+    // A second PR: notified alone.
+    fs::write(&list, format!("[{},{}]", pr(1), pr(2))).unwrap();
+    run(&["--notify"]);
+    let l = fs::read_to_string(&log).unwrap();
+    assert_eq!(l.lines().count(), 2, "{l}");
+    assert!(l.lines().nth(1).unwrap().contains("o/a#2 PR 2"), "{l}");
+    // notify = false switches it off.
+    fs::write(&list, format!("[{}]", pr(3))).unwrap();
+    fs::write(
+        &cfg,
+        fs::read_to_string(&cfg)
+            .unwrap()
+            .replacen("me =", "notify = false\nme =", 1),
+    )
+    .unwrap();
+    run(&["--notify"]);
+    assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 2);
+}

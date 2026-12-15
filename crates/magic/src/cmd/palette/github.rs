@@ -1,4 +1,4 @@
-//! `magic palette github status [--sync] [--waybar|--json]`: PRs ready for your approval, from
+//! `magic palette github status [--sync] [--notify] [--waybar|--json]`: PRs ready for your approval, from
 //! the cache the palette's `>pr` mode shares (`palette_core::github`). Syncs only when the cache
 //! is stale (5 min) or with `--sync`. Status-bar contract (`--waybar`): one JSON line on stdout,
 //! never an error there, exit 0.
@@ -114,7 +114,7 @@ fn now_ms() -> u64 {
 }
 
 /// Exit code: 0, or 1 for plain/json without a usable config.
-pub fn status(sync: bool, format: Format) -> i32 {
+pub fn status(sync: bool, format: Format, notify: bool) -> i32 {
     let paths = Paths::from_env();
     let cfg_path = gh::config_path(&paths.config);
     let cache_path = gh::cache_path(&paths.cache);
@@ -140,7 +140,21 @@ pub fn status(sync: bool, format: Format) -> i32 {
         }
     }
     let r = report(&cfg, cache.as_ref(), error);
+    if notify && cfg.notify_on() && cache.is_some() {
+        notify_new(&r, &gh::notified_path(&cache_path));
+    }
     finish(format, &r, None)
+}
+
+/// One notification for the approvable PRs not notified before; silent without a notifier.
+fn notify_new(r: &Report, state: &std::path::Path) {
+    let all: Vec<gh::Pr> = r.watches.iter().flat_map(|(_, v)| v.clone()).collect();
+    let new = gh::take_unnotified(state, &all);
+    if new.is_empty() {
+        return;
+    }
+    let (title, body) = gh::notify_text(&new);
+    gh::send_notification(&gh::notify_argv(std::env::consts::OS, &title, &body));
 }
 
 fn finish(format: Format, r: &Report, config_error: Option<String>) -> i32 {

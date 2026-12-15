@@ -53,8 +53,17 @@ pub struct Config {
     /// Your login; unset = `gh api user --jq .login`, cached for a day.
     #[serde(default)]
     pub me: Option<String>,
+    /// Desktop notification for new approvable PRs (`status --notify`); default on.
+    #[serde(default)]
+    pub notify: Option<bool>,
     #[serde(default)]
     pub watch: Vec<Watch>,
+}
+
+impl Config {
+    pub fn notify_on(&self) -> bool {
+        self.notify.unwrap_or(true)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -787,6 +796,77 @@ pub fn approvable(views: &[WatchView]) -> Vec<(String, Pr)> {
         }
     }
     out
+}
+
+/// `<cache dir>/github-notified.json`: keys of the PRs already notified while eligible.
+pub fn notified_path(cache_file: &Path) -> PathBuf {
+    cache_file.with_file_name("github-notified.json")
+}
+
+/// `repo#n@updatedAt`: a new push (new `updatedAt`) notifies again.
+fn notify_key(p: &Pr) -> String {
+    format!("{}@{}", pr_ref(p), p.updated_at)
+}
+
+/// The eligible PRs not notified yet; the stored set becomes the current eligible set (a PR that
+/// leaves and re-enters notifies again). Best effort on the file.
+pub fn take_unnotified(file: &Path, eligible: &[Pr]) -> Vec<Pr> {
+    let old: Vec<String> = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    let now: Vec<String> = eligible.iter().map(notify_key).collect();
+    if old != now
+        && let Ok(t) = serde_json::to_string(&now)
+    {
+        if let Some(d) = file.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        let _ = std::fs::write(file, t);
+    }
+    eligible
+        .iter()
+        .filter(|p| !old.contains(&notify_key(p)))
+        .cloned()
+        .collect()
+}
+
+/// Title and body (up to 5 `repo#n title` lines) of the notification.
+pub fn notify_text(new: &[Pr]) -> (String, String) {
+    let title = format!("{} ready to approve", n_prs(new.len()));
+    let mut lines: Vec<String> = new
+        .iter()
+        .take(5)
+        .map(|p| format!("{} {}", pr_ref(p), p.title))
+        .collect();
+    if new.len() > 5 {
+        lines.push(format!("… and {} more", new.len() - 5));
+    }
+    (title, lines.join("\n"))
+}
+
+/// argv of the notifier for `os` (empty = none).
+pub fn notify_argv(os: &str, title: &str, body: &str) -> Vec<String> {
+    match os {
+        "macos" | "windows" => crate::fx::notify::notify_argv(os, title, body),
+        _ => ["notify-send", "-a", "magic", "-i", "github", title, body]
+            .map(String::from)
+            .to_vec(),
+    }
+}
+
+/// Runs the notifier with every stream closed; absent or failing = silent. Returns whether it ran.
+pub fn send_notification(argv: &[String]) -> bool {
+    let Some((prog, args)) = argv.split_first() else {
+        return false;
+    };
+    std::process::Command::new(prog)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 /// `owner/a#12`.
