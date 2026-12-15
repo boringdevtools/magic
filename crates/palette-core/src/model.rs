@@ -7,7 +7,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::proto::{Badge, Choice, DetailFormat, StepKind, Tone};
+use crate::proto::{Badge, Choice, DetailFormat, Meter, StepKind, Tone};
 
 /// Rows a front end shows at most; the engine windows longer lists (≤ 500 items).
 pub const MAX_ROWS: usize = 50;
@@ -72,6 +72,9 @@ pub struct Row {
     pub subtitle: Option<String>,
     pub icon: Option<String>,
     pub badge: Option<Badge>,
+    /// Right-aligned meter accessory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter: Option<Meter>,
     /// Section header drawn above this row (first row of a section only).
     pub section: Option<String>,
     /// Tab / Right opens children.

@@ -601,7 +601,8 @@ impl EditDoc {
         match &chrome.switcher {
             Some(s) => {
                 dom.set_class(self.sw, "off", false);
-                self.switcher.set(&mut dom, &s.rows, s.selected, "", None);
+                self.switcher
+                    .set(&mut dom, &s.rows, s.selected, "", false, None);
             }
             None => dom.set_class(self.sw, "off", true),
         }

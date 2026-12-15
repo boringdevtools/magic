@@ -139,6 +139,18 @@ pub fn run(how: TypeHow, text: &str, paste: PasteKey) -> FxResult<serde_json::Va
     run_with(how, text, paste, detect(), super::clip::copy)
 }
 
+/// Paste `file` as `mime` (an image from the clipboard history): copy it, then the paste key,
+/// like [`TypeHow::Paste`]. No key tool = only copied (`{"typed":false,"copied":true}`).
+pub fn paste_file(
+    file: &std::path::Path,
+    mime: &str,
+    paste: PasteKey,
+) -> FxResult<serde_json::Value> {
+    run_with(TypeHow::Paste, "", paste, detect(), |_| {
+        super::clip::copy_file(file, mime)
+    })
+}
+
 /// `run` with injectable tools and copier. The copy happens now; the key events run on a thread
 /// after [`SETTLE`] so the host can hide first.
 pub fn run_with(

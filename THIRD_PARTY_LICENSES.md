@@ -96,7 +96,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | blitz-dom | 0.3.0-beta.6 | MIT OR Apache-2.0 | yes | no | https://github.com/dioxuslabs/blitz |
 | cargo | blitz-html | 0.3.0-beta.6 | MIT OR Apache-2.0 | no | no | https://github.com/dioxuslabs/blitz |
 | cargo | blitz-paint | 0.3.0-beta.6 | MIT OR Apache-2.0 | yes | no | https://github.com/dioxuslabs/blitz |
-| cargo | blitz-traits | 0.3.0-beta.6 | MIT OR Apache-2.0 | no | no | https://github.com/dioxuslabs/blitz |
+| cargo | blitz-traits | 0.3.0-beta.6 | MIT OR Apache-2.0 | yes | no | https://github.com/dioxuslabs/blitz |
 | cargo | block-buffer | 0.10.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | block-buffer | 0.12.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | block-padding | 0.4.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
@@ -280,10 +280,10 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | ident_case | 1.0.1 | MIT/Apache-2.0 | no | no | https://github.com/TedDriggs/ident_case |
 | cargo | idna | 1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/servo/rust-url/ |
 | cargo | idna_adapter | 1.2.2 | Apache-2.0 OR MIT | no | no | https://github.com/hsivonen/idna_adapter |
-| cargo | image | 0.25.10 | MIT OR Apache-2.0 | no | no | https://github.com/image-rs/image |
+| cargo | image | 0.25.10 | MIT OR Apache-2.0 | yes | no | https://github.com/image-rs/image |
 | cargo | image-webp | 0.2.5 | MIT OR Apache-2.0 | no | no | https://github.com/image-rs/image-webp |
 | cargo | image_filters_types | 0.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/dioxuslabs/anyrender |
-| cargo | imagesize | 0.15.0 | MIT | no | no | https://github.com/Roughsketch/imagesize |
+| cargo | imagesize | 0.15.0 | MIT | yes | no | https://github.com/Roughsketch/imagesize |
 | cargo | indexmap | 2.14.2 | Apache-2.0 OR MIT | no | no | https://github.com/indexmap-rs/indexmap |
 | cargo | indoc | 2.0.8 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/indoc |
 | cargo | inout | 0.1.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
@@ -601,7 +601,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | untrusted | 0.9.0 | ISC | no | no | https://github.com/briansmith/untrusted |
 | cargo | ureq | 3.5.2 | MIT OR Apache-2.0 | yes | no | https://github.com/algesten/ureq |
 | cargo | ureq-proto | 0.7.1 | MIT OR Apache-2.0 | no | no | https://github.com/algesten/ureq-proto |
-| cargo | url | 2.5.9 | MIT OR Apache-2.0 | no | no | https://github.com/servo/rust-url |
+| cargo | url | 2.5.9 | MIT OR Apache-2.0 | yes | no | https://github.com/servo/rust-url |
 | cargo | usvg | 0.50.0 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/resvg |
 | cargo | utf8-zero | 0.8.1 | MIT OR Apache-2.0 | no | no | https://github.com/algesten/utf8-zero |
 | cargo | utf8_iter | 1.1.0 | Apache-2.0 OR MIT | no | no | https://github.com/hsivonen/utf8_iter |

@@ -70,6 +70,16 @@ fn inline(s: &str) -> String {
             i += len + 2;
             continue;
         }
+        if chars[i] == '*'
+            && chars.get(i + 1) == Some(&'*')
+            && let Some(len) = find_pair(&chars[i + 2..], '*')
+            && len > 0
+        {
+            let inner: String = chars[i + 2..i + 2 + len].iter().collect();
+            out.push_str(&format!("<strong>{}</strong>", inline(&inner)));
+            i += len + 4;
+            continue;
+        }
         if chars[i] == '['
             && let Some(close) = chars[i..].iter().position(|&c| c == ']')
             && chars.get(i + close + 1) == Some(&'(')
@@ -96,6 +106,23 @@ fn inline(s: &str) -> String {
     out
 }
 
+/// Index of the first `cc` pair in `s`.
+fn find_pair(s: &[char], c: char) -> Option<usize> {
+    s.windows(2).position(|w| w[0] == c && w[1] == c)
+}
+
+/// `1. item` / `12) item` → `item`.
+fn ordered_item(t: &str) -> Option<&str> {
+    let t = t.trim_start();
+    let digits = t.chars().take_while(char::is_ascii_digit).count();
+    if digits == 0 || digits > 3 {
+        return None;
+    }
+    t[digits..]
+        .strip_prefix(". ")
+        .or_else(|| t[digits..].strip_prefix(") "))
+}
+
 /// `| a | b |` → trimmed cells; `None` unless the line starts and ends with `|` and has two or
 /// more cells.
 fn table_cells(line: &str) -> Option<Vec<&str>> {
@@ -104,9 +131,29 @@ fn table_cells(line: &str) -> Option<Vec<&str>> {
     (cells.len() >= 2).then_some(cells)
 }
 
+/// A whole line `![alt](file:///…)` = a block image (local files only: the document's net
+/// provider serves the clipboard history blobs, see `img_net`).
+fn image_line(t: &str) -> Option<String> {
+    let rest = t.trim().strip_prefix("![")?;
+    let (alt, rest) = rest.split_once("](")?;
+    let url = rest.strip_suffix(')')?;
+    if !url.starts_with("file:///") || url.chars().any(|c| c.is_whitespace() || c == '"') {
+        return None;
+    }
+    Some(format!(
+        "<img class=\"pimg\" src=\"{}\" alt=\"{}\">",
+        escape(url),
+        escape(alt)
+    ))
+}
+
+/// Markdown subset: `#`-`###`, `-`/`*`/`1.` lists, `**bold**`, `code`, fenced code blocks,
+/// `>` quotes, `---` rules, `|k|v|` tables (key/value rows), links, whole-line local images; no raw HTML.
 pub fn md_to_html(src: &str) -> String {
     let mut out = String::new();
-    let mut in_list = false;
+    // open list tag (`ul`/`ol`), open fenced code block
+    let mut list: Option<&str> = None;
+    let mut fence: Option<Vec<String>> = None;
     let mut para: Vec<String> = Vec::new();
     let flush = |out: &mut String, para: &mut Vec<String>| {
         if !para.is_empty() {
@@ -114,24 +161,64 @@ pub fn md_to_html(src: &str) -> String {
             para.clear();
         }
     };
+    let close = |out: &mut String, list: &mut Option<&str>| {
+        if let Some(tag) = list.take() {
+            out.push_str(&format!("</{tag}>"));
+        }
+    };
     for line in src.lines() {
         let t = line.trim_end();
-        let item = t
+        if let Some(code) = fence.as_mut() {
+            if t.trim_start().starts_with("```") {
+                out.push_str(&format!("<pre>{}</pre>", escape(&code.join("\n"))));
+                fence = None;
+            } else {
+                code.push(line.to_string());
+            }
+            continue;
+        }
+        if t.trim_start().starts_with("```") {
+            flush(&mut out, &mut para);
+            close(&mut out, &mut list);
+            fence = Some(Vec::new());
+            continue;
+        }
+        if let Some(img) = image_line(t) {
+            flush(&mut out, &mut para);
+            close(&mut out, &mut list);
+            out.push_str(&img);
+            continue;
+        }
+        let bullet = t
             .strip_prefix("- ")
             .or_else(|| t.strip_prefix("* "))
             .or_else(|| t.trim_start().strip_prefix("- "));
-        if let Some(rest) = item {
+        let item = match (bullet, ordered_item(t)) {
+            (Some(r), _) => Some(("ul", r)),
+            (None, Some(r)) => Some(("ol", r)),
+            _ => None,
+        };
+        if let Some((tag, rest)) = item {
             flush(&mut out, &mut para);
-            if !in_list {
-                out.push_str("<ul>");
-                in_list = true;
+            if list != Some(tag) {
+                close(&mut out, &mut list);
+                out.push_str(&format!("<{tag}>"));
+                list = Some(tag);
             }
             out.push_str(&format!("<li>{}</li>", inline(rest)));
             continue;
         }
-        if in_list {
-            out.push_str("</ul>");
-            in_list = false;
+        close(&mut out, &mut list);
+        if let Some(q) = t.trim_start().strip_prefix('>') {
+            flush(&mut out, &mut para);
+            out.push_str(&format!("<blockquote>{}</blockquote>", inline(q.trim())));
+            continue;
+        }
+        let tt = t.trim();
+        if tt.len() >= 3 && (tt.chars().all(|c| c == '-') || tt.chars().all(|c| c == '*')) {
+            flush(&mut out, &mut para);
+            out.push_str("<hr>");
+            continue;
         }
         if let Some(cells) = table_cells(t) {
             flush(&mut out, &mut para);
@@ -162,9 +249,11 @@ pub fn md_to_html(src: &str) -> String {
             para.push(inline(t.trim()));
         }
     }
-    if in_list {
-        out.push_str("</ul>");
+    if let Some(code) = fence {
+        // unclosed fence: the rest is code
+        out.push_str(&format!("<pre>{}</pre>", escape(&code.join("\n"))));
     }
+    close(&mut out, &mut list);
     flush(&mut out, &mut para);
     out
 }
@@ -197,6 +286,16 @@ mod tests {
             ("`open", "<p>`open</p>"),
             ("[no](", "<p>[no](</p>"),
             ("日本語 `コード`", "<p>日本語 <code>コード</code></p>"),
+            (
+                "![Image 2×1](file:///s/clipboard/a.png)\n\n- PNG",
+                "<img class=\"pimg\" src=\"file:///s/clipboard/a.png\" alt=\"Image 2×1\"><ul><li>PNG</li></ul>",
+            ),
+            // not a local image: unchanged inline handling (a link, or plain text)
+            (
+                "![x](https://e.test/a.png)",
+                "<p>!<a href=\"https://e.test/a.png\">x</a></p>",
+            ),
+            ("![x](file:///a b.png)", "<p>!x</p>"),
             // Tables: key/value rows (first cell = key, the rest joined), separator skipped.
             (
                 "| Key | Value |\n|---|:--|\n| plan | `max` |\n| a | b | c |",
@@ -209,6 +308,25 @@ mod tests {
                 "<p>text</p><div class=\"kv\"><span class=\"k\">k</span><span class=\"v\">v</span></div>",
             ),
             ("| lone", "<p>| lone</p>"),
+            // round 3: bold, fenced code, quotes, rules, ordered lists
+            (
+                "a **b `c`** d",
+                "<p>a <strong>b <code>c</code></strong> d</p>",
+            ),
+            ("**open", "<p>**open</p>"),
+            (
+                "x\n```sh\nls <a>\n  b\n```\ny",
+                "<p>x</p><pre>ls &lt;a&gt;\n  b</pre><p>y</p>",
+            ),
+            ("```\nopen", "<pre>open</pre>"),
+            (
+                "> note **x**",
+                "<blockquote>note <strong>x</strong></blockquote>",
+            ),
+            ("a\n---\nb", "<p>a</p><hr><p>b</p>"),
+            ("1. a\n2) b", "<ol><li>a</li><li>b</li></ol>"),
+            ("- a\n1. b", "<ul><li>a</li></ul><ol><li>b</li></ol>"),
+            ("2024. year", "<p>2024. year</p>"),
         ];
         for (src, want) in cases {
             assert_eq!(md_to_html(src), *want, "{src:?}");

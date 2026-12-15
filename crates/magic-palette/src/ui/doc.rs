@@ -233,6 +233,10 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RowSnap {
     pub section: String,
+    /// Count right of the section header; empty when hidden.
+    pub section_count: String,
+    /// Meter fill style (`width:55%`); empty when hidden.
+    pub meter: String,
     pub title: String,
     pub subtitle: String,
     pub badge: Option<(String, String)>,
@@ -311,6 +315,13 @@ impl PaletteDoc {
         let mut doc = App::from_html(&skeleton(theme), opts)
             .build()
             .map_err(|e| anyhow!("palette document: {e}"))?;
+        // Clipboard history images in the preview pane (`file://` blobs only).
+        let blobs = palette_core::paths::Paths::from_env()
+            .state
+            .join("clipboard");
+        doc.dom()
+            .base()
+            .set_net_provider(std::sync::Arc::new(super::img_net::FileImages::new(blobs)));
         let dom = doc.dom();
         let q = |s: &str| {
             dom.query(s)
@@ -424,6 +435,8 @@ impl PaletteDoc {
             .is_some_and(|t| now.duration_since(t) >= LOADING_DELAY);
         self.late_shown = late;
         self.patch(m, late);
+        // Images the patch asked for (`img_net` answers inside the mutation).
+        self.doc.dom().base().handle_messages();
         self.doc.resolve(0.0);
     }
 
@@ -519,6 +532,7 @@ impl PaletteDoc {
                         &m.rows,
                         m.selected,
                         &m.input.prefix,
+                        m.first == 0 && m.rows.len() >= m.total,
                         Some(&mut self.fit),
                     );
                     let (a, b) = self.list.visible();
@@ -806,7 +820,17 @@ impl PaletteDoc {
                     // Ancestors of the header: the row root (and the list, never `sel`).
                     let section_selected = sec.is_some() && dom.has_class(n, "sel");
                     s.rows.push(RowSnap {
-                        section: text_of(".sec"),
+                        section: if text_of(".sec").is_empty() {
+                            String::new()
+                        } else {
+                            q(".sn").map(|t| dom.text(t)).unwrap_or_default()
+                        },
+                        section_count: text_of(".sc"),
+                        meter: q(".mtr")
+                            .filter(|c| !dom.has_class(*c, "off"))
+                            .and_then(|_| q(".mf"))
+                            .and_then(|f| dom.attr(f, "style"))
+                            .unwrap_or_default(),
                         title: q(".t").map(|t| dom.text(t)).unwrap_or_default(),
                         subtitle: text_of(".s"),
                         badge,

@@ -143,6 +143,7 @@ fn mock_demo_has_rows_for_every_new_mode() {
         ("plugins", "", "kaihuman"),
         ("system", "", "Power off"),
         ("clipboard", "", "magic.boringdevtools.com"),
+        ("clipboard", "image", "Image 640×360 · PNG"),
         ("symbols", "grinning", "😀"),
         ("convert", "2+3*4", "14"),
         ("convert", "10 usd in eur", "EUR"),

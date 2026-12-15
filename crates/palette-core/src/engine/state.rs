@@ -309,6 +309,7 @@ fn row_of(item: &Item) -> Row {
         subtitle: item.subtitle.clone(),
         icon: item.icon.clone(),
         badge: item.badge.clone(),
+        meter: item.meter.clone(),
         section: None,
         children: item.children,
         matched: Vec::new(),
