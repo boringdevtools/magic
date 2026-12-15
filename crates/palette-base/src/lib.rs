@@ -10,6 +10,7 @@ pub mod clipboard;
 pub mod emoji;
 pub mod files;
 pub mod find;
+pub mod github;
 pub mod network;
 pub mod plugins;
 pub mod system;
@@ -45,6 +46,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("find", "gr"),
     ("repos", "eee"),
     ("env", "ee"),
+    ("github", "pr"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -238,6 +240,20 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         },
         tools_magic::env::new,
     );
+    // Lane GITHUB: open PRs of `github.toml` watches via `gh` (`pr`).
+    add(
+        ModeMeta {
+            recents: false,
+            preview: true,
+            ..meta(
+                "github",
+                "pr",
+                "GitHub PRs",
+                "Pull requests of your github.toml watches",
+            )
+        },
+        github::new,
+    );
 }
 
 /// `palette.toml: quicklink ...` lines for the invalid `[[quicklink]]` urls.
@@ -300,11 +316,12 @@ mod tests {
             "find",
             "repos",
             "env",
+            "github",
             "runner",
         ];
         if cfg!(target_os = "linux") {
             want.insert(7, "wifi");
-            want.insert(want.len() - 5, "network");
+            want.insert(want.len() - 6, "network");
         }
         assert_eq!(ids, want);
         let paths = Paths::from(&Env::default());
@@ -319,7 +336,7 @@ mod tests {
     #[test]
     fn fixed_order_modes_have_no_recents() {
         for m in metas() {
-            if ["wifi", "usage", "tools", "convert"].contains(&m.id.as_str()) {
+            if ["wifi", "usage", "tools", "convert", "github"].contains(&m.id.as_str()) {
                 assert!(!m.recents, "{}", m.id);
             }
         }
