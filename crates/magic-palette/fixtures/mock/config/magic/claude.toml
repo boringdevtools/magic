@@ -1,0 +1,17 @@
+# Mock presets for `>c` and the main search (no profiles: `>u` keeps the kaihuman accounts file).
+
+[[preset]]
+name = "demo"
+title = "Demo skill in notes"
+where = "local"
+repo = "~/notes"
+model = "opus"
+prompt = "/my-demo-skill"
+ask_text = true
+
+[[preset]]
+name = "triage"
+title = "Triage harbor-api in the cloud"
+where = "cloud"
+repo = "acme-labs/harbor-api"
+prompt = "Triage the open issues"

@@ -532,7 +532,7 @@ exclude = ["*.lock", "*.min.js"]
 
 Other files:
 
-structured-list File,What it holds | ~/.config/magic/claude.toml,Claude profiles for >u and >c: [[profile]] name; config_dir; chrome_profile; model; chrome_bin and an optional [defaults] model; chrome_bin (see below); magic palette usage setup writes it | ~/.config/magic/palette/claude-usage.conf,older accounts file (one name = <claude config dir> per line); read only while claude.toml has no profiles; usage setup converts it and keeps it | ~/.local/state/magic/palette/claude-sessions.json,the last 20 >c sessions (profile; local or cloud; model; repo) | ~/.config/envvars/deepl.env,DEEPL_AUTH_KEY for >t (or the env variable; or the OS keyring) | ~/.config/eee/history; favorites,what >eee ranks and pins | ~/.local/state/magic/palette/usage.json,ranking of rows you chose ("Reset ranking" in the root actions clears it) | ~/.cache/magic/palette/claude-usage.json,last Claude usage per account | ~/.config/magic/github.toml,PR watches for >pr and magic palette github status (see below) | ~/.cache/magic/palette/github.json,open PRs as gh listed them (0600; shared by >pr and the status command; reused for 5 min)
+structured-list File,What it holds | ~/.config/magic/claude.toml,Claude profiles for >u and >c: [[profile]] name; config_dir; chrome_profile; model; chrome_bin; an optional [defaults] model; chrome_bin; [[preset]] sessions for >c (see below); magic palette usage setup writes it | ~/.config/magic/palette/claude-usage.conf,older accounts file (one name = <claude config dir> per line); read only while claude.toml has no profiles; usage setup converts it and keeps it | ~/.local/state/magic/palette/claude-sessions.json,the last 20 >c sessions (profile; local or cloud; model; repo) | ~/.config/envvars/deepl.env,DEEPL_AUTH_KEY for >t (or the env variable; or the OS keyring) | ~/.config/eee/history; favorites,what >eee ranks and pins | ~/.local/state/magic/palette/usage.json,ranking of rows you chose ("Reset ranking" in the root actions clears it) | ~/.cache/magic/palette/claude-usage.json,last Claude usage per account | ~/.config/magic/github.toml,PR watches for >pr and magic palette github status (see below) | ~/.cache/magic/palette/github.json,open PRs as gh listed them (0600; shared by >pr and the status command; reused for 5 min)
 
 Environment variables: `MAGIC_PALETTE_SHELL` (`layer`, `winit` or `null`), `MAGIC_PALETTE_COLOR_SCHEME` (`dark` or `light`, for `theme = "auto"`), `MAGIC_PALETTE_MAGIC_BIN` (the `magic` binary >eee and >ee run), `DEEPL_AUTH_KEY`, `OMARCHY_CLAUDE_USAGE_CONF` (another accounts file for >u), `MAGIC_PALETTE_TRACE=1` (one stderr line per rendered view).
 
@@ -580,7 +580,26 @@ model = "opus"                # listed first in the model question
 [[profile]]
 name = "me"
 config_dir = "~/.claude"
+
+[[preset]]
+name = "demo"                 # letters, digits, - _; unique; `>c demo <text>` picks it
+title = "Demo skill"          # row title (default: the name)
+profile = "work"              # a [[profile]] name (default: the only profile, else Claude's default)
+where = "local"               # local | cloud
+repo = "~/github.com/acme/demo" # local: a folder; cloud: owner/name or a github.com url
+model = "opus"                # local only (default: the profile's model, then [defaults])
+prompt = "/my-demo-skill"     # the typed text is appended after a space
+ask_text = true               # nothing typed: ask for the text (default: start at once)
+
+[[preset]]
+name = "triage"
+where = "cloud"
+repo = "acme/api"
+prompt = "Triage the open issues"
+chrome_profile = "Profile 2"  # overrides the profile's chrome_profile
 ```
+
+- Presets (`[[preset]]`) start a defined session with one Enter. They lead `>c` and show in the main search by name or title. Text typed after the preset name (`demo fix the login bug`, in `>c` or the main search) is appended to `prompt`; in `>c` the other presets take the whole query. With nothing typed and `ask_text = true` the palette asks for the text. Local = your terminal in `repo` running `claude --model <m> '<prompt> <text>'`; cloud = `claude.ai/code` with the repo and the prompt. A preset with a problem (unknown profile, `model` on a cloud preset, no `repo`, bad `where`, a repeated name) shows one `claude.toml preset problem` row in `>c`; the others still work. Preset launches are listed with the recent sessions (`demo · work · local · opus · <repo>`).
 
 - `>c` starts Claude Code sessions for repos from the eee history. Type the prompt (or nothing), then Enter on `New session…` or on a repo: the palette asks the profile (only with two or more), local or cloud, the model (local only: the profile's model, `default` = no `--model`, `opus`, `sonnet`, `haiku`), the repo (unless you chose one) and the prompt (unless you typed one; Enter = none). Local opens your terminal in the repo folder and runs `CLAUDE_CONFIG_DIR=<config_dir> claude --model <m> '<prompt>'`; cloud opens `claude.ai/code` with the repo and prompt, in `chrome_profile` when it is set (`google-chrome --profile-directory=<p> <url>`). Every session you start is listed first next time (`work · local · opus · owner/repo`): one Enter starts it again with what you typed as the prompt; Ctrl+D (or Ctrl+K) forgets it. A local session needs the repo checked out where eee finds it.
 - `>pr` lists the open pull requests of each `[[watch]]` in `~/.config/magic/github.toml`, under the watch's name. It needs the GitHub CLI `gh`, signed in (`gh auth login`); magic keeps no token. A PR is **ready** when it is not a draft, GitHub says it is mergeable (no conflict; `UNKNOWN` while GitHub computes counts as not ready), every check passed or was skipped, and no reviewer requested changes (a required review does not block: that is what your approval gives). Badges: `conflict`, `approve` (ready and you can approve it), `ready`, `approved` (your latest review is an approval) or the first reason it is not ready; `★ mine` in the subtitle = you wrote it or are an assignee. Enter opens the PR in the browser; the split preview shows title, author, labels, mergeable state, review, every check and the description. The list comes from a cache (age in the first row) and is synced behind it once it is 5 min old; `Sync now` (a row, and in Ctrl+K) asks `gh` at once. `Approve all N PRs ready` (the first row while any PR qualifies; also Ctrl+K `Approve all ready (N)` on every row of `>pr`, or Alt+A) approves, after one question that lists them, every ready PR of a watch with `approve = true` that is not yours and not approved by you yet (`gh pr review <n> --repo R --approve`), then syncs and reports failures; Ctrl+K `Approve` does one PR.

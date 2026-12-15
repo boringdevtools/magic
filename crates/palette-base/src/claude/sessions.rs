@@ -21,16 +21,39 @@ pub struct Session {
     /// Local only; None = Claude's default model.
     pub model: Option<String>,
     pub repo: String,
+    /// Preset launches only (keys left out of the JSON when None, so older entries keep their
+    /// key): the preset name (title), the local directory (`repo` is then the configured text),
+    /// the prompt the typed text is appended to, the cloud Chrome profile override.
+    pub preset: Option<String>,
+    pub dir: Option<String>,
+    pub prompt: Option<String>,
+    pub chrome: Option<String>,
 }
 
 impl Session {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut v = json!({
             "profile": self.profile,
             "where": if self.cloud { "cloud" } else { "local" },
             "model": self.model,
             "repo": self.repo,
-        })
+        });
+        for (k, x) in [
+            ("preset", &self.preset),
+            ("dir", &self.dir),
+            ("prompt", &self.prompt),
+            ("chrome", &self.chrome),
+        ] {
+            if let Some(x) = x {
+                v[k] = json!(x);
+            }
+        }
+        v
+    }
+
+    /// The prompt for this launch: the preset's prompt, a space, then `typed`.
+    pub fn full_prompt(&self, typed: &str) -> String {
+        palette_core::claude_conf::join_prompt(self.prompt.as_deref().unwrap_or_default(), typed)
     }
 
     pub fn from_json(v: &Value) -> Option<Session> {
@@ -46,6 +69,10 @@ impl Session {
             cloud,
             model: if cloud { None } else { s("model") },
             repo,
+            preset: s("preset"),
+            dir: if cloud { None } else { s("dir") },
+            prompt: s("prompt"),
+            chrome: if cloud { s("chrome") } else { None },
         })
     }
 
@@ -57,6 +84,9 @@ impl Session {
     /// `work · local · opus · owner/repo` (profile left out when there is none).
     pub fn title(&self) -> String {
         let mut parts: Vec<&str> = Vec::new();
+        if let Some(p) = &self.preset {
+            parts.push(p);
+        }
         if let Some(p) = &self.profile {
             parts.push(p);
         }
@@ -183,7 +213,38 @@ mod tests {
             cloud,
             model: m.map(String::from),
             repo: r.into(),
+            ..Session::default()
         }
+    }
+
+    #[test]
+    fn preset_sessions_round_trip_and_old_keys_stay() {
+        let plain = s(Some("w"), false, None, "o/r");
+        assert!(!plain.key().contains("preset"));
+        let p = Session {
+            preset: Some("demo".into()),
+            dir: Some("/src/demo".into()),
+            prompt: Some("/skill".into()),
+            ..s(None, false, Some("opus"), "~/src/demo")
+        };
+        let back = parse(&render(std::slice::from_ref(&p)));
+        assert_eq!(back, std::slice::from_ref(&p));
+        assert_eq!(p.title(), "demo · local · opus · ~/src/demo");
+        assert_eq!(p.full_prompt(" go "), "/skill go");
+        assert_eq!(plain.full_prompt(" go "), "go");
+    }
+
+    #[test]
+    fn local_argv_keeps_user_text_out_of_the_script() {
+        let text = r#"say "hi" $HOME `id` $(rm -rf /) 'x'"#;
+        let v = local_argv(Path::new("/r d"), None, None, text);
+        assert_eq!(v[2], "cd \"$1\" && shift && exec \"$@\"");
+        assert_eq!(v[4..], ["/r d", "claude", text]);
+        let url = cloud_url("o/r", text);
+        let argv = chrome_argv(&url, "P", Some("chromium"), &|_| false).unwrap();
+        assert_eq!(argv[2], DETACH);
+        assert_eq!(argv[5], url);
+        assert!(!url.contains(['"', '$', '`', ' ']));
     }
 
     #[test]
