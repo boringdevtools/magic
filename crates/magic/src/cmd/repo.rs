@@ -68,7 +68,8 @@ enum Action {
     Explore,
 }
 
-const USAGE: &str = "usage: eee [-o|--open] [-x|--explore]
+const USAGE: &str = "usage: eee [-o|--open] [-x|--explore] [--json]
+  --json        print all repos as a JSON array (picker order), no TUI, no usage recording
   (default)     pick a repo and cd into it
   -o, --open    open it in the file manager (open / explorer / xdg-open)
   -x, --explore open it in a CLI explorer ($MAGIC_EEE_EXPLORER, else yazi, lf, nnn, ranger, broot)
@@ -78,6 +79,8 @@ const USAGE: &str = "usage: eee [-o|--open] [-x|--explore]
 enum Parsed {
     Run(Action),
     Help,
+    /// `--json`: print the repo list, no TUI.
+    Json,
 }
 
 /// Action from argv; `Err` carries the unknown argument.
@@ -88,6 +91,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
             "-o" | "--open" => action = Action::Open,
             "-x" | "--explore" => action = Action::Explore,
             "-h" | "--help" => return Ok(Parsed::Help),
+            "--json" => return Ok(Parsed::Json),
             other => return Err(other.to_string()),
         }
     }
@@ -397,9 +401,45 @@ fn cd_line(path: &Path) -> String {
     )
 }
 
+/// JSON array of `{name, path, recent, uses}` in the given order. The shell wrapper evals
+/// stdout, so `$` and backtick are written as JSON escapes (still valid JSON, inert in a shell).
+fn repos_json(
+    base: &Path,
+    repos: &[String],
+    recent: &HashMap<String, u64>,
+    uses: &HashMap<String, u64>,
+) -> String {
+    let arr: Vec<serde_json::Value> = repos
+        .iter()
+        .map(|r| {
+            serde_json::json!({
+                "name": r,
+                "path": base.join(r).to_string_lossy(),
+                "recent": recent.get(r).copied().unwrap_or(0),
+                "uses": uses.get(r).copied().unwrap_or(0),
+            })
+        })
+        .collect();
+    let s = serde_json::to_string(&arr).unwrap_or_else(|_| "[]".into());
+    s.replace('$', "\\u0024").replace('`', "\\u0060")
+}
+
+fn print_json() -> Result<()> {
+    let home = home()?;
+    let base = home.join("github.com");
+    let cfg = home.join(CONFIG_DIR);
+    let repos = discover_repos(&base);
+    let recent = load_3day_counts(&cfg.join(USAGE_LOG_FILE));
+    let sorted = sort_repos(&repos, &recent, SortMode::Frequency);
+    let uses = load_counts(&cfg.join(COUNTS_FILE));
+    println!("{}", repos_json(&base, &sorted, &recent, &uses));
+    Ok(())
+}
+
 pub fn run(args: Vec<String>) -> Result<()> {
     let action = match parse_args(&args) {
         Ok(Parsed::Run(a)) => a,
+        Ok(Parsed::Json) => return print_json(),
         Ok(Parsed::Help) => {
             // stderr: the shell wrapper evals stdout.
             eprintln!("{USAGE}");
@@ -481,6 +521,7 @@ mod tests {
             Ok(Parsed::Run(Action::Explore))
         );
         assert_eq!(parse_args(&a(&["--help"])), Ok(Parsed::Help));
+        assert_eq!(parse_args(&a(&["--json"])), Ok(Parsed::Json));
         assert_eq!(parse_args(&a(&["-z"])), Err("-z".to_string()));
     }
 
@@ -554,6 +595,27 @@ mod tests {
         app.toggle_sort();
         assert_eq!(app.sort_mode, SortMode::Alphabetical);
         assert_eq!(app.nav.selection, 0);
+    }
+
+    #[test]
+    fn repos_json_order_counts_and_shell_inert() {
+        let r = repos(&["b/two", "a/$(x)`y`"]);
+        let mut recent = HashMap::new();
+        recent.insert("b/two".to_string(), 3u64);
+        let mut uses = HashMap::new();
+        uses.insert("b/two".to_string(), 9u64);
+        let s = repos_json(Path::new("/h/github.com"), &r, &recent, &uses);
+        assert!(!s.contains('$') && !s.contains('`'), "{s}");
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        assert_eq!(v[0]["name"], "b/two");
+        assert_eq!(v[0]["path"], "/h/github.com/b/two");
+        assert_eq!(
+            (v[0]["recent"].as_u64(), v[0]["uses"].as_u64()),
+            (Some(3), Some(9))
+        );
+        assert_eq!(v[1]["name"], "a/$(x)`y`");
+        assert_eq!(v[1]["recent"], 0);
+        assert_eq!(repos_json(Path::new("/x"), &[], &recent, &uses), "[]");
     }
 
     #[test]
