@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use palette_core::host::hash::dir_sha256;
 use palette_core::host::registry::{self, Installed, StartError, lock_key};
+use palette_core::manage;
 use palette_core::manifest::{self, Runtime};
 use palette_core::paths::Paths;
 use palette_core::proto::{
@@ -37,67 +38,31 @@ fn manifest_of(inst: &Installed) -> Result<manifest::Manifest> {
         .map_err(|e| coded(1, format!("{}: {}", inst.name, escape_controls(&e))))
 }
 
+/// Map a core toggle failure to the CLI's coded error; detail lines go to stderr first.
+fn fail(f: manage::Fail) -> anyhow::Error {
+    let (last, details) = f
+        .lines
+        .split_last()
+        .map_or(("", &[][..]), |(l, d)| (l.as_str(), d));
+    for d in details {
+        eprintln!("{}", escape_controls(d));
+    }
+    coded(f.code, escape_controls(last))
+}
+
 pub fn enable(spec: &str, paths: &Paths) -> Result<()> {
     let inst = resolve_installed(paths, spec)?;
-    registry::verify(&inst).map_err(|e| changed(&e))?;
-    let man = manifest_of(&inst)?;
-    let mut settings = load_settings(paths)?;
-    let mut list = enabled_list(&settings);
-    // prefixes taken by built-ins and by the other enabled plugins
-    let mut taken: Vec<(String, String)> = palette_core::modes::RESERVED_PREFIXES
-        .iter()
-        .map(|p| (p.to_string(), "built-in".to_string()))
-        .collect();
-    let others: Vec<String> = list
-        .iter()
-        .filter(|e| !entry_matches(e, &inst))
-        .cloned()
-        .collect();
-    let (ok, _) = registry::enabled(paths, &others);
-    for o in &ok {
-        for md in &o.manifest.modes {
-            taken.push((md.prefix.clone(), o.manifest.name.clone()));
-        }
+    let key = lock_key(&inst.name, &inst.market);
+    match manage::enable(paths, &inst).map_err(fail)? {
+        manage::Done::Changed => eprintln!("enabled {key}"),
+        manage::Done::Unchanged => eprintln!("{} is already enabled", inst.name),
     }
-    let clashes = manifest::prefix_clashes(&man, &taken);
-    if !clashes.is_empty() {
-        for c in &clashes {
-            eprintln!("{}: {}", inst.name, escape_controls(&c.to_string()));
-        }
-        return Err(coded(1, format!("{} not enabled: prefix clash", inst.name)));
-    }
-    if list.iter().any(|e| entry_matches(e, &inst)) {
-        eprintln!("{} is already enabled", inst.name);
-        return Ok(());
-    }
-    let several = registry::installed(paths)
-        .map(|v| v.iter().filter(|i| i.name == inst.name).count() > 1)
-        .unwrap_or(false);
-    list.push(if several {
-        lock_key(&inst.name, &inst.market)
-    } else {
-        inst.name.clone()
-    });
-    set_enabled(&mut settings, &list);
-    save_settings(paths, &settings)?;
-    eprintln!("enabled {}", lock_key(&inst.name, &inst.market));
     Ok(())
 }
 
 pub fn disable(spec: &str, paths: &Paths) -> Result<()> {
     let inst = resolve_installed(paths, spec)?;
-    let mut settings = load_settings(paths)?;
-    let list = enabled_list(&settings);
-    let kept: Vec<String> = list
-        .iter()
-        .filter(|e| !entry_matches(e, &inst))
-        .cloned()
-        .collect();
-    if kept.len() == list.len() {
-        return Err(coded(1, format!("{} is not enabled", inst.name)));
-    }
-    set_enabled(&mut settings, &kept);
-    save_settings(paths, &settings)?;
+    manage::disable(paths, &inst).map_err(fail)?;
     eprintln!("disabled {}", lock_key(&inst.name, &inst.market));
     Ok(())
 }
