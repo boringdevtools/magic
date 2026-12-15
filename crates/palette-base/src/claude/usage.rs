@@ -16,7 +16,7 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::tz::TimeZone;
 use palette_core::modes::{Ctx, Mode, ModeMeta, Query, Sink};
-use palette_core::proto::{Badge, Item, Tone};
+use palette_core::proto::{Badge, Item, Meter, Tone};
 use serde_json::{Value, json};
 
 fn item_id(mode: &str, rest: &str) -> String {
@@ -92,12 +92,6 @@ fn window_seconds(key: &str) -> Option<i64> {
 
 fn clamp(v: f64) -> f64 {
     v.clamp(0.0, 100.0)
-}
-
-/// `██████░░░░░░`: `width` cells filled in proportion, clamped.
-pub fn usage_bar(percent: f64, width: usize) -> String {
-    let filled = ((clamp(percent) / 100.0) * width as f64).round() as usize;
-    "█".repeat(filled) + &"░".repeat(width - filled)
 }
 
 fn humanize(key: &str) -> String {
@@ -207,17 +201,30 @@ fn money(v: Option<&Value>) -> String {
     )
 }
 
-/// A row title: the label padded so the percentages line up in a monospace font.
+/// A row title: the label padded so the percentages line up in a monospace font. The bar itself
+/// is the row's [`Meter`] accessory (design round 3).
 fn meter(label: &str, percent: f64, pace: Option<f64>) -> String {
-    let mut s = format!(
-        "{label:<20} {:>3}%  {}",
-        format!("{}", percent.round()),
-        usage_bar(percent, 12)
-    );
+    let mut s = format!("{label:<20} {:>3}%", format!("{}", percent.round()));
     if let Some(p) = pace {
         s.push_str(&format!("  pace {}%", p.round()));
     }
     s
+}
+
+/// The meter accessory: fill = usage, tick = pace; warn from 75 %, bad from 90 %.
+pub fn usage_meter(percent: f64, pace: Option<f64>) -> Meter {
+    let p = clamp(percent);
+    Meter {
+        value: p / 100.0,
+        mark: pace.map(|x| clamp(x) / 100.0),
+        tone: if p >= 90.0 {
+            Some(Tone::Bad)
+        } else if p >= 75.0 {
+            Some(Tone::Warn)
+        } else {
+            None
+        },
+    }
 }
 
 struct Window {
@@ -282,11 +289,13 @@ pub fn usage_rows(
         .into_iter()
         .map(|w| {
             let pace = usage_pace(&w.key, w.resets_at.as_deref(), now_ms);
-            row(
+            let mut i = row(
                 &w.key,
                 meter(&w.label, w.percent, pace),
                 usage_reset(w.resets_at.as_deref(), now_ms, tz),
-            )
+            );
+            i.meter = Some(usage_meter(w.percent, pace));
+            i
         })
         .collect();
 
@@ -302,15 +311,18 @@ pub fn usage_rows(
         let percent = get(spend, "percent")
             .and_then(|p| p.as_f64())
             .unwrap_or(0.0);
-        rows.push(row(
+        let pace = Some(month_pace(now_ms, tz));
+        let mut i = row(
             "spend",
-            meter("Monthly spend", percent, Some(month_pace(now_ms, tz))),
+            meter("Monthly spend", percent, pace),
             format!(
                 "{} of {}{severity}",
                 money(spend.and_then(|s| s.get("used"))),
                 money(spend.and_then(|s| s.get("limit")))
             ),
-        ));
+        );
+        i.meter = Some(usage_meter(percent, pace));
+        rows.push(i);
     } else if get(extra, "is_enabled") == Some(json!(true)) {
         let currency = get(extra, "currency")
             .and_then(|c| c.as_str().map(String::from))
@@ -319,19 +331,18 @@ pub fn usage_rows(
             .and_then(|p| p.as_i64())
             .unwrap_or(2) as i32;
         let n = |k: &str| get(extra, k).and_then(|v| v.as_f64()).unwrap_or(0.0);
-        rows.push(row(
+        let pace = Some(month_pace(now_ms, tz));
+        let mut i = row(
             "extra",
-            meter(
-                "Extra credits",
-                n("utilization"),
-                Some(month_pace(now_ms, tz)),
-            ),
+            meter("Extra credits", n("utilization"), pace),
             format!(
                 "{} of {}",
                 format_money(n("used_credits"), places, &currency),
                 format_money(n("monthly_limit"), places, &currency)
             ),
-        ));
+        );
+        i.meter = Some(usage_meter(n("utilization"), pace));
+        rows.push(i);
     }
     if rows.is_empty() {
         rows.push(row(
@@ -966,10 +977,11 @@ mod tests {
     }
 
     #[test]
-    fn bar_fills_twelve_cells_clamped() {
-        assert_eq!(usage_bar(50.0, 12), "██████░░░░░░");
-        assert_eq!(usage_bar(-5.0, 12), "░".repeat(12));
-        assert_eq!(usage_bar(250.0, 12), "█".repeat(12));
+    fn usage_meter_tones_and_clamps() {
+        assert_eq!(usage_meter(50.0, None).tone, None);
+        assert_eq!(usage_meter(75.0, None).tone, Some(Tone::Warn));
+        assert_eq!(usage_meter(95.0, Some(120.0)).tone, Some(Tone::Bad));
+        assert_eq!(usage_meter(250.0, Some(120.0)).clamped(), (1.0, Some(1.0)));
     }
 
     #[test]
@@ -1042,17 +1054,15 @@ mod tests {
         assert_eq!(
             titles,
             vec![
-                format!(
-                    "Weekly (all models)   64%  {}  pace 86%",
-                    usage_bar(64.4, 12)
-                ),
-                format!(
-                    "Session (5h)          12%  {}  pace 80%",
-                    usage_bar(12.0, 12)
-                ),
-                format!("Something new          3%  {}", usage_bar(3.0, 12)),
+                "Weekly (all models)   64%  pace 86%",
+                "Session (5h)          12%  pace 80%",
+                "Something new          3%",
             ]
         );
+        let m = r[0].meter.as_ref().unwrap();
+        assert!((m.value - 0.644).abs() < 1e-9 && (m.mark.unwrap() - 0.857).abs() < 0.01);
+        assert_eq!(m.tone, None);
+        assert_eq!(r[2].meter.as_ref().unwrap().mark, None);
         assert_eq!(r[0].section.as_deref(), Some("work · max_20x"));
         assert_eq!(r[0].url.as_deref(), Some(CLAUDE_USAGE_URL));
         assert_eq!(r[0].id, "usage:work:seven_day");

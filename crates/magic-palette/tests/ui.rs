@@ -1044,3 +1044,62 @@ fn panel_rows_hit_test() {
         "list rows are behind the scrim"
     );
 }
+
+/// Design round 3: a section header shows its row count (only when the section is complete) and
+/// a row's meter draws its fill in proportion (inline `width`, a DOM attribute write).
+#[test]
+fn ui_section_count_and_meter() {
+    use magic_palette::shell::buffers::Painter;
+    use palette_core::proto::Meter;
+    let mut d = doc();
+    let meter = |v: f64| Meter {
+        value: v,
+        mark: Some(0.5),
+        tone: None,
+    };
+    let mut rows = vec![row("Weekly"), row("Session"), row("Other")];
+    rows[0].section = Some("Usage".into());
+    rows[2].section = Some("More".into());
+    rows[0].meter = Some(meter(0.1));
+    let mut m = list(rows, Some(1));
+    m.total = 3;
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(s.rows[0].section, "Usage");
+    assert_eq!(s.rows[0].section_count, "2");
+    assert_eq!(s.rows[2].section_count, "1");
+    assert_eq!(s.rows[0].meter, "width:10%");
+    assert_eq!(s.rows[1].meter, "");
+    // cut list: the last section's count is unknown
+    m.total = 9;
+    d.apply(&m);
+    assert_eq!(d.snapshot().rows[2].section_count, "");
+
+    // the paint of the first row's band (section header + row), as one RGBA buffer
+    let mt = Theme::dark().metrics();
+    let (y0, y1) = (
+        0u32,
+        (mt.bar_h + mt.list_pad + mt.sec_h + mt.row_h) as u32 + 8,
+    );
+    let band = |d: &mut PaletteDoc| {
+        let mut p = Painter::default();
+        let px = p.paint(d.document(), 720, 460, 1.0).to_vec();
+        px[(y0 * 720 * 4) as usize..(y1 * 720 * 4) as usize].to_vec()
+    };
+    m.total = 3;
+    d.apply(&m);
+    let low = band(&mut d);
+    m.rows[0].meter = Some(meter(0.9));
+    d.apply(&m);
+    let high = band(&mut d);
+    // columns where anything changed
+    let diff = (0..720usize)
+        .filter(|x| {
+            (0..(y1 - y0) as usize).any(|y| {
+                let i = (y * 720 + x) * 4;
+                low[i..i + 3] != high[i..i + 3]
+            })
+        })
+        .count();
+    assert!((44..=58).contains(&diff), "diff {diff}");
+}

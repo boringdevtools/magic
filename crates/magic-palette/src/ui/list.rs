@@ -7,7 +7,7 @@ use cascivo_blitz::Dom;
 use palette_core::model::{MAX_ROWS, Row};
 
 use super::ellipsis::Fit;
-use super::rows::{RowNodes, window};
+use super::rows::{RowNodes, section_count, window};
 use super::theme::Metrics;
 
 pub struct ListNodes {
@@ -55,15 +55,18 @@ impl ListNodes {
         None
     }
 
-    /// `prefix`: the mode chip (icon tile fallback).
+    /// `prefix`: the mode chip (icon tile fallback); `complete`: `rows` holds every item
+    /// (section counts of the last section).
     pub fn set(
         &mut self,
         dom: &mut Dom,
         rows: &[Row],
         selected: Option<usize>,
         prefix: &str,
+        complete: bool,
         mut fit: Option<&mut Fit>,
     ) {
+        let complete = complete && rows.len() <= MAX_ROWS;
         let rows = &rows[..rows.len().min(MAX_ROWS)];
         let (first, last) = window(rows, selected, self.first, &self.metrics);
         // The section the first shown row is in (the engine names it on the first model row).
@@ -83,6 +86,7 @@ impl ListNodes {
                     selected == Some(idx),
                     prefix,
                     section,
+                    section_count(rows, idx, complete),
                     fit.as_deref_mut(),
                 );
             } else if i < self.shown.max(last - first) {

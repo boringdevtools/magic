@@ -147,6 +147,10 @@ MD
   echo "wait 2000"
   echo "grim $out/preview.png"
   clear
+  keys ">pr"
+  echo "wait 2500"
+  echo "grim $out/github.png"
+  clear
   # split preview (files mode answers previews) and the actions panel on the same row
   keys ">o .md"
   echo "key enter"

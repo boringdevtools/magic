@@ -82,24 +82,25 @@ toast (ok tone) and re-queries what the palette shows (no `refresh` needed for t
 
 ## Item
 
-| field       | type               | meaning                                                                                          |
-| ----------- | ------------------ | ------------------------------------------------------------------------------------------------ |
-| `id`        | string (req)       | stable id, sent back in `action.item` / `children.item` / `preview.item`; recents key            |
-| `title`     | string (req)       |                                                                                                  |
-| `subtitle`  | string             |                                                                                                  |
-| `icon`      | string             | text drawn in the icon tile (e.g. `★`); default = first letter of the prefix/section             |
-| `badge`     | {`text`, `tone`}   | `tone`: `ok` \| `warn` \| `bad` \| `info`                                                        |
-| `section`   | string             | section header above the first row of the section                                                |
-| `score`     | number             | absent = host fuzzy-ranks on title + subtitle; present = your order is kept                      |
-| `children`  | bool               | Tab / → sends `children{item}`                                                                   |
-| `actions`   | [ItemAction]       | Ctrl+K actions panel + shortcuts                                                                 |
-| `copy`      | string             | with `url`/`copy` and no `actions`, Enter is handled by the host (copy + hide), no `action` sent |
-| `url`       | string             | same; Enter opens it + hides                                                                     |
-| `recent`    | bool               | remembered in recents and replayed as `action{action:"default", item:id}`                        |
-| `confirm`   | string             | Enter first asks this question (cap `confirm`)                                                   |
-| `preview`   | bool               | the host sends `preview` for this row (cap `preview`)                                            |
-| `ephemeral` | bool               | never recorded in recents or frecency                                                            |
-| `image`     | {`name`?, `path`?} | row image (cap `row_images`; no host announces it yet)                                           |
+| field       | type                        | meaning                                                                                          |
+| ----------- | --------------------------- | ------------------------------------------------------------------------------------------------ |
+| `id`        | string (req)                | stable id, sent back in `action.item` / `children.item` / `preview.item`; recents key            |
+| `title`     | string (req)                |                                                                                                  |
+| `subtitle`  | string                      |                                                                                                  |
+| `icon`      | string                      | text drawn in the icon tile (e.g. `★`); default = first letter of the prefix/section             |
+| `badge`     | {`text`, `tone`}            | `tone`: `ok` \| `warn` \| `bad` \| `info`                                                        |
+| `section`   | string                      | section header above the first row of the section                                                |
+| `score`     | number                      | absent = host fuzzy-ranks on title + subtitle; present = your order is kept                      |
+| `children`  | bool                        | Tab / → sends `children{item}`                                                                   |
+| `actions`   | [ItemAction]                | Ctrl+K actions panel + shortcuts                                                                 |
+| `copy`      | string                      | with `url`/`copy` and no `actions`, Enter is handled by the host (copy + hide), no `action` sent |
+| `url`       | string                      | same; Enter opens it + hides                                                                     |
+| `recent`    | bool                        | remembered in recents and replayed as `action{action:"default", item:id}`                        |
+| `confirm`   | string                      | Enter first asks this question (cap `confirm`)                                                   |
+| `preview`   | bool                        | the host sends `preview` for this row (cap `preview`)                                            |
+| `ephemeral` | bool                        | never recorded in recents or frecency                                                            |
+| `image`     | {`name`?, `path`?}          | row image (cap `row_images`; no host announces it yet)                                           |
+| `meter`     | {`value`, `mark`?, `tone`?} | right-aligned bar: fill `value` and tick `mark` (0..1, clamped), `tone` colours the fill         |
 
 ItemAction: `id` (req), `title` (req), `key`? (e.g. `ctrl+d`: runs the action without the panel),
 `confirm`? (asked first), `destructive`? (listed last, bad tone). The Ctrl+K panel lists the item's
@@ -130,8 +131,9 @@ The plugin never sees the question. Without the cap, ask yourself with a `prompt
 
 Mode `preview = true` keeps the split pane; rows opt in with `"preview": true`. When the selection
 settles (80 ms) the host sends `preview{id, mode, item}`; answer `preview` with the same `id` and
-`item` (otherwise dropped). `text` is cut to 64 KiB. `format`: `plain`, `md` (subset: `#`, lists,
-`code`, links), `kv` (`kv` pairs as a table, `text` adds a paragraph).
+`item` (otherwise dropped). `text` is cut to 64 KiB. `format`: `plain`, `md` (subset: `#` to `###`,
+`-`/`*`/`1.` lists, `**bold**`, `code`, fenced code blocks, `>` quotes, `---` rules, `| k | v |`
+tables as key/value rows, links), `kv` (`kv` pairs as a table, `text` adds a paragraph).
 
 ## Capabilities (`hello.caps`)
 

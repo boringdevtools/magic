@@ -105,6 +105,8 @@ pub struct Fit {
 pub const DOT: f32 = 16.0;
 const CHEVRON: f32 = 16.0;
 const KEYCAP: f32 = 24.0;
+/// Meter accessory: track width + left margin (`theme::row_css` `.mtr`).
+pub const METER: f32 = 76.0;
 
 impl Fit {
     pub fn new(adv_t: f32, adv_s: f32, list_w: f32, chrome: f32) -> Fit {
@@ -130,6 +132,9 @@ impl Fit {
         }
         if r.children {
             px -= CHEVRON;
+        }
+        if r.meter.is_some() {
+            px -= METER;
         }
         if let Some(b) = &r.badge {
             px -= width(&b.text) as f32 * self.adv_s + 22.0;
@@ -205,6 +210,11 @@ mod tests {
             ..Row::default()
         };
         assert_eq!(f.room(&toned, None), 680.0 - DOT);
+        let metered = Row {
+            meter: Some(palette_core::proto::Meter::default()),
+            ..Row::default()
+        };
+        assert_eq!(f.room(&metered, None), 680.0 - METER);
     }
 
     #[test]
