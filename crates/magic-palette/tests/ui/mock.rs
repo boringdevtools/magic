@@ -167,3 +167,54 @@ fn mock_demo_has_rows_for_every_new_mode() {
     assert!(!hidden.contains("Hidden Helper"), "{hidden}");
     assert!(failed.is_empty(), "{}", failed.join("\n---\n"));
 }
+
+/// Parity lane: launching an app records it in `usage.json`, and the next empty root shows that
+/// app first (frecency, then name). Rows read from the `MAGIC_PALETTE_TRACE` lines.
+#[test]
+fn mock_launched_app_leads_the_empty_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("mock");
+    let mock = Mock::prepare(&root, &Options::default()).unwrap();
+    let err = tmp.path().join("daemon.stderr");
+    let mut child = mock
+        .daemon(std::path::Path::new(BIN), false)
+        .env("MAGIC_PALETTE_SHELL", "null")
+        .env("MAGIC_PALETTE_TRACE", "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(&err).unwrap())
+        .spawn()
+        .unwrap();
+    assert!(mock.wait_socket(&mut child, Duration::from_secs(20)));
+    let traced = |want: &str| {
+        std::fs::read_to_string(&err)
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l.contains(want))
+    };
+    mock.run_script(&[Step::Send(Cmd::Show)]).unwrap();
+    // Alphabetical before any launch.
+    wait_until("apps listed", 20, || {
+        traced(r#"input="" rows=8 first="System Monitor""#)
+    });
+    mock.run_script(&[key("text:web brow")]).unwrap();
+    wait_until("browser row", 20, || {
+        std::fs::read_to_string(&err)
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l.contains(r#"input="web brow""#) && l.contains(r#"first="Web Browser""#))
+    });
+    mock.run_script(&[key("enter")]).unwrap();
+    let usage = root.join("state/magic/palette/usage.json");
+    wait_until("launch recorded", 10, || {
+        std::fs::read_to_string(&usage)
+            .is_ok_and(|t| t.contains("apps\\u001forg.mock.Browser.desktop"))
+    });
+    mock.run_script(&[Step::Send(Cmd::Show)]).unwrap();
+    wait_until("browser leads the empty root", 20, || {
+        traced(r#"input="" rows=8 first="Web Browser""#)
+    });
+    mock.run_script(&[Step::Send(Cmd::Quit)]).unwrap();
+    wait_until("daemon exit", 10, || {
+        matches!(child.try_wait(), Ok(Some(_)))
+    });
+}

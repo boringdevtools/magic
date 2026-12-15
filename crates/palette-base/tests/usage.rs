@@ -226,17 +226,18 @@ fn creds_doc(dir: &Path) -> Value {
 }
 
 #[test]
-fn answers_nothing_without_the_conf_file() {
+fn without_the_conf_file_one_row_names_the_setup_command() {
     let mut r = rig(false, None);
     let msgs = query(&mut r, 1);
-    assert!(last_items(&msgs).is_empty());
-    assert!(matches!(
-        msgs.iter().find(|m| matches!(m, PluginMsg::Items { .. })),
-        Some(PluginMsg::Items {
-            empty_text: Some(_),
-            ..
-        })
-    ));
+    let items = last_items(&msgs);
+    assert_eq!(items.len(), 1);
+    assert!(
+        items[0].title.contains("magic palette usage setup"),
+        "{:?}",
+        items[0]
+    );
+    assert_eq!(items[0].copy.as_deref(), Some("magic palette usage setup"));
+    assert!(items[0].host_enter());
     assert!(r.fake.requests().is_empty());
 }
 
