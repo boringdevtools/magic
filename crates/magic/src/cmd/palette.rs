@@ -30,7 +30,7 @@ pub const USAGE: &str = "usage: magic palette <command>   (alias: pal)
   plugin install <name> | update [name] | remove <name> | enable <name> | disable <name>
   plugin list | lint [dir] | run <name> -- <argv…>
   usage setup [--account NAME=PATH]… [--force] | status
-                                   Claude usage (`>u`): find your Claude sign-in, write its config
+                                   Claude profiles (`>u`, `>c`): find sign-ins, write claude.toml
   theme list | set <name>          cascivo themes (or auto); a running palette follows
   demo [--theme T] [--script F]    offline mock palette with sample data (magic-palette --mock)
 
