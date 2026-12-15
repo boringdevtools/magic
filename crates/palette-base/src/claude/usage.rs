@@ -411,30 +411,8 @@ pub fn usage_status_row(fetched_at: u64, now: u64, state: &SyncState) -> Item {
 
 // ---- accounts, credentials, endpoints ----
 
-fn expand_home(path: &str, home: &Path) -> PathBuf {
-    match path.strip_prefix("~/") {
-        Some(rest) => home.join(rest),
-        None if path == "~" => home.to_path_buf(),
-        None => PathBuf::from(path),
-    }
-}
-
-/// `name = /path/to/.claude` per line, `#` comments, `~` for home. With none, `default = ~/.claude`.
-pub fn parse_accounts(text: &str) -> Vec<(String, String)> {
-    let accounts: Vec<(String, String)> = text
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| l.split_once('='))
-        .map(|(n, p)| (n.trim().to_string(), p.trim().to_string()))
-        .filter(|(n, p)| !n.is_empty() && !p.is_empty())
-        .collect();
-    if accounts.is_empty() {
-        vec![("default".into(), "~/.claude".into())]
-    } else {
-        accounts
-    }
-}
+use palette_core::claude_conf::{SETUP_COMMAND, expand_home};
+pub use palette_core::claude_conf::{conf_candidates, find_conf, parse_accounts};
 
 pub fn needs_refresh(expires_at_ms: u64, now_ms: u64) -> bool {
     now_ms + REFRESH_MARGIN_MS >= expires_at_ms
@@ -501,27 +479,6 @@ pub fn has_usage(answer: &Value) -> bool {
 
 fn net(e: impl std::fmt::Display) -> String {
     format!("Could not reach Claude: {e}")
-}
-
-const CONF_NAME: &str = "claude-usage.conf";
-
-/// Where the accounts file is looked for, first match wins: the magic palette config, then the
-/// kaihuman and omarchy files as read-only fallbacks. `config` = `Paths::config`
-/// (`<xdg config>/magic/palette`).
-pub fn conf_candidates(config: &Path, omarchy: Option<&Path>) -> Vec<PathBuf> {
-    let mut v = vec![config.join(CONF_NAME)];
-    if let Some(xdg) = config.parent().and_then(Path::parent) {
-        v.push(xdg.join("kaihuman").join(CONF_NAME));
-    }
-    v.extend(omarchy.map(Path::to_path_buf));
-    v
-}
-
-/// The first candidate that reads, with its text.
-pub fn find_conf(candidates: &[PathBuf]) -> Option<(PathBuf, String)> {
-    candidates
-        .iter()
-        .find_map(|p| Some((p.clone(), std::fs::read_to_string(p).ok()?)))
 }
 
 fn system_now_ms() -> u64 {
@@ -747,10 +704,7 @@ impl Mode for Usage {
     fn query(&mut self, _q: &Query, sink: Sink) {
         let sh = &self.shared;
         let Some((_, conf)) = find_conf(&sh.conf) else {
-            sink.empty(format!(
-                "Claude usage is off: create {} (name = ~/.claude, one account per line)",
-                sh.conf[0].display()
-            ));
+            sink.items(vec![setup_row()]);
             return;
         };
         let now = (sh.now)();
@@ -778,6 +732,23 @@ impl Mode for Usage {
             };
             sink.items(items);
         });
+    }
+}
+
+/// The row shown while no accounts file exists: names the one command that fixes it, Enter
+/// copies it.
+pub fn setup_row() -> Item {
+    Item {
+        subtitle: Some(
+            "Enter copies it; it finds your Claude sign-in and writes the config".into(),
+        ),
+        icon: Some("terminal".into()),
+        copy: Some(SETUP_COMMAND.into()),
+        ephemeral: true,
+        ..Item::new(
+            item_id("usage", "setup"),
+            format!("Claude usage is off: run `{SETUP_COMMAND}`"),
+        )
     }
 }
 

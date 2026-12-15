@@ -139,6 +139,8 @@ fn mock_demo_has_rows_for_every_new_mode() {
     let cases: &[(&str, &str, &str)] = &[
         ("apps", "editor", "Text Editor"),
         ("windows", "", "Release notes"),
+        ("workspaces", "", "2 windows: ~/src/magic"),
+        ("plugins", "", "kaihuman"),
         ("system", "", "Power off"),
         ("clipboard", "", "magic.boringdevtools.com"),
         ("symbols", "grinning", "😀"),
@@ -148,6 +150,10 @@ fn mock_demo_has_rows_for_every_new_mode() {
         ("files", "meeting", "meeting-notes.md"),
         ("web", "rs serde", "Search docs.rs"),
         ("usage", "", "%"),
+        ("find", "release", "release checklist for the demo"),
+        ("find", "budget", "budget-2027.txt"),
+        ("repos", "magic", "boringdevtools/magic"),
+        ("env", "", "legacy"),
     ];
     let mut failed = Vec::new();
     for (mode, text, want) in cases {

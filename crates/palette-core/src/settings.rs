@@ -74,6 +74,9 @@ pub struct Settings {
     /// `[input] paste_key` for `type_text` paste (lane C validates it).
     #[serde(default, skip_serializing_if = "InputCfg::is_empty")]
     pub input: InputCfg,
+    /// `[search]` folders of the `find` base mode (`>gr`).
+    #[serde(default, skip_serializing_if = "SearchCfg::is_empty")]
+    pub search: SearchCfg,
 }
 
 /// `[fallback]`.
@@ -131,6 +134,31 @@ pub struct ClipboardCfg {
 impl ClipboardCfg {
     pub fn is_empty(&self) -> bool {
         *self == ClipboardCfg::default()
+    }
+}
+
+/// `[search]`; `None` = the mode's default (`palette_base::find`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct SearchCfg {
+    /// Folders to search (`~/` expanded); default: the existing ones of ~/Documents, ~/notes,
+    /// ~/Notes, ~/Desktop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dirs: Option<Vec<String>>,
+    /// Extra name globs left out (`*` only), beside `.git`, `node_modules`, `target`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude: Vec<String>,
+    /// Contents of larger files are not searched (KiB).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_size_kb: Option<u64>,
+    /// Also hidden (dot) files and folders.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<bool>,
+}
+
+impl SearchCfg {
+    pub fn is_empty(&self) -> bool {
+        *self == SearchCfg::default()
     }
 }
 
@@ -531,6 +559,11 @@ max = 200
 days = 7
 [input]
 paste_key = "ctrl+v"
+[search]
+dirs = ["~/notes"]
+exclude = ["*.log"]
+max_size_kb = 512
+hidden = true
 "#;
         let s = Settings::parse(text).unwrap();
         assert_eq!(s.alias["ff"], "apps:firefox.desktop");
@@ -543,6 +576,15 @@ paste_key = "ctrl+v"
             (Some(true), Some(200), Some(7))
         );
         assert_eq!(s.input.paste_key.as_deref(), Some("ctrl+v"));
+        assert_eq!(s.search.dirs.as_deref(), Some(&["~/notes".to_string()][..]));
+        assert_eq!(
+            (
+                s.search.exclude.len(),
+                s.search.max_size_kb,
+                s.search.hidden
+            ),
+            (1, Some(512), Some(true))
+        );
         // Round trip, and an empty file serialises none of the new tables.
         let back = Settings::parse(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(back, s);
@@ -555,6 +597,7 @@ paste_key = "ctrl+v"
             "base",
             "clipboard",
             "input",
+            "search",
         ] {
             assert!(!empty.contains(t), "{t} in {empty}");
         }
@@ -753,7 +796,7 @@ paste_key = "ctrl+v"
             tools: vec![
                 tool(|t| {
                     t.name = "Logs".into();
-                    t.prefix = Some("l".into());
+                    t.prefix = Some("j".into());
                 }),
                 tool(|t| t.prefix = Some("k".into())), // built-in `k`: left out
             ],
@@ -772,7 +815,7 @@ paste_key = "ctrl+v"
         assert!(m.engines.iter().all(|e| e.name != "Bad"));
         assert_eq!(m.assistants.last().map(|e| e.name.as_str()), Some("Ask"));
         let prefixes: Vec<_> = m.tools.iter().filter_map(|t| t.prefix.as_deref()).collect();
-        assert_eq!(prefixes, ["m", "n", "i", "l"]);
+        assert_eq!(prefixes, ["m", "n", "i", "j"]);
         assert_eq!(m.tools[1].name, "My npm");
     }
 
@@ -801,7 +844,7 @@ url = "https://kagi.com/search?q={query}"
 
 [[tool]]
 name = "Logs"
-prefix = "l"
+prefix = "j"
 url = "https://logs.test/?q={query}"
 "#,
         )
@@ -814,7 +857,7 @@ url = "https://logs.test/?q={query}"
         assert_eq!(s.editor, EditorChoice::External);
         let l = s.links(&[]);
         assert_eq!(l.engines.last().map(|e| e.name.as_str()), Some("Kagi"));
-        assert_eq!(l.tools.last().and_then(|t| t.prefix.as_deref()), Some("l"));
+        assert_eq!(l.tools.last().and_then(|t| t.prefix.as_deref()), Some("j"));
     }
 
     #[test]

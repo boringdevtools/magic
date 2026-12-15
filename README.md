@@ -16,8 +16,10 @@ to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `
 Desktop command palette (companion binary `magic-palette`, installed with `magic` by the install script and `magic update`;
 Wayland layer shell or a plain window; plugins from marketplaces, kaihuman bundled; from source:
 `cargo install --locked --git https://github.com/boringdevtools/magic magic-palette`),
-bind `magic palette toggle` in your compositor (Hyprland: `bind = SUPER, SPACE, exec, magic palette toggle`).
+add the kaihuman plugin with one command, `magic palette plugin add kaihuman-hq/kaihuman` (any `owner/repo` marketplace works the same),
+and bind `magic palette toggle` in your compositor (Hyprland: `bind = SUPER, SPACE, exec, magic palette toggle`).
 See [Docs › palette](https://magic.boringdevtools.com/docs/#palette).
+Claude usage in the palette (`>u`): `magic palette usage setup` finds your Claude sign-in and writes the config.
 Writing a plugin: [docs/plugins](docs/plugins/README.md).
 Built-in editor: `magic palette edit <file> [--wait]` opens a file in a palette window (autosave);
 `EDITOR="magic palette edit --wait"` works for tools that run `$EDITOR`.

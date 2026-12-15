@@ -4,12 +4,14 @@
 //! Exit codes: 0 ok, 1 error, 2 usage, 4 integrity (lock / sha mismatch).
 //! Owner: T0.2 (parse, frozen subcommand list); bodies: T1.3 (client), T1.8 (query, doctor),
 //! T3.2 (marketplace, plugin).
+mod add;
 mod client;
 mod consent;
 pub(crate) mod doctor;
 mod market;
 mod plugin_cli;
 mod theme;
+pub(crate) mod usage;
 
 use anyhow::Result;
 
@@ -23,8 +25,12 @@ pub const USAGE: &str = "usage: magic palette <command>   (alias: pal)
                                    run a query without the UI, print the rows
                                    (--plugins: + declarative plugins; =all also runs exec ones)
   marketplace add <url> [--name N] [--ref R] | list | remove <name>
+  plugin add <owner/repo>[:<plugin>] [--name N] [--ref R] [--no-restart]
+                                   one step: add the marketplace, install, enable, restart the daemon
   plugin install <name> | update [name] | remove <name> | enable <name> | disable <name>
   plugin list | lint [dir] | run <name> -- <argv…>
+  usage setup [--account NAME=PATH]… [--force] | status
+                                   Claude usage (`>u`): find your Claude sign-in, write its config
   theme list | set <name>          cascivo themes (or auto); a running palette follows
   demo [--theme T] [--script F]    offline mock palette with sample data (magic-palette --mock)
 
@@ -57,6 +63,13 @@ pub enum Action {
     },
     MarketList,
     MarketRemove(String),
+    PluginAdd {
+        /// `owner/repo[:plugin]` (any marketplace URL).
+        spec: String,
+        name: Option<String>,
+        git_ref: Option<String>,
+        restart: bool,
+    },
     PluginInstall(String),
     PluginUpdate(Option<String>),
     PluginRemove(String),
@@ -68,6 +81,11 @@ pub enum Action {
         name: String,
         argv: Vec<String>,
     },
+    UsageSetup {
+        accounts: Vec<String>,
+        force: bool,
+    },
+    UsageStatus,
     ThemeList,
     ThemeSet(String),
     /// Arguments after `demo`, passed to `magic-palette --mock`.
@@ -176,6 +194,31 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
                 return Err("plugin needs a subcommand".into());
             };
             match s.as_str() {
+                "add" => {
+                    let (mut spec, mut name, mut git_ref, mut restart) = (None, None, None, true);
+                    let mut it = r.iter();
+                    while let Some(a) = it.next() {
+                        match a.as_str() {
+                            "--name" => {
+                                name = Some(it.next().ok_or("--name needs a value")?.clone());
+                            }
+                            "--ref" => {
+                                git_ref = Some(it.next().ok_or("--ref needs a value")?.clone());
+                            }
+                            "--no-restart" => restart = false,
+                            f if f.starts_with('-') => return Err(format!("unknown flag {f}")),
+                            _ if spec.is_some() => return Err("plugin add takes one spec".into()),
+                            _ => spec = Some(a.clone()),
+                        }
+                    }
+                    let spec = spec.ok_or("want <owner/repo>[:<plugin>]")?;
+                    Ok(Action::PluginAdd {
+                        spec,
+                        name,
+                        git_ref,
+                        restart,
+                    })
+                }
                 "install" => one(r, "plugin name").map(Action::PluginInstall),
                 "update" => opt(r, "plugin name").map(Action::PluginUpdate),
                 "remove" => one(r, "plugin name").map(Action::PluginRemove),
@@ -197,6 +240,26 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
                 other => Err(format!("unknown plugin subcommand {other:?}")),
             }
         }
+        "usage" => match rest.split_first() {
+            Some((s, r)) if s == "status" && r.is_empty() => Ok(Action::UsageStatus),
+            Some((s, r)) if s == "setup" => {
+                let (mut accounts, mut force) = (Vec::new(), false);
+                let mut it = r.iter();
+                while let Some(a) = it.next() {
+                    match a.as_str() {
+                        "--force" => force = true,
+                        "--account" => {
+                            let v = it.next().ok_or("--account needs NAME=PATH")?;
+                            usage::parse_account_flag(v)?;
+                            accounts.push(v.clone());
+                        }
+                        f => return Err(format!("unknown argument {f}")),
+                    }
+                }
+                Ok(Action::UsageSetup { accounts, force })
+            }
+            _ => Err("usage setup [--account NAME=PATH]… [--force] | status".into()),
+        },
         "theme" => match rest.split_first() {
             Some((s, r)) if s == "list" && r.is_empty() => Ok(Action::ThemeList),
             Some((s, r)) if s == "set" => one(r, "theme name").map(Action::ThemeSet),
@@ -211,7 +274,7 @@ pub fn parse(args: &[String]) -> Result<Action, String> {
 fn strip_yes(args: Vec<String>) -> (Vec<String>, bool) {
     if !matches!(
         args.first().map(String::as_str),
-        Some("marketplace" | "plugin")
+        Some("marketplace" | "plugin" | "usage")
     ) {
         return (args, false);
     }
@@ -257,6 +320,7 @@ pub fn run(mut args: Vec<String>) -> Result<()> {
             a @ (Action::MarketAdd { .. }
             | Action::MarketList
             | Action::MarketRemove(_)
+            | Action::PluginAdd { .. }
             | Action::PluginInstall(_)
             | Action::PluginUpdate(_)
             | Action::PluginRemove(_)
@@ -264,7 +328,9 @@ pub fn run(mut args: Vec<String>) -> Result<()> {
             | Action::PluginDisable(_)
             | Action::PluginList
             | Action::PluginLint(_)
-            | Action::PluginRun { .. }),
+            | Action::PluginRun { .. }
+            | Action::UsageSetup { .. }
+            | Action::UsageStatus),
         ) => market::finish(market::dispatch(a, yes)),
         Ok(Action::ThemeList) => market::finish(theme::list()),
         Ok(Action::ThemeSet(name)) => market::finish(theme::set_cmd(&name)),
@@ -358,6 +424,32 @@ mod tests {
             ("marketplace list", MarketList),
             ("marketplace remove acme", MarketRemove("acme".into())),
             ("plugin install kaihuman", PluginInstall("kaihuman".into())),
+            (
+                "plugin add acme/plugins",
+                PluginAdd {
+                    spec: "acme/plugins".into(),
+                    name: None,
+                    git_ref: None,
+                    restart: true,
+                },
+            ),
+            (
+                "plugin add acme/plugins:x --name n --ref v1 --no-restart",
+                PluginAdd {
+                    spec: "acme/plugins:x".into(),
+                    name: Some("n".into()),
+                    git_ref: Some("v1".into()),
+                    restart: false,
+                },
+            ),
+            ("usage status", UsageStatus),
+            (
+                "usage setup --account w=~/.c --force",
+                UsageSetup {
+                    accounts: vec!["w=~/.c".into()],
+                    force: true,
+                },
+            ),
             ("plugin update", PluginUpdate(None)),
             (
                 "plugin update kaihuman",
@@ -403,6 +495,13 @@ mod tests {
             "marketplace add",
             "plugin",
             "plugin install",
+            "plugin add",
+            "plugin add a b",
+            "plugin add --name",
+            "usage",
+            "usage setup --account nope",
+            "usage setup --yes2",
+            "usage status x",
             "plugin frob x",
             "plugin run",
             "plugin run x login",
