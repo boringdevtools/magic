@@ -154,6 +154,8 @@ fn mock_demo_has_rows_for_every_new_mode() {
         ("find", "budget", "budget-2027.txt"),
         ("repos", "magic", "boringdevtools/magic"),
         ("env", "", "legacy"),
+        ("github", "", "Approve 1 PR ready"),
+        ("github", "dark", "Add dark mode toggle"),
     ];
     let mut failed = Vec::new();
     for (mode, text, want) in cases {
