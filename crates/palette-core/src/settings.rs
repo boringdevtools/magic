@@ -209,6 +209,9 @@ pub struct PluginsSection {
 pub struct Marketplace {
     pub name: String,
     pub url: String,
+    /// Written by `magic palette marketplace add --ref`; only the CLI fetches markets.
+    #[serde(default, rename = "ref", skip_serializing_if = "Option::is_none")]
+    pub git_ref: Option<String>,
 }
 
 impl Settings {

@@ -38,6 +38,10 @@ pub struct UiModel {
     /// The list reserves the split preview column.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub split: bool,
+    /// The crumb part of `status` (mode title, `Title › parent`, prompt `Title · label (n/m)`),
+    /// so a front end can split it from the note without parsing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crumb: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

@@ -13,9 +13,10 @@ magic update    # replace the binary with the latest release
 
 Installs `magic` to `~/.local/bin`, symlinks the short aliases and adds `eval "$(magic init <shell>)"`
 to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `MAGIC_VERSION=v0.1.0`.
-Desktop command palette (companion binary, Wayland layer shell or a plain window; plugins from
-marketplaces, kaihuman bundled): `cargo install --locked --git https://github.com/boringdevtools/magic magic-palette`,
-then bind `magic palette toggle` in your compositor (Hyprland: `bind = SUPER, SPACE, exec, magic palette toggle`).
+Desktop command palette (companion binary `magic-palette`, installed with `magic` by the install script and `magic update`;
+Wayland layer shell or a plain window; plugins from marketplaces, kaihuman bundled; from source:
+`cargo install --locked --git https://github.com/boringdevtools/magic magic-palette`),
+bind `magic palette toggle` in your compositor (Hyprland: `bind = SUPER, SPACE, exec, magic palette toggle`).
 See [Docs › palette](https://magic.boringdevtools.com/docs/#palette).
 Writing a plugin: [docs/plugins](docs/plugins/README.md).
 Built-in editor: `magic palette edit <file> [--wait]` opens a file in a palette window (autosave);
@@ -23,8 +24,8 @@ Built-in editor: `magic palette edit <file> [--wait]` opens a file in a palette 
 Try it offline with sample data (no network, keyring, GitHub or real files; everything is gone on
 exit): `cargo run -p magic-palette -- --mock` from a clone, or `magic palette demo`. Add
 `--theme <name>` or `--script <file>` (keys, waits, `shot out.png`) for screenshots.
-Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (cascivo themes: `magic palette theme list`,
-`magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity.
+Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (default `kaihuman`, plus the cascivo themes: `magic palette theme list`,
+`magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity, `look` (`flat`/`card`).
 Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, knowledge, business invoices):
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
 Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).
@@ -48,7 +49,7 @@ Mock data (`--mock`), headless sway at scale 2; regenerate with `bash scripts/pa
 | ![Split preview](docs/screenshots/split.png) Split preview (`>o`)         | ![Actions](docs/screenshots/actions.png) Actions panel (`Ctrl K`)         |
 | ![Apps](docs/screenshots/apps.png) Applications (main search)             | ![Clipboard](docs/screenshots/clipboard.png) Clipboard history (`>v`)     |
 | ![Calc](docs/screenshots/calc.png) Calculator (`>k`)                      | ![Emoji](docs/screenshots/emoji.png) Emoji and symbols (`>s`)             |
-| ![Windows](docs/screenshots/windows.png) Windows (`>h`)                   |                                                                           |
+| ![Windows](docs/screenshots/windows.png) Windows (`>h`)                   | ![dark](docs/screenshots/theme-dark.png) Theme `dark` (card look)         |
 
 ## Repo template notes
 

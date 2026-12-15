@@ -710,6 +710,10 @@ fn market_add_name_ref_lock() {
         s.contains("name = \"acme\"") && s.contains("ref = \"main\""),
         "{s}"
     );
+    // the daemon reads the same file: a key it rejects drops the whole palette.toml
+    let parsed = palette_core::settings::Settings::parse(&s).expect("daemon parses palette.toml");
+    assert_eq!(parsed.marketplaces[0].name, "acme");
+    assert_eq!(parsed.marketplaces[0].git_ref.as_deref(), Some("main"));
     let l = m.lock();
     assert!(
         l.contains("[market.acme]") && l.contains("ref = \"main\""),

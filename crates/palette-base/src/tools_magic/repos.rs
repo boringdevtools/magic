@@ -19,6 +19,8 @@ pub struct Repo {
     pub name: String,
     pub path: String,
     pub recent: u64,
+    /// eee favorite number (1-based), 0 = none.
+    pub fav: u64,
 }
 
 /// Parse `magic repo --json`; entries without an absolute path are dropped.
@@ -34,6 +36,7 @@ pub fn parse_repos(json: &str) -> Result<Vec<Repo>, String> {
                 name: e.get("name")?.as_str()?.to_string(),
                 path: path.to_string(),
                 recent: e.get("recent").and_then(|r| r.as_u64()).unwrap_or(0),
+                fav: e.get("fav").and_then(|r| r.as_u64()).unwrap_or(0),
             })
         })
         .filter(|r| r.path.starts_with('/'))
@@ -65,10 +68,17 @@ pub fn rows(repos: &[Repo], query: &str, home: &str) -> Vec<Item> {
                 subtitle: Some(tidy(&r.path, home)),
                 score: Some(0.0),
                 ephemeral: false,
-                badge: (r.recent > 0).then(|| Badge {
-                    text: format!("{}×", r.recent),
-                    tone: Tone::Info,
-                }),
+                badge: if r.fav > 0 {
+                    Some(Badge {
+                        text: format!("★{}", r.fav),
+                        tone: Tone::Info,
+                    })
+                } else {
+                    (r.recent > 0).then(|| Badge {
+                        text: format!("{}×", r.recent),
+                        tone: Tone::Info,
+                    })
+                },
                 actions: vec![
                     act("open", "Open in file manager"),
                     act("explore", "Open in CLI explorer"),
@@ -238,7 +248,7 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     const JSON: &str = r#"[{"name":"b/two","path":"/h/github.com/b/two","recent":3,"uses":9},
-        {"name":"a/One","path":"/h/github.com/a/One","recent":0,"uses":0},
+        {"name":"a/One","path":"/h/github.com/a/One","recent":0,"uses":0,"fav":2},
         {"name":"x/rel","path":"rel","recent":0,"uses":0}]"#;
 
     fn drain(rx: &Receiver<Answer>) -> Vec<PluginMsg> {
@@ -277,7 +287,8 @@ mod tests {
         assert_eq!(r[0].id, "repo:/h/github.com/b/two");
         assert_eq!(r[0].subtitle.as_deref(), Some("~/github.com/b/two"));
         assert_eq!(r[0].badge.as_ref().unwrap().text, "3×");
-        assert!(r[1].badge.is_none() && r[0].score == Some(0.0));
+        assert_eq!(r[1].badge.as_ref().unwrap().text, "★2");
+        assert!(r[0].score == Some(0.0));
         let f = rows(&l, " ONE", "/h");
         assert_eq!(f.len(), 1);
         assert_eq!(f[0].title, "a/One");

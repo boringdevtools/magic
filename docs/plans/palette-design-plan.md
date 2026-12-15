@@ -286,3 +286,36 @@ list with an alpha fill (`#rrggbbaa`) works; `min()` and `calc()` of custom prop
 - The derived-colour table in 2.3 is from a script, 5 % mix steps; exact hex values may move by
   one step in the Rust port.
 - Findings are read from the committed `docs/screenshots/*.png`; this plan changes none of them.
+
+## Round 2: kaihuman look
+
+The original kaihuman palette (`kaihuman-hq/kaihuman`, `packages/palette/src/command-palette.ts`
+`STYLES`, `apps/desktop-palette/braindump.html`) read calmer than round 1. Study: the original CSS
+rendered verbatim in Chromium at 2x next to `docs/screenshots/`.
+
+Differences found (original → round 1): monospace 13 px, one weight, hierarchy by colour and size
+→ sans 15 px, three weights; square 1 px `#2a2a2a` edge → radius 12; full-bleed `#171717` fill +
+2 px full-height mint bar → inset blue rect + half-height bar; one sparing accent (`#7dd3a7`) →
+blue on caret, chip, tile, bar, fill; text-only rows (title + 11 px subtitle) → a monogram tile on
+every row; uppercase tracked crumb → grey prefix chip; muted one-line footer → tinted bar with
+bold labels.
+
+Done:
+
+- Theme `kaihuman` (`EXTRA` beside the cascivo `PALETTES`, `palette_core::theme::EXTRA_THEMES`) is
+  the default and the `auto` dark side: `0d0d0d 111111 1c1c1c 2a2a2a 333333 f5f5f5 8a8a8a 7dd3a7
+  0d0d0d 7dd3a7 e5c07b e06c75 61afef 7dd3a7 171717`, monospace 13, radius 0. Every text pair is
+  AA (the original's `#6b6b6b` placeholder, 3.65:1, became muted `#8a8a8a`).
+- `look = flat | card` (`[theme.overrides] look`; card for the 12 cascivo themes, flat for
+  kaihuman): flat = full-bleed rows, 2 px full-height bar, no icon tiles, crumb chip as uppercase
+  tracked accent text + `›`, left-aligned empty state, border-only keycaps. Values are CSS
+  variables plus one appended rule block, so the rule set stays one.
+- All themes: tone dot element, quieter footer labels, monogram ≤ 2 chars, the chip shows the
+  mode title, the prompt step no longer repeats its text in the footer, hover fill never brighter
+  than the selection, bar/footer height follow the font size at half rate (kaihuman: bar 52,
+  footer 30, row 38, 9 rows).
+- Beyond the copy: crumb inline in the bar (no extra row), keycaps kept (scan faster than prose,
+  the mono font may lack `⏎`), status in the footer (the original's status line cost 27 px).
+- Not possible in Blitz: scrim, drop shadow and backdrop blur (the layer surface is exactly the
+  panel), `::before` content (a real `.dot` element instead).
+- Screenshots regenerated (`theme-dark.png` added for the round-1 default).

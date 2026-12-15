@@ -1129,14 +1129,20 @@ mod tests {
         for want in [
             ".r .k{color:var(--dim)}",
             ".r.h1{color:var(--accent-t);font-weight:600}",
-            ".r.h3{color:var(--info-t);font-weight:600}",
+            ".r.h2{color:var(--fg);font-weight:600}",
+            ".r.h3{color:var(--fg);font-weight:600}",
             ".r.q{color:var(--dim);border-left:2px solid var(--edge)",
             ".r.cd{color:var(--ok-t);background:var(--bg2)}",
             ".r.f{color:var(--dim)}",
             ".r.cur{background:var(--hov)}",
+            "#title{color:var(--accent-t)",
         ] {
             assert!(css.contains(want), "{want}");
         }
+        // flat (kaihuman): code in fg, accent stays for h1 and the title
+        assert!(css.contains(".r.cd{color:var(--fg)}"));
+        let card = edit_css::css(&Theme::named("dark").unwrap());
+        assert!(!card.contains(".r.cd{color:var(--fg)}"));
         // a caret row gets `cur`, a quote row its class
         let mut q = text("> q");
         q.kind = LineKind::Quote;

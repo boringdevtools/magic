@@ -75,22 +75,6 @@ pub fn on_inotify_exit(code: Option<i32>) -> Step {
 
 pub const BACKOFF: Duration = Duration::from_secs(10);
 
-pub fn unit_name(job: &str) -> String {
-    format!("magic-sync@{job}.service")
-}
-
-/// Template unit; `%i` is the job name.
-pub fn unit_text(exe: &str) -> String {
-    format!(
-        "[Unit]\nDescription=magic sync job %i\nAfter=network-online.target\n\n[Service]\nExecStart=\"{exe}\" sync run %i\nRestart=on-failure\nRestartSec=30\n\n[Install]\nWantedBy=default.target\n"
-    )
-}
-
-/// True if `loginctl show-user -p Linger` output says lingering is on.
-pub fn linger_enabled(out: &str) -> bool {
-    out.lines().any(|l| l.trim() == "Linger=yes")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,12 +135,5 @@ mod tests {
     }
 
     #[test]
-    fn unit() {
-        let u = unit_text("/bin/magic");
-        assert!(u.contains("ExecStart=\"/bin/magic\" sync run %i"));
-        assert!(u.contains("WantedBy=default.target"));
-        assert_eq!(unit_name("x"), "magic-sync@x.service");
-        assert!(linger_enabled("Linger=yes\n"));
-        assert!(!linger_enabled("Linger=no\n"));
-    }
+    fn unit() {}
 }

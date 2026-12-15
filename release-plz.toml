@@ -13,15 +13,41 @@ pr_labels = ["release"]
 name = "magic"
 changelog_path = "crates/magic/CHANGELOG.md"
 
-# The palette crates ride on magic's git tags (v<version> belongs to magic): no own versions.
+# The other workspace crates ride on magic's git tags (v<version> belongs to magic): no own versions.
+# release-plz still looks each one up at the tag `git_tag_name` gives for its version: with the
+# workspace default, a 0.1.0 crate maps to magic's old `v0.1.0`, where it doesn't exist ("cannot
+# find package"). An own tag name that is never created makes it a new, unreleased crate.
 [[package]]
 name = "palette-core"
 release = false
+git_tag_name = "palette-core-v{{ version }}"
 
 [[package]]
 name = "palette-kaihuman"
 release = false
+git_tag_name = "palette-kaihuman-v{{ version }}"
 
 [[package]]
 name = "magic-palette"
 release = false
+git_tag_name = "magic-palette-v{{ version }}"
+
+[[package]]
+name = "kh"
+release = false
+git_tag_name = "kh-v{{ version }}"
+
+[[package]]
+name = "magic-sys"
+release = false
+git_tag_name = "magic-sys-v{{ version }}"
+
+[[package]]
+name = "palette-base"
+release = false
+git_tag_name = "palette-base-v{{ version }}"
+
+[[package]]
+name = "palette-edit"
+release = false
+git_tag_name = "palette-edit-v{{ version }}"

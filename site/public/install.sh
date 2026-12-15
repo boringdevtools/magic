@@ -1,10 +1,10 @@
 #!/bin/sh
-# Install magic (ee/eee/rr/bt/share/pp/ap) — https://github.com/boringdevtools/magic
+# Install magic (ee/eee/rr/bt/share/pp/ap/bk/sy/slk/tch) — https://github.com/boringdevtools/magic
 #
 #   curl -fsSL https://magic.boringdevtools.com/install.sh | sh
 #
 # Downloads a release archive from GitHub, verifies its checksum, installs
-# `magic`, symlinks ee/eee/rr/bt/pp/ap to it, and (unless --no-shell) adds
+# `magic` (and `magic-palette` when the archive has it), symlinks ee/eee/rr/bt/pp/ap/bk/sy/slk/tch to it, and (unless --no-shell) adds
 # `eval "$(magic init <shell>)"` to your shell rc file. Linux and macOS only.
 #
 # Env vars:
@@ -23,7 +23,7 @@
 set -eu
 
 REPO="boringdevtools/magic"
-LINKS="ee eee rr bt pp ap"
+LINKS="ee eee rr bt pp ap bk sy slk tch"
 MARKER_BEGIN="# >>> magic shell integration >>>"
 MARKER_END="# <<< magic shell integration <<<"
 
@@ -43,7 +43,7 @@ usage() {
   cat <<'EOF'
 Usage: install.sh [--no-shell] [--bin-dir DIR] [--uninstall]
 
-Installs the magic binary, symlinks ee/eee/rr/bt/pp/ap to it, and wires up shell
+Installs the magic binary, symlinks ee/eee/rr/bt/pp/ap/bk/sy/slk/tch to it, and wires up shell
 integration via `magic init`.
 
 Env vars:
@@ -280,6 +280,12 @@ do_install() {
   cp "${tmpdir}/${name}/magic" "${INSTALL_DIR}/.magic.new.$$"
   chmod +x "${INSTALL_DIR}/.magic.new.$$"
   mv -f "${INSTALL_DIR}/.magic.new.$$" "${INSTALL_DIR}/magic"
+  if [ -f "${tmpdir}/${name}/magic-palette" ]; then
+    cp "${tmpdir}/${name}/magic-palette" "${INSTALL_DIR}/.magic-palette.new.$$"
+    chmod +x "${INSTALL_DIR}/.magic-palette.new.$$"
+    mv -f "${INSTALL_DIR}/.magic-palette.new.$$" "${INSTALL_DIR}/magic-palette"
+    log "Installed magic-palette (desktop command palette) to ${INSTALL_DIR}"
+  fi
   for l in $LINKS; do
     ln -sf magic "${INSTALL_DIR}/${l}"
   done
@@ -330,7 +336,7 @@ do_install() {
 }
 
 do_uninstall() {
-  for bin in magic $LINKS; do
+  for bin in magic magic-palette $LINKS; do
     if [ -e "${INSTALL_DIR}/${bin}" ] || [ -L "${INSTALL_DIR}/${bin}" ]; then
       rm -f "${INSTALL_DIR}/${bin}"
       log "removed ${INSTALL_DIR}/${bin}"
