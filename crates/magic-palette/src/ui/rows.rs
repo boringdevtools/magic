@@ -16,9 +16,11 @@ use super::theme::Metrics;
 
 /// Pooled row markup (palette list and the editor's switcher). The section header is its own
 /// block above `.main`; only `.main` takes `sel` (design plan F1).
-pub const ROW_HTML: &str = "<div class=\"row off\"><div class=\"sec off\"></div><div class=\"main\">\
+pub const ROW_HTML: &str = "<div class=\"row off\"><div class=\"sec off\"><span class=\"sn\"></span>\
+<span class=\"sc off\"></span></div><div class=\"main\">\
 <span class=\"bar\"></span><span class=\"ico\"></span><span class=\"dot off\"></span><span class=\"col\"><span class=\"t\"></span>\
-<span class=\"s off\"></span></span><span class=\"bdg off\"></span><span class=\"hint off\">\
+<span class=\"s off\"></span></span><span class=\"mtr off\"><span class=\"mf\"></span><span class=\"mk off\"></span></span>\
+<span class=\"bdg off\"></span><span class=\"hint off\">\
 <span class=\"hl\"></span><span class=\"kc\"></span><span class=\"kc off\"></span></span>\
 <span class=\"chev off\">&#8250;</span></div></div>";
 
@@ -72,6 +74,25 @@ pub fn monogram(r: &Row, prefix: &str, section: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
+/// Rows in the section that starts at `rows[idx]` (it names one), counted up to the next section
+/// header; `None` when `rows[idx]` starts no section or the list is cut (`complete` false) and
+/// the section runs to its end.
+pub fn section_count(rows: &[Row], idx: usize, complete: bool) -> Option<usize> {
+    rows.get(idx)?.section.as_ref()?;
+    let rest = &rows[idx + 1..];
+    match rest.iter().position(|r| r.section.is_some()) {
+        Some(n) => Some(n + 1),
+        None => complete.then_some(rest.len() + 1),
+    }
+}
+
+/// Meter as drawn: CSS widths `(fill, mark)` in whole percent, tone class.
+pub fn meter_css(m: &palette_core::proto::Meter) -> (String, Option<String>, &'static str) {
+    let (v, mark) = m.clamped();
+    let pct = |x: f64| format!("{}%", (x * 100.0).round());
+    (pct(v), mark.map(pct), m.tone.map_or("", tone_name))
+}
+
 fn row_height(r: &Row, m: &Metrics) -> f32 {
     m.row_h + if r.section.is_some() { m.sec_h } else { 0.0 }
 }
@@ -114,7 +135,12 @@ pub fn window(
 pub struct RowNodes {
     pub root: NodeId,
     sec: NodeId,
+    sn: NodeId,
+    sc: NodeId,
     pub main: NodeId,
+    mtr: NodeId,
+    mf: NodeId,
+    mk: NodeId,
     ico: NodeId,
     dot: NodeId,
     title: NodeId,
@@ -125,6 +151,8 @@ pub struct RowNodes {
     kc: [NodeId; 2],
     chev: NodeId,
     shown_title: (String, Vec<u32>),
+    /// Meter last drawn (skips style rewrites).
+    shown_meter: Option<(String, Option<String>, &'static str)>,
 }
 
 impl RowNodes {
@@ -134,7 +162,12 @@ impl RowNodes {
         Some(Self {
             root,
             sec: q(".sec")?,
+            sn: q(".sn")?,
+            sc: q(".sc")?,
             main: q(".main")?,
+            mtr: q(".mtr")?,
+            mf: q(".mf")?,
+            mk: q(".mk")?,
             ico: q(".ico")?,
             dot: q(".dot")?,
             title: q(".t")?,
@@ -145,6 +178,7 @@ impl RowNodes {
             kc: [*kc.first()?, *kc.get(1)?],
             chev: q(".chev")?,
             shown_title: (String::new(), Vec::new()),
+            shown_meter: None,
         })
     }
 
@@ -152,7 +186,9 @@ impl RowNodes {
         dom.set_attr(self.root, "class", "row off");
     }
 
-    /// `prefix`: the mode chip; `section`: the section the row is in (monogram fallback).
+    /// `prefix`: the mode chip; `section`: the section the row is in (monogram fallback);
+    /// `count`: rows in the section this row starts (drawn right of its header).
+    #[allow(clippy::too_many_arguments)]
     pub fn set(
         &mut self,
         dom: &mut Dom,
@@ -160,6 +196,7 @@ impl RowNodes {
         selected: bool,
         prefix: &str,
         section: Option<&str>,
+        count: Option<usize>,
         fit: Option<&mut Fit>,
     ) {
         dom.set_attr(
@@ -177,7 +214,10 @@ impl RowNodes {
             if selected { "main sel" } else { "main" },
         );
         flag(dom, self.sec, r.section.is_some());
-        dom.set_text(self.sec, r.section.as_deref().unwrap_or(""));
+        dom.set_text(self.sn, r.section.as_deref().unwrap_or(""));
+        flag(dom, self.sc, count.is_some());
+        dom.set_text(self.sc, &count.map(|c| c.to_string()).unwrap_or_default());
+        self.set_meter(dom, r.meter.as_ref());
         dom.set_text(self.ico, &monogram(r, prefix, section));
         // tone = a coloured dot before the title (colour is not the only cue: the title says it)
         match r.tone {
@@ -216,6 +256,22 @@ impl RowNodes {
             dom.set_text(*kc, keys.get(i).map_or("", String::as_str));
         }
         flag(dom, self.chev, r.children);
+    }
+
+    fn set_meter(&mut self, dom: &mut Dom, m: Option<&palette_core::proto::Meter>) {
+        let want = m.map(meter_css);
+        if self.shown_meter == want {
+            return;
+        }
+        flag(dom, self.mtr, want.is_some());
+        if let Some((fill, mark, tone)) = &want {
+            dom.set_attr(self.mf, "class", &format!("mf {tone}"));
+            dom.set_attr(self.mf, "style", &format!("width:{fill}"));
+            flag(dom, self.mk, mark.is_some());
+            let left = mark.as_deref().unwrap_or("0%");
+            dom.set_attr(self.mk, "style", &format!("left:{left}"));
+        }
+        self.shown_meter = want;
     }
 
     /// The hint as drawn (`label` + keycaps joined by a space), empty when hidden.
@@ -340,6 +396,38 @@ mod tests {
             assert_eq!(window(&r, Some(0), 0, &mm), (0, want), "{d:?} {fs}");
             assert_eq!(mm.page, want, "{d:?} {fs}");
         }
+    }
+
+    #[test]
+    fn section_count_table() {
+        let mut r = rows(6);
+        r[0].section = Some("A".into());
+        r[2].section = Some("B".into());
+        assert_eq!(section_count(&r, 0, false), Some(2));
+        assert_eq!(section_count(&r, 1, true), None, "no header");
+        assert_eq!(section_count(&r, 2, true), Some(4));
+        assert_eq!(
+            section_count(&r, 2, false),
+            None,
+            "cut list: last section unknown"
+        );
+        assert_eq!(section_count(&r, 9, true), None);
+    }
+
+    #[test]
+    fn meter_css_table() {
+        use palette_core::proto::Meter;
+        let m = |v: f64, k: Option<f64>, t: Option<Tone>| Meter {
+            value: v,
+            mark: k,
+            tone: t,
+        };
+        assert_eq!(meter_css(&m(0.554, None, None)), ("55%".into(), None, ""));
+        assert_eq!(
+            meter_css(&m(2.0, Some(0.47), Some(Tone::Warn))),
+            ("100%".into(), Some("47%".into()), "warn")
+        );
+        assert_eq!(meter_css(&m(-1.0, None, None)).0, "0%");
     }
 
     #[test]

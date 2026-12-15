@@ -443,7 +443,17 @@ pub fn row_css(theme: &Theme) -> String {
     let mut s = String::from(
         r#"
 .row{box-sizing:border-box}
-.row .sec{box-sizing:border-box;height:var(--sec-h);line-height:var(--sec-h);padding:0 var(--row-pad-x);font-size:var(--t-xs);font-weight:500;letter-spacing:0.1em;color:var(--dim);text-transform:uppercase;white-space:nowrap;overflow:hidden}
+.row .sec{box-sizing:border-box;display:flex;flex-direction:row;height:var(--sec-h);line-height:var(--sec-h);padding:0 var(--row-pad-x);font-size:var(--t-xs);font-weight:500;letter-spacing:0.1em;color:var(--dim);text-transform:uppercase;white-space:nowrap;overflow:hidden}
+.row .sec.off{display:none}
+.row .sn{flex:1;min-width:0;overflow:hidden}
+.row .sc{flex:none;letter-spacing:0}
+.row .sc.off{display:none}
+.row .mtr{flex:none;position:relative;width:64px;height:6px;margin-left:12px;border-radius:var(--r-key);background:var(--edge);overflow:hidden}
+.row .mtr.off{display:none}
+.row .mf{position:absolute;left:0;top:0;height:100%;background:var(--mark)}
+.mf.ok{background:var(--ok-t)}.mf.warn{background:var(--warn-t)}.mf.bad{background:var(--bad-t)}.mf.info{background:var(--info-t)}
+.row .mk{position:absolute;top:0;width:2px;height:100%;margin-left:-1px;background:var(--fg)}
+.row .mk.off{display:none}
 .row .main{box-sizing:border-box;position:relative;display:flex;flex-direction:row;align-items:center;height:var(--main-h);margin:1px 0;padding:0 var(--row-pad-x);border-radius:var(--r-row)}
 .row .main.sel{background:var(--sel)}
 .row .bar{position:absolute;left:0;top:25%;width:3px;height:50%;border-radius:2px}
@@ -539,6 +549,11 @@ html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font
 #d-body code{font-family:monospace;font-size:var(--t-md);background:var(--bg2);border-radius:var(--r-key);padding:0 4px}
 #d-body a{color:var(--accent-t)}
 #d-body.plain{white-space:pre-wrap}
+#d-body strong{font-weight:600}
+#d-body pre{margin:6px 0;padding:6px 8px;font-family:monospace;font-size:var(--t-md);line-height:1.4;white-space:pre;overflow:hidden;background:var(--bg2);border-radius:var(--r-ctl)}
+#d-body blockquote{margin:6px 0;padding:0 0 0 10px;border-left:2px solid var(--mark);color:var(--dim)}
+#d-body hr{height:0;margin:8px 0;border:none;border-top:1px solid var(--line)}
+#d-body ul,#d-body ol{margin:4px 0;padding-left:20px}
 #d-body .kv{display:flex;flex-direction:row;height:24px;line-height:24px;border-bottom:1px solid var(--line)}
 #d-body .kv .k{flex:none;width:90px;color:var(--dim);font-size:var(--t-sm)}
 #d-body .kv .v{flex:1;white-space:nowrap;overflow:hidden}
@@ -570,6 +585,11 @@ html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font
 #pv-body code{font-family:monospace;font-size:var(--t-md);background:var(--bg2);border-radius:var(--r-key);padding:0 4px}
 #pv-body a{color:var(--accent-t)}
 #pv-body.plain{white-space:pre-wrap}
+#pv-body strong{font-weight:600}
+#pv-body pre{margin:6px 0;padding:6px 8px;font-family:monospace;font-size:var(--t-md);line-height:1.4;white-space:pre;overflow:hidden;background:var(--bg2);border-radius:var(--r-ctl)}
+#pv-body blockquote{margin:6px 0;padding:0 0 0 10px;border-left:2px solid var(--mark);color:var(--dim)}
+#pv-body hr{height:0;margin:8px 0;border:none;border-top:1px solid var(--line)}
+#pv-body ul,#pv-body ol{margin:4px 0;padding-left:20px}
 .kv{display:flex;flex-direction:row;height:24px;line-height:24px;border-bottom:1px solid var(--line)}
 .kv .k{flex:none;width:90px;color:var(--dim);font-size:var(--t-sm)}
 .kv .v{flex:1;white-space:nowrap;overflow:hidden}

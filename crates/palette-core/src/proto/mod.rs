@@ -15,8 +15,8 @@ use serde::de::DeserializeOwned;
 
 pub use effect::{Effect, Perm, TypeHow};
 pub use item::{
-    Badge, Choice, Contribute, Item, ItemAction, ItemImage, LinkEntry, LinkParam, PromptStep,
-    StepKind, Tone,
+    Badge, Choice, Contribute, Item, ItemAction, ItemImage, LinkEntry, LinkParam, Meter,
+    PromptStep, StepKind, Tone,
 };
 pub use msg::{
     Cursor, DetailFormat, Dirs, EditorEvent, EditorExt, EventName, HostEditorExt, HostMsg,

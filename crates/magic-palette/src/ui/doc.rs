@@ -233,6 +233,10 @@ pub struct Snapshot {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RowSnap {
     pub section: String,
+    /// Count right of the section header; empty when hidden.
+    pub section_count: String,
+    /// Meter fill style (`width:55%`); empty when hidden.
+    pub meter: String,
     pub title: String,
     pub subtitle: String,
     pub badge: Option<(String, String)>,
@@ -519,6 +523,7 @@ impl PaletteDoc {
                         &m.rows,
                         m.selected,
                         &m.input.prefix,
+                        m.first == 0 && m.rows.len() >= m.total,
                         Some(&mut self.fit),
                     );
                     let (a, b) = self.list.visible();
@@ -806,7 +811,17 @@ impl PaletteDoc {
                     // Ancestors of the header: the row root (and the list, never `sel`).
                     let section_selected = sec.is_some() && dom.has_class(n, "sel");
                     s.rows.push(RowSnap {
-                        section: text_of(".sec"),
+                        section: if text_of(".sec").is_empty() {
+                            String::new()
+                        } else {
+                            q(".sn").map(|t| dom.text(t)).unwrap_or_default()
+                        },
+                        section_count: text_of(".sc"),
+                        meter: q(".mtr")
+                            .filter(|c| !dom.has_class(*c, "off"))
+                            .and_then(|_| q(".mf"))
+                            .and_then(|f| dom.attr(f, "style"))
+                            .unwrap_or_default(),
                         title: q(".t").map(|t| dom.text(t)).unwrap_or_default(),
                         subtitle: text_of(".s"),
                         badge,

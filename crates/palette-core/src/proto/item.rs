@@ -45,6 +45,29 @@ pub struct Item {
     /// Row image (cap `row_images`, stretch U12).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<ItemImage>,
+    /// Right-aligned meter accessory (usage, progress): fill `value` and an optional `mark` tick,
+    /// both 0..=1 (clamped by the front end).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter: Option<Meter>,
+}
+
+/// `{"value":0.55,"mark":0.47,"tone":"warn"}`: a small bar drawn right of the title.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Meter {
+    pub value: f64,
+    /// A tick on the track (e.g. pace: how much of the window has passed).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mark: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tone: Option<Tone>,
+}
+
+impl Meter {
+    /// `(value, mark)` clamped to 0..=1; NaN = 0.
+    pub fn clamped(&self) -> (f64, Option<f64>) {
+        let c = |v: f64| if v.is_nan() { 0.0 } else { v.clamp(0.0, 1.0) };
+        (c(self.value), self.mark.map(c))
+    }
 }
 
 /// `{"name":"firefox"}` (icon theme name) or `{"path":"/abs/icon.png"}`.
@@ -163,4 +186,28 @@ pub struct LinkParam {
     pub value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub empty: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meter_json_and_clamp() {
+        let it: Item = serde_json::from_str(
+            r#"{"id":"a","title":"A","meter":{"value":1.4,"mark":-1,"tone":"warn"}}"#,
+        )
+        .unwrap();
+        let m = it.meter.clone().unwrap();
+        assert_eq!(m.tone, Some(Tone::Warn));
+        assert_eq!(m.clamped(), (1.0, Some(0.0)));
+        let nan = Meter {
+            value: f64::NAN,
+            ..Meter::default()
+        };
+        assert_eq!(nan.clamped(), (0.0, None));
+        // absent = not serialized
+        let s = serde_json::to_string(&Item::new("b", "B")).unwrap();
+        assert!(!s.contains("meter"), "{s}");
+    }
 }
