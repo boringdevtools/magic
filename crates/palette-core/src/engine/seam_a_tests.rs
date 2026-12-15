@@ -736,3 +736,28 @@ fn replaced_mode_gets_its_new_own_prefix() {
     t.typ(">y ");
     assert_eq!(t.titles(), ["Zed"]);
 }
+
+// ----- parity: app launches rank the root apps list ----------------------------------------
+
+#[test]
+fn launched_app_leads_root_apps_empty_and_filtered() {
+    let mut t = T::new(vec![(
+        meta("apps", "", "Applications", true),
+        vec![
+            it("a.desktop", "Alpha Editor"),
+            it("b.desktop", "Beta Editor"),
+            it("c.desktop", "Gamma Editor"),
+        ],
+    )]);
+    t.typ("gamma").key("Enter");
+    t.e.show();
+    let apps = |t: &T| {
+        t.titles()
+            .into_iter()
+            .filter(|x| x.ends_with("Editor"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(apps(&t), ["Gamma Editor", "Alpha Editor", "Beta Editor"]);
+    t.typ("editor");
+    assert_eq!(apps(&t), ["Gamma Editor", "Alpha Editor", "Beta Editor"]);
+}
