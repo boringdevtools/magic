@@ -90,6 +90,7 @@ fn confirm_covers_system_rows() {
         sway: true,
         uwsm_active: false,
         session_id: Some("1".into()),
+        hibernate: true,
     };
     let items: Vec<Item> = system::rows(&env, &[], None)
         .into_iter()
@@ -99,6 +100,7 @@ fn confirm_covers_system_rows() {
         ("Reboot", "Reboot now?"),
         ("Power off", "Power off now?"),
         ("Log out", "Log out now?"),
+        ("Hibernate", "Hibernate now?"),
     ] {
         // Esc: nothing runs
         let (mut e, log) = engine("z", items.clone());
