@@ -37,7 +37,7 @@ jobs:
         if: steps.rp.outputs.releases_created == 'true'
         env:
           RELEASES: ${{ steps.rp.outputs.releases }}
-        run: echo "tag=$(jq -r '.[0].tag' <<<"$RELEASES")" >> "$GITHUB_OUTPUT"
+        run: echo "tag=$(jq -r 'map(select(.package_name == "magic"))[0].tag // empty' <<<"$RELEASES")" >> "$GITHUB_OUTPUT"
 
   binaries:
     needs: release
