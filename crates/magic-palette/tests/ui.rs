@@ -130,6 +130,96 @@ fn ui_input_chip_cursor_placeholder() {
 }
 
 #[test]
+fn ui_chip_shows_the_mode_title_and_the_footer_keeps_the_note() {
+    let mut d = doc();
+    let mut m = UiModel {
+        input: Input {
+            prefix: "t".into(),
+            ..Input::default()
+        },
+        status: Some("Todos".into()),
+        crumb: Some("Todos".into()),
+        ..UiModel::default()
+    };
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(
+        (s.prefix.as_str(), s.crumb.as_str(), s.status.as_str()),
+        ("t", "Todos", "")
+    );
+    // A parent title with ` · ` stays in the chip.
+    m.status = Some("Todos › a · b".into());
+    m.crumb = Some("Todos › a · b".into());
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!((s.crumb.as_str(), s.status.as_str()), ("Todos › a · b", ""));
+    m.status = Some("Todos › done · Loading…".into());
+    m.crumb = Some("Todos › done".into());
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(
+        (s.crumb.as_str(), s.status.as_str()),
+        ("Todos › done", "Loading…")
+    );
+    // No crumb from the engine: the prefix.
+    m.status = None;
+    m.crumb = None;
+    d.apply(&m);
+    assert_eq!(d.snapshot().crumb, "t");
+    // Main search: no chip, the status as it is.
+    m.input.prefix.clear();
+    m.status = Some("3 of 120".into());
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!((s.crumb.as_str(), s.status.as_str()), ("", "3 of 120"));
+}
+
+#[test]
+fn ui_prompt_status_does_not_repeat_title_and_label() {
+    let mut d = doc();
+    let mut m = UiModel {
+        view: View::Prompt(PromptView {
+            title: "Add todo".into(),
+            label: "Text".into(),
+            kind: StepKind::Text,
+            step: 0,
+            steps: 1,
+            choices: vec![],
+            error: None,
+        }),
+        status: Some("Add todo · Text (1/1)".into()),
+        ..UiModel::default()
+    };
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!((s.status.as_str(), s.count.as_str()), ("", ""));
+    if let View::Prompt(p) = &mut m.view {
+        p.step = 1;
+        p.steps = 2;
+    }
+    m.status = Some("Add todo · Due (2/2) — buy milk".into());
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!((s.status.as_str(), s.count.as_str()), ("buy milk", "2 / 2"));
+}
+
+#[test]
+fn ui_tone_dot_before_the_title() {
+    let mut d = doc();
+    let mut m = list(vec![row("a"), row("b")], Some(0));
+    m.rows[0].tone = Some(Tone::Warn);
+    d.apply(&m);
+    let s = d.snapshot();
+    assert_eq!(
+        (s.rows[0].dot.as_str(), s.rows[1].dot.as_str()),
+        ("warn", "")
+    );
+    m.rows[0].tone = None;
+    d.apply(&m);
+    assert_eq!(d.snapshot().rows[0].dot, "");
+}
+
+#[test]
 fn ui_masked_input_shows_dots_only() {
     let mut d = doc();
     let mut m = UiModel::default();
@@ -247,7 +337,7 @@ fn ui_window_follows_selection() {
     let mut d = doc();
     let rows: Vec<_> = (0..50).map(|i| row(&format!("r{i}"))).collect();
     d.apply(&list(rows.clone(), Some(0)));
-    assert_eq!(d.visible(), (0, 8));
+    assert_eq!(d.visible(), (0, 9));
     d.apply(&list(rows.clone(), Some(20)));
     let (a, b) = d.visible();
     assert!(a <= 20 && 20 < b);
@@ -584,7 +674,8 @@ fn ui_row_at_hit_tests_the_drawn_rows() {
         }
         seen
     };
-    assert_eq!(hits(&mut d), (0..8).collect::<Vec<_>>());
+    // kaihuman (13 px): 9 rows of 38 px
+    assert_eq!(hits(&mut d), (0..9).collect::<Vec<_>>());
     assert_eq!(d.row_at(360.0, 2.0), None); // the input bar
     // scrolled: model rows of the shown window
     d.apply(&list(rows, Some(20)));

@@ -34,6 +34,7 @@ fn even(x: f32) -> f32 {
     (x / 2.0).round() * 2.0
 }
 
+pub use palette_core::theme::Look;
 use palette_core::theme::{self as cfg, COLOR_TOKENS, Density, ThemeSetting};
 
 /// cascivo themes: name, 15 sRGB colors in [`COLOR_TOKENS`] order (cascivo-tui 0.2 `theme_gen.rs`).
@@ -53,6 +54,17 @@ pub const PALETTES: &[(&str, [u32; 15])] = &[
     ("warm", [0xfffdfa, 0xfaf6ef, 0xf3eee4, 0xebe4d8, 0xdbcfbf, 0x17100c, 0x75685c, 0xe9a534, 0x17100c, 0x4aa651, 0xe9a534, 0xc42b39, 0x0073c6, 0xe9a534, 0xf6e2c1]),
 ];
 
+/// The palette's own themes (names: `palette_core::theme::EXTRA_THEMES`), same layout as
+/// [`PALETTES`]. `kaihuman` = the original kaihuman palette (`command-palette.ts` `STYLES`).
+#[rustfmt::skip]
+pub const EXTRA: &[(&str, [u32; 15])] = &[
+    ("kaihuman", [0x0d0d0d, 0x111111, 0x1c1c1c, 0x2a2a2a, 0x333333, 0xf5f5f5, 0x8a8a8a, 0x7dd3a7, 0x0d0d0d, 0x7dd3a7, 0xe5c07b, 0xe06c75, 0x61afef, 0x7dd3a7, 0x171717]),
+];
+
+/// Per-theme style defaults: font, font size, radius, look. Themes not listed get
+/// `sans-serif` / 15 / 12 / card.
+const STYLES: &[(&str, &str, f32, f32, Look)] = &[("kaihuman", "monospace", 13.0, 0.0, Look::Flat)];
+
 /// A resolved theme: palette + overrides. Building the CSS is the only cost; a switch rebuilds
 /// the documents once (never on toggle).
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +77,7 @@ pub struct Theme {
     pub radius: f32,
     pub density: Density,
     pub opacity: f32,
+    pub look: Look,
 }
 
 impl Default for Theme {
@@ -159,32 +172,50 @@ pub struct Derived {
     pub hov: [u8; 4],
 }
 
+/// Hover fill: `bg` 6 % toward `fg`, unless that would stand out more than the selection (a faint
+/// selection such as kaihuman's `#171717` on `#0d0d0d`): then 60 % of the way to the selection.
+fn hover_fill(bg: [u8; 4], sel: [u8; 4], fg: [u8; 4]) -> [u8; 4] {
+    let h = mix(bg, fg, 0.06);
+    if ratio(h, bg) >= ratio(sel, bg) {
+        mix(bg, sel, 0.6)
+    } else {
+        h
+    }
+}
+
 /// Minimum ratios of the contrast contract.
 pub const AA_TEXT: f64 = 4.5;
 pub const AA_UI: f64 = 3.0;
 
 impl Theme {
-    /// Every theme name, cascivo order.
+    /// Every theme name: cascivo order, then [`EXTRA`].
     pub fn names() -> impl Iterator<Item = &'static str> {
-        PALETTES.iter().map(|(n, _)| *n)
+        PALETTES.iter().chain(EXTRA).map(|(n, _)| *n)
     }
 
     pub fn named(name: &str) -> Option<Theme> {
-        let (n, cols) = PALETTES.iter().find(|(n, _)| *n == name)?;
+        let (n, cols) = PALETTES.iter().chain(EXTRA).find(|(n, _)| *n == name)?;
         let colors = cols.map(rgba);
+        let (font, font_size, radius, look) = STYLES
+            .iter()
+            .find(|s| s.0 == *n)
+            .map_or(("sans-serif", 15.0, 12.0, Look::Card), |s| {
+                (s.1, s.2, s.3, s.4)
+            });
         Some(Theme {
             name: (*n).to_string(),
             dark: luma(colors[0]) < 0.5,
             colors,
-            font: "sans-serif".into(),
-            font_size: 15.0,
-            radius: 12.0,
+            font: font.into(),
+            font_size,
+            radius,
             density: Density::Normal,
             opacity: 1.0,
+            look,
         })
     }
 
-    /// cascivo `dark` (the default).
+    /// The default dark theme (`kaihuman`).
     pub fn dark() -> Theme {
         Theme::named(cfg::DEFAULT_DARK).expect("dark palette")
     }
@@ -219,6 +250,7 @@ impl Theme {
             t.radius = o.radius.unwrap_or(t.radius);
             t.density = o.density.unwrap_or(t.density);
             t.opacity = o.opacity.unwrap_or(t.opacity);
+            t.look = o.look.unwrap_or(t.look);
         }
         (t, problems)
     }
@@ -238,6 +270,9 @@ impl Theme {
             Density::Comfortable => (62.0, 34.0, 52.0, 28.0, 12.0, 28.0),
         };
         let k = self.font_size / 15.0;
+        // bar and footer follow the font size at half rate (15 px: unchanged)
+        let half = 0.5 + 0.5 * k;
+        let (bar_h, foot_h) = (even(bar_h * half), even(foot_h * half));
         let row_h = even(row * k);
         let list_h = PANEL_H as f32 - bar_h - foot_h - 2.0 - 2.0 * list_pad;
         Metrics {
@@ -250,6 +285,33 @@ impl Theme {
             ico: even(ico * k).min(row_h - 8.0),
             page: ((list_h / row_h) as usize).max(1),
         }
+    }
+
+    /// Horizontal padding of the list (`--list-x`): flat rows run full bleed.
+    pub fn list_x(&self) -> f32 {
+        match self.look {
+            Look::Card => 8.0,
+            Look::Flat => 0.0,
+        }
+    }
+
+    /// Horizontal padding inside a row (`--row-pad-x`).
+    pub fn row_pad_x(&self) -> f32 {
+        match (self.look, self.density) {
+            (Look::Flat, _) => 16.0,
+            (Look::Card, Density::Comfortable) => 12.0,
+            (Look::Card, _) => 10.0,
+        }
+    }
+
+    /// Row width not available to the text column: list and row padding, the icon tile (card)
+    /// and some slack. The ellipsis budget (`ellipsis::Fit`) starts from this.
+    pub fn row_chrome(&self) -> f32 {
+        let tile = match self.look {
+            Look::Card => self.metrics().ico + 12.0,
+            Look::Flat => 0.0,
+        };
+        2.0 * (self.list_x() + self.row_pad_x()) + tile + 6.0
     }
 
     /// Derived tokens (design plan 2.3).
@@ -274,7 +336,7 @@ impl Theme {
             bad_t: tone("danger"),
             info_t: tone("info"),
             mark: ensure(c("focus"), fg, &[bg, sel], AA_UI),
-            hov: mix(bg, fg, 0.06),
+            hov: hover_fill(bg, sel, fg),
         }
     }
 
@@ -338,12 +400,22 @@ impl Theme {
         let fs = self.font_size;
         let r = self.radius;
         let px = |x: f32| format!("{x}px");
+        // flat: the original's 13 / 11 / 10 steps (one weight, size carries the hierarchy)
+        let (xs, sm) = match self.look {
+            Look::Card => ((fs - 4.0).max(10.0), (fs - 3.0).max(10.0)),
+            Look::Flat => ((fs - 3.0).max(10.0), (fs - 2.0).max(10.0)),
+        };
+        v.push_str(&format!(
+            "--list-x:{};--w-title:{};",
+            px(self.list_x()),
+            if self.look == Look::Flat { 400 } else { 500 }
+        ));
         v.push_str(&format!(
             "--t-xs:{};--t-sm:{};--t-md:{};--t-lg:{};--t-xl:{};--t-in:{};--t-body:{};\
 --row-h:{};--main-h:{};--sec-h:{};--list-pad:{};--list-h:{};--ico:{};--row-pad-x:{};\
 --r-row:{};--r-ctl:{};--r-key:{};--r-pill:{};--r-in:{};",
-            px((fs - 4.0).max(10.0)),
-            px((fs - 3.0).max(10.0)),
+            px(xs),
+            px(sm),
             px(fs - 2.0),
             px(fs),
             px(fs + 1.0),
@@ -355,11 +427,7 @@ impl Theme {
             px(m.list_pad),
             px(m.list_h),
             px(m.ico),
-            px(if self.density == Density::Comfortable {
-                12.0
-            } else {
-                10.0
-            }),
+            px(self.row_pad_x()),
             px(r.min(8.0)),
             px(r.min(6.0)),
             px(r.min(4.0)),
@@ -375,7 +443,7 @@ pub fn row_css(theme: &Theme) -> String {
     let mut s = String::from(
         r#"
 .row{box-sizing:border-box}
-.row .sec{box-sizing:border-box;height:var(--sec-h);line-height:var(--sec-h);padding:0 10px;font-size:var(--t-xs);font-weight:600;letter-spacing:0.04em;color:var(--dim);text-transform:uppercase;white-space:nowrap;overflow:hidden}
+.row .sec{box-sizing:border-box;height:var(--sec-h);line-height:var(--sec-h);padding:0 var(--row-pad-x);font-size:var(--t-xs);font-weight:500;letter-spacing:0.1em;color:var(--dim);text-transform:uppercase;white-space:nowrap;overflow:hidden}
 .row .main{box-sizing:border-box;position:relative;display:flex;flex-direction:row;align-items:center;height:var(--main-h);margin:1px 0;padding:0 var(--row-pad-x);border-radius:var(--r-row)}
 .row .main.sel{background:var(--sel)}
 .row .bar{position:absolute;left:0;top:25%;width:3px;height:50%;border-radius:2px}
@@ -383,8 +451,11 @@ pub fn row_css(theme: &Theme) -> String {
 .row .ico{flex:none;box-sizing:border-box;width:var(--ico);height:var(--ico);line-height:var(--ico);margin-right:12px;border-radius:var(--r-ctl);background:var(--bg2);color:var(--dim-k);font-size:var(--t-sm);font-weight:600;text-align:center;overflow:hidden;white-space:nowrap}
 .row .main.sel .ico{color:var(--accent-t)}
 .row.bad .ico,.row.bad .main.sel .ico{color:var(--bad-t)}
+.row .dot{flex:none;width:7px;height:7px;margin-right:9px;border-radius:50%}
+.row .dot.off{display:none}
+.dot.ok{background:var(--ok-t)}.dot.warn{background:var(--warn-t)}.dot.bad{background:var(--bad-t)}.dot.info{background:var(--info-t)}
 .row .col{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;overflow:hidden}
-.row .t{white-space:nowrap;overflow:hidden;font-size:var(--t-lg);font-weight:500}
+.row .t{white-space:nowrap;overflow:hidden;font-size:var(--t-lg);font-weight:var(--w-title)}
 .row .t b{color:var(--accent-t);font-weight:600}
 .row .main.sel .t b{color:var(--accent-ts)}
 .row .s{margin-top:1px;font-size:var(--t-sm);color:var(--dim);white-space:nowrap;overflow:hidden}
@@ -402,33 +473,55 @@ pub fn row_css(theme: &Theme) -> String {
         // Compact: the hint label is dropped, the keycap stays.
         s.push_str(".row .hl{display:none}\n");
     }
+    if theme.look == Look::Flat {
+        // Flat (kaihuman): full-height 2 px bar at the panel edge, no icon tiles, keycaps
+        // outlined only.
+        s.push_str(
+            ".row .bar{top:0;width:2px;height:100%;border-radius:0}\n\
+.row .ico{display:none}\n\
+.kc{background:transparent}\n",
+        );
+    }
     s
 }
 
+/// Panel rules only the flat look adds (after the shared ones, so they win).
+const FLAT_CSS: &str = r#"
+#chip{height:auto;line-height:normal;background:transparent;padding:0;margin-right:8px;border-radius:0;font-size:var(--t-xs);font-weight:400;letter-spacing:0.12em;text-transform:uppercase}
+#csep{display:inline;flex:none;margin-right:10px;color:var(--dim)}
+#csep.off{display:none}
+.sk .ico,#e-ico{display:none}
+#empty{padding:16px var(--pad);align-items:flex-start}
+#e-t{margin-top:0;font-size:var(--t-lg);font-weight:400;color:var(--dim)}
+#p-title,#d-title,#pv-title{font-size:var(--t-lg)}
+"#;
+
 pub fn css(theme: &Theme) -> String {
     format!(
-        ":root{{{}}}\n{}{}",
+        ":root{{{}}}\n{}{}{}",
         theme.vars(),
         r#"
 html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font-size:var(--fs);color:var(--fg)}
 .off{display:none !important}
 #panel{box-sizing:border-box;width:720px;height:460px;margin:0;background:var(--panel);border:1px solid var(--edge);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column}
 #bar{flex:none;display:flex;flex-direction:row;align-items:center;height:var(--bar-h);padding:0 16px;border-bottom:1px solid var(--line);font-size:var(--t-in);white-space:nowrap;overflow:hidden}
-#chip{flex:none;height:24px;line-height:24px;padding:0 8px;margin-right:10px;border-radius:var(--r-ctl);background:var(--bg2);color:var(--accent-t);font-size:var(--t-sm);font-weight:600}
+#chip{flex:none;height:24px;line-height:24px;padding:0 8px;margin-right:10px;border-radius:var(--r-ctl);background:var(--bg2);color:var(--accent-t);font-size:var(--t-sm);font-weight:600;max-width:300px;overflow:hidden;white-space:nowrap}
+#csep{display:none}
 #caret{flex:none;width:2px;height:22px;background:var(--mark)}
 #ph{color:var(--dim);margin-left:2px;overflow:hidden}
 #cnt{flex:none;margin-left:auto;padding-left:12px;font-size:var(--t-sm);color:var(--dim)}
 #body{flex:1;position:relative;overflow:hidden}
-#v-list{padding:var(--list-pad) 8px}
+#v-list{padding:var(--list-pad) var(--list-x)}
 #empty{padding-top:96px;display:flex;flex-direction:column;align-items:center}
+#empty.off{display:none}
 #e-ico{box-sizing:border-box;width:40px;height:40px;line-height:40px;border-radius:var(--r-row);background:var(--bg2);color:var(--dim-k);font-size:var(--t-lg);font-weight:600;text-align:center}
 #e-t{margin-top:12px;font-size:var(--t-lg);font-weight:500}
 #e-s{margin-top:4px;font-size:var(--t-sm);color:var(--dim)}
-#skel{padding:var(--list-pad) 8px}
+#skel{padding:var(--list-pad) var(--list-x)}
 .sk{box-sizing:border-box;display:flex;flex-direction:row;align-items:center;height:var(--main-h);margin:1px 0;padding:0 var(--row-pad-x)}
 .sk .ico{flex:none;width:var(--ico);height:var(--ico);margin-right:12px;border-radius:var(--r-ctl);background:var(--bg2)}
-.sk .b1{height:10px;width:40%;border-radius:5px;background:var(--bg2)}
-.sk .b2{height:8px;width:60%;margin-top:7px;border-radius:4px;background:var(--bg2)}
+.sk .b1{height:10px;width:40%;border-radius:var(--r-key);background:var(--bg2)}
+.sk .b2{height:8px;width:60%;margin-top:7px;border-radius:var(--r-key);background:var(--bg2)}
 .sk .col{flex:1;display:flex;flex-direction:column}
 .pane{padding:14px 22px}
 #p-title,#d-title{font-size:var(--t-xl);font-weight:600;margin-bottom:6px}
@@ -449,18 +542,18 @@ html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font
 #d-body .kv{display:flex;flex-direction:row;height:24px;line-height:24px;border-bottom:1px solid var(--line)}
 #d-body .kv .k{flex:none;width:90px;color:var(--dim);font-size:var(--t-sm)}
 #d-body .kv .v{flex:1;white-space:nowrap;overflow:hidden}
-#foot{flex:none;box-sizing:border-box;display:flex;flex-direction:row;align-items:center;height:var(--foot-h);padding:0 12px 0 16px;border-top:1px solid var(--line);background:var(--foot-bg);border-radius:0 0 var(--r-in) var(--r-in);font-size:var(--t-sm);color:var(--dim);white-space:nowrap;overflow:hidden}
+#foot{flex:none;box-sizing:border-box;display:flex;flex-direction:row;align-items:center;height:var(--foot-h);padding:0 var(--pad);border-top:1px solid var(--line);background:var(--foot-bg);border-radius:0 0 var(--r-in) var(--r-in);font-size:var(--t-sm);color:var(--dim);white-space:nowrap;overflow:hidden}
 #toast.ok{color:var(--ok-t)}#toast.warn{color:var(--warn-t)}#toast.bad{color:var(--bad-t)}#toast.info{color:var(--info-t)}
 #fh{margin-left:auto;display:flex;flex-direction:row;align-items:center}
-.fh{display:flex;flex-direction:row;align-items:center;margin-left:14px;color:var(--fg);font-weight:500}
+.fh{display:flex;flex-direction:row;align-items:center;margin-left:14px;color:var(--dim);font-weight:400}
 .fh .kc{margin-left:6px}
 .fh .kc + .kc{margin-left:3px}
 #fsep{width:1px;height:14px;margin-left:14px;background:var(--edge)}
-.fa{display:flex;flex-direction:row;align-items:center;margin-left:14px;color:var(--fg);font-weight:500}
+.fa{display:flex;flex-direction:row;align-items:center;margin-left:14px;color:var(--dim);font-weight:400}
 .fa .kc{margin-left:6px}
 .fa .kc + .kc{margin-left:3px}
 .meas{position:absolute;left:0;top:0;visibility:hidden;white-space:nowrap}
-#meas-t{font-size:var(--t-lg);font-weight:500}
+#meas-t{font-size:var(--t-lg);font-weight:var(--w-title)}
 #meas-s{font-size:var(--t-sm)}
 .row .main.hov{background:var(--hov)}
 .row .main.sel,.row .main.sel.hov{background:var(--sel)}
@@ -496,7 +589,12 @@ html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font
 #a-caret{flex:none;width:2px;height:18px;background:var(--mark)}
 #a-ph{color:var(--dim);margin-left:2px}
 "#,
-        row_css(theme)
+        row_css(theme),
+        if theme.look == Look::Flat {
+            FLAT_CSS
+        } else {
+            ""
+        }
     )
 }
 
@@ -512,8 +610,12 @@ mod tests {
 
     #[test]
     fn palettes_match_cascivo_tui() {
-        let names: Vec<&str> = Theme::names().collect();
+        let names: Vec<&str> = PALETTES.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, cascivo_tui::Theme::names());
+        // The palette's own themes come after, named in palette-core.
+        let extra: Vec<&str> = EXTRA.iter().map(|(n, _)| *n).collect();
+        assert_eq!(extra, palette_core::theme::EXTRA_THEMES);
+        assert_eq!(Theme::names().count(), 13);
         for (name, cols) in PALETTES {
             let t = cascivo_tui::Theme::by_name(name).unwrap();
             for (i, role) in cascivo_tui::Role::ALL.iter().enumerate() {
@@ -539,6 +641,75 @@ mod tests {
         assert!(dark >= 3 && dark < Theme::names().count(), "{dark}");
         assert!(Theme::dark().dark && !Theme::light().dark);
         assert_eq!(Theme::default(), Theme::dark());
+        assert_eq!(Theme::dark().name, "kaihuman");
+    }
+
+    #[test]
+    fn kaihuman_default_style_and_colors() {
+        let t = Theme::default();
+        assert_eq!(t.name, "kaihuman");
+        assert_eq!(
+            (t.font.as_str(), t.font_size, t.radius, t.look),
+            ("monospace", 13.0, 0.0, Look::Flat)
+        );
+        assert_eq!(t.color("accent"), Some([0x7d, 0xd3, 0xa7, 255]));
+        assert_eq!(t.color("selection"), Some([0x17, 0x17, 0x17, 255]));
+        // The cascivo themes keep the card look.
+        let d = Theme::named("dark").unwrap();
+        assert_eq!(
+            (d.font.as_str(), d.font_size, d.radius, d.look),
+            ("sans-serif", 15.0, 12.0, Look::Card)
+        );
+        // The original colours read as they are: `ensure` changes none of them.
+        let dd = t.derived();
+        assert_eq!(dd.accent_t, t.color("accent").unwrap());
+        assert_eq!(dd.dim, t.color("muted").unwrap());
+        assert_eq!(dd.mark, t.color("focus").unwrap());
+        // `look` override both ways; a radius override alone keeps the look.
+        let (t, p) = from("[theme]\nname = \"kaihuman\"\n[theme.overrides]\nlook = \"card\"\n");
+        assert!(p.is_empty(), "{p:?}");
+        assert_eq!(t.look, Look::Card);
+        let (t, _) = from("[theme]\nname = \"dark\"\n[theme.overrides]\nradius = 0\n");
+        assert_eq!(t.look, Look::Card);
+        let (t, _) = from("[theme]\nname = \"dark\"\n[theme.overrides]\nlook = \"flat\"\n");
+        assert!(css(&t).contains("--list-x:0px") && css(&t).contains(".row .ico{display:none}"));
+        assert!(!css(&Theme::named("dark").unwrap()).contains(".row .ico{display:none}"));
+    }
+
+    #[test]
+    fn hover_fill_stays_below_a_faint_selection() {
+        // kaihuman: fg mix would be brighter than the #171717 selection.
+        let t = Theme::default();
+        let (bg, sel) = (t.color("bg").unwrap(), t.color("selection").unwrap());
+        let hov = t.derived().hov;
+        assert!(
+            luminance(hov) > luminance(bg) && luminance(hov) < luminance(sel),
+            "{hov:?}"
+        );
+        // In every theme the hover fill shows but never outshines the selection.
+        let mut changed = Vec::new();
+        for n in Theme::names() {
+            let t = Theme::named(n).unwrap();
+            let c = |x: &str| t.color(x).unwrap();
+            let h = t.derived().hov;
+            assert!(h != c("bg"), "{n}");
+            assert!(ratio(h, c("bg")) < ratio(c("selection"), c("bg")), "{n}");
+            if h != mix(c("bg"), c("fg"), 0.06) {
+                changed.push(n);
+            }
+        }
+        assert_eq!(changed, ["brutalist", "kaihuman"]);
+    }
+
+    #[test]
+    fn metrics_bar_and_footer_follow_the_font_size() {
+        let k = Theme::default().metrics();
+        assert_eq!(
+            (k.bar_h, k.foot_h, k.row_h, k.sec_h, k.list_h, k.page),
+            (52.0, 30.0, 38.0, 20.0, 358.0, 9)
+        );
+        let d = Theme::named("dark").unwrap().metrics();
+        assert_eq!((d.bar_h, d.foot_h, d.row_h, d.page), (56.0, 32.0, 44.0, 8));
     }
 
     /// Every text pair the CSS uses, per theme (design plan 2.3 contract).
@@ -618,6 +789,7 @@ mod tests {
         for n in Theme::names() {
             bad.extend(contract(&Theme::named(n).unwrap()));
         }
+        assert_eq!(Theme::names().count(), 13);
         // An override that fails as text is made readable too.
         let (t, p) = from(
             "[theme]\nname = \"light\"\n[theme.overrides]\naccent = \"#ffff00\"\nselection = \"#ffe0f0\"\nmuted = \"#cccccc\"\n",
@@ -652,7 +824,7 @@ mod tests {
             "--radius:4px",
             "--font:Inter",
             "--fs:13px",
-            "--bar-h:46px",
+            "--bar-h:42px",
         ] {
             assert!(v.contains(want), "{want}: {v}");
         }
@@ -663,7 +835,7 @@ mod tests {
         assert!(!t.dark);
         // Unknown name: default + problem; rejected override: problem, rest applies.
         let (t, p) = from("[theme]\nname = \"neon\"\n[theme.overrides]\nfg = \"x}\"\nradius = 2\n");
-        assert_eq!((t.name.as_str(), t.radius), ("dark", 2.0));
+        assert_eq!((t.name.as_str(), t.radius), ("kaihuman", 2.0));
         assert_eq!(p.len(), 2, "{p:?}");
         // auto follows the probe.
         assert_eq!(from("theme = \"auto\"").0.name, "light");

@@ -8,6 +8,8 @@ use cascivo_blitz::Dom;
 use palette_core::model::Row;
 use palette_core::proto::Tone;
 
+use unicode_segmentation::UnicodeSegmentation;
+
 use super::detail::escape;
 use super::ellipsis::Fit;
 use super::theme::Metrics;
@@ -15,7 +17,7 @@ use super::theme::Metrics;
 /// Pooled row markup (palette list and the editor's switcher). The section header is its own
 /// block above `.main`; only `.main` takes `sel` (design plan F1).
 pub const ROW_HTML: &str = "<div class=\"row off\"><div class=\"sec off\"></div><div class=\"main\">\
-<span class=\"bar\"></span><span class=\"ico\"></span><span class=\"col\"><span class=\"t\"></span>\
+<span class=\"bar\"></span><span class=\"ico\"></span><span class=\"dot off\"></span><span class=\"col\"><span class=\"t\"></span>\
 <span class=\"s off\"></span></span><span class=\"bdg off\"></span><span class=\"hint off\">\
 <span class=\"hl\"></span><span class=\"kc\"></span><span class=\"kc off\"></span></span>\
 <span class=\"chev off\">&#8250;</span></div></div>";
@@ -53,13 +55,14 @@ pub fn hint_parts(hint: &str) -> (String, Vec<String>) {
 }
 
 /// Icon tile text: the row's `icon`, else the first letter of the mode prefix, of the section the
-/// row is in, or of the title; upper case. `bad` rows show `!`.
+/// row is in, or of the title; upper case. `bad` rows show `!`. At most two grapheme clusters
+/// (an icon name like `utilities-terminal` would be clipped in the tile).
 pub fn monogram(r: &Row, prefix: &str, section: Option<&str>) -> String {
     if r.tone == Some(Tone::Bad) {
         return "!".into();
     }
     if let Some(i) = r.icon.as_deref().filter(|i| !i.trim().is_empty()) {
-        return i.trim().to_string();
+        return i.trim().graphemes(true).take(2).collect();
     }
     let first = |s: &str| s.chars().find(|c| c.is_alphanumeric());
     [prefix, section.unwrap_or(""), r.title.as_str()]
@@ -113,6 +116,7 @@ pub struct RowNodes {
     sec: NodeId,
     pub main: NodeId,
     ico: NodeId,
+    dot: NodeId,
     title: NodeId,
     sub: NodeId,
     bdg: NodeId,
@@ -132,6 +136,7 @@ impl RowNodes {
             sec: q(".sec")?,
             main: q(".main")?,
             ico: q(".ico")?,
+            dot: q(".dot")?,
             title: q(".t")?,
             sub: q(".s")?,
             bdg: q(".bdg")?,
@@ -174,6 +179,11 @@ impl RowNodes {
         flag(dom, self.sec, r.section.is_some());
         dom.set_text(self.sec, r.section.as_deref().unwrap_or(""));
         dom.set_text(self.ico, &monogram(r, prefix, section));
+        // tone = a coloured dot before the title (colour is not the only cue: the title says it)
+        match r.tone {
+            Some(t) => dom.set_attr(self.dot, "class", &format!("dot {}", tone_name(t))),
+            None => dom.set_attr(self.dot, "class", "dot off"),
+        }
         let hint = r.hint.as_deref().filter(|_| selected);
         let parts = hint.map(hint_parts);
         let hide_label = fit.as_ref().is_some_and(|f| f.split);
@@ -286,7 +296,7 @@ mod tests {
     }
 
     fn m(d: Density, fs: f32) -> Metrics {
-        let mut t = Theme::dark();
+        let mut t = Theme::named("dark").unwrap();
         t.density = d;
         t.font_size = fs;
         t.metrics()
@@ -297,6 +307,8 @@ mod tests {
         // 352 / 44 = 8 plain rows.
         let n = m(Density::Normal, 15.0);
         let r = rows(30);
+        // kaihuman (13 px): 358 / 38 = 9 plain rows.
+        assert_eq!(window(&r, Some(0), 0, &Theme::default().metrics()), (0, 9));
         assert_eq!(window(&r, Some(0), 0, &n), (0, 8));
         assert_eq!(window(&r, Some(7), 0, &n), (0, 8));
         assert_eq!(window(&r, Some(8), 0, &n), (1, 9));
@@ -318,8 +330,9 @@ mod tests {
             (Density::Compact, 15.0, 10, 36.0),
             (Density::Normal, 15.0, 8, 44.0),
             (Density::Comfortable, 15.0, 6, 52.0),
-            (Density::Normal, 10.0, 11, 30.0),
-            (Density::Normal, 24.0, 5, 70.0),
+            (Density::Normal, 10.0, 12, 30.0),
+            (Density::Normal, 13.0, 9, 38.0),
+            (Density::Normal, 24.0, 4, 70.0),
         ];
         for (d, fs, want, h) in cases {
             let mm = m(d, fs);
@@ -361,8 +374,18 @@ mod tests {
             tone: Some(Tone::Bad),
             ..r("x")
         };
-        let cases: [(&Row, &str, Option<&str>, &str); 8] = [
+        let long = Row {
+            icon: Some("utilities-terminal".into()),
+            ..r("x")
+        };
+        let emoji = Row {
+            icon: Some("❤️x".into()),
+            ..r("x")
+        };
+        let cases: [(&Row, &str, Option<&str>, &str); 10] = [
             (&with_icon, "b", Some("Sec"), "★"),
+            (&long, "b", None, "ut"),
+            (&emoji, "b", None, "❤️x"),
             (&bad, "b", None, "!"),
             (&r("title"), "gw", Some("Sec"), "G"),
             (&r("title"), ">", Some("bookmarks"), "B"),

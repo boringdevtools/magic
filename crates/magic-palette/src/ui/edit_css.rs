@@ -44,7 +44,7 @@ pub fn match_current_bg(theme: &Theme) -> [u8; 4] {
 pub fn css(theme: &Theme) -> String {
     let vars = theme.vars();
     format!(
-        ":root{{{vars}}}\n:root{{--mcbg:{}}}\n{}{}",
+        ":root{{{vars}}}\n:root{{--mcbg:{}}}\n{}{}{}",
         hex(match_current_bg(theme)),
         r#"
 html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:14px}
@@ -62,8 +62,8 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:va
 .r .c{display:inline-block;width:0;height:20px;border-left:2px solid var(--accent);margin-right:-2px;vertical-align:top}
 .r .k{color:var(--dim)}
 .r.h1{color:var(--accent-t);font-weight:600}
-.r.h2{color:var(--accent-t);font-weight:600}
-.r.h3{color:var(--info-t);font-weight:600}
+.r.h2{color:var(--fg);font-weight:600}
+.r.h3{color:var(--fg);font-weight:600}
 .r.li{color:var(--fg)}
 .r.q{color:var(--dim);border-left:2px solid var(--edge);padding-left:2px}
 .r.f{color:var(--dim)}
@@ -75,17 +75,23 @@ html,body{margin:0;padding:0;background:var(--bg);color:var(--fg);font-family:va
 #fq{min-width:120px;color:var(--fg)}
 #fn{margin-left:10px;color:var(--dim)}
 #sw{position:absolute;left:10%;right:10%;top:24px;height:var(--list-h);overflow:hidden;background:var(--foot-bg);border:1px solid var(--edge);border-radius:min(var(--radius),10px);padding:6px}
-#foot{box-sizing:border-box;display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:28px;padding:0 16px;background:var(--foot-bg);border-top:1px solid var(--edge);font-size:var(--t-sm);color:var(--dim)}
+#foot{box-sizing:border-box;display:flex;flex-direction:row;align-items:center;justify-content:space-between;height:28px;padding:0 16px;background:var(--foot-bg);border-top:1px solid var(--line);font-size:var(--t-sm);color:var(--dim)}
 #fl,#fr{display:flex;flex-direction:row;align-items:center}
-#title{color:var(--fg);margin-right:10px}
+#title{color:var(--accent-t);margin-right:10px}
 #sv{margin-right:10px;color:var(--dim)}
 #sv.dirty{color:var(--warn-t)}
 #ro{margin-right:10px;color:var(--warn-t)}
 #pos{margin-right:14px}
-.hn{margin-left:10px}
+.hn{margin-left:10px;color:var(--dim)}
 #foot .kc{margin-left:6px}
 "#,
-        super::theme::row_css(theme)
+        super::theme::row_css(theme),
+        // flat: accent = success, so green code would read as a heading
+        if theme.look == super::theme::Look::Flat {
+            ".r.cd{color:var(--fg)}\n"
+        } else {
+            ""
+        }
     )
 }
 
@@ -108,6 +114,6 @@ mod tests {
             );
             n += 1;
         }
-        assert_eq!(n, 12);
+        assert_eq!(n, 13);
     }
 }

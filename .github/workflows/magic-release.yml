@@ -1,9 +1,13 @@
 name: magic-release
 
 # Builds magic archives named like site/public/install.sh expects:
-#   magic-<version>-<target>.tar.gz (+ .sha256) containing magic-<version>-<target>/magic
+#   magic-<version>-<target>.tar.gz (+ .sha256) containing magic-<version>-<target>/magic and, next
+#   to it, magic-palette (the palette daemon; install.sh and `magic update` install both)
 # and attaches them to the GitHub release. Normally called by release-plz.yml with the tag it
 # created; a manual `v*` tag push works too. Push to main deploys site/ to Cloudflare Pages.
+# magic is static musl on linux; magic-palette needs glibc (Blitz/SCTK/winit, fontconfig), so it is
+# built natively as <arch>-unknown-linux-gnu on ubuntu-22.04 (glibc 2.35). On macOS the palette is
+# best effort: a failed build still ships the archive without it.
 on:
   push:
     tags: ["v[0-9]*"]
@@ -26,12 +30,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest, cross: false }
-          - { target: aarch64-unknown-linux-musl, os: ubuntu-latest, cross: true }
-          - { target: x86_64-apple-darwin, os: macos-latest, cross: false }
-          - { target: aarch64-apple-darwin, os: macos-latest, cross: false }
+          - { target: x86_64-unknown-linux-musl, gnu: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - {
+              target: aarch64-unknown-linux-musl,
+              gnu: aarch64-unknown-linux-gnu,
+              os: ubuntu-22.04-arm,
+            }
+          - { target: x86_64-apple-darwin, gnu: "", os: macos-latest }
+          - { target: aarch64-apple-darwin, gnu: "", os: macos-latest }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
     steps:
@@ -39,7 +47,7 @@ jobs:
         with:
           ref: ${{ inputs.tag || github.ref }}
       - name: Rust toolchain
-        run: rustup toolchain install stable --profile minimal && rustup target add ${{ matrix.target }}
+        run: rustup toolchain install stable --profile minimal && rustup target add ${{ matrix.target }} ${{ matrix.gnu }}
       - name: Tag matches crate version
         run: |
           v="${TAG#v}"
@@ -48,22 +56,35 @@ jobs:
       - name: Install musl tools
         if: contains(matrix.target, 'linux-musl')
         run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - name: Install cross
-        if: matrix.cross
-        run: cargo install cross --locked
-      - name: Build
-        run: |
-          if [ "${{ matrix.cross }}" = true ]; then
-            cross build --release -p magic --target ${{ matrix.target }}
-          else
-            cargo build --release -p magic --target ${{ matrix.target }}
-          fi
+      - name: Install palette build deps
+        if: matrix.gnu != ''
+        run: sudo apt-get install -y pkg-config libxkbcommon-dev libfontconfig1-dev
+      # Separate cargo runs: one run would unify palette-core's `keyring` feature into magic.
+      - name: Build magic
+        run: cargo build --locked --release -p magic --target ${{ matrix.target }}
+      - name: Build magic-palette (linux, glibc)
+        if: matrix.gnu != ''
+        run: cargo build --locked --profile palette -p magic-palette --target ${{ matrix.gnu }}
+      - name: Build magic-palette (macOS, best effort)
+        if: matrix.gnu == ''
+        continue-on-error: true
+        run: cargo build --locked --profile palette -p magic-palette --target ${{ matrix.target }}
       - name: Package
         run: |
           v="${TAG#v}"
           name="magic-${v}-${{ matrix.target }}"
           mkdir "$name"
           cp "target/${{ matrix.target }}/release/magic" "$name/"
+          if [ -n "${{ matrix.gnu }}" ]; then
+            pal="target/${{ matrix.gnu }}/palette/magic-palette"
+          else
+            pal="target/${{ matrix.target }}/palette/magic-palette"
+          fi
+          if [ -f "$pal" ]; then
+            cp "$pal" "$name/"
+          else
+            echo "::warning::magic-palette missing for ${{ matrix.target }}: archive ships without it"
+          fi
           tar -czf "$name.tar.gz" "$name"
           if command -v sha256sum >/dev/null; then sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"; else shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"; fi
       - uses: actions/upload-artifact@v4

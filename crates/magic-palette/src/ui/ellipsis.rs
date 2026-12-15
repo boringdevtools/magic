@@ -86,8 +86,8 @@ impl Cache {
     }
 }
 
-/// Per-row text fitting for the palette list: the room left for the text column after the icon
-/// tile, badge, hint and chevron (all estimated from the measured advances).
+/// Per-row text fitting for the palette list: the room left for the text column after the
+/// paddings, icon tile (card look), tone dot, badge, hint and chevron (all estimated from the measured advances).
 pub struct Fit {
     /// Average advance (px per column) of a title and of a subtitle / badge / hint.
     pub adv_t: f32,
@@ -96,21 +96,24 @@ pub struct Fit {
     pub list_w: f32,
     /// Split preview: the hint label is not drawn.
     pub split: bool,
+    /// Row width that never holds text (`Theme::row_chrome`: paddings, icon tile, slack).
+    pub chrome: f32,
     cache: Cache,
 }
 
-/// Row padding (2 x 10) + icon tile (24 + 12 gap) + list padding (2 x 8) + slack.
-const ROW_FIXED: f32 = 20.0 + 36.0 + 16.0 + 6.0;
+/// Tone dot (7 px + 9 px gap, `.row .dot`).
+pub const DOT: f32 = 16.0;
 const CHEVRON: f32 = 16.0;
 const KEYCAP: f32 = 24.0;
 
 impl Fit {
-    pub fn new(adv_t: f32, adv_s: f32, list_w: f32) -> Fit {
+    pub fn new(adv_t: f32, adv_s: f32, list_w: f32, chrome: f32) -> Fit {
         Fit {
             adv_t,
             adv_s,
             list_w,
             split: false,
+            chrome,
             cache: Cache::default(),
         }
     }
@@ -121,7 +124,10 @@ impl Fit {
 
     /// Room (px) of the text column of row `r`; `hint` = (label, keys) when drawn.
     pub fn room(&self, r: &palette_core::model::Row, hint: Option<(&str, usize)>) -> f32 {
-        let mut px = self.list_w - ROW_FIXED;
+        let mut px = self.list_w - self.chrome;
+        if r.tone.is_some() {
+            px -= DOT;
+        }
         if r.children {
             px -= CHEVRON;
         }
@@ -179,6 +185,26 @@ mod tests {
         assert_eq!(budget(100.0, 8.0), 12);
         assert_eq!(budget(1.0, 8.0), 1);
         assert_eq!(budget(10.0, 0.0), usize::MAX);
+    }
+
+    #[test]
+    fn room_follows_theme_chrome_and_tone_dot() {
+        use crate::ui::theme::Theme;
+        use palette_core::model::Row;
+        use palette_core::proto::Tone;
+        let card = Theme::named("dark").unwrap();
+        let flat = Theme::default();
+        // card: list 2x8 + row 2x10 + tile 24+12 + slack 6; flat: row 2x16 + slack 6
+        assert_eq!(card.row_chrome(), 78.0);
+        assert_eq!(flat.row_chrome(), 38.0);
+        let f = Fit::new(8.0, 7.0, 718.0, flat.row_chrome());
+        let plain = Row::default();
+        assert_eq!(f.room(&plain, None), 680.0);
+        let toned = Row {
+            tone: Some(Tone::Warn),
+            ..Row::default()
+        };
+        assert_eq!(f.room(&toned, None), 680.0 - DOT);
     }
 
     #[test]
