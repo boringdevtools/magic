@@ -309,7 +309,7 @@ fn folder_of(path: &Path) -> &Path {
     }
 }
 
-fn opener() -> &'static str {
+pub(crate) fn opener() -> &'static str {
     if cfg!(target_os = "macos") {
         "open"
     } else {
@@ -381,7 +381,7 @@ fn hit_item(hit: &Hit, home: &str, contents: bool) -> Item {
 
 /// Text preview of a file: markdown for `.md`, else plain; at most [`MAX_PREVIEW`] bytes, cut
 /// at a character boundary with `…` after the cut. `None` for folders, unreadable or binary files.
-fn preview_of(path: &Path) -> Option<(PreviewFormat, String)> {
+pub(crate) fn preview_of(path: &Path) -> Option<(PreviewFormat, String)> {
     use std::io::Read;
     if !std::fs::metadata(path).ok()?.is_file() {
         return None; // a FIFO or device would block the open or the read

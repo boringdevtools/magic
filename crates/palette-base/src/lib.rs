@@ -9,13 +9,17 @@ pub mod claude;
 pub mod clipboard;
 pub mod emoji;
 pub mod files;
+pub mod find;
 pub mod network;
+pub mod plugins;
 pub mod system;
 pub mod tools;
+pub mod tools_magic;
 pub mod translate;
 pub mod web;
 pub mod wifi;
 pub mod windows;
+pub mod workspaces;
 
 use palette_core::modes::{ModeMeta, Registry, meta};
 use palette_core::paths::Paths;
@@ -36,6 +40,11 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("system", "z"),
     ("clipboard", "v"),
     ("network", "y"),
+    ("workspaces", "ws"),
+    ("plugins", "pl"),
+    ("find", "gr"),
+    ("repos", "eee"),
+    ("env", "ee"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -81,7 +90,12 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
     add(
         ModeMeta {
             submit: true,
-            ..meta("files", "o", "Local files", "File name, c: content, a: all")
+            ..meta(
+                "files",
+                "o",
+                "Local files",
+                "A file name — c: contents too, a: the whole disk · ⏎ searches",
+            )
         },
         files::new,
     );
@@ -99,7 +113,14 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         translate::new,
     );
     if cfg!(target_os = "linux") {
-        add(meta("wifi", "w", "Wi-Fi", "Search networks"), wifi::new);
+        // Fixed order (connected first, then signal): chosen networks never jump to "Recent".
+        add(
+            ModeMeta {
+                recents: false,
+                ..meta("wifi", "w", "Wi-Fi", "Search networks — ⏎ connects")
+            },
+            wifi::new,
+        );
     }
     add(
         meta(
@@ -111,12 +132,15 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         claude::code::new,
     );
     add(
-        meta(
-            "usage",
-            "u",
-            "Claude usage",
-            "Rate-limit windows per account",
-        ),
+        ModeMeta {
+            recents: false,
+            ..meta(
+                "usage",
+                "u",
+                "Claude usage",
+                "Rate-limit windows per account",
+            )
+        },
         claude::usage::new,
     );
     // Lane C (plan palette-7): apps (no prefix), windows `h`, system `z`.
@@ -131,6 +155,24 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
     add(
         meta("windows", "h", "Windows", "Focus or close a window"),
         windows::new,
+    );
+    add(
+        meta(
+            "workspaces",
+            "ws",
+            "Workspaces",
+            "Switch workspace (busiest first)",
+        ),
+        workspaces::new,
+    );
+    add(
+        meta(
+            "plugins",
+            "pl",
+            "Plugins",
+            "Enable or disable a plugin or built-in mode",
+        ),
+        plugins::new,
     );
     add(
         meta(
@@ -165,6 +207,32 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
             ..meta("web", "", "Web quicklinks", "Quicklink alias and query")
         },
         web::new,
+    );
+    // Lane SEARCH: folder search `gr`, magic tools eee `eee` and ee `ee` (via the `magic` binary).
+    add(
+        meta(
+            "find",
+            "gr",
+            "Search folders",
+            "File name or text in the [search] folders",
+        ),
+        find::new,
+    );
+    add(
+        meta("repos", "eee", "Repositories", "Repo in ~/github.com (eee)"),
+        tools_magic::repos::new,
+    );
+    add(
+        ModeMeta {
+            recents: false,
+            ..meta(
+                "env",
+                "ee",
+                "Env files",
+                "ee env file: Enter lists its variables",
+            )
+        },
+        tools_magic::env::new,
     );
 }
 
@@ -220,14 +288,19 @@ mod tests {
             "usage",
             "apps",
             "windows",
+            "workspaces",
+            "plugins",
             "system",
             "clipboard",
             "web",
+            "find",
+            "repos",
+            "env",
             "runner",
         ];
         if cfg!(target_os = "linux") {
             want.insert(7, "wifi");
-            want.insert(want.len() - 2, "network");
+            want.insert(want.len() - 5, "network");
         }
         assert_eq!(ids, want);
         let paths = Paths::from(&Env::default());
@@ -235,6 +308,16 @@ mod tests {
         assert_eq!(modes.len(), want.len());
         for (m, id) in modes.iter().zip(&want) {
             assert_eq!(m.meta().id, *id);
+        }
+    }
+
+    /// Parity G3: modes with a fixed order keep chosen rows out of "Recent".
+    #[test]
+    fn fixed_order_modes_have_no_recents() {
+        for m in metas() {
+            if ["wifi", "usage", "tools", "convert"].contains(&m.id.as_str()) {
+                assert!(!m.recents, "{}", m.id);
+            }
         }
     }
 
@@ -297,5 +380,42 @@ mod tests {
         e.show();
         e.set_text(">s arrow");
         assert!(e.all_rows().iter().all(|row| !row.title.contains('→')));
+    }
+
+    /// Regression: base prefixes `e`/`l` shadowed kaihuman's contributed link tools (the engine
+    /// drops a tool whose prefix a mode claims).
+    #[test]
+    fn link_tools_e_l_survive_base_modes() {
+        use palette_core::proto::LinkEntry;
+        let paths = Paths::from(&Env::default());
+        let mut r = Registry::new();
+        register(&mut r, &paths, &BaseCfg::default());
+        let mut e =
+            palette_core::engine::state::Engine::new(r.build(&paths, &Links::default()), None);
+        let tool = |p: &str| LinkEntry {
+            name: p.to_uppercase(),
+            prefix: Some(p.into()),
+            url: "https://x/{query}".into(),
+            params: vec![],
+            description: None,
+        };
+        e.set_links(&Links {
+            engines: vec![],
+            assistants: vec![],
+            tools: vec![tool("e"), tool("l")],
+        });
+        e.show();
+        for p in ["e", "l"] {
+            e.hide();
+            e.show();
+            e.set_text(&format!(">{p} q"));
+            assert_eq!(e.model().input.prefix, p, "tool >{p} dropped");
+        }
+        for p in ["ws", "pl"] {
+            e.hide();
+            e.show();
+            e.set_text(&format!(">{p} "));
+            assert_eq!(e.model().input.prefix, p, "mode >{p} not entered");
+        }
     }
 }

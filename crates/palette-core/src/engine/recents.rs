@@ -50,6 +50,10 @@ pub struct Recents {
     /// Mode id → item ids, newest first.
     #[serde(default)]
     pub modes: BTreeMap<String, Vec<String>>,
+    /// Link tool prefix → links opened through it, newest first (REF `rememberModeChoice` keeps
+    /// a link mode's query): listed ready to open while the tool's input is empty.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub tools: BTreeMap<String, Vec<Recent>>,
 }
 
 /// Newest first, each id once, capped (REF `withModeRecent`). Empty `id` changes nothing.
@@ -74,6 +78,18 @@ impl Recents {
         let ids = self.modes.get(mode).map(Vec::as_slice).unwrap_or(&[]);
         let next = with_mode_recent(ids, id);
         self.modes.insert(mode.to_string(), next);
+    }
+
+    /// A link opened through tool `prefix` (same item id once, capped).
+    pub fn remember_tool(&mut self, prefix: &str, r: Recent) {
+        let list = self.tools.entry(prefix.to_string()).or_default();
+        list.retain(|x| x.item != r.item);
+        list.insert(0, r);
+        list.truncate(LIMIT);
+    }
+
+    pub fn tool(&self, prefix: &str) -> &[Recent] {
+        self.tools.get(prefix).map(Vec::as_slice).unwrap_or(&[])
     }
 
     pub fn mode(&self, mode: &str) -> &[String] {

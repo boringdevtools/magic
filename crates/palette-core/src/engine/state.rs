@@ -257,6 +257,8 @@ pub struct Engine {
     next_id: u64,
     /// The newest action request; answers to older ones only toast (REF `submitToken`).
     current_action: Option<u64>,
+    /// The running action answered `set_query`: its plain `done` keeps the palette open.
+    query_set: bool,
     /// `items{more:true}` chunks per action id.
     action_items: HashMap<u64, Vec<Item>>,
     reqs: HashMap<u64, Req>,
@@ -344,6 +346,7 @@ impl Engine {
             rx,
             next_id: 0,
             current_action: None,
+            query_set: false,
             action_items: HashMap::new(),
             reqs: HashMap::new(),
             ranker: Ranker::default(),
@@ -711,6 +714,14 @@ impl Engine {
                     self.delete_range(self.cursor, self.cursor + 1);
                 }
             }
+            Command::WordLeft => self.cursor = self.word_left(),
+            Command::WordRight => self.cursor = self.word_right(),
+            Command::DeleteWord => {
+                let end = self.word_right();
+                if end > self.cursor {
+                    self.delete_range(self.cursor, end);
+                }
+            }
             Command::Home => self.cursor = 0,
             Command::End => self.cursor = self.char_len(),
             Command::Shortcut(k) => {
@@ -719,6 +730,32 @@ impl Engine {
             }
         }
         true
+    }
+
+    /// Start of the word before the cursor (spaces skipped first).
+    fn word_left(&self) -> usize {
+        let chars: Vec<char> = self.text.chars().collect();
+        let mut i = self.cursor.min(chars.len());
+        while i > 0 && chars[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        while i > 0 && !chars[i - 1].is_whitespace() {
+            i -= 1;
+        }
+        i
+    }
+
+    /// End of the word after the cursor (spaces skipped first).
+    fn word_right(&self) -> usize {
+        let chars: Vec<char> = self.text.chars().collect();
+        let mut i = self.cursor.min(chars.len());
+        while i < chars.len() && chars[i].is_whitespace() {
+            i += 1;
+        }
+        while i < chars.len() && !chars[i].is_whitespace() {
+            i += 1;
+        }
+        i
     }
 
     /// Mouse: choose the `row`-th drawn row (REF mousedown = `choose(position)`). `false`
@@ -1048,6 +1085,7 @@ impl Engine {
         );
         let req = ActionReq { id, ..a };
         self.current_action = Some(id);
+        self.query_set = false;
         self.note = Some(format!("{}…", ellipsis_free(&title)));
         let sink = Sink::new(id, self.modes[mode].meta().id.clone(), self.sink_tx.clone());
         self.modes[mode].action(&req, sink);
@@ -1369,6 +1407,8 @@ impl Engine {
                         // The action may have changed what the list shows (REF reloads).
                         self.requery();
                     }
+                    // the action put new text into the input: stay to show what it finds
+                    None if std::mem::take(&mut self.query_set) => {}
                     None => {
                         self.out.push(Out::Hide);
                         self.hide();
@@ -1409,7 +1449,21 @@ impl Engine {
                 self.out.push(Out::Hide);
                 self.hide();
             }
-            Effect::SetQuery { text } => self.set_text(&text),
+            Effect::SetQuery { text } => {
+                self.query_set = self.current_action.is_some();
+                self.set_text(&text);
+                // Parity G5 (REF `submitMode`): text a submit mode sets for itself (a history
+                // row) is submitted at once, not left for a second Enter.
+                if let Level::Mode(l) = &self.level
+                    && l.parents.is_empty()
+                    && l.choices.is_none()
+                    && self.modes[l.mode].meta().submit
+                    && self.modes[l.mode].meta().id == mode
+                    && !self.text.trim().is_empty()
+                {
+                    self.query_level(true);
+                }
+            }
             Effect::OpenView { view } => self.out.push(Out::OpenView { view }),
             Effect::Refresh { mode: m } => {
                 let current = match &self.level {
@@ -1571,14 +1625,25 @@ impl Engine {
         }
         if item.host_enter() {
             if let Some(url) = item.url.clone() {
-                self.recents.remember(Recent {
+                let r = Recent {
                     mode: meta.id.clone(),
                     item: Some(item.id.clone()),
                     action: "default".into(),
                     title: item.title.clone(),
                     subtitle: item.subtitle.clone(),
                     url: Some(url.clone()),
-                });
+                };
+                // Parity G2: a link tool keeps the terms it opened (`tool:<prefix>:<term>`).
+                if meta.id == TOOLS
+                    && let Some((p, term)) = item
+                        .id
+                        .strip_prefix("tool:")
+                        .and_then(|r| r.split_once(':'))
+                    && !term.trim().is_empty()
+                {
+                    self.recents.remember_tool(p, r.clone());
+                }
+                self.recents.remember(r);
                 self.save_recents();
                 self.out.push(Out::Effect {
                     mode: meta.id,
@@ -2115,6 +2180,36 @@ impl Engine {
         // Submit modes and plugin answers are for exactly what is typed: ranked (score rule),
         // a child list / choices filtered locally.
         let mut rows = self.item_entries(l.mode, &l.slot.items, &q);
+        // Parity G2: an empty link tool lists the links it opened before, ready to open.
+        if let Some(t) = l.tool.as_ref().filter(|_| q.is_empty()) {
+            let recent: Vec<Entry> = self
+                .recents
+                .tool(&t.prefix)
+                .iter()
+                .map(|r| {
+                    let item = Item {
+                        subtitle: r.subtitle.clone(),
+                        url: r.url.clone(),
+                        ..Item::new(r.item.clone().unwrap_or_default(), r.title.clone())
+                    };
+                    Entry {
+                        row: row_of(&item),
+                        target: Target::Item {
+                            mode: l.mode,
+                            item: Box::new(item),
+                        },
+                    }
+                })
+                .collect();
+            if !recent.is_empty() {
+                self.push_section("Recent", recent);
+                if let Some(first) = rows.first_mut()
+                    && first.row.section.is_none()
+                {
+                    first.row.section = Some(label.clone());
+                }
+            }
+        }
         if !local && meta.submit {
             // A submitted answer is already for what is typed; filtering would hide it (REF).
             rows = l
@@ -2160,22 +2255,30 @@ impl Engine {
         }
         let empty = rows.is_empty();
         self.push_section(&label, rows);
-        if empty && l.slot.done {
-            let answered = !meta.submit || l.answered.is_some() || local;
-            if answered && self.note.is_none() {
-                let t = l
-                    .slot
-                    .empty_text
-                    .clone()
-                    .unwrap_or_else(|| "No matches.".into());
-                self.entries.push(Entry {
-                    row: Row {
-                        note: true,
-                        ..plain_row(t, None)
-                    },
-                    target: Target::Note,
-                });
-            }
+        let answered = !meta.submit || l.answered.is_some() || local;
+        if empty && !answered && self.note.is_none() && !self.text.trim().is_empty() {
+            // Parity G4 (REF hint `⏎ translate`): typed, not submitted yet.
+            self.entries.push(Entry {
+                row: Row {
+                    note: true,
+                    ..plain_row(format!("⏎ {}", meta.title), None)
+                },
+                target: Target::Note,
+            });
+        }
+        if empty && l.slot.done && answered && self.note.is_none() {
+            let t = l
+                .slot
+                .empty_text
+                .clone()
+                .unwrap_or_else(|| "No matches.".into());
+            self.entries.push(Entry {
+                row: Row {
+                    note: true,
+                    ..plain_row(t, None)
+                },
+                target: Target::Note,
+            });
         }
     }
 

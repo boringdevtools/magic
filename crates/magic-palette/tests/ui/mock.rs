@@ -139,6 +139,8 @@ fn mock_demo_has_rows_for_every_new_mode() {
     let cases: &[(&str, &str, &str)] = &[
         ("apps", "editor", "Text Editor"),
         ("windows", "", "Release notes"),
+        ("workspaces", "", "2 windows: ~/src/magic"),
+        ("plugins", "", "kaihuman"),
         ("system", "", "Power off"),
         ("clipboard", "", "magic.boringdevtools.com"),
         ("symbols", "grinning", "😀"),
@@ -148,6 +150,10 @@ fn mock_demo_has_rows_for_every_new_mode() {
         ("files", "meeting", "meeting-notes.md"),
         ("web", "rs serde", "Search docs.rs"),
         ("usage", "", "%"),
+        ("find", "release", "release checklist for the demo"),
+        ("find", "budget", "budget-2027.txt"),
+        ("repos", "magic", "boringdevtools/magic"),
+        ("env", "", "legacy"),
     ];
     let mut failed = Vec::new();
     for (mode, text, want) in cases {
@@ -164,4 +170,95 @@ fn mock_demo_has_rows_for_every_new_mode() {
     let hidden = query("apps", "hidden");
     assert!(!hidden.contains("Hidden Helper"), "{hidden}");
     assert!(failed.is_empty(), "{}", failed.join("\n---\n"));
+}
+
+/// Parity lane: launching an app records it in `usage.json`, and the next empty root shows that
+/// app first (frecency, then name). Rows read from the `MAGIC_PALETTE_TRACE` lines.
+#[test]
+fn mock_launched_app_leads_the_empty_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("mock");
+    let mock = Mock::prepare(&root, &Options::default()).unwrap();
+    let err = tmp.path().join("daemon.stderr");
+    let mut child = mock
+        .daemon(std::path::Path::new(BIN), false)
+        .env("MAGIC_PALETTE_SHELL", "null")
+        .env("MAGIC_PALETTE_TRACE", "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(&err).unwrap())
+        .spawn()
+        .unwrap();
+    assert!(mock.wait_socket(&mut child, Duration::from_secs(20)));
+    let traced = |want: &str| {
+        std::fs::read_to_string(&err)
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l.contains(want))
+    };
+    mock.run_script(&[Step::Send(Cmd::Show)]).unwrap();
+    // Alphabetical before any launch.
+    wait_until("apps listed", 20, || {
+        traced(r#"input="" rows=8 first="System Monitor""#)
+    });
+    mock.run_script(&[key("text:web brow")]).unwrap();
+    wait_until("browser row", 20, || {
+        std::fs::read_to_string(&err)
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l.contains(r#"input="web brow""#) && l.contains(r#"first="Web Browser""#))
+    });
+    mock.run_script(&[key("enter")]).unwrap();
+    let usage = root.join("state/magic/palette/usage.json");
+    wait_until("launch recorded", 10, || {
+        std::fs::read_to_string(&usage)
+            .is_ok_and(|t| t.contains("apps\\u001forg.mock.Browser.desktop"))
+    });
+    mock.run_script(&[Step::Send(Cmd::Show)]).unwrap();
+    wait_until("browser leads the empty root", 20, || {
+        traced(r#"input="" rows=8 first="Web Browser""#)
+    });
+    mock.run_script(&[Step::Send(Cmd::Quit)]).unwrap();
+    wait_until("daemon exit", 10, || {
+        matches!(child.try_wait(), Ok(Some(_)))
+    });
+}
+
+/// Parity G8: a `[[tool]]` added to `palette.toml` works after `reload` (no daemon restart).
+#[test]
+fn mock_reload_applies_new_link_tools() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("mock");
+    let mock = Mock::prepare(&root, &Options::default()).unwrap();
+    let err = tmp.path().join("daemon.stderr");
+    let mut child = mock
+        .daemon(std::path::Path::new(BIN), false)
+        .env("MAGIC_PALETTE_SHELL", "null")
+        .env("MAGIC_PALETTE_TRACE", "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::fs::File::create(&err).unwrap())
+        .spawn()
+        .unwrap();
+    assert!(mock.wait_socket(&mut child, Duration::from_secs(20)));
+    let file = mock.settings_file();
+    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    text.push_str(
+        "\n[[tool]]\nname = \"Logs\"\nprefix = \"zl\"\nurl = \"https://logs.example/?q={query}\"\n",
+    );
+    std::fs::write(&file, text).unwrap();
+    mock.run_script(&[
+        Step::Send(Cmd::Reload),
+        Step::Send(Cmd::Show),
+        key("text:>zl boom"),
+    ])
+    .unwrap();
+    wait_until("the new tool answers", 20, || {
+        std::fs::read_to_string(&err)
+            .unwrap_or_default()
+            .lines()
+            .any(|l| l.contains(r#"first="Logs “boom”""#))
+    });
+    mock.run_script(&[Step::Send(Cmd::Quit)]).unwrap();
+    wait_until("daemon exit", 10, || {
+        matches!(child.try_wait(), Ok(Some(_)))
+    });
 }

@@ -533,6 +533,23 @@ impl App {
         self.settings.links(&c)
     }
 
+    /// Parity G8 (REF `loadSettings` on every show): on `reload` (the `palette.toml` watcher or
+    /// the socket) re-apply engines, assistants, tools, `[alias]`, `[prefix]` and `[fallback]`
+    /// when they changed. Everything else still needs a daemon restart.
+    fn reload_links(&mut self) {
+        let Some(new) = crate::theme_live::read_settings(&self.paths.settings_file()) else {
+            return;
+        };
+        if !take_live(&mut self.settings, new) {
+            return;
+        }
+        let links = self.links();
+        self.engine.set_links(&links);
+        for p in self.engine.configure(&self.settings, true) {
+            eprintln!("{}", p.text);
+        }
+    }
+
     fn load_plugins(&mut self) {
         self.load_plugin_modes();
         // Plugin modes are in: apply [alias] [prefix] [fallback] to them too (lane A).
@@ -696,7 +713,10 @@ impl App {
             Cmd::Edit { path, title, .. } => {
                 self.edit_file(shell, Path::new(&path), title, r.sent_at_ms)
             }
-            Cmd::Reload => self.reload_theme(shell),
+            Cmd::Reload => {
+                self.reload_links();
+                self.reload_theme(shell);
+            }
             Cmd::Key(k) => return self.script_key(shell, &k),
             Cmd::Shot(p) => self.shot(&p),
         }
@@ -1487,6 +1507,25 @@ impl Handler for App {
 }
 
 /// `hello.caps`: `editor_builtin` only when the built-in editor is the setting.
+/// Copy the settings `reload` applies live from `new` into `cur`; `true` = something changed.
+fn take_live(cur: &mut Settings, new: Settings) -> bool {
+    let changed = cur.engines != new.engines
+        || cur.assistants != new.assistants
+        || cur.tools != new.tools
+        || cur.alias != new.alias
+        || cur.prefix != new.prefix
+        || cur.fallback != new.fallback;
+    if changed {
+        cur.engines = new.engines;
+        cur.assistants = new.assistants;
+        cur.tools = new.tools;
+        cur.alias = new.alias;
+        cur.prefix = new.prefix;
+        cur.fallback = new.fallback;
+    }
+    changed
+}
+
 /// `magic-palette: trace input=">s arrow" rows=12 first="→  Right arrow" panel=-|"<filter>"`.
 fn trace_line(m: &UiModel) -> String {
     let first = m
@@ -1807,6 +1846,21 @@ mod tests {
         t.top(ShellEvent::Text("x".into()));
         t.at(2000);
         assert!(t.sent().is_empty());
+    }
+
+    #[test]
+    fn take_live_copies_only_link_and_lane_a_settings() {
+        let mut cur = Settings::parse("theme = \"dark\"\n").unwrap();
+        let new = Settings::parse(
+            "theme = \"light\"\n[alias]\nff = \"https://x.example/?q={query}\"\n\
+             [[tool]]\nname = \"Logs\"\nprefix = \"zl\"\nurl = \"https://l.example/?q={query}\"\n",
+        )
+        .unwrap();
+        assert!(take_live(&mut cur, new.clone()));
+        assert_eq!(cur.alias.len(), 1);
+        assert_eq!(cur.tools.len(), 1);
+        assert_ne!(cur.theme, new.theme, "the theme has its own reload");
+        assert!(!take_live(&mut cur, new), "unchanged = no re-apply");
     }
 
     #[test]

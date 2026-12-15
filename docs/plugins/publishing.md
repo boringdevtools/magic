@@ -1,6 +1,6 @@
 # Publishing: marketplaces, install, lock
 
-Sources: `crates/magic/src/cmd/palette/{market,plugin_cli,consent}.rs`,
+Sources: `crates/magic/src/cmd/palette/{market,add,plugin_cli,consent}.rs`,
 `crates/palette-core/src/host/{registry,hash}.rs`, tests `crates/magic/tests/it/palette_market.rs`.
 
 ## Marketplace repo layout
@@ -82,20 +82,30 @@ Clone: `git clone --depth 1 --no-tags --single-branch [--branch <ref>]` into
 lower-cased, `.git` stripped. Default marketplace `default` = `boringdevtools/magic` (ref `main`),
 `MAGIC_PALETTE_DEFAULT_URL` overrides it; `default = false` in `palette.toml` turns it off.
 
+## How users install your plugin
+
+Tell them one command: `magic palette plugin add <owner>/<repo>` (add `:<plugin>` when the repo lists
+several). It adds your repo as a marketplace, shows the manifest and permissions once, installs,
+enables and restarts the daemon. Users who run `magic palette plugin install` + `enable` by hand get
+the same result. If your plugin has the same name as an enabled one from another marketplace, or the
+same mode prefixes as an enabled bundled plugin (the bundled `kaihuman`), `plugin add` disables the
+other one and says so.
+
 ## CLI (`magic palette`, alias `pal`)
 
-| command                                      | effect                                                                                                                                         |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `marketplace add <url> [--name N] [--ref R]` | clone, show `marketplace <name>` / url / ref / commit / index / plugins, ask, add to `palette.toml` `[[marketplace]]` + lock `[market.<name>]` |
-| `marketplace list`                           | one line per market on stdout, tab-separated: name, url, ref (or `HEAD`)                                                                       |
-| `marketplace remove <name>`                  | drops it; installed plugins stay; `remove default` sets `default = false`                                                                      |
-| `plugin install <name>[@market]`             | without `@market`: configured markets in order, then `default`; consent; installs **disabled**                                                 |
-| `plugin update [name]`                       | re-fetch, consent with a `git diff --no-index` of old vs new; no name = every locked plugin                                                    |
-| `plugin remove <name>`                       | deletes the dir + lock entry, drops it from `enabled`                                                                                          |
-| `plugin enable <name>` / `disable <name>`    | edits `palette.toml [plugins] enabled`; enable re-checks sha256, manifest, prefix clashes                                                      |
-| `plugin list`                                | one line per plugin on stdout, tab-separated: name, market, version, `enabled` or `disabled`, `ok` / `changed` / `broken`                      |
-| `plugin lint [dir]`                          | `plugin.toml` and/or every entry of `palette-index.toml` in `dir` (default `.`)                                                                |
-| `plugin run <name> -- <cmd> [args…]`         | run a `[cli]` command (see protocol)                                                                                                           |
+| command                                                                  | effect                                                                                                                                                                                                                                               |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `marketplace add <url> [--name N] [--ref R]`                             | clone, show `marketplace <name>` / url / ref / commit / index / plugins, ask, add to `palette.toml` `[[marketplace]]` + lock `[market.<name>]`                                                                                                       |
+| `marketplace list`                                                       | one line per market on stdout, tab-separated: name, url, ref (or `HEAD`)                                                                                                                                                                             |
+| `marketplace remove <name>`                                              | drops it; installed plugins stay; `remove default` sets `default = false`                                                                                                                                                                            |
+| `plugin add <owner/repo>[:<plugin>] [--name N] [--ref R] [--no-restart]` | one step for users: add the marketplace (reused when its URL is configured), show the consent block once, install, enable, restart a running daemon; one plugin in the repo = no `:plugin`, several = exit 2 with the names; unknown plugin = exit 3 |
+| `plugin install <name>[@market]`                                         | without `@market`: configured markets in order, then `default`; consent; installs **disabled**                                                                                                                                                       |
+| `plugin update [name]`                                                   | re-fetch, consent with a `git diff --no-index` of old vs new; no name = every locked plugin                                                                                                                                                          |
+| `plugin remove <name>`                                                   | deletes the dir + lock entry, drops it from `enabled`                                                                                                                                                                                                |
+| `plugin enable <name>` / `disable <name>`                                | edits `palette.toml [plugins] enabled`; enable re-checks sha256, manifest, prefix clashes                                                                                                                                                            |
+| `plugin list`                                                            | one line per plugin on stdout, tab-separated: name, market, version, `enabled` or `disabled`, `ok` / `changed` / `broken`                                                                                                                            |
+| `plugin lint [dir]`                                                      | `plugin.toml` and/or every entry of `palette-index.toml` in `dir` (default `.`)                                                                                                                                                                      |
+| `plugin run <name> -- <cmd> [args…]`                                     | run a `[cli]` command (see protocol)                                                                                                                                                                                                                 |
 
 `--yes` / `-y` (for `marketplace` and `plugin`, before `--`) skips the `[y/N]` question. Without it
 the question needs a terminal: `needs a terminal or --yes to confirm; nothing written` (exit 1);

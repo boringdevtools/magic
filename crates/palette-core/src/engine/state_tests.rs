@@ -395,7 +395,9 @@ fn engine_submit_mode_only_on_enter_then_enter_chooses() {
     t.log();
     t.typ("hallo");
     assert!(t.log().is_empty(), "no query while typing");
-    assert!(t.titles().is_empty());
+    // parity G4: the unsubmitted text says Enter is needed (a note, not a choosable row)
+    assert_eq!(t.titles(), ["⏎ Translate"]);
+    assert!(t.e.model().rows[0].note);
     t.key("enter");
     assert_eq!(t.log(), ["query translate \"hallo\" submit"]);
     assert_eq!(t.titles(), ["answer hallo"]);
@@ -434,7 +436,7 @@ fn engine_submit_history_on_empty() {
     t.typ(">t");
     assert_eq!(t.titles(), ["earlier query"]);
     t.typ("x");
-    assert!(t.titles().is_empty());
+    assert_eq!(t.titles(), ["⏎ Translate"]);
     // does not submit an empty input
     t.key("backspace");
     t.log();
@@ -1335,4 +1337,110 @@ fn open_kaihuman_usage_still_works() {
     assert_eq!(m.input.prefix, "u");
     assert_eq!(m.status.as_deref(), Some("Claude usage"));
     assert!(!t.e.open_mode("kaihuman.nope"));
+}
+
+/// Parity G5: a history row of a submit mode answers `set_query`; the text is submitted at once.
+#[test]
+fn engine_submit_history_row_submits_at_once() {
+    let log = Log::default();
+    let mut m = meta("translate", "t", "Translate");
+    m.submit = true;
+    m.history = true;
+    let mut f = Fake::new(m, vec![], &log);
+    f.on_action = |_, s| {
+        s.effect(Effect::SetQuery {
+            text: "earlier query".into(),
+        });
+        s.done(None);
+    };
+    let mut t = T::new(vec![f]);
+    t.typ(">t");
+    t.log();
+    t.key("enter");
+    assert!(
+        t.log()
+            .contains(&"query translate \"earlier query\" submit".to_string())
+    );
+    assert_eq!(t.titles(), ["answer earlier query"]);
+    assert_eq!(t.e.model().input.text, "earlier query");
+}
+
+/// Parity G1: Ctrl+Left/Right move by words, Ctrl+Delete deletes the word after the cursor.
+#[test]
+fn engine_word_moves_and_ctrl_delete() {
+    let log = Log::default();
+    let mut t = T::new(vec![kh(&log)]);
+    t.typ("foo bar baz");
+    let cur = |t: &T| t.e.model().input.cursor;
+    t.key("ctrl+left");
+    assert_eq!(cur(&t), 8);
+    t.key("ctrl+left");
+    assert_eq!(cur(&t), 4);
+    t.key("ctrl+right");
+    assert_eq!(cur(&t), 7);
+    t.key("ctrl+left").key("ctrl+delete");
+    assert_eq!(t.e.model().input.text, "foo  baz");
+    t.key("home").key("ctrl+right").key("ctrl+right");
+    assert_eq!(cur(&t), 8);
+    t.key("ctrl+right");
+    assert_eq!(cur(&t), 8, "stays at the end");
+}
+
+/// Tools fake like palette-base `tools`: one link row built from `"<prefix> <term>"`.
+struct ToolsFake;
+
+impl Mode for ToolsFake {
+    fn meta(&self) -> &ModeMeta {
+        static M: std::sync::OnceLock<ModeMeta> = std::sync::OnceLock::new();
+        M.get_or_init(|| ModeMeta {
+            recents: false,
+            ..meta("tools", "", "Link tools")
+        })
+    }
+    fn query(&mut self, q: &Query, sink: Sink) {
+        let (p, term) = q.text.split_once(' ').unwrap_or((q.text.as_str(), ""));
+        let term = term.trim();
+        sink.items(vec![Item {
+            url: Some(format!("https://x/{term}")),
+            score: Some(0.0),
+            ..Item::new(
+                format!("tool:{p}:{term}"),
+                if term.is_empty() {
+                    "L".to_string()
+                } else {
+                    format!("L “{term}”")
+                },
+            )
+        }]);
+    }
+}
+
+/// Parity G2 (REF `rememberModeChoice` for link modes): an empty tool lists the links it
+/// opened, under "Recent", newest first; Enter on one opens it at once.
+#[test]
+fn engine_tool_recents_listed_when_empty() {
+    let log = Log::default();
+    let boxed: Vec<Box<dyn Mode>> = vec![Box::new(ToolsFake), Box::new(kh(&log))];
+    let mut e = Engine::new(boxed, None);
+    e.set_links(&links(&[("l", "L")]));
+    let mut t = T { e, log };
+    for term in ["one", "two"] {
+        t.e.show();
+        t.typ(&format!(">l {term}")).key("enter");
+        assert!(
+            matches!(&t.out()[0], Out::Effect { effect: Effect::OpenUrl { url }, .. } if url.ends_with(term))
+        );
+    }
+    t.e.show();
+    t.typ(">l ");
+    assert_eq!(t.titles(), ["L “two”", "L “one”", "L"]);
+    assert_eq!(t.sections(), ["Recent", "L"]);
+    t.key("down").key("enter");
+    assert!(
+        matches!(&t.out()[0], Out::Effect { effect: Effect::OpenUrl { url }, .. } if url == "https://x/one")
+    );
+    // typing hides them: only the row for what is typed
+    t.e.show();
+    t.typ(">l x");
+    assert_eq!(t.titles(), ["L “x”"]);
 }

@@ -70,7 +70,7 @@ enum Action {
 }
 
 const USAGE: &str = "usage: eee [-o|--open] [-x|--explore] [N]
-       eee --fav [DIR] | --unfav <N|DIR> | --favs
+       eee --fav [DIR] | --unfav <N|DIR> | --favs | --json
   (default)     pick a repo and cd into it
   N (1-9)       cd into favorite N without the picker
   -o, --open    open it in the file manager (open / explorer / xdg-open)
@@ -78,6 +78,7 @@ const USAGE: &str = "usage: eee [-o|--open] [-x|--explore] [N]
   --fav [DIR]   add DIR (default: current dir) to the favorites
   --unfav N|DIR remove a favorite by number or directory
   --favs        list the favorites (numbered, on stderr)
+  --json        print favorites then repos as a JSON array (picker order), no TUI, no recording
   picker: enter = chosen action, ctrl+o = file manager, ctrl+x = CLI explorer,
           ctrl+f = toggle favorite, alt+1..9 = pick favorite N";
 
@@ -96,6 +97,8 @@ enum Parsed {
     Jump(usize, Action),
     Fav(FavCmd),
     Help,
+    /// `--json`: print the repo list, no TUI.
+    Json,
 }
 
 /// Action from argv; `Err` carries the unknown argument.
@@ -108,6 +111,7 @@ fn parse_args(args: &[String]) -> Result<Parsed, String> {
             "-o" | "--open" => action = Action::Open,
             "-x" | "--explore" => action = Action::Explore,
             "-h" | "--help" => return Ok(Parsed::Help),
+            "--json" => return Ok(Parsed::Json),
             "--favs" => return Ok(Parsed::Fav(FavCmd::List)),
             "--fav" => {
                 let dir = it.next_if(|n| !n.starts_with('-')).cloned();
@@ -575,6 +579,57 @@ fn cd_line(path: &Path) -> String {
     )
 }
 
+/// JSON array of `{name, path, recent, uses, fav}` (`fav` = favorite number, 0 = none):
+/// existing favorites first in their order, then the other repos in the given order. The shell wrapper evals
+/// stdout, so `$` and backtick are written as JSON escapes (still valid JSON, inert in a shell).
+fn repos_json(
+    base: &Path,
+    favs: &[(usize, String)],
+    repos: &[String],
+    recent: &HashMap<String, u64>,
+    uses: &HashMap<String, u64>,
+) -> String {
+    let one = |r: &String, fav: usize| {
+        serde_json::json!({
+            "name": r,
+            "path": fav_dir(base, r).to_string_lossy(),
+            "recent": recent.get(r).copied().unwrap_or(0),
+            "uses": uses.get(r).copied().unwrap_or(0),
+            "fav": fav,
+        })
+    };
+    let arr: Vec<serde_json::Value> = favs
+        .iter()
+        .map(|(n, f)| one(f, *n))
+        .chain(
+            repos
+                .iter()
+                .filter(|r| !favs.iter().any(|f| &f.1 == *r))
+                .map(|r| one(r, 0)),
+        )
+        .collect();
+    let s = serde_json::to_string(&arr).unwrap_or_else(|_| "[]".into());
+    s.replace('$', "\\u0024").replace('`', "\\u0060")
+}
+
+fn print_json() -> Result<()> {
+    let home = home()?;
+    let base = home.join("github.com");
+    let cfg = home.join(CONFIG_DIR);
+    let repos = discover_repos(&base);
+    let recent = load_3day_counts(&cfg.join(USAGE_LOG_FILE));
+    let sorted = sort_repos(&repos, &recent, SortMode::Frequency);
+    let uses = load_counts(&cfg.join(COUNTS_FILE));
+    let favs: Vec<(usize, String)> = load_favs(&cfg)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, e)| fav_dir(&base, e).is_dir())
+        .map(|(i, e)| (i + 1, e))
+        .collect();
+    println!("{}", repos_json(&base, &favs, &sorted, &recent, &uses));
+    Ok(())
+}
+
 /// Do `action` on `dir`.
 fn act(dir: &Path, action: Action) -> Result<()> {
     match action {
@@ -670,6 +725,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let base: PathBuf = home.join("github.com");
     let cfg = home.join(CONFIG_DIR);
     let action = match parsed {
+        Parsed::Json => return print_json(),
         Parsed::Fav(cmd) => return run_fav(cmd, &base, &cfg),
         Parsed::Jump(n, action) => {
             let favs = load_favs(&cfg);
@@ -747,6 +803,7 @@ mod tests {
             Ok(Parsed::Run(Action::Explore))
         );
         assert_eq!(parse_args(&a(&["--help"])), Ok(Parsed::Help));
+        assert_eq!(parse_args(&a(&["--json"])), Ok(Parsed::Json));
         assert_eq!(parse_args(&a(&["-z"])), Err("-z".to_string()));
     }
 
@@ -820,6 +877,38 @@ mod tests {
         app.toggle_sort();
         assert_eq!(app.sort_mode, SortMode::Alphabetical);
         assert_eq!(app.nav.selection, 0);
+    }
+
+    #[test]
+    fn repos_json_order_counts_and_shell_inert() {
+        let r = repos(&["b/two", "a/$(x)`y`"]);
+        let mut recent = HashMap::new();
+        recent.insert("b/two".to_string(), 3u64);
+        let mut uses = HashMap::new();
+        uses.insert("b/two".to_string(), 9u64);
+        let s = repos_json(Path::new("/h/github.com"), &[], &r, &recent, &uses);
+        assert!(!s.contains('$') && !s.contains('`'), "{s}");
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        assert_eq!(v[0]["name"], "b/two");
+        assert_eq!(v[0]["path"], "/h/github.com/b/two");
+        assert_eq!(
+            (v[0]["recent"].as_u64(), v[0]["uses"].as_u64()),
+            (Some(3), Some(9))
+        );
+        assert_eq!(v[1]["name"], "a/$(x)`y`");
+        assert_eq!(v[1]["recent"], 0);
+        assert_eq!(repos_json(Path::new("/x"), &[], &[], &recent, &uses), "[]");
+        // Favorites lead, numbered; absolute favorites keep their path.
+        let favs = [(2, "a/$(x)`y`".to_string()), (1, "/srv/x".to_string())];
+        let v: serde_json::Value =
+            serde_json::from_str(&repos_json(Path::new("/h"), &favs, &r, &recent, &uses)).unwrap();
+        let names: Vec<&str> = (0..3).map(|i| v[i]["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["a/$(x)`y`", "/srv/x", "b/two"]);
+        assert_eq!(
+            (v[0]["fav"].as_u64(), v[2]["fav"].as_u64()),
+            (Some(2), Some(0))
+        );
+        assert_eq!(v[1]["path"], "/srv/x");
     }
 
     #[test]

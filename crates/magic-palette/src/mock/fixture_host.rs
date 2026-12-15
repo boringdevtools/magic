@@ -10,6 +10,7 @@ pub const BIN: &[(&str, &str)] = &[
     ("ghostty", include_str!("../../fixtures/mock/bin/ghostty")),
     ("git", include_str!("../../fixtures/mock/bin/git")),
     ("kitty", include_str!("../../fixtures/mock/bin/kitty")),
+    ("magic", include_str!("../../fixtures/mock/bin/magic")),
     ("nmcli", include_str!("../../fixtures/mock/bin/nmcli")),
     (
         "notify-send",
@@ -90,6 +91,11 @@ pub const HOME: &[(&str, &str)] = &[
         "home/Documents/budget-2027.txt",
         include_str!("../../fixtures/mock/home/Documents/budget-2027.txt"),
     ),
+    // find (`>gr`): a second default folder.
+    (
+        "home/notes/ideas.md",
+        include_str!("../../fixtures/mock/home/notes/ideas.md"),
+    ),
 ];
 
 /// Env vars to set for the daemon, values may contain `{root}` (mock root dir) and `{api}` (fake
@@ -113,6 +119,8 @@ pub const ENV: &[(&str, &str)] = &[
     ("XDG_DATA_DIRS", "{root}/home/.local/share"),
     // windows/system/apps: the fake hyprctl answers (never the real compositor).
     ("HYPRLAND_INSTANCE_SIGNATURE", "mock"),
+    // eee/ee modes: the stub `magic`, never the real one beside the daemon.
+    ("MAGIC_PALETTE_MAGIC_BIN", "{root}/bin/magic"),
 ];
 
 #[cfg(test)]

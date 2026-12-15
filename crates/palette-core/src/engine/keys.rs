@@ -20,6 +20,11 @@ pub enum Command {
     /// Ctrl+Backspace: delete the word before the cursor.
     BackspaceWord,
     Delete,
+    /// Ctrl+Delete: delete the word after the cursor.
+    DeleteWord,
+    /// Ctrl+Left / Ctrl+Right: to the start of this or the previous word / the end of the next.
+    WordLeft,
+    WordRight,
     Home,
     End,
     /// A modified key (`ctrl+s`, `ctrl+enter`) for the selected item's actions.
@@ -39,6 +44,9 @@ pub fn command(k: PaletteKey) -> Command {
         Key::PageUp if plain => Command::Page(-1),
         Key::PageDown if plain => Command::Page(1),
         Key::Left if plain => Command::Left,
+        Key::Left if m.ctrl && !m.alt && !m.logo && !m.shift => Command::WordLeft,
+        Key::Right if m.ctrl && !m.alt && !m.logo && !m.shift => Command::WordRight,
+        Key::Delete if m.ctrl && !m.alt && !m.logo && !m.shift => Command::DeleteWord,
         Key::Right if plain => Command::Right,
         Key::Backspace if m.ctrl && !m.alt => Command::BackspaceWord,
         Key::Backspace if plain => Command::Backspace,
@@ -70,6 +78,9 @@ mod tests {
             ("home", Command::Home),
             ("end", Command::End),
             ("delete", Command::Delete),
+            ("ctrl+left", Command::WordLeft),
+            ("ctrl+right", Command::WordRight),
+            ("ctrl+delete", Command::DeleteWord),
         ];
         for (k, want) in cases {
             assert_eq!(command(k.parse().unwrap()), *want, "{k}");
