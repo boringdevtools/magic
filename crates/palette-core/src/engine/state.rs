@@ -1625,14 +1625,25 @@ impl Engine {
         }
         if item.host_enter() {
             if let Some(url) = item.url.clone() {
-                self.recents.remember(Recent {
+                let r = Recent {
                     mode: meta.id.clone(),
                     item: Some(item.id.clone()),
                     action: "default".into(),
                     title: item.title.clone(),
                     subtitle: item.subtitle.clone(),
                     url: Some(url.clone()),
-                });
+                };
+                // Parity G2: a link tool keeps the terms it opened (`tool:<prefix>:<term>`).
+                if meta.id == TOOLS
+                    && let Some((p, term)) = item
+                        .id
+                        .strip_prefix("tool:")
+                        .and_then(|r| r.split_once(':'))
+                    && !term.trim().is_empty()
+                {
+                    self.recents.remember_tool(p, r.clone());
+                }
+                self.recents.remember(r);
                 self.save_recents();
                 self.out.push(Out::Effect {
                     mode: meta.id,
@@ -2169,6 +2180,36 @@ impl Engine {
         // Submit modes and plugin answers are for exactly what is typed: ranked (score rule),
         // a child list / choices filtered locally.
         let mut rows = self.item_entries(l.mode, &l.slot.items, &q);
+        // Parity G2: an empty link tool lists the links it opened before, ready to open.
+        if let Some(t) = l.tool.as_ref().filter(|_| q.is_empty()) {
+            let recent: Vec<Entry> = self
+                .recents
+                .tool(&t.prefix)
+                .iter()
+                .map(|r| {
+                    let item = Item {
+                        subtitle: r.subtitle.clone(),
+                        url: r.url.clone(),
+                        ..Item::new(r.item.clone().unwrap_or_default(), r.title.clone())
+                    };
+                    Entry {
+                        row: row_of(&item),
+                        target: Target::Item {
+                            mode: l.mode,
+                            item: Box::new(item),
+                        },
+                    }
+                })
+                .collect();
+            if !recent.is_empty() {
+                self.push_section("Recent", recent);
+                if let Some(first) = rows.first_mut()
+                    && first.row.section.is_none()
+                {
+                    first.row.section = Some(label.clone());
+                }
+            }
+        }
         if !local && meta.submit {
             // A submitted answer is already for what is typed; filtering would hide it (REF).
             rows = l

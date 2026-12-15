@@ -1385,3 +1385,62 @@ fn engine_word_moves_and_ctrl_delete() {
     t.key("ctrl+right");
     assert_eq!(cur(&t), 8, "stays at the end");
 }
+
+/// Tools fake like palette-base `tools`: one link row built from `"<prefix> <term>"`.
+struct ToolsFake;
+
+impl Mode for ToolsFake {
+    fn meta(&self) -> &ModeMeta {
+        static M: std::sync::OnceLock<ModeMeta> = std::sync::OnceLock::new();
+        M.get_or_init(|| ModeMeta {
+            recents: false,
+            ..meta("tools", "", "Link tools")
+        })
+    }
+    fn query(&mut self, q: &Query, sink: Sink) {
+        let (p, term) = q.text.split_once(' ').unwrap_or((q.text.as_str(), ""));
+        let term = term.trim();
+        sink.items(vec![Item {
+            url: Some(format!("https://x/{term}")),
+            score: Some(0.0),
+            ..Item::new(
+                format!("tool:{p}:{term}"),
+                if term.is_empty() {
+                    "L".to_string()
+                } else {
+                    format!("L “{term}”")
+                },
+            )
+        }]);
+    }
+}
+
+/// Parity G2 (REF `rememberModeChoice` for link modes): an empty tool lists the links it
+/// opened, under "Recent", newest first; Enter on one opens it at once.
+#[test]
+fn engine_tool_recents_listed_when_empty() {
+    let log = Log::default();
+    let boxed: Vec<Box<dyn Mode>> = vec![Box::new(ToolsFake), Box::new(kh(&log))];
+    let mut e = Engine::new(boxed, None);
+    e.set_links(&links(&[("l", "L")]));
+    let mut t = T { e, log };
+    for term in ["one", "two"] {
+        t.e.show();
+        t.typ(&format!(">l {term}")).key("enter");
+        assert!(
+            matches!(&t.out()[0], Out::Effect { effect: Effect::OpenUrl { url }, .. } if url.ends_with(term))
+        );
+    }
+    t.e.show();
+    t.typ(">l ");
+    assert_eq!(t.titles(), ["L “two”", "L “one”", "L"]);
+    assert_eq!(t.sections(), ["Recent", "L"]);
+    t.key("down").key("enter");
+    assert!(
+        matches!(&t.out()[0], Out::Effect { effect: Effect::OpenUrl { url }, .. } if url == "https://x/one")
+    );
+    // typing hides them: only the row for what is typed
+    t.e.show();
+    t.typ(">l x");
+    assert_eq!(t.titles(), ["L “x”"]);
+}
