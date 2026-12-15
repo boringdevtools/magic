@@ -9,9 +9,11 @@ pub mod claude;
 pub mod clipboard;
 pub mod emoji;
 pub mod files;
+pub mod find;
 pub mod network;
 pub mod system;
 pub mod tools;
+pub mod tools_magic;
 pub mod translate;
 pub mod web;
 pub mod wifi;
@@ -36,6 +38,9 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("system", "z"),
     ("clipboard", "v"),
     ("network", "y"),
+    ("find", "l"),
+    ("repos", "eee"),
+    ("env", "ee"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -166,6 +171,32 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         },
         web::new,
     );
+    // Lane SEARCH: folder search `l`, magic tools eee `eee` and ee `ee` (via the `magic` binary).
+    add(
+        meta(
+            "find",
+            "l",
+            "Search folders",
+            "File name or text in the [search] folders",
+        ),
+        find::new,
+    );
+    add(
+        meta("repos", "eee", "Repositories", "Repo in ~/github.com (eee)"),
+        tools_magic::repos::new,
+    );
+    add(
+        ModeMeta {
+            recents: false,
+            ..meta(
+                "env",
+                "ee",
+                "Env files",
+                "ee env file: Enter lists its variables",
+            )
+        },
+        tools_magic::env::new,
+    );
 }
 
 /// `palette.toml: quicklink ...` lines for the invalid `[[quicklink]]` urls.
@@ -223,11 +254,14 @@ mod tests {
             "system",
             "clipboard",
             "web",
+            "find",
+            "repos",
+            "env",
             "runner",
         ];
         if cfg!(target_os = "linux") {
             want.insert(7, "wifi");
-            want.insert(want.len() - 2, "network");
+            want.insert(want.len() - 5, "network");
         }
         assert_eq!(ids, want);
         let paths = Paths::from(&Env::default());
