@@ -174,6 +174,63 @@ pub fn send_with_start(
     }
 }
 
+/// What [`restart`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Restarted {
+    /// No daemon answered; the next start loads the new config.
+    NotRunning,
+    Restarted,
+}
+
+/// Quit a running daemon and start a fresh one (new plugins load only at daemon start). No daemon
+/// = nothing to do. `start` spawns the daemon; the new socket is waited for up to `wait`.
+pub fn restart(
+    socket: &Path,
+    start: &mut dyn FnMut() -> anyhow::Result<()>,
+    wait: Duration,
+) -> anyhow::Result<Restarted> {
+    match send(socket, &Cmd::Quit) {
+        Err(SendError::NoDaemon) => return Ok(Restarted::NotRunning),
+        Err(e) => return Err(e.into()),
+        Ok(Reply::Err(t)) => anyhow::bail!("the daemon refused to quit: {t}"),
+        Ok(Reply::Ok) => {}
+    }
+    let alive = || std::os::unix::net::UnixStream::connect(socket).is_ok();
+    let deadline = Instant::now() + wait;
+    while alive() {
+        if Instant::now() >= deadline {
+            anyhow::bail!(
+                "the old palette daemon did not exit within {}s",
+                wait.as_secs()
+            );
+        }
+        sleep(Duration::from_millis(20));
+    }
+    start()?;
+    let deadline = Instant::now() + wait;
+    while !alive() {
+        if Instant::now() >= deadline {
+            anyhow::bail!(
+                "the palette daemon did not come up within {}s",
+                wait.as_secs()
+            );
+        }
+        sleep(Duration::from_millis(20));
+    }
+    Ok(Restarted::Restarted)
+}
+
+/// [`restart`] with the real binary lookup and `START_WAIT`.
+pub fn restart_daemon(socket: &Path) -> anyhow::Result<Restarted> {
+    let mut start = || -> anyhow::Result<()> {
+        let Some(bin) = locate() else {
+            anyhow::bail!("magic-palette not found; install it with:\n  {INSTALL_LINE}");
+        };
+        spawn_daemon(&bin).map_err(|e| anyhow::anyhow!("cannot start {}: {e}", bin.display()))
+    };
+    restart(socket, &mut start, START_WAIT)
+}
+
 /// `edit`: like [`send_with_start`], but the reply may take as long as the editor window stays
 /// open (`--wait`), so the read has no timeout.
 pub fn send_untimed(
@@ -343,6 +400,39 @@ mod tests {
             find_binary(Some(a.path()), path.to_str()),
             Some(a.path().join("magic-palette"))
         );
+    }
+
+    #[test]
+    fn restart_quits_then_starts_a_new_daemon() {
+        let t = tempfile::tempdir().unwrap();
+        let p = t.path().join("p.sock");
+        let old = serve_once(&p, Reply::Ok);
+        let new = std::sync::Mutex::new(None);
+        let r = restart(
+            &p,
+            &mut || {
+                *new.lock().unwrap() = Some(serve_once(&p, Reply::Ok));
+                Ok(())
+            },
+            Duration::from_secs(2),
+        )
+        .unwrap();
+        assert_eq!(r, Restarted::Restarted);
+        assert_eq!(old.join().unwrap(), Cmd::Quit);
+        // the new daemon accepts one connection: the liveness probe, then a command
+        assert!(new.lock().unwrap().is_some());
+    }
+
+    #[test]
+    fn restart_without_a_daemon_does_nothing() {
+        let t = tempfile::tempdir().unwrap();
+        let r = restart(
+            &t.path().join("none.sock"),
+            &mut || panic!("must not start"),
+            Duration::from_millis(100),
+        )
+        .unwrap();
+        assert_eq!(r, Restarted::NotRunning);
     }
 
     #[test]

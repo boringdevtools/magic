@@ -59,7 +59,7 @@ pub fn finish(res: Result<()>) -> Result<()> {
     res
 }
 
-fn allow_file() -> bool {
+pub(super) fn allow_file() -> bool {
     std::env::var("MAGIC_TEACH_ALLOW_FILE").is_ok_and(|v| v == "1")
 }
 
@@ -101,7 +101,7 @@ fn default_on(t: &toml::Table) -> bool {
         .unwrap_or(true)
 }
 
-fn configured(t: &toml::Table) -> Result<Vec<Marketplace>> {
+pub(super) fn configured(t: &toml::Table) -> Result<Vec<Marketplace>> {
     let Some(v) = t.get("marketplace") else {
         return Ok(Vec::new());
     };
@@ -125,7 +125,7 @@ fn configured(t: &toml::Table) -> Result<Vec<Marketplace>> {
         .collect()
 }
 
-fn set_configured(t: &mut toml::Table, v: &[Marketplace]) -> Result<()> {
+pub(super) fn set_configured(t: &mut toml::Table, v: &[Marketplace]) -> Result<()> {
     if v.is_empty() {
         t.remove("marketplace");
         return Ok(());
@@ -293,10 +293,10 @@ pub fn plugin_dir_in(root: &Path, rel: &str) -> Result<PathBuf> {
     Ok(p)
 }
 
-struct Checkout {
-    dir: PathBuf,
-    sha: String,
-    index: IndexFile,
+pub(super) struct Checkout {
+    pub(super) dir: PathBuf,
+    pub(super) sha: String,
+    pub(super) index: IndexFile,
 }
 
 fn read_index(dir: &Path) -> Result<IndexFile> {
@@ -311,7 +311,7 @@ fn read_index(dir: &Path) -> Result<IndexFile> {
     parse_index(&text).map_err(|e| coded(1, escape_controls(&e)))
 }
 
-fn fetch(paths: &Paths, m: &Marketplace) -> Result<Checkout> {
+pub(super) fn fetch(paths: &Paths, m: &Marketplace) -> Result<Checkout> {
     let dir = paths.market_src(&m.name);
     if let Some(parent) = dir.parent() {
         fs::create_dir_all(parent)?;
@@ -390,7 +390,7 @@ fn check_entry(root: &Path, e: &IndexEntry) -> Result<(PathBuf, Manifest, String
 
 // ---- marketplace add / list / remove ----
 
-fn derive_name(url: &str) -> String {
+pub(super) fn derive_name(url: &str) -> String {
     let last = url
         .trim_end_matches('/')
         .rsplit(['/', ':'])
@@ -607,13 +607,13 @@ fn install_dir(src: &Path, target: &Path, sha: &str) -> Result<()> {
     Ok(())
 }
 
-enum Applied {
+pub(super) enum Applied {
     Current,
     Done,
 }
 
 /// Verify, show consent + diff, confirm, copy, lock. Shared by install and update.
-fn apply(
+pub(super) fn apply(
     paths: &Paths,
     m: &Marketplace,
     co: &Checkout,
@@ -792,6 +792,23 @@ pub fn dispatch(a: Action, yes: bool) -> Result<()> {
         }
         Action::MarketList => market_list(&paths),
         Action::MarketRemove(n) => market_remove(&n, &paths),
+        Action::PluginAdd {
+            spec,
+            name,
+            git_ref,
+            restart,
+        } => super::add::run(
+            &spec,
+            name.as_deref(),
+            git_ref.as_deref(),
+            restart,
+            yes,
+            &paths,
+        ),
+        Action::UsageSetup { accounts, force } => {
+            super::usage::setup(&accounts, force, yes, &paths)
+        }
+        Action::UsageStatus => super::usage::status(&paths),
         Action::PluginInstall(s) => install(&s, yes, &paths),
         Action::PluginUpdate(n) => update(n.as_deref(), yes, &paths),
         Action::PluginRemove(n) => plugin_cli::remove(&n, &paths),

@@ -528,6 +528,18 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    {
+        let (st, msg, fix) =
+            super::palette::usage::doctor_line(&palette_core::paths::Paths::from_env());
+        match st {
+            Status::Ok => o.ok(&msg),
+            Status::Warn => {
+                o.optional_missing += 1;
+                o.warn(&msg, &fix);
+            }
+        }
+    }
+
     if let Some(paths) = super::env::store::Paths::from_env() {
         use super::env::diag::{Facts, Level, lines};
         o.head("ee secrets");

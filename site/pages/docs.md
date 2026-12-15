@@ -409,31 +409,31 @@ Ranking: a row you chose before ranks higher within its tier, in every mode, wit
 Settings are in `~/.config/magic/palette/palette.toml`:
 
 ```toml
-terminal = "foot"              # for run-in-terminal rows (else $TERMINAL, ghostty, foot, kitty, alacritty)
-editor = "builtin"             # or "external": $VISUAL/$EDITOR in a terminal
-default = true                 # use the default marketplace (this repository)
+terminal = "foot" # for run-in-terminal rows (else $TERMINAL, ghostty, foot, kitty, alacritty)
+editor = "builtin" # or "external": $VISUAL/$EDITOR in a terminal
+default = true # use the default marketplace (this repository)
 [modes]
-wifi = false                   # <mode id> = false turns a mode off
+wifi = false # <mode id> = false turns a mode off
 [base]
-disable = ["network"]          # built-in modes not registered at all
+disable = ["network"] # built-in modes not registered at all
 [alias]
-ff = "apps:firefox.desktop"    # item (mode:item), mode id or a URL with {query}
+ff = "apps:firefox.desktop" # item (mode:item), mode id or a URL with {query}
 [prefix]
-wifi = "wf"                    # change a mode's prefix; "" removes it
+wifi = "wf" # change a mode's prefix; "" removes it
 [fallback]
-order = ["search", "run"]      # what Enter does when nothing matches
+order = ["search", "run"] # what Enter does when nothing matches
 [[quicklink]]
 name = "Issues"
 url = "https://github.com/boringdevtools/magic/issues?q={query}"
 alias = "iss"
 [clipboard]
-history = true                 # false = no history
-max = 200                      # 1 to 1000
+history = true # false = no history
+max = 200 # 1 to 1000
 days = 30
 [input]
-paste_key = "ctrl+v"           # key sent when a row pastes
+paste_key = "ctrl+v" # key sent when a row pastes
 [theme]
-name = "auto"                  # a cascivo theme name, or auto (system dark/light); also dark/light
+name = "auto" # a cascivo theme name, or auto (system dark/light); also dark/light
 [theme.overrides]
 radius = 8
 density = "compact"
@@ -445,12 +445,16 @@ Also `[[engine]]`, `[[assistant]]`, `[[tool]]` (search engines, assistants, link
 
 ```sh
 magic palette query --json "12*7"        # run a query without the UI
+magic palette plugin add owner/repo      # one step: add the marketplace, install, enable, restart the daemon
+magic palette plugin add owner/repo:name # the repo lists several plugins
 magic palette marketplace add owner/repo # a git repo with a palette-index.toml
 magic palette marketplace list | remove <name>
 magic palette plugin install kaihuman    # shows manifest + permissions, asks y/N (--yes skips)
 magic palette plugin list | update [name] | enable <name> | disable <name> | remove <name>
 magic palette plugin lint [dir]          # check a plugin before you publish it
 magic palette plugin run kaihuman -- login
+magic palette usage setup                # Claude usage (>u): find your Claude sign-in and write its config
+magic palette usage status               # which accounts are signed in
 magic palette open kaihuman.braindump    # open a plugin view
 magic palette edit notes.md              # a file in the built-in editor, autosaved
 magic palette edit --wait --title Commit "$f"  # blocks until the window closes
@@ -461,6 +465,8 @@ magic palette edit --wait --title Commit "$f"  # blocks until the window closes
 - From the kaihuman palette: the GitHub token keyring entry and the `kaihuman` XDG directories are read as before. Change the bind to `magic palette toggle` and run `magic palette plugin install kaihuman`.
 - Braindumps open in the built-in editor: a normal window titled `kaihuman-braindump` (app id `magic-palette`), autosaved 400 ms after you stop typing. Keys: the usual movement and selection keys, Ctrl+Z/Ctrl+Shift+Z, Ctrl+A/C/X/V, Ctrl+F find, Ctrl+S save, Esc close; Ctrl+N new, Ctrl+O switch, Ctrl+Enter copy all, Ctrl+I make an idea; Ctrl+E hands the text to `$VISUAL`/`$EDITOR` in your terminal. `editor = "external"` in `palette.toml` always uses the terminal editor.
 - `magic palette edit <file> [--title T] [--wait]` edits any UTF-8 text file up to 512 KiB in that window (missing = created on the first save; a CRLF file is written back with CRLF; a symlink keeps pointing at its target). A failed save shows in the status line and makes `--wait` exit 1. With `--wait` it works as `EDITOR`, e.g. `EDITOR="magic palette edit --wait" kh file edit notes/todo.md` or `git config core.editor "magic palette edit --wait"`.
+- `plugin add owner/repo[:plugin]` is the one-command install, for example `magic palette plugin add kaihuman-hq/kaihuman` (add `--name N` or `--ref R` for a new marketplace; `--yes` skips the question). It adds the marketplace when its URL is not configured yet, shows the manifest and permissions once (one `[y/N]`), installs, enables, and restarts a running palette daemon so the plugin is active now (`--no-restart` skips that). A repo with one plugin needs no `:plugin`; with several, the command lists the names and stops. When the plugin has the same name as an enabled one from another marketplace (the bundled `kaihuman@default`), or shares mode prefixes with an enabled bundled plugin, that one is disabled with a note; `magic palette plugin enable <name>@<market>` switches back. `marketplace add` + `plugin install` + `plugin enable` still work step by step.
+- `>u` (Claude usage) needs one config file: `claude-usage.conf` in `~/.config/magic/palette/`, one `name = ~/.claude` line per account. Until it exists the `>u` row says `magic palette usage setup` and Enter copies that command. `magic palette usage setup` looks in `$CLAUDE_CONFIG_DIR`, `~/.claude` and `$XDG_CONFIG_HOME/claude` for a `.credentials.json` with an OAuth token (sign in once with `claude`; on macOS the token is in the Keychain, which the palette cannot read), shows the accounts it will write and asks `[y/N]` (`--yes` skips; `--account NAME=PATH` names a folder yourself; `--force` rewrites an existing file). `usage status` lists the accounts and whether each is signed in (exit 1 if none is), and `magic doctor` reports the same in its palette section. The palette needs no restart.
 - `marketplace add` takes the name from the URL and follows the default branch. Editing `palette.toml` from the CLI keeps other keys but drops comments.
 - Exit codes: 0 ok, 1 error, 2 usage, 4 integrity (lock or sha256 mismatch).
 

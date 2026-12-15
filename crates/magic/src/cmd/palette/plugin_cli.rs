@@ -38,11 +38,66 @@ fn manifest_of(inst: &Installed) -> Result<manifest::Manifest> {
 }
 
 pub fn enable(spec: &str, paths: &Paths) -> Result<()> {
+    enable_with(spec, paths, false)
+}
+
+/// The installed plugin an `enabled` entry names (plain name = first in lock order).
+fn resolve_entry<'a>(entry: &str, all: &'a [Installed]) -> Option<&'a Installed> {
+    let (n, m) = match entry.split_once('@') {
+        Some((n, m)) => (n, Some(m)),
+        None => (entry, None),
+    };
+    all.iter()
+        .find(|i| i.name == n && m.is_none_or(|m| m == i.market))
+}
+
+/// Enable `spec`. With `swap` (plugin add): an enabled twin (same name, other marketplace, e.g.
+/// the bundled `kaihuman@default`) or an enabled bundled plugin with the same mode prefixes is
+/// disabled first, with a note, instead of failing on the clash.
+pub fn enable_with(spec: &str, paths: &Paths, swap: bool) -> Result<()> {
     let inst = resolve_installed(paths, spec)?;
     registry::verify(&inst).map_err(|e| changed(&e))?;
     let man = manifest_of(&inst)?;
     let mut settings = load_settings(paths)?;
     let mut list = enabled_list(&settings);
+    let mut dropped = false;
+    if swap {
+        // A plain name in the list meant the plugin installed before this one: resolve it
+        // without `inst` (which `plugin add` has just put into the lock).
+        let all: Vec<Installed> = registry::installed(paths)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|i| !(i.name == inst.name && i.market == inst.market))
+            .collect();
+        let mut kept = Vec::new();
+        for e in list {
+            let other = resolve_entry(&e, &all);
+            let why = other.and_then(|i| {
+                if i.name == inst.name {
+                    return Some("same plugin from another marketplace");
+                }
+                let om = registry::load_manifest(&i.dir).ok()?;
+                let shares = om
+                    .modes
+                    .iter()
+                    .any(|a| man.modes.iter().any(|b| a.prefix == b.prefix));
+                (om.runtime == Runtime::Bundled && shares)
+                    .then_some("bundled plugin with the same mode prefixes")
+            });
+            match (other, why) {
+                (Some(i), Some(why)) => {
+                    eprintln!(
+                        "note: disabled {} ({why}); `magic palette plugin enable {}` switches back",
+                        lock_key(&i.name, &i.market),
+                        lock_key(&i.name, &i.market)
+                    );
+                    dropped = true;
+                }
+                _ => kept.push(e),
+            }
+        }
+        list = kept;
+    }
     // prefixes taken by built-ins and by the other enabled plugins
     let mut taken: Vec<(String, String)> = palette_core::modes::RESERVED_PREFIXES
         .iter()
@@ -67,6 +122,10 @@ pub fn enable(spec: &str, paths: &Paths) -> Result<()> {
         return Err(coded(1, format!("{} not enabled: prefix clash", inst.name)));
     }
     if list.iter().any(|e| entry_matches(e, &inst)) {
+        if dropped {
+            set_enabled(&mut settings, &list);
+            save_settings(paths, &settings)?;
+        }
         eprintln!("{} is already enabled", inst.name);
         return Ok(());
     }

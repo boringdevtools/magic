@@ -721,3 +721,139 @@ fn market_add_name_ref_lock() {
     m.ok(&["plugin", "install", "linky@acme", "--yes"]);
     assert!(m.lock().contains("[market.acme]"), "{}", m.lock());
 }
+
+// ---- plugin add: marketplace + install + enable in one step ----
+
+impl M {
+    fn only_linky(&self) {
+        fs::remove_dir_all(self.p("work/plugins/execy")).unwrap();
+    }
+
+    fn enabled(&self) -> String {
+        let s = self.settings();
+        let t: toml::Table = toml::from_str(&s).unwrap_or_default();
+        format!("{:?}", t.get("plugins"))
+    }
+}
+
+#[test]
+fn plugin_add_does_everything_in_one_command() {
+    let m = M::new();
+    m.only_linky();
+    let sha = m.publish();
+    let url = m.url();
+    let o = m.ok(&["plugin", "add", &url, "--yes", "--no-restart"]);
+    let e = err(&o);
+    assert!(e.contains("linky") && e.contains(&sha), "{e}");
+    assert!(e.contains("enabled linky@bare"), "{e}");
+    let s = m.settings();
+    assert!(s.contains("name = \"bare\""), "{s}");
+    assert!(m.enabled().contains("linky"), "{s}");
+    assert!(m.lock().contains("linky@bare"));
+    assert!(m.lock().contains("[market.bare]"), "{}", m.lock());
+    assert!(m.installed("bare", "linky").join("plugin.toml").exists());
+    // again: marketplace reused, nothing changes
+    let o = m.ok(&["plugin", "add", &url, "--yes", "--no-restart"]);
+    assert!(err(&o).contains("already installed"), "{}", err(&o));
+    assert_eq!(m.settings().matches("[[marketplace]]").count(), 1);
+    assert_eq!(m.enabled().matches("linky").count(), 1, "{}", m.settings());
+}
+
+#[test]
+fn plugin_add_names_the_plugin_after_a_colon() {
+    let m = M::new();
+    m.publish();
+    let spec = format!("{}:linky", m.url());
+    m.ok(&["plugin", "add", &spec, "--yes", "--no-restart"]);
+    assert!(m.installed("bare", "linky").exists());
+    assert!(!m.installed("bare", "execy").exists());
+    // the exec plugin never runs at install
+    let spec = format!("{}:execy", m.url());
+    m.ok(&["plugin", "add", &spec, "--yes", "--no-restart"]);
+    assert!(!m.marker().exists());
+}
+
+#[test]
+fn plugin_add_errors_leave_nothing_behind() {
+    let m = M::new();
+    m.publish();
+    let url = m.url();
+    // two plugins, none named: exit 2, both names listed
+    let o = m.run(&["plugin", "add", &url, "--yes"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+    assert!(
+        err(&o).contains("linky") && err(&o).contains("execy"),
+        "{}",
+        err(&o)
+    );
+    // unknown plugin: exit 3
+    let spec = format!("{url}:nope");
+    let o = m.run(&["plugin", "add", &spec, "--yes"]);
+    assert_eq!(code(&o), 3, "{}", err(&o));
+    // no consent: exit 1
+    let spec = format!("{url}:linky");
+    let o = m.run(&["plugin", "add", &spec]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("--yes"), "{}", err(&o));
+    assert_eq!(m.settings(), "");
+    assert_eq!(m.lock(), "");
+    assert!(!m.p("cache/magic/palette/src/bare").exists());
+    // a bad url is a usage error
+    let o = m.run(&["plugin", "add", "ftp://x/y", "--yes"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+}
+
+#[test]
+fn plugin_add_disables_the_same_plugin_from_another_marketplace() {
+    let m = M::new();
+    m.only_linky();
+    m.publish();
+    let url = m.url();
+    // linky@default (the default marketplace points at the same repo), enabled by name
+    let env = [("MAGIC_PALETTE_DEFAULT_URL", url.as_str())];
+    let o = m.run_env(&["plugin", "install", "linky@default", "--yes"], &env);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let o = m.run_env(&["plugin", "enable", "linky@default"], &env);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(m.settings().contains("linky"), "{}", m.settings());
+    let o = m.run_env(&["plugin", "add", &url, "--yes", "--no-restart"], &env);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(err(&o).contains("disabled linky@default"), "{}", err(&o));
+    let s = m.settings();
+    assert!(
+        s.contains("linky@bare") && !s.contains("linky@default"),
+        "{s}"
+    );
+    assert!(!s.contains("\"linky\","), "{s}");
+}
+
+#[test]
+fn plugin_add_disables_a_bundled_plugin_with_the_same_prefix() {
+    let m = M::new();
+    m.only_linky();
+    // a bundled plugin `bund` that owns prefix `ex`, installed + enabled from the default market
+    m.plugin(
+        "bund",
+        &[(
+            "plugin.toml",
+            &LINKY
+                .replace("\"linky\"", "\"bund\"")
+                .replace("declarative", "bundled")
+                .replace("\n[permissions]", "\nbackground = true\n[permissions]")
+                .replace("url = \"https://example.com/?q={query}\"\n", ""),
+        )],
+    );
+    m.publish();
+    let url = m.url();
+    let env = [("MAGIC_PALETTE_DEFAULT_URL", url.as_str())];
+    let o = m.run_env(&["plugin", "install", "bund@default", "--yes"], &env);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let o = m.run_env(&["plugin", "enable", "bund"], &env);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let spec = format!("{url}:linky");
+    let o = m.run_env(&["plugin", "add", &spec, "--yes", "--no-restart"], &env);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(err(&o).contains("disabled bund@default"), "{}", err(&o));
+    let s = m.settings();
+    assert!(s.contains("linky") && !s.contains("bund"), "{s}");
+}
