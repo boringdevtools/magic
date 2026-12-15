@@ -52,7 +52,7 @@ Mock data (`--mock`), headless sway at scale 2; regenerate with `bash scripts/pa
 | ![Apps](docs/screenshots/apps.png) Applications (main search)             | ![Clipboard](docs/screenshots/clipboard.png) Clipboard history (`>v`)     |
 | ![Calc](docs/screenshots/calc.png) Calculator (`>k`)                      | ![Emoji](docs/screenshots/emoji.png) Emoji and symbols (`>s`)             |
 | ![Windows](docs/screenshots/windows.png) Windows (`>h`)                   | ![dark](docs/screenshots/theme-dark.png) Theme `dark` (card look)         |
-| ![GitHub PRs](docs/screenshots/github.png) Pull requests (`>pr`)         |                                                                           |
+| ![GitHub PRs](docs/screenshots/github.png) Pull requests (`>pr`)          |                                                                           |
 
 ## Repo template notes
 
