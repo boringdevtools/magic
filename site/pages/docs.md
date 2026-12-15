@@ -582,16 +582,17 @@ config_dir = "~/.claude"
 ```
 
 - `>c` starts Claude Code sessions for repos from the eee history. Type the prompt (or nothing), then Enter on `New session…` or on a repo: the palette asks the profile (only with two or more), local or cloud, the model (local only: the profile's model, `default` = no `--model`, `opus`, `sonnet`, `haiku`), the repo (unless you chose one) and the prompt (unless you typed one; Enter = none). Local opens your terminal in the repo folder and runs `CLAUDE_CONFIG_DIR=<config_dir> claude --model <m> '<prompt>'`; cloud opens `claude.ai/code` with the repo and prompt, in `chrome_profile` when it is set (`google-chrome --profile-directory=<p> <url>`). Every session you start is listed first next time (`work · local · opus · owner/repo`): one Enter starts it again with what you typed as the prompt; Ctrl+D (or Ctrl+K) forgets it. A local session needs the repo checked out where eee finds it.
-- `>pr` lists the open pull requests of each `[[watch]]` in `~/.config/magic/github.toml`, under the watch's name. It needs the GitHub CLI `gh`, signed in (`gh auth login`); magic keeps no token. A PR is **ready** when it is not a draft, GitHub says it is mergeable (no conflict; `UNKNOWN` while GitHub computes counts as not ready), every check passed or was skipped, and no reviewer requested changes (a required review does not block: that is what your approval gives). Badges: `conflict`, `approve` (ready and you can approve it), `ready`, `approved` (your latest review is an approval) or the first reason it is not ready; `★ mine` in the subtitle = you wrote it or are an assignee. Enter opens the PR in the browser; the split preview shows title, author, labels, mergeable state, review, every check and the description. The list comes from a cache (age in the first row) and is synced behind it once it is 5 min old; `Sync now` (a row, and in Ctrl+K) asks `gh` at once. `Approve N PRs ready` approves, after one question that lists them, every ready PR of a watch with `approve = true` that is not yours and not approved by you yet (`gh pr review <n> --repo R --approve`), then syncs and reports failures; Ctrl+K `Approve` does one PR.
+- `>pr` lists the open pull requests of each `[[watch]]` in `~/.config/magic/github.toml`, under the watch's name. It needs the GitHub CLI `gh`, signed in (`gh auth login`); magic keeps no token. A PR is **ready** when it is not a draft, GitHub says it is mergeable (no conflict; `UNKNOWN` while GitHub computes counts as not ready), every check passed or was skipped, and no reviewer requested changes (a required review does not block: that is what your approval gives). Badges: `conflict`, `approve` (ready and you can approve it), `ready`, `approved` (your latest review is an approval) or the first reason it is not ready; `★ mine` in the subtitle = you wrote it or are an assignee. Enter opens the PR in the browser; the split preview shows title, author, labels, mergeable state, review, every check and the description. The list comes from a cache (age in the first row) and is synced behind it once it is 5 min old; `Sync now` (a row, and in Ctrl+K) asks `gh` at once. `Approve all N PRs ready` (the first row while any PR qualifies; also Ctrl+K `Approve all ready (N)` on every row of `>pr`, or Alt+A) approves, after one question that lists them, every ready PR of a watch with `approve = true` that is not yours and not approved by you yet (`gh pr review <n> --repo R --approve`), then syncs and reports failures; Ctrl+K `Approve` does one PR.
 
 ```toml
 # ~/.config/magic/github.toml
 # me = "your-login"          # default: gh api user, asked once a day
+# notify = false             # default true: `status --notify` sends a desktop notification
 [[watch]]
 name = "Ready for review"     # section title
 repos = ["owner/a", "owner/b"]
 labels = ["ready-for-review"] # all must match; [] = any
-approve = true                # take part in "approve all"
+approve = true                # take part in "approve all" (needed: set it on a watch to enable approve all)
 
 [[watch]]
 name = "Dependencies"
@@ -599,11 +600,11 @@ repos = ["owner/a"]
 authors = ["app/renovate"]    # bots as gh prints them; optional: exclude_authors = [...], draft = false, state = "open"
 ```
 
-- `magic palette github status` prints how many PRs you can approve, per watch with `approve = true`, from the same cache (it calls `gh` only when the cache is older than 5 min; `--sync` forces it; never more than one sync at a time). `--json` prints `{total, fetchedAt, error, watches: [{name, approvable, prs: [{repo, number, title, url}]}]}`. `--waybar` prints one line for a waybar `custom` module and always exits 0 (errors go to stderr only): `{"text":"■","class":"pending","tooltip":"3 PRs to approve: owner/a#12, …","alt":"pending"}`, or `{"text":"","class":"none","tooltip":"No PRs to approve"}`. A module:
+- `magic palette github status` prints how many PRs you can approve, per watch with `approve = true`, from the same cache (it calls `gh` only when the cache is older than 5 min; `--sync` forces it; never more than one sync at a time). `--json` prints `{total, fetchedAt, error, watches: [{name, approvable, prs: [{repo, number, title, url}]}]}`. `--notify` also sends one desktop notification (`notify-send`, macOS `osascript`; silent if absent) for approvable PRs not notified before (each PR once; one that leaves and comes back notifies again; `notify = false` in github.toml turns it off); stdout is unchanged. `--waybar` prints one line for a waybar `custom` module and always exits 0 (errors go to stderr only): `{"text":"■","class":"pending","tooltip":"3 PRs to approve: owner/a#12, …","alt":"pending"}`, or `{"text":"","class":"none","tooltip":"No PRs to approve"}`. A module:
 
 ```json
 "custom/prs": {
-  "exec": "magic palette github status --waybar",
+  "exec": "magic palette github status --waybar --notify",
   "return-type": "json",
   "interval": 60,
   "on-click": "magic palette github open"

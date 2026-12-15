@@ -152,11 +152,13 @@ pub fn approve_all_confirm(list: &[(String, gh::Pr)]) -> String {
 fn common_actions(n: usize, confirm: &str) -> Vec<ItemAction> {
     let mut v = vec![action("sync", "Sync now", None)];
     if n > 0 {
-        v.push(action(
+        let mut a = action(
             "approve_all",
-            &format!("Approve {} ready", n_prs(n)),
+            &format!("Approve all ready ({n})"),
             Some(confirm.to_string()),
-        ));
+        );
+        a.key = Some("alt+a".into());
+        v.push(a);
     }
     v
 }
@@ -271,7 +273,7 @@ pub fn rows(cfg: &Config, cache: &Cache, now: u64, state: &SyncState) -> Vec<Ite
     if !list.is_empty() {
         let mut all = row(
             "approve_all",
-            format!("Approve {} ready", n_prs(list.len())),
+            format!("Approve all {} ready", n_prs(list.len())),
             "GitHub",
         );
         all.subtitle = Some(
@@ -287,6 +289,12 @@ pub fn rows(cfg: &Config, cache: &Cache, now: u64, state: &SyncState) -> Vec<Ite
         });
         all.actions = extra.clone();
         out.push(all);
+    } else if !views.is_empty() && !cfg.watch.iter().any(|w| w.approve) {
+        let mut r = row("approve_hint", "Approve all is off", "GitHub");
+        r.subtitle =
+            Some("Set approve = true on a watch in github.toml to enable approve all".into());
+        r.actions = extra.clone();
+        out.push(r);
     }
     for w in &views {
         for (n, e) in w.errors.iter().enumerate() {
@@ -681,13 +689,19 @@ approve = true
             [
                 "PRs synced just now",
                 "Sync now",
-                "Approve 2 PRs ready",
+                "Approve all 2 PRs ready",
                 "#4 PR 4",
                 "#3 PR 3",
                 "#2 PR 2",
                 "#1 PR 1"
             ]
         );
+        for i in [&r[0], &r[1], &r[2], &r[3], &r[6]] {
+            let a = i.actions.iter().find(|a| a.id == "approve_all").unwrap();
+            assert_eq!(a.title, "Approve all ready (2)", "{}", i.title);
+            assert_eq!(a.key.as_deref(), Some("alt+a"));
+            assert!(a.confirm.as_deref().unwrap().contains("o/a#1 PR 1"));
+        }
         let all = &r[2];
         assert_eq!(
             all.confirm.as_deref(),
@@ -767,6 +781,22 @@ approve = true
         let r = items(&mut m);
         assert_eq!(r[0].id, "github:setup");
         assert_eq!(r[0].copy.as_deref(), Some(EXAMPLE));
+    }
+
+    #[test]
+    fn hint_when_no_watch_approves() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut m, _) = mode(d.path(), 1_000_000);
+        let t = std::fs::read_to_string(d.path().join("github.toml")).unwrap();
+        std::fs::write(
+            d.path().join("github.toml"),
+            t.replace("approve = true", ""),
+        )
+        .unwrap();
+        let r = items(&mut m);
+        let h = r.iter().find(|i| i.id == "github:approve_hint").unwrap();
+        assert!(h.subtitle.as_deref().unwrap().contains("approve = true"));
+        assert!(r.iter().all(|i| i.id != "github:approve_all"));
     }
 
     #[test]
