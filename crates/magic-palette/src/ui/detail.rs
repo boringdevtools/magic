@@ -104,6 +104,22 @@ fn table_cells(line: &str) -> Option<Vec<&str>> {
     (cells.len() >= 2).then_some(cells)
 }
 
+/// A whole line `![alt](file:///…)` = a block image (local files only: the document's net
+/// provider serves the clipboard history blobs, see `img_net`).
+fn image_line(t: &str) -> Option<String> {
+    let rest = t.trim().strip_prefix("![")?;
+    let (alt, rest) = rest.split_once("](")?;
+    let url = rest.strip_suffix(')')?;
+    if !url.starts_with("file:///") || url.chars().any(|c| c.is_whitespace() || c == '"') {
+        return None;
+    }
+    Some(format!(
+        "<img class=\"pimg\" src=\"{}\" alt=\"{}\">",
+        escape(url),
+        escape(alt)
+    ))
+}
+
 pub fn md_to_html(src: &str) -> String {
     let mut out = String::new();
     let mut in_list = false;
@@ -116,6 +132,15 @@ pub fn md_to_html(src: &str) -> String {
     };
     for line in src.lines() {
         let t = line.trim_end();
+        if let Some(img) = image_line(t) {
+            flush(&mut out, &mut para);
+            if in_list {
+                out.push_str("</ul>");
+                in_list = false;
+            }
+            out.push_str(&img);
+            continue;
+        }
         let item = t
             .strip_prefix("- ")
             .or_else(|| t.strip_prefix("* "))
@@ -197,6 +222,16 @@ mod tests {
             ("`open", "<p>`open</p>"),
             ("[no](", "<p>[no](</p>"),
             ("日本語 `コード`", "<p>日本語 <code>コード</code></p>"),
+            (
+                "![Image 2×1](file:///s/clipboard/a.png)\n\n- PNG",
+                "<img class=\"pimg\" src=\"file:///s/clipboard/a.png\" alt=\"Image 2×1\"><ul><li>PNG</li></ul>",
+            ),
+            // not a local image: unchanged inline handling (a link, or plain text)
+            (
+                "![x](https://e.test/a.png)",
+                "<p>!<a href=\"https://e.test/a.png\">x</a></p>",
+            ),
+            ("![x](file:///a b.png)", "<p>!x</p>"),
             // Tables: key/value rows (first cell = key, the rest joined), separator skipped.
             (
                 "| Key | Value |\n|---|:--|\n| plan | `max` |\n| a | b | c |",

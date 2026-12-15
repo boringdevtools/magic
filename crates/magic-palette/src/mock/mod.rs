@@ -233,6 +233,16 @@ pub const CLIPBOARD: &[(&str, bool)] = &[
     ),
 ];
 
+/// The mock's clipboard image: a 640×360 PNG gradient.
+fn mock_png() -> Vec<u8> {
+    let img = image::RgbImage::from_fn(640, 360, |x, y| {
+        image::Rgb([(x * 255 / 640) as u8, (y * 255 / 360) as u8, 160])
+    });
+    let mut out = std::io::Cursor::new(Vec::new());
+    let _ = img.write_to(&mut out, image::ImageFormat::Png);
+    out.into_inner()
+}
+
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -290,7 +300,17 @@ impl Mock {
                 clip.toggle_pin(text);
             }
         }
-        clip.save(&root.join("state/magic/palette/clipboard.json"))?;
+        let clip_file = root.join("state/magic/palette/clipboard.json");
+        clip.save(&clip_file)?;
+        // One image copy (a generated 640×360 gradient): the newest unpinned entry.
+        palette_base::clipboard::store::Store::record_image(
+            &clip_file,
+            &mock_png(),
+            "image/png",
+            now - 150,
+            100,
+            30,
+        )?;
         let canned = fixture_repo::API
             .iter()
             .map(|(k, v)| (k.to_string(), fixture_repo::expand_times(v, now)))
