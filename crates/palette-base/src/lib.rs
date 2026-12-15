@@ -16,6 +16,7 @@ pub mod translate;
 pub mod web;
 pub mod wifi;
 pub mod windows;
+pub mod workspaces;
 
 use palette_core::modes::{ModeMeta, Registry, meta};
 use palette_core::paths::Paths;
@@ -36,6 +37,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("system", "z"),
     ("clipboard", "v"),
     ("network", "y"),
+    ("workspaces", "e"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -134,6 +136,15 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
     );
     add(
         meta(
+            "workspaces",
+            "e",
+            "Workspaces",
+            "Switch workspace (busiest first)",
+        ),
+        workspaces::new,
+    );
+    add(
+        meta(
             "system",
             "z",
             "System",
@@ -220,6 +231,7 @@ mod tests {
             "usage",
             "apps",
             "windows",
+            "workspaces",
             "system",
             "clipboard",
             "web",

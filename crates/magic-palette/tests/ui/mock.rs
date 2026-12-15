@@ -139,6 +139,7 @@ fn mock_demo_has_rows_for_every_new_mode() {
     let cases: &[(&str, &str, &str)] = &[
         ("apps", "editor", "Text Editor"),
         ("windows", "", "Release notes"),
+        ("workspaces", "", "2 windows: ~/src/magic"),
         ("system", "", "Power off"),
         ("clipboard", "", "magic.boringdevtools.com"),
         ("symbols", "grinning", "😀"),

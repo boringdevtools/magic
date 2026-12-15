@@ -11,6 +11,10 @@ case "${0##*/} $1" in
  {"address":"0x5c3","mapped":true,"hidden":false,"at":[0,0],"size":[1920,1080],"workspace":{"id":2,"name":"2"},"class":"org.gnome.Nautilus","title":"Documents","focusHistoryID":2}]
 JSON
     ;;
+  "hyprctl workspaces")
+    echo '[{"id":1,"name":"1","windows":2},{"id":2,"name":"2","windows":1},{"id":3,"name":"3","windows":0}]'
+    ;;
+  "hyprctl activeworkspace") echo '{"id":1,"name":"1"}' ;;
   "hyprctl monitors") echo "[]" ;;
   "swaymsg -t") echo "{}" ;;
 esac
