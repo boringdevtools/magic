@@ -315,6 +315,13 @@ impl PaletteDoc {
         let mut doc = App::from_html(&skeleton(theme), opts)
             .build()
             .map_err(|e| anyhow!("palette document: {e}"))?;
+        // Clipboard history images in the preview pane (`file://` blobs only).
+        let blobs = palette_core::paths::Paths::from_env()
+            .state
+            .join("clipboard");
+        doc.dom()
+            .base()
+            .set_net_provider(std::sync::Arc::new(super::img_net::FileImages::new(blobs)));
         let dom = doc.dom();
         let q = |s: &str| {
             dom.query(s)
@@ -428,6 +435,8 @@ impl PaletteDoc {
             .is_some_and(|t| now.duration_since(t) >= LOADING_DELAY);
         self.late_shown = late;
         self.patch(m, late);
+        // Images the patch asked for (`img_net` answers inside the mutation).
+        self.doc.dom().base().handle_messages();
         self.doc.resolve(0.0);
     }
 

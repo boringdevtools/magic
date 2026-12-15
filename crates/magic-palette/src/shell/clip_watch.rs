@@ -1,12 +1,15 @@
 //! Clipboard history writer (plan palette-7 F3, lane D): a thread with its own Wayland
 //! connection binds `ext_data_control_manager_v1` (else `zwlr_data_control_manager_v1`) and
-//! records every regular-clipboard text selection into `palette_base::clipboard::store`.
+//! records every regular-clipboard text or image selection into `palette_base::clipboard::store`.
 //!
 //! Strictly event driven: the thread sits in `blocking_dispatch` (0 wakeups while idle). Each
-//! `selection` event receives the text through a socket pair read on a short-lived worker
-//! thread (2 s deadline, at most `MAX_TEXT + 1` bytes). Never sets a selection. Offers with
-//! `x-kde-passwordManagerHint` and the daemon's own secret copies ([`skip_next`]) are skipped.
-//! `[clipboard] history = false` = never connects.
+//! `selection` event receives the data through a socket pair read on a short-lived worker
+//! thread (text: 2 s deadline, at most `MAX_TEXT + 1` bytes; image: 5 s, at most
+//! `[clipboard] max_image_mb` + 1 byte, bigger = dropped). [`offer_choice`]: text wins when the
+//! offer has a text type (office apps add a picture of the cells), else the first image type in
+//! `IMAGE_MIMES` order. Never sets a selection. Offers with `x-kde-passwordManagerHint` and the
+//! daemon's own secret copies ([`skip_next`]) are skipped. `[clipboard] history = false` = never
+//! connects.
 
 use std::io::Read;
 use std::os::fd::AsFd;
@@ -15,7 +18,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use palette_base::clipboard::store::{DEFAULT_DAYS, DEFAULT_MAX, MAX_TEXT, Store};
+use palette_base::clipboard::store::{
+    DEFAULT_DAYS, DEFAULT_MAX, DEFAULT_MAX_IMAGE_MB, IMAGE_MIMES, MAX_TEXT, Store,
+};
 use palette_core::paths::Paths;
 use palette_core::settings::{ClipboardCfg, Settings};
 use smithay_client_toolkit::reexports::client::{
@@ -42,8 +47,10 @@ const TEXT_MIMES: [&str; 5] = [
 ];
 /// KDE/KeePassXC marker for secrets that clipboard managers should not keep.
 const SECRET_HINT: &str = "x-kde-passwordManagerHint";
-/// Longest a selection read may take.
+/// Longest a text selection read may take.
 const READ_DEADLINE: Duration = Duration::from_secs(2);
+/// Longest an image selection read may take.
+const IMAGE_DEADLINE: Duration = Duration::from_secs(5);
 
 /// `history = false` = the watcher never connects or binds.
 pub fn should_bind(cfg: &ClipboardCfg) -> bool {
@@ -52,12 +59,23 @@ pub fn should_bind(cfg: &ClipboardCfg) -> bool {
 
 /// Settings problem lines (stderr, one each; a bad value falls back to the default).
 pub fn problems(cfg: &ClipboardCfg) -> Vec<String> {
-    match cfg.max {
-        Some(m) if !(1..=1000).contains(&m) => {
-            vec!["palette.toml: clipboard.max: 1-1000".to_string()]
-        }
-        _ => Vec::new(),
+    let mut v = Vec::new();
+    if cfg.max.is_some_and(|m| !(1..=1000).contains(&m)) {
+        v.push("palette.toml: clipboard.max: 1-1000".to_string());
     }
+    if cfg.max_image_mb.is_some_and(|m| !(1..=100).contains(&m)) {
+        v.push("palette.toml: clipboard.max_image_mb: 1-100".to_string());
+    }
+    v
+}
+
+/// Largest image kept, in bytes (`max_image_mb`, default 10).
+pub fn max_image_bytes(cfg: &ClipboardCfg) -> usize {
+    cfg.max_image_mb
+        .filter(|m| (1..=100).contains(m))
+        .unwrap_or(DEFAULT_MAX_IMAGE_MB) as usize
+        * 1024
+        * 1024
 }
 
 /// `(max, days)` from the config, defaults for unset or invalid values.
@@ -69,12 +87,37 @@ pub fn limits(cfg: &ClipboardCfg) -> (usize, u32) {
     (max, cfg.days.unwrap_or(DEFAULT_DAYS))
 }
 
-/// The MIME type to request from an offer, if it has text.
+/// The text MIME type to request from an offer, if it has text.
 pub fn offer_mime_choice(mimes: &[String]) -> Option<&str> {
     TEXT_MIMES
         .iter()
         .find_map(|want| mimes.iter().find(|m| m.as_str() == *want))
         .map(String::as_str)
+}
+
+/// What to request from an offer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick<'a> {
+    Text(&'a str),
+    Image(&'a str),
+}
+
+/// Text when the offer has a text type, else the preferred image type, else nothing.
+pub fn offer_choice(mimes: &[String]) -> Option<Pick<'_>> {
+    if let Some(t) = offer_mime_choice(mimes) {
+        return Some(Pick::Text(t));
+    }
+    IMAGE_MIMES
+        .iter()
+        .find_map(|(want, _)| mimes.iter().find(|m| m.as_str() == *want))
+        .map(|m| Pick::Image(m.as_str()))
+}
+
+/// Reads at most `max + 1` bytes: `None` when empty, bigger than `max` or on a read error.
+pub fn read_bytes_capped(r: impl Read, max: usize) -> Option<Vec<u8>> {
+    let mut buf = Vec::new();
+    r.take(max as u64 + 1).read_to_end(&mut buf).ok()?;
+    (!buf.is_empty() && buf.len() <= max).then_some(buf)
 }
 
 /// The offer is marked as a password manager secret.
@@ -124,6 +167,15 @@ fn record(path: &Path, text: &str, max: usize, days: u32) {
     }
 }
 
+fn record_image(path: &Path, bytes: &[u8], mime: &str, max: usize, days: u32) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    if let Err(e) = Store::record_image(path, bytes, mime, now, max, days) {
+        eprintln!("magic-palette: clipboard history: {e}");
+    }
+}
+
 /// A reader that gives up once `deadline` has passed.
 struct Deadline {
     sock: UnixStream,
@@ -157,11 +209,12 @@ pub fn spawn() {
         return;
     }
     let (max, days) = limits(&cfg);
+    let max_image = max_image_bytes(&cfg);
     let file = paths.state.join("clipboard.json");
     let _ = std::thread::Builder::new()
         .name("clip-watch".into())
         .spawn(move || {
-            if let Err(e) = run(file, max, days) {
+            if let Err(e) = run(file, max, days, max_image) {
                 eprintln!("magic-palette: clipboard history off: {e}");
             }
         });
@@ -185,39 +238,57 @@ struct W {
     file: PathBuf,
     max: usize,
     days: u32,
+    max_image: usize,
 }
 
 impl W {
-    /// A new regular selection: request text on a socket pair, read it on a worker thread.
+    /// A new regular selection: request text or an image on a socket pair, read it on a worker
+    /// thread.
     fn selection(&self, mimes: &[String], receive: impl FnOnce(&str, std::os::fd::BorrowedFd)) {
         if is_secret(mimes) {
             return;
         }
-        let Some(mime) = offer_mime_choice(mimes) else {
+        let Some(pick) = offer_choice(mimes) else {
             return;
         };
+        let (Pick::Text(mime) | Pick::Image(mime)) = pick;
         let Ok((ours, theirs)) = UnixStream::pair() else {
             return;
         };
         receive(mime, theirs.as_fd());
         let _ = self.conn.flush();
         drop(theirs);
-        let (file, max, days) = (self.file.clone(), self.max, self.days);
+        let (file, max, days, max_image) = (self.file.clone(), self.max, self.days, self.max_image);
+        let image = matches!(pick, Pick::Image(_)).then(|| mime.to_string());
         let _ = std::thread::Builder::new()
             .name("clip-read".into())
             .spawn(move || {
+                let wait = if image.is_some() {
+                    IMAGE_DEADLINE
+                } else {
+                    READ_DEADLINE
+                };
                 let r = Deadline {
                     sock: ours,
-                    deadline: Instant::now() + READ_DEADLINE,
+                    deadline: Instant::now() + wait,
                 };
-                if let Some(text) = read_capped(r) {
-                    record(&file, &text, max, days);
+                match image {
+                    Some(mime) => {
+                        if let Some(bytes) = read_bytes_capped(r, max_image) {
+                            record_image(&file, &bytes, &mime, max, days);
+                        }
+                    }
+                    None => {
+                        if let Some(text) = read_capped(r) {
+                            record(&file, &text, max, days);
+                        }
+                    }
                 }
             });
     }
 }
 
-fn run(file: PathBuf, max: usize, days: u32) -> Result<(), String> {
+fn run(file: PathBuf, max: usize, days: u32, max_image: usize) -> Result<(), String> {
     let conn = Connection::connect_to_env().map_err(|e| format!("Wayland: {e}"))?;
     let (globals, mut queue) =
         registry_queue_init::<W>(&conn).map_err(|e| format!("Wayland registry: {e}"))?;
@@ -237,6 +308,7 @@ fn run(file: PathBuf, max: usize, days: u32) -> Result<(), String> {
         file,
         max,
         days,
+        max_image,
     };
     loop {
         queue
@@ -357,6 +429,75 @@ mod tests {
         assert_eq!(f(&v(&["image/png", "STRING"])), Some("STRING"));
         assert_eq!(f(&v(&["image/png", "text/html"])), None);
         assert_eq!(f(&[]), None);
+    }
+
+    #[test]
+    fn offer_choice_text_then_image() {
+        let f = super::offer_choice;
+        assert_eq!(f(&v(&["image/png"])), Some(Pick::Image("image/png")));
+        // png preferred over the other image types, whatever the offer order
+        assert_eq!(
+            f(&v(&["image/bmp", "image/jpeg", "image/png", "text/html"])),
+            Some(Pick::Image("image/png"))
+        );
+        assert_eq!(
+            f(&v(&["image/gif", "image/webp"])),
+            Some(Pick::Image("image/webp"))
+        );
+        // a picture of copied text (office apps): the text wins
+        assert_eq!(
+            f(&v(&["image/png", "text/plain;charset=utf-8"])),
+            Some(Pick::Text("text/plain;charset=utf-8"))
+        );
+        assert_eq!(f(&v(&["image/x-unknown", "text/html"])), None);
+        assert_eq!(f(&[]), None);
+    }
+
+    #[test]
+    fn image_read_is_capped() {
+        assert_eq!(
+            read_bytes_capped(&b"abc"[..], 3).as_deref(),
+            Some(&b"abc"[..])
+        );
+        assert_eq!(read_bytes_capped(&b"abcd"[..], 3), None, "over the cap");
+        assert_eq!(read_bytes_capped(&b""[..], 3), None, "empty");
+        let mut counted = Counting(std::io::repeat(1), 0);
+        assert_eq!(read_bytes_capped(&mut counted, 1000), None);
+        assert_eq!(counted.1, 1001);
+        let cfg = |m| ClipboardCfg {
+            max_image_mb: m,
+            ..Default::default()
+        };
+        assert_eq!(max_image_bytes(&cfg(None)), 10 << 20);
+        assert_eq!(max_image_bytes(&cfg(Some(2))), 2 << 20);
+        assert_eq!(max_image_bytes(&cfg(Some(0))), 10 << 20);
+        assert_eq!(
+            problems(&cfg(Some(101))),
+            ["palette.toml: clipboard.max_image_mb: 1-100"]
+        );
+    }
+
+    #[test]
+    fn image_selection_recorded_from_a_socket() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("clipboard.json");
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend(64u32.to_be_bytes());
+        png.extend(32u32.to_be_bytes());
+        png.extend([8, 6, 0, 0, 0, 0, 0, 0, 0]);
+        std::io::Write::write_all(&mut theirs, &png).unwrap();
+        drop(theirs);
+        let r = Deadline {
+            sock: ours,
+            deadline: Instant::now() + IMAGE_DEADLINE,
+        };
+        let bytes = read_bytes_capped(r, 1 << 20).unwrap();
+        record_image(&f, &bytes, "image/png", 200, 7);
+        let e = &Store::load(&f).entries[0];
+        let i = e.img.as_ref().unwrap();
+        assert_eq!((i.w, i.h, i.mime.as_str()), (64, 32, "image/png"));
+        assert!(palette_base::clipboard::store::blob_path(&f, i).exists());
     }
 
     #[test]

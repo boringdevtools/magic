@@ -357,11 +357,7 @@ fn perf_idle_rss_full_history() {
             // A v2 (JSON lines) file: a v1 file is parsed whole once, on its first rewrite.
             use palette_base::clipboard::store::{Entry, Store};
             let entries = (0..200i64)
-                .map(|i| Entry {
-                    text: format!("{i:04} {}", "y".repeat(4096)),
-                    ts: 4_000_000_000 - i,
-                    pinned: false,
-                })
+                .map(|i| Entry::text(&format!("{i:04} {}", "y".repeat(4096)), 4_000_000_000 - i))
                 .collect();
             Store { entries }
                 .save(&r.join("state/magic/palette/clipboard.json"))

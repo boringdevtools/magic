@@ -41,6 +41,14 @@ pub fn open_url(url: &str) -> FxResult<()> {
     spawn_detached(&opener_argv(std::env::consts::OS, url), None)
 }
 
+/// Open a local file with the default application (the caller picks the path; no URL check).
+pub fn open_path(path: &std::path::Path) -> FxResult<()> {
+    spawn_detached(
+        &opener_argv(std::env::consts::OS, &path.to_string_lossy()),
+        None,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

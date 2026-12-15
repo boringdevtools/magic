@@ -575,6 +575,7 @@ html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font
 #body.split #v-list,#body.split #empty,#body.split #skel{box-sizing:border-box;width:328px}
 #v-prev{position:absolute;left:328px;top:0;right:0;bottom:0;box-sizing:border-box;padding:14px 18px;border-left:1px solid var(--line);overflow:hidden}
 #v-prev.off{display:none}
+#pv-body img.pimg{display:block;max-width:100%;max-height:220px;margin:0 0 10px 0}
 #v-prev.stale{color:var(--dim)}
 #pv-title{font-size:var(--t-xl);font-weight:600;margin-bottom:6px;white-space:nowrap;overflow:hidden}
 #pv-body{overflow:hidden;line-height:1.5;font-size:var(--t-body)}
