@@ -1,8 +1,9 @@
 //! Mode: Claude usage (`u`, opt-in; group `claude`).
 //!
 //! Moved from palette-kaihuman (plan palette-7 F18). Rows, pace, reset text, money and age tone
-//! are pure; the mode fetches every account in a thread. It answers only when an accounts file
-//! exists: `$XDG_CONFIG_HOME/magic/palette/claude-usage.conf`, then the read-only fallbacks
+//! are pure; the mode fetches every account in a thread. It answers only when accounts are
+//! configured: the profiles of `$XDG_CONFIG_HOME/magic/claude.toml` (when it has any), else
+//! `$XDG_CONFIG_HOME/magic/palette/claude-usage.conf`, then the read-only fallbacks
 //! `$XDG_CONFIG_HOME/kaihuman/claude-usage.conf` and `$OMARCHY_CLAUDE_USAGE_CONF`
 //! ([`conf_candidates`]). The last good answer is cached (`<cache>/claude-usage.json`); a cache
 //! older than 5 min is shown first and synced behind it (`more`, then the final list).
@@ -1253,6 +1254,7 @@ mod tests {
         assert_eq!(
             c,
             vec![
+                xdg.join("magic/claude.toml"),
                 config.join("claude-usage.conf"),
                 kai.clone(),
                 omarchy.clone()
