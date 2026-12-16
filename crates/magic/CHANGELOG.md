@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.21](https://github.com/boringdevtools/magic/compare/v0.1.20...v0.1.21) - 2026-12-16
+
+### Added
+
+- *(changes)* git changes TUI (cg) ([#61](https://github.com/boringdevtools/magic/pull/61))
+
+### Fixed
+
+- *(palette)* clipboard rows newest copy first, pinned rows included ([#60](https://github.com/boringdevtools/magic/pull/60))
+
 ## [0.1.20](https://github.com/boringdevtools/magic/compare/v0.1.19...v0.1.20) - 2026-12-16
 
 ### Added
