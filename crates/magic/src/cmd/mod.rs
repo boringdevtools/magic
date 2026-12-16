@@ -1,5 +1,6 @@
 pub mod apps;
 pub mod backup;
+pub mod changes;
 pub mod common;
 pub mod doctor;
 pub mod drive;

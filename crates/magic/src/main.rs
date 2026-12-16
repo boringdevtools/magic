@@ -65,6 +65,9 @@ enum Cmd {
     /// shot screenshot, annotate, copy/save
     #[command(disable_help_flag = true, visible_alias = "ss")]
     Shot(Raw),
+    /// cg   git changes TUI: files, diff, discard, commit + push, sync
+    #[command(disable_help_flag = true, visible_alias = "cg")]
+    Changes(Raw),
     /// update magic to the latest release
     #[command(disable_help_flag = true)]
     Update(Raw),
@@ -99,6 +102,7 @@ fn alias(name: &str) -> Option<Handler> {
         "pal" => Some(cmd::palette::run),
         "dr" => Some(cmd::drive::run),
         "shot" => Some(cmd::shot::run),
+        "cg" => Some(cmd::changes::run),
         _ => None,
     }
 }
@@ -148,6 +152,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Palette(r) => cmd::palette::run(r.args),
         Cmd::Drive(r) => cmd::drive::run(r.args),
         Cmd::Shot(r) => cmd::shot::run(r.args),
+        Cmd::Changes(r) => cmd::changes::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),
         Cmd::Init { shell } => cmd::init::run(vec![shell]),
