@@ -163,6 +163,29 @@ const TOOLS: &[Tool] = &[
         ],
     },
     Tool {
+        name: "ss (screenshot)",
+        deps: &[
+            Dep {
+                bins: &["grim"],
+                what: "grim (capture)",
+                pkgs: ["grim", "grim", "grim", ""],
+                linux_only: true,
+            },
+            Dep {
+                bins: &["slurp"],
+                what: "slurp (region and window picking)",
+                pkgs: ["slurp", "slurp", "slurp", ""],
+                linux_only: true,
+            },
+            Dep {
+                bins: &["wl-copy", "xclip"],
+                what: "wl-copy (clipboard; xclip on X11)",
+                pkgs: ["wl-clipboard", "wl-clipboard", "wl-clipboard", ""],
+                linux_only: true,
+            },
+        ],
+    },
+    Tool {
         name: "bk (backup)",
         deps: &[
             Dep {

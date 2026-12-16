@@ -349,8 +349,8 @@ pub fn meta(id: &str, prefix: &str, title: &str, placeholder: &str) -> ModeMeta 
 /// A static list so `magic` does not link the built-in modes; palette-base
 /// `reserved_prefixes_match_base` keeps it in sync (one line per new prefix).
 pub const RESERVED_PREFIXES: &[&str] = &[
-    "a", "c", "ee", "eee", "gr", "h", "i", "k", "m", "n", "o", "pl", "pr", "s", "t", "u", "v", "w",
-    "ws", "y", "z",
+    "a", "c", "ee", "eee", "gr", "h", "i", "k", "m", "n", "o", "pl", "pr", "s", "ss", "t", "u",
+    "v", "w", "ws", "y", "z",
 ];
 
 /// [`RESERVED_PREFIXES`] as owned strings.

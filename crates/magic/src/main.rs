@@ -18,7 +18,7 @@ struct Cli {
 }
 
 const OVERVIEW: &str = "First time? Run `magic doctor` to check your setup and see what to install.
-Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, pal, dr).
+Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, pal, dr, ss).
 Per-tool help: `magic <tool> --help`. Update: `magic update`.";
 
 #[derive(Subcommand)]
@@ -62,6 +62,9 @@ enum Cmd {
     /// dr   encrypted two-way folder sync (rclone bisync)
     #[command(disable_help_flag = true, visible_alias = "dr")]
     Drive(Raw),
+    /// shot screenshot, annotate, copy/save
+    #[command(disable_help_flag = true, visible_alias = "ss")]
+    Shot(Raw),
     /// update magic to the latest release
     #[command(disable_help_flag = true)]
     Update(Raw),
@@ -95,6 +98,7 @@ fn alias(name: &str) -> Option<Handler> {
         "tch" => Some(cmd::teach::run),
         "pal" => Some(cmd::palette::run),
         "dr" => Some(cmd::drive::run),
+        "shot" => Some(cmd::shot::run),
         _ => None,
     }
 }
@@ -143,6 +147,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Teach(r) => cmd::teach::run(r.args),
         Cmd::Palette(r) => cmd::palette::run(r.args),
         Cmd::Drive(r) => cmd::drive::run(r.args),
+        Cmd::Shot(r) => cmd::shot::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),
         Cmd::Init { shell } => cmd::init::run(vec![shell]),
