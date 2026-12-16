@@ -12,16 +12,16 @@ Goal: check and ship working-tree changes without an IDE. `magic changes` (alias
 
 ## Keys
 
-| key | action |
-|---|---|
-| `j/k`, `↑/↓` | select file (left) or scroll (right) |
-| `Tab`, `h/l`, `←/→` | focus lane |
-| `PgUp/PgDn`, `space`, `g/G` | scroll diff |
-| `d` | discard selected file (confirm `y`) |
-| `D` | discard all (confirm `y`) |
-| `c` | commit all + push: one-line message input, Enter = `add -A`, `commit -m`, `push` (`-u origin <branch>` without upstream) |
-| `f` / `s` / `r` | fetch / sync (`pull --rebase --autostash`) / refresh |
-| `?` | help overlay; `q`, `Esc` quit |
+| key                         | action                                                                                                                   |
+| --------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `j/k`, `↑/↓`                | select file (left) or scroll (right)                                                                                     |
+| `Tab`, `h/l`, `←/→`         | focus lane                                                                                                               |
+| `PgUp/PgDn`, `space`, `g/G` | scroll diff                                                                                                              |
+| `d`                         | discard selected file (confirm `y`)                                                                                      |
+| `D`                         | discard all (confirm `y`)                                                                                                |
+| `c`                         | commit all + push: one-line message input, Enter = `add -A`, `commit -m`, `push` (`-u origin <branch>` without upstream) |
+| `f` / `s` / `r`             | fetch / sync (`pull --rebase --autostash`) / refresh                                                                     |
+| `?`                         | help overlay; `q`, `Esc` quit                                                                                            |
 
 Push rejected because the remote moved: status says so, `s` syncs, then `p` pushes. Sync with conflicts enters conflict mode: list = conflicted files (diff shows markers), `m` take mine, `t` take remote, `e` open `$EDITOR` (TUI suspended), `a` mark resolved after edit, `C` continue (then `p` pushes), `A` abort. Mine/remote are mapped to ours/theirs per op inside the git layer (rebase swaps them).
 
@@ -41,4 +41,4 @@ Status refreshes after every action and every 2 s while idle (poll timeout). git
 
 - A `claude/changes-git`: `parse.rs`, `git.rs`.
 - B `claude/changes-tui`: `app.rs`, `view.rs`, `changes.rs`.
-Both start from `claude/project-thread-vb3s80`; do not edit `repo.rs` (ask the parent). No PR per lane: the parent merges into one PR.
+  Both start from `claude/project-thread-vb3s80`; do not edit `repo.rs` (ask the parent). No PR per lane: the parent merges into one PR.
