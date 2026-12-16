@@ -4,7 +4,7 @@ Today (omarchy): `grim -g "$(slurp)" | satty`, `hyprshot -m region|window|output
 
 ## Flow
 
-`magic shot [region|window|screen] [--no-edit] [--copy|--save|--both]` (alias `ss`, default `region`):
+`magic shot [region|window|screen] [--no-edit] [--copy|--save|--both]` (`magic ss` or symlink `shot`; no `ss` symlink: it would hide iproute2 `ss`; default `region`):
 
 1. Capture to a temp PNG (0600):
    - region: `slurp` geometry, then `grim -g`.
@@ -47,7 +47,7 @@ Action `alt+enter` = same without editor (`--no-edit`).
 
 ## Lanes
 
-- A (`claude/shot-cli`): `crates/magic` `cmd/shot.rs` + `shot/{config,state,capture,output}.rs`, alias `ss`, `magic doctor` line (grim, slurp, wl-copy), palette mode, docs.
+- A (`claude/shot-cli`): `crates/magic` `cmd/shot.rs` + `shot/{config,state,capture,output}.rs`, symlink `shot`, `magic doctor` line (grim, slurp, wl-copy), palette mode, docs.
 - B (`claude/shot-annotate`): `crates/magic-palette` `annotate/` (winit + anyrender_vello_cpu, no new deps if possible), subcommand.
 - Integration: merge both into `claude/project-thread-ygmnk2`, one PR.
 

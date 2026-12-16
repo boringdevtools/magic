@@ -62,7 +62,7 @@ enum Cmd {
     /// dr   encrypted two-way folder sync (rclone bisync)
     #[command(disable_help_flag = true, visible_alias = "dr")]
     Drive(Raw),
-    /// ss   screenshot, annotate, copy/save
+    /// shot screenshot, annotate, copy/save
     #[command(disable_help_flag = true, visible_alias = "ss")]
     Shot(Raw),
     /// update magic to the latest release
@@ -98,7 +98,7 @@ fn alias(name: &str) -> Option<Handler> {
         "tch" => Some(cmd::teach::run),
         "pal" => Some(cmd::palette::run),
         "dr" => Some(cmd::drive::run),
-        "ss" => Some(cmd::shot::run),
+        "shot" => Some(cmd::shot::run),
         _ => None,
     }
 }

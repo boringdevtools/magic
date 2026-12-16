@@ -66,7 +66,8 @@ pub fn copy(png: &Path) -> anyhow::Result<()> {
 pub fn save(png: &Path, dir: &Path, stamp: &str) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     let to = free_path(dir, stamp, |p| p.exists());
-    std::fs::copy(png, &to)?;
+    // fs::write, not fs::copy: the temp capture is 0600, the saved file gets the umask default.
+    std::fs::write(&to, std::fs::read(png)?)?;
     Ok(to)
 }
 
