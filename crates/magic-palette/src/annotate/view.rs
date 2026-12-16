@@ -83,6 +83,10 @@ impl View {
                     c[3] = 255;
                     fill(f, r, c);
                 }
+                BarHit::Copy | BarHit::Save => {
+                    fill(f, r, SEL_BG);
+                    draw::draw_button_text(f, hit, r, k, ICON);
+                }
                 BarHit::Tool(t) => {
                     if t == ed.tool {
                         fill(f, r, SEL_BG);

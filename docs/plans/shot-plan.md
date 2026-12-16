@@ -33,7 +33,7 @@ magic-palette annotate --in <png> --out <png> --colors "#a,#b,…(10)" --color <
 
 - Window: winit toplevel titled `magic shot` (float rule by title), image at 1:1 (scaled down to fit the monitor, output keeps full resolution).
 - Tools: `r` rect, `a` arrow; drag draws; `1`..`9`,`0` pick color (`0` = 10th); `Ctrl+Z` undo, `Ctrl+Shift+Z` redo; color bar with the 10 swatches + tool at the bottom (clickable).
-- `Enter` = `--action`, `Ctrl+C` = copy, `Ctrl+S` = save, `Esc` = cancel.
+- `Enter` = `--action`, `Ctrl+C` = copy, `Ctrl+S` = save, `Esc` = cancel. The bar also has right-aligned buttons `COPY CTRL+C` / `SAVE CTRL+S` (own 5x7 bitmap font in `draw.rs`, hint dropped when narrow; window width at least `bar_min_width`); a click acts like the key (same JSON line).
 - Writes the annotated PNG to `--out` (except cancel) and prints one JSON line on stdout:
   `{"action":"copy|save|both|cancel","color":N,"tool":"rect|arrow"}`. `magic shot` does copy/save and stores color/tool in state.
 - Exit 0 (also on cancel), 1 error. Drawing is pure (`annotate/draw.rs`: shapes → RGBA over the image, arrow head geometry), tested without a window.
