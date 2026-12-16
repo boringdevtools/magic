@@ -249,16 +249,70 @@ const GAP: f32 = 6.0;
 pub enum BarHit {
     Color(usize),
     Tool(Tool),
+    /// Button: same as Ctrl+C.
+    Copy,
+    /// Button: same as Ctrl+S.
+    Save,
+}
+
+/// Button text: bold label (scale 2) and the key hint (scale 1, dropped when narrow).
+pub fn button_text(hit: BarHit) -> Option<(&'static str, &'static str)> {
+    match hit {
+        BarHit::Copy => Some(("COPY", "CTRL+C")),
+        BarHit::Save => Some(("SAVE", "CTRL+S")),
+        _ => None,
+    }
+}
+
+const BTN_PAD: f32 = 8.0;
+
+fn button_w(hit: BarHit, hint: bool, k: f32) -> f32 {
+    let (l, h) = button_text(hit).unwrap_or(("", ""));
+    let mut w = text_width(l, 2.0 * k) + 2.0 * BTN_PAD * k;
+    if hint {
+        w += 6.0 * k + text_width(h, k);
+    }
+    w
+}
+
+fn group_w(n: usize, k: f32) -> f32 {
+    let (s, g) = (SWATCH * k, GAP * k);
+    (n + 2) as f32 * s + (n + 1) as f32 * g + 2.0 * g
+}
+
+/// Narrowest window width at which the swatches, tools and both buttons (without hints) fit.
+pub fn bar_min_width(n: usize, k: f32) -> f32 {
+    let g = GAP * k;
+    (g + group_w(n, k)
+        + 2.0 * g
+        + button_w(BarHit::Copy, false, k)
+        + g
+        + button_w(BarHit::Save, false, k)
+        + g)
+        .ceil()
 }
 
 /// Cells of the bar for a window `width` px wide at scale `k`: `n` swatches, then rect and
-/// arrow, centred; rects `[x, y, w, h]` relative to the top of the bar.
+/// arrow (centred, shifted left when the buttons need room), then Copy and Save right-aligned
+/// (with key hints when they fit); rects `[x, y, w, h]` relative to the top of the bar.
 pub fn bar_layout(width: f32, n: usize, k: f32) -> Vec<(BarHit, [f32; 4])> {
     let (s, g) = (SWATCH * k, GAP * k);
-    let total = (n + 2) as f32 * s + (n + 1) as f32 * g + 2.0 * g;
-    let mut x = ((width - total) / 2.0).max(0.0).floor();
+    let total = group_w(n, k);
     let y = ((BAR_H * k - s) / 2.0).floor();
-    let mut out = Vec::with_capacity(n + 2);
+    let (mut hint, mut start) = (true, 0.0);
+    for h in [true, false] {
+        hint = h;
+        let bw = button_w(BarHit::Copy, h, k) + g + button_w(BarHit::Save, h, k);
+        start = width - g - bw;
+        if start - 2.0 * g - total >= g {
+            break;
+        }
+    }
+    let mut x = ((width - total) / 2.0)
+        .min(start - 2.0 * g - total)
+        .max(0.0)
+        .floor();
+    let mut out = Vec::with_capacity(n + 4);
     for i in 0..n {
         out.push((BarHit::Color(i), [x, y, s, s]));
         x += s + g;
@@ -268,7 +322,82 @@ pub fn bar_layout(width: f32, n: usize, k: f32) -> Vec<(BarHit, [f32; 4])> {
         out.push((BarHit::Tool(t), [x, y, s, s]));
         x += s + g;
     }
+    let mut bx = start.floor();
+    for b in [BarHit::Copy, BarHit::Save] {
+        let w = button_w(b, hint, k).ceil();
+        out.push((b, [bx, y, w, s]));
+        bx += w + g;
+    }
     out
+}
+
+/// 5x7 glyph rows (bit 4 = left) for the few letters the buttons use.
+fn glyph(c: char) -> [u8; 7] {
+    match c {
+        'A' => [0x0e, 0x11, 0x11, 0x1f, 0x11, 0x11, 0x11],
+        'C' => [0x0e, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0e],
+        'E' => [0x1f, 0x10, 0x10, 0x1e, 0x10, 0x10, 0x1f],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1f],
+        'O' => [0x0e, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0e],
+        'P' => [0x1e, 0x11, 0x11, 0x1e, 0x10, 0x10, 0x10],
+        'R' => [0x1e, 0x11, 0x11, 0x1e, 0x14, 0x12, 0x11],
+        'S' => [0x0f, 0x10, 0x10, 0x0e, 0x01, 0x01, 0x1e],
+        'T' => [0x1f, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0a, 0x04],
+        'Y' => [0x11, 0x11, 0x0a, 0x04, 0x04, 0x04, 0x04],
+        '+' => [0x00, 0x04, 0x04, 0x1f, 0x04, 0x04, 0x00],
+        _ => [0; 7],
+    }
+}
+
+/// Width of `s` in the bitmap font with `px` per font pixel.
+pub fn text_width(s: &str, px: f32) -> f32 {
+    (s.chars().count() as f32 * 6.0 - 1.0).max(0.0) * px
+}
+
+/// Draw `s` with its top-left at `(x, y)`, `px` per font pixel.
+pub fn draw_text(img: &mut RgbaImage, s: &str, x: f32, y: f32, px: f32, color: Rgba) {
+    let (w, h) = img.dimensions();
+    let px = px.max(1.0).round() as i64;
+    for (i, c) in s.chars().enumerate() {
+        for (row, bits) in glyph(c).iter().enumerate() {
+            for col in 0..5 {
+                if bits >> (4 - col) & 1 == 0 {
+                    continue;
+                }
+                let gx = x as i64 + (i as i64 * 6 + col) * px;
+                let gy = y as i64 + row as i64 * px;
+                for dy in 0..px {
+                    for dx in 0..px {
+                        let (px_, py_) = (gx + dx, gy + dy);
+                        if px_ >= 0 && py_ >= 0 && (px_ as u32) < w && (py_ as u32) < h {
+                            img.put_pixel(px_ as u32, py_ as u32, image::Rgba(color));
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Button text centred in `r` (window coords); the hint only when it fits.
+pub fn draw_button_text(img: &mut RgbaImage, hit: BarHit, r: [f32; 4], k: f32, color: Rgba) {
+    let Some((l, h)) = button_text(hit) else {
+        return;
+    };
+    let full = r[2] >= button_w(hit, true, k);
+    let lw = text_width(l, 2.0 * k);
+    let tw = if full {
+        lw + 6.0 * k + text_width(h, k)
+    } else {
+        lw
+    };
+    let x = r[0] + ((r[2] - tw) / 2.0).floor();
+    let y = r[1] + ((r[3] - 14.0 * k) / 2.0).floor();
+    draw_text(img, l, x, y, 2.0 * k, color);
+    if full {
+        draw_text(img, h, x + lw + 6.0 * k, y + 7.0 * k, k, color);
+    }
 }
 
 /// The cell under `(x, y)` (bar-relative), if any.
@@ -453,13 +582,15 @@ mod tests {
     #[test]
     fn bar_layout_and_hit() {
         let cells = bar_layout(800.0, 10, 1.0);
-        assert_eq!(cells.len(), 12);
+        assert_eq!(cells.len(), 14);
         assert_eq!(cells[0].0, BarHit::Color(0));
         assert_eq!(cells[11].0, BarHit::Tool(Tool::Arrow));
-        // Centred: equal margins.
-        let l = cells[0].1[0];
-        let r = 800.0 - (cells[11].1[0] + cells[11].1[2]);
-        assert!((l - r).abs() < 1.0, "{l} {r}");
+        assert_eq!(cells[12].0, BarHit::Copy);
+        assert_eq!(cells[13].0, BarHit::Save);
+        // Save is right-aligned with one gap; the swatches end before Copy.
+        let sv = cells[13].1;
+        assert!((800.0 - (sv[0] + sv[2]) - GAP).abs() < 1.0);
+        assert!(cells[11].1[0] + cells[11].1[2] < cells[12].1[0]);
         let c3 = cells[3].1;
         assert_eq!(
             bar_hit(800.0, 10, 1.0, c3[0] + 2.0, c3[1] + 2.0),
@@ -478,6 +609,53 @@ mod tests {
         );
         // Scale 2 doubles everything.
         assert_eq!(bar_layout(1600.0, 10, 2.0)[3].1[2], c3[2] * 2.0);
+    }
+
+    #[test]
+    fn bar_buttons_hit_and_never_overlap() {
+        for k in [1.0f32, 2.0] {
+            for w in [bar_min_width(10, k), 700.0 * k, 800.0 * k, 1600.0 * k] {
+                let cells = bar_layout(w, 10, k);
+                for (i, (_, a)) in cells.iter().enumerate() {
+                    assert!(a[0] >= 0.0 && a[0] + a[2] <= w, "inside {w}: {a:?}");
+                    for (_, b) in &cells[i + 1..] {
+                        assert!(
+                            a[0] + a[2] <= b[0] || b[0] + b[2] <= a[0],
+                            "{w}: {a:?} {b:?}"
+                        );
+                    }
+                }
+                for (hit, r) in &cells[12..] {
+                    assert_eq!(
+                        bar_hit(w, 10, k, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0),
+                        Some(*hit)
+                    );
+                }
+            }
+        }
+        // Wide: hints shown, narrow: label only.
+        let wide = bar_layout(1600.0, 10, 1.0)[12].1[2];
+        let narrow = bar_layout(bar_min_width(10, 1.0), 10, 1.0)[12].1[2];
+        assert!(wide > narrow);
+    }
+
+    #[test]
+    fn button_text_pixels_stay_inside_the_button() {
+        let mut img = RgbaImage::from_pixel(400, 60, image::Rgba([0, 0, 0, 255]));
+        let r = [100.0, 10.0, bar_layout(1600.0, 10, 1.0)[12].1[2], 28.0];
+        draw_button_text(&mut img, BarHit::Copy, r, 1.0, [255, 255, 255, 255]);
+        let (mut n, mut out) = (0, 0);
+        for (x, y, p) in img.enumerate_pixels() {
+            if p.0[0] == 255 {
+                n += 1;
+                let (x, y) = (x as f32, y as f32);
+                if x < r[0] || x >= r[0] + r[2] || y < r[1] || y >= r[1] + r[3] {
+                    out += 1;
+                }
+            }
+        }
+        assert!(n > 40, "{n}");
+        assert_eq!(out, 0);
     }
 
     #[test]

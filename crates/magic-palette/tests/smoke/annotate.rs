@@ -119,6 +119,34 @@ fn e2e_annotate_keys_drag_save_and_cancel() {
         r#"{"action":"cancel","color":0,"tool":"arrow"}"#
     );
     assert!(!dir.path().join("out.png").exists());
+
+    // Run 3: click the Save button (same line as Ctrl+S).
+    let child = spawn(&sway, dir.path(), &[]);
+    let mut rect = None;
+    wait_for("magic shot window", Duration::from_secs(15), || {
+        rect = shot_rect(&sway);
+        rect.is_some()
+    });
+    let (x, y, w, h) = rect.unwrap();
+    std::thread::sleep(Duration::from_millis(300));
+    let cells = magic_palette::annotate::draw::bar_layout(w as f32, 10, 1.0);
+    let r = cells
+        .iter()
+        .find(|(b, _)| *b == magic_palette::annotate::draw::BarHit::Save)
+        .unwrap()
+        .1;
+    let (bx, by) = (
+        x + r[0] as f64 + r[2] as f64 / 2.0,
+        y + h - 44.0 + r[1] as f64 + r[3] as f64 / 2.0,
+    );
+    ptr.move_to(bx as u32, by as u32);
+    ptr.left(true);
+    ptr.left(false);
+    assert_eq!(
+        finish(child).trim(),
+        r#"{"action":"save","color":0,"tool":"arrow"}"#
+    );
+    assert!(dir.path().join("out.png").exists());
 }
 
 /// Kills the held virtual keyboard on drop.

@@ -210,18 +210,22 @@ impl Editor {
     }
 
     /// Left button down at window `(x, y)`.
-    pub fn press(&mut self, x: f32, y: f32) {
+    /// `Some` = a Copy/Save button was clicked (same as Ctrl+C / Ctrl+S).
+    pub fn press(&mut self, x: f32, y: f32) -> Option<Action> {
         let l = self.layout();
         if y >= l.bar_y {
             match draw::bar_hit(self.win.0, self.colors.len(), self.ui, x, y - l.bar_y) {
                 Some(BarHit::Color(i)) => self.color = i,
                 Some(BarHit::Tool(t)) => self.tool = t,
+                Some(BarHit::Copy) => return Some(Action::Copy),
+                Some(BarHit::Save) => return Some(Action::Save),
                 None => {}
             }
-            return;
+            return None;
         }
         let p = self.to_image(x, y);
         self.drag = Some((p, p));
+        None
     }
 
     /// Pointer moved; `true` = a drag is in progress (redraw).
@@ -420,6 +424,10 @@ mod tests {
         e.press(x, y);
         assert_eq!(e.tool, Tool::Rect);
         assert!(e.hist.shapes().is_empty());
+        let (x, y) = at(12);
+        assert_eq!(e.press(x, y), Some(Action::Copy));
+        let (x, y) = at(13);
+        assert_eq!(e.press(x, y), Some(Action::Save));
     }
 
     #[test]

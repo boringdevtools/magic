@@ -16,7 +16,7 @@ use winit::window::{Window, WindowAttributes, WindowId};
 
 use super::draw::BAR_H;
 use super::view::{View, to_xrgb};
-use super::{Action, Editor, KeyIn, Opts};
+use super::{Action, Editor, KeyIn, Opts, draw};
 
 /// The window title (compositor float rules match it).
 pub const TITLE: &str = "magic shot";
@@ -51,10 +51,16 @@ struct App {
 
 impl App {
     fn open(&mut self, el: &dyn ActiveEventLoop) -> Result<()> {
-        let size = PhysicalSize::new(self.ed.base.width(), self.ed.base.height() + BAR_H as u32);
+        let n = self.ed.colors.len();
+        let min_w = draw::bar_min_width(n, 1.0) as u32;
+        let size = PhysicalSize::new(
+            self.ed.base.width().max(min_w),
+            self.ed.base.height() + BAR_H as u32,
+        );
         let attrs = WindowAttributes::default()
             .with_title(TITLE)
             .with_surface_size(size)
+            .with_min_surface_size(PhysicalSize::new(min_w, BAR_H as u32 * 2))
             .with_resizable(true);
         let window: Arc<dyn Window> = Arc::from(el.create_window(attrs)?);
         // The bar is drawn at the window scale: grow by its extra height so the image stays 1:1.
@@ -62,7 +68,14 @@ impl App {
         if scale > 1.0 {
             let bar = (BAR_H as f64 * scale).ceil() as u32;
             let _ = window.request_surface_size(
-                PhysicalSize::new(self.ed.base.width(), self.ed.base.height() + bar).into(),
+                PhysicalSize::new(
+                    self.ed
+                        .base
+                        .width()
+                        .max(draw::bar_min_width(n, scale as f32) as u32),
+                    self.ed.base.height() + bar,
+                )
+                .into(),
             );
         }
         let ctx = softbuffer::Context::new(window.clone()).map_err(|e| anyhow!("{e}"))?;
@@ -161,7 +174,10 @@ impl ApplicationHandler for App {
             } if button.clone().mouse_button() == Some(MouseButton::Left) => {
                 let (x, y) = (position.x as f32, position.y as f32);
                 if state == ElementState::Pressed {
-                    self.ed.press(x, y);
+                    if let Some(a) = self.ed.press(x, y) {
+                        self.done = Some(a);
+                        el.exit();
+                    }
                 } else {
                     self.ed.release(x, y);
                 }
