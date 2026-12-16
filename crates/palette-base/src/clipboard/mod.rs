@@ -72,7 +72,8 @@ fn age(secs: i64) -> String {
     }
 }
 
-/// Rows for `query` (case-insensitive substring), pinned first, store order otherwise.
+/// Rows for `query` (case-insensitive substring), most recently copied first (by `ts`, pinned
+/// entries included; ties keep store order).
 pub fn rows(entries: &[Entry], query: &str, now: i64) -> Vec<Item> {
     let q = query.trim().to_lowercase();
     let hit = |e: &&Entry| {
@@ -85,10 +86,9 @@ pub fn rows(entries: &[Entry], query: &str, now: i64) -> Vec<Item> {
                 None => e.text.to_lowercase().contains(&q),
             }
     };
-    let pinned = entries.iter().filter(|e| e.pinned).filter(hit);
-    let rest = entries.iter().filter(|e| !e.pinned).filter(hit);
-    pinned
-        .chain(rest)
+    let mut hits: Vec<&Entry> = entries.iter().filter(hit).collect();
+    hits.sort_by_key(|e| std::cmp::Reverse(e.ts));
+    hits.into_iter()
         .enumerate()
         .map(|(i, e)| Item {
             id: row_key(e),
@@ -96,11 +96,15 @@ pub fn rows(entries: &[Entry], query: &str, now: i64) -> Vec<Item> {
                 Some(img) => image_title(img),
                 None => title(&e.text),
             },
-            subtitle: Some(match &e.img {
-                Some(_) => age(now - e.ts),
-                None => format!("{} · {} chars", age(now - e.ts), e.text.chars().count()),
-            }),
-            section: Some(if e.pinned { "Pinned" } else { "Recent" }.into()),
+            subtitle: Some(format!(
+                "{}{}",
+                if e.pinned { "pinned · " } else { "" },
+                match &e.img {
+                    Some(_) => age(now - e.ts),
+                    None => format!("{} · {} chars", age(now - e.ts), e.text.chars().count()),
+                }
+            )),
+            section: Some("Recent".into()),
             // Plugin order: the host must not re-rank or filter what this mode already did.
             score: Some(-(i as f64)),
             ephemeral: true,
@@ -417,20 +421,23 @@ mod tests {
     }
 
     #[test]
-    fn rows_are_ephemeral_pinned_first_and_filtered() {
+    fn rows_are_ephemeral_newest_first_and_filtered() {
         let mut s = Store::default();
         s.add("alpha one", 10, 9, 7);
         s.add("beta two\nsecond line", 20, 9, 7);
         s.add("gamma", 30, 9, 7);
         s.toggle_pin("alpha one");
+        // store order out of step with the timestamps: rows still follow `ts`
+        s.entries.swap(0, 2);
         let r = rows(&s.entries, "", 100);
-        assert_eq!(r[0].title, "alpha one");
-        assert_eq!(r[0].section.as_deref(), Some("Pinned"));
+        let titles: Vec<_> = r.iter().map(|i| i.title.as_str()).collect();
+        assert_eq!(titles, ["gamma", "beta two…", "alpha one"]);
+        assert!(r.iter().all(|i| i.section.as_deref() == Some("Recent")));
+        assert!(r[2].subtitle.as_deref().unwrap().starts_with("pinned · "));
         assert!(
             r.iter()
                 .all(|i| i.ephemeral && i.preview && i.score.is_some())
         );
-        assert_eq!(r[2].title, "beta two…");
         let f = rows(&s.entries, "TWO", 100);
         assert_eq!(f.len(), 1);
         assert!(
