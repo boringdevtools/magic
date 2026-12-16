@@ -23,7 +23,7 @@
 set -eu
 
 REPO="boringdevtools/magic"
-LINKS="ee eee rr bt pp ap bk sy slk tch"
+LINKS="ee eee rr bt pp ap bk sy slk tch pal dr shot cg"
 MARKER_BEGIN="# >>> magic shell integration >>>"
 MARKER_END="# <<< magic shell integration <<<"
 
@@ -289,6 +289,8 @@ do_install() {
   for l in $LINKS; do
     ln -sf magic "${INSTALL_DIR}/${l}"
   done
+  # The binary knows its own alias list (newer than this script's).
+  "${INSTALL_DIR}/magic" update --link >/dev/null 2>&1 || true
 
   previous="${previous#magic }"
   if [ "$previous" = "$version_num" ]; then
