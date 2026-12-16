@@ -94,7 +94,12 @@ fn grim_has_t() -> bool {
         .unwrap_or(false)
 }
 
-/// Run slurp; `None` = cancelled (Esc, non-zero exit).
+/// slurp's Esc: exit 1 and "selection cancelled" on stderr. Anything else failing is an error.
+pub fn slurp_cancelled(code: Option<i32>, stderr: &str) -> bool {
+    code == Some(1) && stderr.to_lowercase().contains("cancel")
+}
+
+/// Run slurp; `None` = cancelled (Esc).
 fn slurp(args: &[&str], input: Option<&str>) -> anyhow::Result<Option<String>> {
     use std::io::Write;
     let mut child = Command::new("slurp")
@@ -105,7 +110,7 @@ fn slurp(args: &[&str], input: Option<&str>) -> anyhow::Result<Option<String>> {
             Stdio::null()
         })
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| anyhow::anyhow!("run slurp: {e} (install slurp)"))?;
     if let (Some(i), Some(mut sin)) = (input, child.stdin.take()) {
@@ -113,7 +118,14 @@ fn slurp(args: &[&str], input: Option<&str>) -> anyhow::Result<Option<String>> {
     }
     let out = child.wait_with_output()?;
     let g = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    Ok((out.status.success() && !g.is_empty()).then_some(g))
+    let err = String::from_utf8_lossy(&out.stderr);
+    if slurp_cancelled(out.status.code(), &err) {
+        return Ok(None);
+    }
+    if !out.status.success() || g.is_empty() {
+        anyhow::bail!("slurp failed: {}", err.trim());
+    }
+    Ok(Some(g))
 }
 
 /// Decide what to capture (runs slurp / the compositor as needed).
@@ -135,7 +147,10 @@ pub fn resolve(kind: Kind) -> anyhow::Result<Got> {
                 None => Got::Cancelled,
                 Some(g) => Got::Target(match client_at(&cs, &g) {
                     Some(c) => window_target(c, grim_has_t()),
-                    None => Target::Geometry(g),
+                    None => {
+                        eprintln!("shot: no window at {g}, capturing the region");
+                        Target::Geometry(g)
+                    }
                 }),
             }
         }
@@ -237,6 +252,16 @@ mod tests {
             window_target(&w, false),
             Target::Geometry("5,10 100x50".into())
         );
+    }
+
+    #[test]
+    fn slurp_cancel_only_on_esc() {
+        assert!(slurp_cancelled(Some(1), "selection cancelled\n"));
+        assert!(!slurp_cancelled(
+            Some(1),
+            "compositor doesn't support wlr-layer-shell"
+        ));
+        assert!(!slurp_cancelled(Some(0), ""));
     }
 
     #[test]

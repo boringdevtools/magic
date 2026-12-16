@@ -32,20 +32,16 @@ struct Cli {
 #[derive(Subcommand)]
 enum Sub {
     /// Drag a region (slurp)
-    Region(Take),
+    Region,
     /// The active window (--pick: click a window)
     Window {
         #[arg(long)]
         pick: bool,
-        #[command(flatten)]
-        take: Take,
     },
     /// The focused output (--all: every output)
     Screen {
         #[arg(long)]
         all: bool,
-        #[command(flatten)]
-        take: Take,
     },
     /// Copy the last saved screenshot again
     Last,
@@ -61,16 +57,16 @@ enum Sub {
 #[derive(Args, Clone, Default)]
 struct Take {
     /// Skip the editor
-    #[arg(long)]
+    #[arg(long, global = true)]
     no_edit: bool,
     /// Copy only
-    #[arg(long, conflicts_with_all = ["save", "both"])]
+    #[arg(long, global = true, conflicts_with_all = ["save", "both"])]
     copy: bool,
     /// Save only
-    #[arg(long, conflicts_with = "both")]
+    #[arg(long, global = true, conflicts_with = "both")]
     save: bool,
     /// Copy and save
-    #[arg(long)]
+    #[arg(long, global = true)]
     both: bool,
 }
 
@@ -241,27 +237,36 @@ fn take(e: &Env, kind: Kind, t: &Take) -> Result<i32> {
                 let _ = state::save(&e.state_path, &st);
                 return Ok(CANCELLED);
             };
+            if std::fs::metadata(edited.path()).map_or(0, |m| m.len()) == 0 {
+                bail!("editor wrote no image to {}", edited.path().display());
+            }
             action = a;
             png = edited.path();
         }
     }
+    // Save first: a missing clipboard tool must not lose the capture.
     let mut msg = Vec::new();
-    if action.copies() {
-        output::copy(png)?;
-        msg.push("copied".to_string());
-    }
     if action.saves() {
         let to = output::save(png, &dir(e), &output::stamp(&e.cfg.name))?;
         println!("{}", to.display());
         msg.push(format!("saved {}", to.display()));
         st.last = Some(to.display().to_string());
     }
+    let copied = if action.copies() {
+        output::copy(png)
+    } else {
+        Ok(())
+    };
+    if action.copies() && copied.is_ok() {
+        msg.insert(0, "copied".to_string());
+    }
     if let Err(err) = state::save(&e.state_path, &st) {
         eprintln!("shot: state: {err:#}");
     }
-    if e.cfg.notify {
+    if e.cfg.notify && !msg.is_empty() {
         crate::cmd::common::notify("shot", &msg.join(", "));
     }
+    copied?;
     Ok(0)
 }
 
@@ -304,11 +309,16 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
     };
     let e = load_env()?;
-    let (kind, t) = match cli.cmd {
-        None => (Kind::Region, cli.take),
-        Some(Sub::Region(t)) => (Kind::Region, t),
-        Some(Sub::Window { pick, take }) => (Kind::Window { pick }, take),
-        Some(Sub::Screen { all, take }) => (if all { Kind::All } else { Kind::Screen }, take),
+    let kind = match cli.cmd {
+        None | Some(Sub::Region) => Kind::Region,
+        Some(Sub::Window { pick }) => Kind::Window { pick },
+        Some(Sub::Screen { all }) => {
+            if all {
+                Kind::All
+            } else {
+                Kind::Screen
+            }
+        }
         Some(Sub::Config { init }) => return do_config(&e, init),
         Some(Sub::Last) => {
             let st = state::load(&e.state_path);
@@ -332,7 +342,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             return Ok(());
         }
     };
-    let code = take(&e, kind, &t)?;
+    let code = take(&e, kind, &cli.take)?;
     if code != 0 {
         std::process::exit(code);
     }
@@ -351,10 +361,10 @@ mod tests {
     fn cli_shapes() {
         assert!(parse(&[]).cmd.is_none());
         assert!(parse(&["--no-edit", "--copy"]).take.no_edit);
-        assert!(matches!(
-            parse(&["window", "--pick", "--save"]).cmd,
-            Some(Sub::Window { pick: true, take }) if take.save
-        ));
+        let c = parse(&["window", "--pick", "--save"]);
+        assert!(matches!(c.cmd, Some(Sub::Window { pick: true })) && c.take.save);
+        let c = parse(&["--no-edit", "window"]);
+        assert!(c.take.no_edit && matches!(c.cmd, Some(Sub::Window { pick: false })));
         assert!(matches!(
             parse(&["screen", "--all"]).cmd,
             Some(Sub::Screen { all: true, .. })
