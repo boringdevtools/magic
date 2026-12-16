@@ -5,7 +5,7 @@
 //! Owner: T0.2 (parse, frozen subcommand list); bodies: T1.3 (client), T1.8 (query, doctor),
 //! T3.2 (marketplace, plugin).
 mod add;
-mod client;
+pub(crate) mod client;
 mod consent;
 pub(crate) mod doctor;
 pub(crate) mod github;

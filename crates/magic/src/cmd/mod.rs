@@ -10,6 +10,7 @@ pub mod power;
 pub mod repo;
 pub mod run;
 pub mod share;
+pub mod shot;
 pub mod slack;
 pub mod sync;
 pub mod teach;
