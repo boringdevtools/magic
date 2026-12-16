@@ -91,7 +91,11 @@ impl Mode for Shot {
         &self.meta
     }
 
-    fn query(&mut self, _q: &Query, sink: Sink) {
+    fn query(&mut self, q: &Query, sink: Sink) {
+        // Main search: only once the user types, so the empty root stays the apps list.
+        if q.main && q.text.trim().is_empty() {
+            return sink.items(Vec::new());
+        }
         sink.items(rows());
     }
 
