@@ -856,9 +856,19 @@ fn engine_tool_prefixes_route_to_tools_mode() {
         ("l", "L"),
         ("le", "Le"),
     ]));
+    // `>l` enters at once although `>le` exists; a word char goes on to `>le`
     t.typ(">l");
+    assert_eq!(t.e.model().input.prefix, "l");
+    assert_eq!(t.e.model().status.as_deref(), Some("L"));
+    assert_eq!(t.log().last().unwrap(), "query tools \"l \"");
+    t.typ("e");
+    assert_eq!(t.e.model().input.prefix, "le");
+    assert_eq!(t.e.text(), "");
+    t.key("esc").typ(">l").typ("x");
     assert_eq!(t.e.model().input.prefix, "");
-    assert_eq!(t.e.model().status.as_deref(), Some("space enters >l L"));
+    assert_eq!(t.e.text(), ">lx");
+    t.e.set_text("");
+    t.typ(">l");
     t.log();
     t.typ(" term");
     assert_eq!(t.e.model().input.prefix, "l");
@@ -1443,4 +1453,20 @@ fn engine_tool_recents_listed_when_empty() {
     t.e.show();
     t.typ(">l x");
     assert_eq!(t.titles(), ["L “x”"]);
+}
+
+#[test]
+fn engine_shadowed_mode_prefix_lists_at_once() {
+    let log = Log::default();
+    let plugins = Fake::new(meta("plugins", "pl", "Plugins"), vec![], &log);
+    let mut t = T::new(vec![prompts(&log), plugins]);
+    // `>p` lists prompts although `>pl` exists; a space starts the filter
+    t.typ(">p");
+    assert_eq!(t.e.model().input.prefix, "p");
+    assert!(t.titles().iter().any(|x| x == "Commit message"));
+    t.typ("l");
+    assert_eq!(t.e.model().input.prefix, "pl");
+    t.key("esc").typ(">p").typ(" rev");
+    assert_eq!(t.e.model().input.prefix, "p");
+    assert_eq!(t.e.text(), "rev");
 }

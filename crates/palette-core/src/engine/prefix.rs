@@ -1,7 +1,8 @@
 //! Engine: prefix parse (`>l` vs `>le`, `?`). REF `command-palette.ts` `modePrefix`, `isShadowing`.
 //!
-//! `>p rest` enters the mode with prefix `p` as soon as `p` is typed, unless a longer prefix starts
-//! with `p` (`>l` while `>le` exists): then it waits for a space. `?` at the start opens the help.
+//! `>p rest` enters the mode with prefix `p` as soon as `p` is typed. When a longer prefix starts
+//! with `p` (`>l` while `>le` exists) it still enters, glued: a space then starts the filter, any
+//! other character goes back to the main search with `>l<char>`. `?` at the start opens the help.
 
 /// Typed before a mode's prefix.
 pub const MODE_MARK: char = '>';
@@ -11,8 +12,13 @@ pub const HELP_PREFIX: char = '?';
 /// What the typed text switches into.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Parsed<'a> {
-    /// A prefix from the list and the rest of the input (leading space dropped).
-    Mode { prefix: &'a str, rest: &'a str },
+    /// A prefix from the list and the rest of the input (leading space dropped). `glued`: typed
+    /// alone while a longer prefix starts with it (`>l` beside `>le`).
+    Mode {
+        prefix: &'a str,
+        rest: &'a str,
+        glued: bool,
+    },
     /// `?` and the rest, leading whitespace trimmed.
     Help { rest: &'a str },
 }
@@ -28,7 +34,7 @@ pub fn is_shadowing(prefix: &str, prefixes: &[&str]) -> bool {
         .any(|p| *p != prefix && p.starts_with(prefix))
 }
 
-/// `>(\w+)(\s+|$)` with a known, unshadowed prefix (or followed by whitespace); else `?`.
+/// `>(\w+)(\s+|$)` with a known prefix (glued when shadowed and alone); else `?`.
 pub fn parse<'a>(text: &'a str, prefixes: &[&'a str]) -> Option<Parsed<'a>> {
     if let Some(rest) = text.strip_prefix(HELP_PREFIX) {
         return Some(Parsed::Help {
@@ -47,10 +53,11 @@ pub fn parse<'a>(text: &'a str, prefixes: &[&'a str]) -> Option<Parsed<'a>> {
         return None;
     }
     let prefix = *prefixes.iter().find(|p| **p == word)?;
-    if !spaced && is_shadowing(prefix, prefixes) {
-        return None;
-    }
-    Some(Parsed::Mode { prefix, rest })
+    Some(Parsed::Mode {
+        prefix,
+        rest,
+        glued: !spaced && is_shadowing(prefix, prefixes),
+    })
 }
 
 /// `>l` (or `>le`) typed alone while it only waits for a space: the prefix it would enter.
@@ -69,26 +76,39 @@ mod tests {
     const P: &[&str] = &["b", "p", "l", "le", "i", "id", "gw"];
 
     fn m<'a>(prefix: &'a str, rest: &'a str) -> Option<Parsed<'a>> {
-        Some(Parsed::Mode { prefix, rest })
+        Some(Parsed::Mode {
+            prefix,
+            rest,
+            glued: false,
+        })
+    }
+
+    fn g(prefix: &str) -> Option<Parsed<'_>> {
+        Some(Parsed::Mode {
+            prefix,
+            rest: "",
+            glued: true,
+        })
     }
 
     #[test]
     fn engine_prefix_table() {
         let cases: &[(&str, Option<Parsed>)] = &[
             (">p", m("p", "")),
+            (">pl", None),
             (">p ", m("p", "")),
             (">p  commit", m("p", "commit")),
             (">pcommit", None),
             (">prompt", None),
-            // `>l` waits while `>le` exists; a space enters it.
-            (">l", None),
+            // `>l` enters at once while `>le` exists, glued: the next word char goes back.
+            (">l", g("l")),
             (">l ", m("l", "")),
             (">l term", m("l", "term")),
             (">le", m("le", "")),
             (">le x", m("le", "x")),
             // surface `>id` at once, default `>i` after a space
             (">id", m("id", "")),
-            (">i", None),
+            (">i", g("i")),
             (">i matrix", m("i", "matrix")),
             (">gw", m("gw", "")),
             (">x", None),
