@@ -849,9 +849,21 @@ pub fn notify_text(new: &[Pr]) -> (String, String) {
 pub fn notify_argv(os: &str, title: &str, body: &str) -> Vec<String> {
     match os {
         "macos" | "windows" => crate::fx::notify::notify_argv(os, title, body),
-        _ => ["notify-send", "-a", "magic", "-i", "github", title, body]
-            .map(String::from)
-            .to_vec(),
+        // critical: the notification stays until dismissed (mako, dunst, GNOME), so a PR to
+        // approve is not missed while away from the screen.
+        _ => [
+            "notify-send",
+            "-u",
+            "critical",
+            "-a",
+            "magic",
+            "-i",
+            "github",
+            title,
+            body,
+        ]
+        .map(String::from)
+        .to_vec(),
     }
 }
 

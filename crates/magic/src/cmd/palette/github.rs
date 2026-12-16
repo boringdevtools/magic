@@ -1,7 +1,7 @@
 //! `magic palette github status [--sync] [--notify] [--waybar|--json]`: PRs ready for your approval, from
 //! the cache the palette's `>pr` mode shares (`palette_core::github`). Syncs only when the cache
 //! is stale (5 min) or with `--sync`. Status-bar contract (`--waybar`): one JSON line on stdout,
-//! never an error there, exit 0.
+//! exit 0; an error shows as class `error` there and goes to stderr.
 
 use palette_core::github::{self as gh, Cache, Config, GhCli, Skip, n_prs, pr_ref};
 use palette_core::paths::Paths;
@@ -62,24 +62,33 @@ pub fn report(cfg: &Config, cache: Option<&Cache>, error: Option<String>) -> Rep
     }
 }
 
-/// The waybar line (no newline).
-pub fn waybar(r: &Report) -> String {
+/// Pull-request glyph (Nerd Font `nf-oct-git_pull_request`), shown in every state so an empty bar
+/// never hides a broken check.
+pub const GLYPH: &str = "\u{f407}";
+
+/// The waybar line (no newline). Classes: `pending` (glyph + count), `error` (glyph + `!`, nothing
+/// to count), `none` (glyph only).
+pub fn waybar(r: &Report, err: Option<&str>) -> String {
     let n = r.total();
-    if n == 0 {
-        return json!({"text": "", "class": "none", "tooltip": "No PRs to approve"}).to_string();
+    if n > 0 {
+        let refs: Vec<String> = r
+            .watches
+            .iter()
+            .flat_map(|(_, v)| v.iter().map(pr_ref))
+            .collect();
+        let mut tip = format!("{} to approve: {}", n_prs(n), refs.join(", "));
+        if let Some(e) = err {
+            tip.push_str(&format!("\nGitHub: {e}"));
+        }
+        return json!({"text": format!("{GLYPH} {n}"), "class": "pending", "tooltip": tip, "alt": "pending"})
+            .to_string();
     }
-    let refs: Vec<String> = r
-        .watches
-        .iter()
-        .flat_map(|(_, v)| v.iter().map(pr_ref))
-        .collect();
-    json!({
-        "text": "■",
-        "class": "pending",
-        "tooltip": format!("{} to approve: {}", n_prs(n), refs.join(", ")),
-        "alt": "pending",
-    })
-    .to_string()
+    if let Some(e) = err {
+        return json!({"text": format!("{GLYPH} !"), "class": "error", "tooltip": format!("GitHub: {e}"), "alt": "error"})
+            .to_string();
+    }
+    json!({"text": GLYPH, "class": "none", "tooltip": "No PRs to approve", "alt": "none"})
+        .to_string()
 }
 
 pub fn to_json(r: &Report) -> String {
@@ -164,7 +173,7 @@ fn finish(format: Format, r: &Report, config_error: Option<String>) -> i32 {
     }
     match format {
         Format::Waybar => {
-            println!("{}", waybar(r));
+            println!("{}", waybar(r, err.as_deref()));
             0
         }
         Format::Json => {
@@ -202,9 +211,17 @@ mod tests {
     #[test]
     fn waybar_contract() {
         let none = Report::default();
+        let v: serde_json::Value = serde_json::from_str(&waybar(&none, None)).unwrap();
         assert_eq!(
-            waybar(&none),
-            r#"{"class":"none","text":"","tooltip":"No PRs to approve"}"#
+            v,
+            json!({"text":GLYPH,"class":"none","alt":"none","tooltip":"No PRs to approve"})
+        );
+        // An error is visible, never an empty module.
+        let v: serde_json::Value =
+            serde_json::from_str(&waybar(&none, Some("gh: not logged in"))).unwrap();
+        assert_eq!(
+            v,
+            json!({"text":format!("{GLYPH} !"),"class":"error","alt":"error","tooltip":"GitHub: gh: not logged in"})
         );
         let r = Report {
             watches: vec![
@@ -213,11 +230,20 @@ mod tests {
             ],
             ..Default::default()
         };
-        let v: serde_json::Value = serde_json::from_str(&waybar(&r)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&waybar(&r, None)).unwrap();
         assert_eq!(
             v,
-            json!({"text":"■","class":"pending","alt":"pending",
+            json!({"text":format!("{GLYPH} 3"),"class":"pending","alt":"pending",
                 "tooltip":"3 PRs to approve: o/a#1, o/b#2, o/c#3"})
+        );
+        // PRs to approve win over an error; the error stays in the tooltip.
+        let v: serde_json::Value = serde_json::from_str(&waybar(&r, Some("o/x: 404"))).unwrap();
+        assert_eq!(v["class"], "pending");
+        assert!(
+            v["tooltip"]
+                .as_str()
+                .unwrap()
+                .ends_with("\nGitHub: o/x: 404")
         );
         let j: serde_json::Value = serde_json::from_str(&to_json(&r)).unwrap();
         assert_eq!(j["total"], 3);
