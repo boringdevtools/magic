@@ -218,6 +218,8 @@ fn github_status_notifies_once_per_pr() {
         l.contains("1 PR ready to approve") && l.contains("o/a#1 PR 1"),
         "{l}"
     );
+    // Stays on screen until dismissed.
+    assert!(l.starts_with("-u critical "), "{l}");
     // Again: once per PR.
     run(&["--notify"]);
     assert_eq!(fs::read_to_string(&log).unwrap().lines().count(), 1);
