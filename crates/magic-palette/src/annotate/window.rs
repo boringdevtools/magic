@@ -57,6 +57,14 @@ impl App {
             .with_surface_size(size)
             .with_resizable(true);
         let window: Arc<dyn Window> = Arc::from(el.create_window(attrs)?);
+        // The bar is drawn at the window scale: grow by its extra height so the image stays 1:1.
+        let scale = window.scale_factor();
+        if scale > 1.0 {
+            let bar = (BAR_H as f64 * scale).ceil() as u32;
+            let _ = window.request_surface_size(
+                PhysicalSize::new(self.ed.base.width(), self.ed.base.height() + bar).into(),
+            );
+        }
         let ctx = softbuffer::Context::new(window.clone()).map_err(|e| anyhow!("{e}"))?;
         let surface = softbuffer::Surface::new(&ctx, window.clone()).map_err(|e| anyhow!("{e}"))?;
         window.focus_window();
