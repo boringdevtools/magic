@@ -139,6 +139,9 @@ struct ModeLevel {
     slot: Slot,
     /// Submit modes: the text the slot answers.
     answered: Option<String>,
+    /// Entered by a shadowed prefix typed alone (`>l` beside `>le`): until a space starts the
+    /// filter, a typed character goes back to the main search as `>l<char>`.
+    glued: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -590,9 +593,16 @@ impl Engine {
             let prefixes = self.prefixes();
             let refs: Vec<&str> = prefixes.iter().map(String::as_str).collect();
             match prefix::parse(&self.text, &refs) {
-                Some(Parsed::Mode { prefix, rest }) => {
+                Some(Parsed::Mode {
+                    prefix,
+                    rest,
+                    glued,
+                }) => {
                     let (p, r) = (prefix.to_string(), rest.to_string());
                     self.enter_prefix(&p, &r);
+                    if let Level::Mode(l) = &mut self.level {
+                        l.glued = glued;
+                    }
                     return;
                 }
                 Some(Parsed::Help { rest }) => {
@@ -602,6 +612,9 @@ impl Engine {
                 }
                 None => {}
             }
+        }
+        if self.unglue() {
+            return;
         }
         self.selected = 0;
         self.offset = 0;
@@ -868,6 +881,32 @@ impl Engine {
         }
     }
 
+    /// A glued mode (see `ModeLevel::glued`): a leading space keeps it (the filter starts), any
+    /// other text goes back to the main search as `>prefix<text>`. Returns whether it left.
+    fn unglue(&mut self) -> bool {
+        let Level::Mode(l) = &mut self.level else {
+            return false;
+        };
+        if !l.glued || self.text.is_empty() {
+            return false;
+        }
+        l.glued = false;
+        if self.text.starts_with(char::is_whitespace) {
+            return false;
+        }
+        let p = match &l.tool {
+            Some(t) => t.prefix.clone(),
+            None => self.modes[l.mode].meta().prefix.clone(),
+        };
+        let typed = format!("{MODE_MARK}{p}{}", self.text);
+        self.back();
+        if !matches!(self.level, Level::Main) {
+            return false;
+        }
+        self.set_text(&typed);
+        true
+    }
+
     /// Backspace on an empty input: leave the mode and give its prefix back (REF). A child list
     /// steps back out instead; choices give nothing back.
     fn leave_with_prefix(&mut self) {
@@ -917,6 +956,7 @@ impl Engine {
             choices: None,
             slot: Slot::default(),
             answered: None,
+            glued: false,
         }));
         self.set_text_quiet(rest.trim_start());
         let meta = self.modes[mode].meta().clone();
@@ -950,6 +990,7 @@ impl Engine {
             choices: Some(title),
             slot: Slot::fixed(items),
             answered: None,
+            glued: false,
         }));
         self.set_text_quiet("");
     }
@@ -1762,6 +1803,7 @@ impl Engine {
                     choices: None,
                     slot: Slot::default(),
                     answered: None,
+                    glued: false,
                 }));
             }
         }
