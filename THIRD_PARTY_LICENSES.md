@@ -522,7 +522,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | smithay-client-toolkit | 0.21.1 | MIT | yes | no | https://github.com/smithay/client-toolkit |
 | cargo | smol_str | 0.3.7 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/rust-analyzer/tree/master/lib/smol_str |
 | cargo | socket2 | 0.6.5 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/socket2 |
-| cargo | softbuffer | 0.4.8 | MIT OR Apache-2.0 | no | no | https://github.com/rust-windowing/softbuffer |
+| cargo | softbuffer | 0.4.8 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-windowing/softbuffer |
 | cargo | softbuffer_window_renderer | 0.10.0 | MIT OR Apache-2.0 | no | no | https://github.com/dioxuslabs/anyrender |
 | cargo | stable_deref_trait | 1.2.1 | MIT OR Apache-2.0 | no | no | https://github.com/storyyeller/stable_deref_trait |
 | cargo | stacker | 0.1.25 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/stacker |
