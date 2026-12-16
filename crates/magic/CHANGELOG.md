@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.18](https://github.com/boringdevtools/magic/compare/v0.1.17...v0.1.18) - 2026-12-16
+
+### Added
+
+- *(palette)* waybar PR indicator always visible, with count and error state ([#55](https://github.com/boringdevtools/magic/pull/55))
+- *(palette)* hibernate in the system mode (>z) ([#53](https://github.com/boringdevtools/magic/pull/53))
+
 ## [0.1.17](https://github.com/boringdevtools/magic/compare/v0.1.16...v0.1.17) - 2026-12-15
 
 ### Added
