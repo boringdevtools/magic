@@ -213,91 +213,117 @@ mod smoke {
     #[path = "e2e.rs"]
     mod e2e;
 
+    /// `magic-palette annotate` window (`-E 'test(/e2e_annotate/)'`).
+    #[cfg(target_os = "linux")]
+    #[path = "annotate.rs"]
+    mod annotate;
+
     /// E3.1 / E3.2: the built-in editor toplevel (`-E 'test(/toplevel_layer|toplevel_winit/)'`).
     #[path = "toplevel.rs"]
     mod toplevel;
+
+    #[cfg(target_os = "linux")]
+    /// A long-lived virtual pointer (zwlr_virtual_pointer_v1): headless sway has no pointer
+    /// device, and per-call tools (wlrctl) race the client's wl_pointer bind.
+    pub mod vptr {
+        use smithay_client_toolkit::reexports::client::{
+            Connection, Dispatch, EventQueue, QueueHandle,
+            globals::{GlobalListContents, registry_queue_init},
+            protocol::{wl_pointer::ButtonState, wl_registry::WlRegistry, wl_seat::WlSeat},
+        };
+        use smithay_client_toolkit::reexports::protocols_wlr::virtual_pointer::v1::client::{
+            zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
+            zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
+        };
+
+        pub struct S;
+        impl Dispatch<WlRegistry, GlobalListContents> for S {
+            fn event(
+                _: &mut S,
+                _: &WlRegistry,
+                _: <WlRegistry as smithay_client_toolkit::reexports::client::Proxy>::Event,
+                _: &GlobalListContents,
+                _: &Connection,
+                _: &QueueHandle<S>,
+            ) {
+            }
+        }
+        impl Dispatch<WlSeat, ()> for S {
+            fn event(
+                _: &mut S,
+                _: &WlSeat,
+                _: <WlSeat as smithay_client_toolkit::reexports::client::Proxy>::Event,
+                _: &(),
+                _: &Connection,
+                _: &QueueHandle<S>,
+            ) {
+            }
+        }
+        smithay_client_toolkit::reexports::client::delegate_noop!(S: ignore ZwlrVirtualPointerManagerV1);
+        smithay_client_toolkit::reexports::client::delegate_noop!(S: ignore ZwlrVirtualPointerV1);
+
+        pub struct VPtr {
+            q: EventQueue<S>,
+            p: ZwlrVirtualPointerV1,
+            t: u32,
+        }
+
+        impl VPtr {
+            pub fn new(socket: &std::path::Path) -> VPtr {
+                let conn = Connection::from_socket(
+                    std::os::unix::net::UnixStream::connect(socket).unwrap(),
+                )
+                .unwrap();
+                let (globals, mut q) = registry_queue_init::<S>(&conn).unwrap();
+                let qh = q.handle();
+                let seat: WlSeat = globals.bind(&qh, 1..=7, ()).unwrap();
+                let m: ZwlrVirtualPointerManagerV1 = globals.bind(&qh, 1..=2, ()).unwrap();
+                let p = m.create_virtual_pointer(Some(&seat), &qh, ());
+                q.roundtrip(&mut S).unwrap();
+                VPtr { q, p, t: 0 }
+            }
+
+            fn sync(&mut self) {
+                self.p.frame();
+                self.q.roundtrip(&mut S).unwrap();
+            }
+
+            pub fn click(&mut self, x: u32, y: u32) {
+                self.t += 10;
+                self.p.motion_absolute(self.t, x, y, 1920, 1080);
+                self.sync();
+                self.p.button(self.t, 0x110, ButtonState::Pressed);
+                self.sync();
+                self.p.button(self.t + 5, 0x110, ButtonState::Released);
+                self.sync();
+            }
+            /// Move to `(x, y)` on the 1920x1080 output.
+            pub fn move_to(&mut self, x: u32, y: u32) {
+                self.t += 10;
+                self.p.motion_absolute(self.t, x, y, 1920, 1080);
+                self.sync();
+            }
+
+            /// Press (`true`) or release the left button.
+            pub fn left(&mut self, pressed: bool) {
+                self.t += 10;
+                let st = if pressed {
+                    ButtonState::Pressed
+                } else {
+                    ButtonState::Released
+                };
+                self.p.button(self.t, 0x110, st);
+                self.sync();
+            }
+        }
+    }
 
     #[cfg(target_os = "linux")]
     mod layer {
         use super::*;
         use magic_palette::shell::layer::LayerShell;
 
-        /// A long-lived virtual pointer (zwlr_virtual_pointer_v1): headless sway has no pointer
-        /// device, and per-call tools (wlrctl) race the client's wl_pointer bind.
-        mod vptr {
-            use smithay_client_toolkit::reexports::client::{
-                Connection, Dispatch, EventQueue, QueueHandle,
-                globals::{GlobalListContents, registry_queue_init},
-                protocol::{wl_pointer::ButtonState, wl_registry::WlRegistry, wl_seat::WlSeat},
-            };
-            use smithay_client_toolkit::reexports::protocols_wlr::virtual_pointer::v1::client::{
-                zwlr_virtual_pointer_manager_v1::ZwlrVirtualPointerManagerV1,
-                zwlr_virtual_pointer_v1::ZwlrVirtualPointerV1,
-            };
-
-            pub struct S;
-            impl Dispatch<WlRegistry, GlobalListContents> for S {
-                fn event(
-                    _: &mut S,
-                    _: &WlRegistry,
-                    _: <WlRegistry as smithay_client_toolkit::reexports::client::Proxy>::Event,
-                    _: &GlobalListContents,
-                    _: &Connection,
-                    _: &QueueHandle<S>,
-                ) {
-                }
-            }
-            impl Dispatch<WlSeat, ()> for S {
-                fn event(
-                    _: &mut S,
-                    _: &WlSeat,
-                    _: <WlSeat as smithay_client_toolkit::reexports::client::Proxy>::Event,
-                    _: &(),
-                    _: &Connection,
-                    _: &QueueHandle<S>,
-                ) {
-                }
-            }
-            smithay_client_toolkit::reexports::client::delegate_noop!(S: ignore ZwlrVirtualPointerManagerV1);
-            smithay_client_toolkit::reexports::client::delegate_noop!(S: ignore ZwlrVirtualPointerV1);
-
-            pub struct VPtr {
-                q: EventQueue<S>,
-                p: ZwlrVirtualPointerV1,
-                t: u32,
-            }
-
-            impl VPtr {
-                pub fn new(socket: &std::path::Path) -> VPtr {
-                    let conn = Connection::from_socket(
-                        std::os::unix::net::UnixStream::connect(socket).unwrap(),
-                    )
-                    .unwrap();
-                    let (globals, mut q) = registry_queue_init::<S>(&conn).unwrap();
-                    let qh = q.handle();
-                    let seat: WlSeat = globals.bind(&qh, 1..=7, ()).unwrap();
-                    let m: ZwlrVirtualPointerManagerV1 = globals.bind(&qh, 1..=2, ()).unwrap();
-                    let p = m.create_virtual_pointer(Some(&seat), &qh, ());
-                    q.roundtrip(&mut S).unwrap();
-                    VPtr { q, p, t: 0 }
-                }
-
-                fn sync(&mut self) {
-                    self.p.frame();
-                    self.q.roundtrip(&mut S).unwrap();
-                }
-
-                pub fn click(&mut self, x: u32, y: u32) {
-                    self.t += 10;
-                    self.p.motion_absolute(self.t, x, y, 1920, 1080);
-                    self.sync();
-                    self.p.button(self.t, 0x110, ButtonState::Pressed);
-                    self.sync();
-                    self.p.button(self.t + 5, 0x110, ButtonState::Released);
-                    self.sync();
-                }
-            }
-        }
+        use super::vptr;
 
         fn keys(events: &[ShellEvent]) -> Vec<String> {
             events

@@ -2,6 +2,7 @@
 //! `main.rs` is a thin argv switch; everything lives here so `tests/*.rs` can reach it.
 //! Plan: docs/plans/palette-3-plan.md. Module list frozen after M0.
 
+pub mod annotate;
 pub mod app;
 pub mod daemon;
 pub mod editor_host;

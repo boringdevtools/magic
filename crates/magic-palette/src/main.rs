@@ -1,5 +1,5 @@
 //! `magic-palette`: `daemon` | `query …` | `--plugin <name>` | `chrome-extension://…` (native host)
-//! | `--mock …` (offline demo, `src/mock`).
+//! | `--mock …` (offline demo, `src/mock`) | `annotate …` (screenshot editor, `src/annotate`).
 //! Owner: T1.7 (argv dispatch bodies), T4.9 (native host).
 
 use std::process::ExitCode;
@@ -7,6 +7,7 @@ use std::process::ExitCode;
 const USAGE: &str =
     "usage: magic-palette daemon [--debug] | query [--mode m] [--json] [--plugins[=all]] <text> | --plugin <name> | chrome-extension://<id>/
        magic-palette --mock [--theme <name>] [--script <file>] [--keep] [--debug]   (offline demo)
+       magic-palette annotate --in <png> --out <png> [--colors …] [--color N] [--tool rect|arrow] [--width px] [--action copy|save|both]
 Normally started by `magic palette toggle`.";
 
 /// What argv asks for.
@@ -24,6 +25,7 @@ enum Run {
         text: String,
     },
     Mock(magic_palette::mock::Options),
+    Annotate(Vec<String>),
     Help,
 }
 
@@ -45,6 +47,7 @@ fn parse(args: &[String]) -> Result<Run, String> {
                 text,
             })
         }
+        [a, rest @ ..] if a == "annotate" => Ok(Run::Annotate(rest.to_vec())),
         [p, name] if p == "--plugin" => Ok(Run::Plugin(name.clone())),
         [m, rest @ ..] if m == "--mock" || m == "demo" => {
             magic_palette::mock::parse_args(rest).map(Run::Mock)
@@ -96,6 +99,7 @@ fn main() -> ExitCode {
             &text,
         )),
         Ok(Run::Mock(o)) => exit(magic_palette::mock::run(o)),
+        Ok(Run::Annotate(a)) => exit(magic_palette::annotate::run(&a)),
         Ok(Run::NativeHost(origin)) => exit(palette_kaihuman::native_host::run(&origin)),
         Err(e) => {
             eprintln!("magic-palette: {e}\n{USAGE}");
@@ -116,6 +120,10 @@ mod tests {
     fn argv() {
         assert_eq!(p(&["daemon"]), Ok(Run::Daemon { debug: false }));
         assert_eq!(p(&["daemon", "--debug"]), Ok(Run::Daemon { debug: true }));
+        assert_eq!(
+            p(&["annotate", "--in", "a"]),
+            Ok(Run::Annotate(vec!["--in".into(), "a".into()]))
+        );
         assert_eq!(
             p(&["--plugin", "kaihuman"]),
             Ok(Run::Plugin("kaihuman".into()))
