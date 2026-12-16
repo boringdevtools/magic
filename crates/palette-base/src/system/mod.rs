@@ -1,5 +1,6 @@
-//! Built-in mode: system (F5, `z`): lock, suspend, log out, reboot, power off and power
-//! profiles. A row exists only when its tool does; reboot and power off carry `confirm`
+//! Built-in mode: system (F5, `z`): lock, suspend, hibernate, log out, reboot, power off and
+//! power profiles. A row exists only when its tool does (hibernate also needs `disk` in
+//! `/sys/power/state`); hibernate, log out, reboot and power off carry `confirm`
 //! (the engine asks first). Log out: `uwsm stop`, else the compositor's exit, else
 //! `loginctl terminate-session`.
 
@@ -37,6 +38,11 @@ pub fn profile_set_argv(p: &str) -> Vec<String> {
     v(&["powerprofilesctl", "set", p])
 }
 
+/// `/sys/power/state` lists the sleep states the kernel supports; `disk` = hibernation.
+pub fn can_hibernate(state: &str) -> bool {
+    state.split_whitespace().any(|w| w == "disk")
+}
+
 /// What can run (injected by tests).
 pub struct Env<'a> {
     pub have: &'a dyn Fn(&str) -> bool,
@@ -44,6 +50,8 @@ pub struct Env<'a> {
     pub sway: bool,
     pub uwsm_active: bool,
     pub session_id: Option<String>,
+    /// The kernel can hibernate: `/sys/power/state` lists `disk`.
+    pub hibernate: bool,
 }
 
 fn logout_argv(e: &Env) -> Option<Vec<String>> {
@@ -93,6 +101,15 @@ pub fn rows(e: &Env, profiles: &[String], active: Option<&str>) -> Vec<(Item, Ve
             v(&["systemctl", "suspend"]),
             None,
         );
+        if e.hibernate {
+            add(
+                "hibernate",
+                "Hibernate",
+                "Save the session to disk and power off",
+                v(&["systemctl", "hibernate"]),
+                Some("Hibernate now?"),
+            );
+        }
     }
     if let Some(a) = logout_argv(e) {
         add(
@@ -162,6 +179,7 @@ fn current_env_rows() -> Vec<(Item, Vec<String>)> {
         session_id: std::env::var("XDG_SESSION_ID")
             .ok()
             .filter(|s| !s.is_empty()),
+        hibernate: can_hibernate(&std::fs::read_to_string("/sys/power/state").unwrap_or_default()),
     };
     let (profiles, active) = if on_path("powerprofilesctl") {
         std::process::Command::new("powerprofilesctl")
@@ -228,6 +246,7 @@ mod tests {
             sway: false,
             uwsm_active: false,
             session_id: Some("3".into()),
+            hibernate: true,
         }
     }
 
@@ -247,6 +266,7 @@ mod tests {
             [
                 "lock",
                 "suspend",
+                "hibernate",
                 "logout",
                 "reboot",
                 "poweroff",
@@ -256,13 +276,13 @@ mod tests {
         );
         let logout = r.iter().find(|(i, _)| i.id == "logout").unwrap();
         assert_eq!(logout.1, ["hyprctl", "dispatch", "exit"]);
-        assert_eq!(r[5].0.badge.as_ref().unwrap().text, "active");
+        assert_eq!(r[6].0.badge.as_ref().unwrap().text, "active");
     }
 
     #[test]
     fn poweroff_has_confirm() {
         let r = rows(&env(&all), &[], None);
-        for id in ["reboot", "poweroff", "logout"] {
+        for id in ["hibernate", "reboot", "poweroff", "logout"] {
             let (i, _) = r.iter().find(|(i, _)| i.id == id).unwrap();
             assert!(i.confirm.is_some(), "{id}");
         }
@@ -286,6 +306,16 @@ mod tests {
         let (p, a) = parse_profiles(out);
         assert_eq!(p, ["balanced", "performance"]);
         assert_eq!(a.as_deref(), Some("balanced"));
+    }
+
+    #[test]
+    fn hibernate_needs_disk_state() {
+        assert!(can_hibernate("freeze mem disk\n"));
+        assert!(!can_hibernate("freeze mem\n"));
+        assert!(!can_hibernate(""));
+        let mut e = env(&all);
+        e.hibernate = false;
+        assert!(!ids(&rows(&e, &[], None)).contains(&"hibernate"));
     }
 
     #[test]
