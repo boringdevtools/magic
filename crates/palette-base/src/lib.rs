@@ -13,6 +13,7 @@ pub mod find;
 pub mod github;
 pub mod network;
 pub mod plugins;
+pub mod shot;
 pub mod system;
 pub mod tools;
 pub mod tools_magic;
@@ -47,6 +48,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("repos", "eee"),
     ("env", "ee"),
     ("github", "pr"),
+    ("shot", "ss"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -256,6 +258,20 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         },
         github::new,
     );
+    // Lane SHOT: `magic shot` rows (`ss`).
+    add(
+        ModeMeta {
+            main: true,
+            recents: false,
+            ..meta(
+                "shot",
+                "ss",
+                "Screenshot",
+                "Capture: Enter edits, Alt+Enter skips the editor",
+            )
+        },
+        shot::new,
+    );
 }
 
 /// `palette.toml: quicklink ...` lines for the invalid `[[quicklink]]` urls.
@@ -319,11 +335,12 @@ mod tests {
             "repos",
             "env",
             "github",
+            "shot",
             "runner",
         ];
         if cfg!(target_os = "linux") {
             want.insert(7, "wifi");
-            want.insert(want.len() - 6, "network");
+            want.insert(want.len() - 7, "network");
         }
         assert_eq!(ids, want);
         let paths = Paths::from(&Env::default());
