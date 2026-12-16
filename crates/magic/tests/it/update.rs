@@ -108,3 +108,30 @@ fn up_to_date_with_palette_does_nothing() {
         b"OLD"
     );
 }
+
+#[test]
+fn update_links_with_the_new_binary() {
+    // The old process knows only its own alias list, so the new binary must make the links.
+    let d = install_copy();
+    let new = b"#!/bin/sh\n[ \"$1 $2\" = \"update --link\" ] && touch \"$(dirname \"$0\")/linked-by-new\"\n";
+    let url = serve(targz(&[("magic", new), ("magic-palette", b"PAL")]));
+    let o = run_update(d.path(), &url);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    assert!(d.path().join("linked-by-new").exists(), "{err}");
+}
+
+#[test]
+fn link_flag_creates_every_alias() {
+    let d = install_copy();
+    let o = Command::new(d.path().join("magic"))
+        .args(["update", "--link"])
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert!(o.status.success(), "{err}");
+    for a in ["ee", "shot", "cg"] {
+        assert!(d.path().join(a).exists(), "{a}: {err}");
+    }
+    assert!(err.contains("cg"), "{err}");
+}

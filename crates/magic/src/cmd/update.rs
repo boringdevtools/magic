@@ -33,6 +33,9 @@ struct Args {
     /// Refresh the cached latest version quietly (used by the update hint)
     #[arg(long, hide = true)]
     refresh_cache: bool,
+    /// Create missing alias symlinks beside this binary (run by `update` with the new binary)
+    #[arg(long, hide = true)]
+    link: bool,
 }
 
 // ---------- pure helpers ----------
@@ -331,6 +334,15 @@ pub fn run(args: Vec<String>) -> Result<()> {
         .unwrap_or_else(|e| e.exit());
     let current = env!("CARGO_PKG_VERSION");
 
+    if a.link {
+        let exe = std::env::current_exe().context("locate the running magic binary")?;
+        let made = refresh_links(exe.parent().context("magic binary has no directory")?);
+        if !made.is_empty() {
+            eprintln!("linked: {}", made.join(" "));
+        }
+        return Ok(());
+    }
+
     if a.refresh_cache {
         if let Ok(tag) = latest_tag(&agent(5)) {
             let mut c = read_cache().unwrap_or_default();
@@ -422,14 +434,22 @@ pub fn run(args: Vec<String>) -> Result<()> {
     let bin = extract_file(&archive, "magic")?.context("release archive has no `magic` binary")?;
     let palette = extract_file(&archive, "magic-palette")?;
     replace_binary(&exe, &bin)?;
-    let made = refresh_links(&dir);
     eprintln!(
         "updated magic {current} -> {} ({})",
         tag.trim_start_matches('v'),
         exe.display()
     );
-    if !made.is_empty() {
-        eprintln!("linked: {}", made.join(" "));
+    // Aliases added in the new release are only known to the new binary: let it link them.
+    let linked = std::process::Command::new(&exe)
+        .args(["update", "--link"])
+        .stdin(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if !linked {
+        let made = refresh_links(&dir);
+        if !made.is_empty() {
+            eprintln!("linked: {}", made.join(" "));
+        }
     }
     if let Some(pal) = palette {
         replace_binary(&dir.join("magic-palette"), &pal)?;
