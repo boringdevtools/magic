@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.23](https://github.com/boringdevtools/magic/compare/v0.1.22...v0.1.23) - 2026-12-16
+
+### Added
+
+- *(palette)* enter a shadowed prefix at once (>p lists prompts) ([#65](https://github.com/boringdevtools/magic/pull/65))
+
 ## [0.1.22](https://github.com/boringdevtools/magic/compare/v0.1.21...v0.1.22) - 2026-12-16
 
 ### Fixed
