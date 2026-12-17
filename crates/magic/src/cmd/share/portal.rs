@@ -61,6 +61,28 @@ fn first(streams: &[Stream]) -> Result<Stream, ashpd::Error> {
     streams.first().cloned().ok_or(ashpd::Error::NoResponse)
 }
 
+/// Why a portal session failed, for the grim fallback decision.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Failure {
+    /// The user (or a dead picker) cancelled the request.
+    Cancelled,
+    /// No portal, no backend, bus error, anything else.
+    Unavailable,
+}
+
+pub fn portal_failure(e: &ashpd::Error) -> Failure {
+    match e {
+        ashpd::Error::Response(ashpd::desktop::ResponseError::Cancelled) => Failure::Cancelled,
+        _ => Failure::Unavailable,
+    }
+}
+
+/// Classifies an `open` error through the anyhow chain (no text matching).
+pub fn failure_of(e: &anyhow::Error) -> Failure {
+    e.downcast_ref::<ashpd::Error>()
+        .map_or(Failure::Unavailable, portal_failure)
+}
+
 pub fn open(monitor: bool, window: bool, control: bool) -> Result<Cast> {
     let rt = Arc::new(
         tokio::runtime::Builder::new_current_thread()
@@ -201,5 +223,34 @@ impl Inject for Input {
                 Ok::<_, ashpd::Error>(())
             })
             .context("RemoteDesktop input")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ashpd::desktop::ResponseError;
+
+    #[test]
+    fn failures() {
+        assert_eq!(
+            portal_failure(&ashpd::Error::Response(ResponseError::Cancelled)),
+            Failure::Cancelled
+        );
+        for e in [
+            ashpd::Error::Response(ResponseError::Other),
+            ashpd::Error::NoResponse,
+            ashpd::Error::Zbus(zbus_err()),
+        ] {
+            assert_eq!(portal_failure(&e), Failure::Unavailable);
+        }
+        let chained = anyhow::Error::new(ashpd::Error::Response(ResponseError::Cancelled))
+            .context("ScreenCast failed");
+        assert_eq!(failure_of(&chained), Failure::Cancelled);
+        assert_eq!(failure_of(&anyhow::anyhow!("other")), Failure::Unavailable);
+    }
+
+    fn zbus_err() -> ashpd::zbus::Error {
+        ashpd::zbus::Error::Failure("no bus".into())
     }
 }
