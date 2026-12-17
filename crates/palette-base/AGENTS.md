@@ -29,3 +29,4 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
 - Lane SEARCH: `find/` (id `find`, prefix `gr`; `walk.rs` pure walker/matcher/sniff), `tools_magic/` (`repos` `eee`, `env` `ee`; run the `magic` binary, never link it; `find_magic()` shared).
 - Lane WORKSPACES: `workspaces/` (`ws`), `plugins/` (`pl`, toggles via `palette_core::manage`, then restarts the daemon).
 - Lane GITHUB: `github.rs` (`pr`): rows, preview and actions only; config, `gh`, cache and rules live in `palette_core::github` (shared with `magic palette github status`).
+- Lane POWER: `tools_magic/power.rs` (`pp`): power profiles through `magic pp list|status|<profile>`.
