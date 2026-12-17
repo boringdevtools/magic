@@ -578,6 +578,10 @@ pub struct PortalFacts {
     pub unit: Option<UnitShow>,
     pub sources: Option<u32>,
     pub backend_on_bus: bool,
+    /// Backend is D-Bus activatable (or its .service exists), so idle absence is fine.
+    pub backend_activatable: bool,
+    pub hypr_session_unit: bool,
+    pub omarchy_start: bool,
     /// `custom_picker_binary` and whether it is on PATH / exists.
     pub picker: Option<(String, bool)>,
     pub remote_desktop_pref: bool,
@@ -585,8 +589,15 @@ pub struct PortalFacts {
     pub have_busctl: bool,
 }
 
-const SESSION_FIX: &str =
-    "run omarchy-session-start, or: systemctl --user start hyprland-session.target";
+fn session_fix(f: &PortalFacts) -> &'static str {
+    if f.hypr_session_unit {
+        "systemctl --user start hyprland-session.target"
+    } else if f.omarchy_start {
+        "run omarchy-session-start"
+    } else {
+        "launch Hyprland via uwsm, or use Hyprland >= 0.57"
+    }
+}
 
 /// Rows (status, message, fix) for the Hyprland screen-share portal chain.
 pub fn share_portal_lines(f: &PortalFacts, pm: Pm) -> Vec<(Status, String, String)> {
@@ -604,18 +615,16 @@ pub fn share_portal_lines(f: &PortalFacts, pm: Pm) -> Vec<(Status, String, Strin
         cause_known = true;
         v.push(warn(
             "graphical-session.target is inactive but xdg-desktop-portal requires it (screen-share portal will not start)",
-            SESSION_FIX,
+            session_fix(f),
         ));
     } else if f.target_active {
         v.push(ok("graphical-session.target active"));
-    } else {
-        v.push(warn("graphical-session.target is inactive", SESSION_FIX));
     }
-    if let Some(u) = f
-        .unit
-        .as_ref()
-        .filter(|u| !cause_known && (u.active == "failed" || u.active == "inactive"))
-    {
+    if let Some(u) = f.unit.as_ref().filter(|u| {
+        !cause_known
+            && (u.active == "failed"
+                || (u.active == "inactive" && !matches!(u.result.as_str(), "" | "success")))
+    }) {
         let r = if u.result.is_empty() { "-" } else { &u.result };
         v.push(warn(
             &format!("xdg-desktop-portal.service {} (Result={r})", u.active),
@@ -625,15 +634,21 @@ pub fn share_portal_lines(f: &PortalFacts, pm: Pm) -> Vec<(Status, String, Strin
     if !f.have_busctl {
         v.push(warn("busctl not found: portal backend checks skipped", ""));
     } else if !cause_known {
+        let unit_failed = f.unit.as_ref().is_some_and(|u| u.active == "failed");
+        let backend_ok = f.backend_on_bus || (f.backend_activatable && !unit_failed);
         if f.backend_on_bus {
             v.push(ok("xdg-desktop-portal-hyprland on the session bus"));
+        } else if backend_ok {
+            v.push(ok(
+                "xdg-desktop-portal-hyprland starts on demand (D-Bus activation)",
+            ));
         } else {
             v.push(warn(
                 "xdg-desktop-portal-hyprland not on the session bus (ScreenCast has no backend)",
                 "systemctl --user restart xdg-desktop-portal-hyprland.service xdg-desktop-portal.service",
             ));
         }
-        if let Some(s) = f.sources.filter(|_| f.backend_on_bus) {
+        if let Some(s) = f.sources.filter(|_| backend_ok) {
             if s & 2 == 0 {
                 v.push(warn(
                     &format!("ScreenCast offers no window source (AvailableSourceTypes={s})"),
@@ -672,6 +687,9 @@ pub fn have_bin(name: &str) -> bool {
 /// First warning of the portal rows (for the `share` fallback message).
 #[cfg(all(target_os = "linux", feature = "portal"))]
 pub fn first_portal_warn() -> Option<String> {
+    if Wm::detect() != Some(Wm::Hypr) {
+        return None;
+    }
     let have = |b: &str| which(b).is_some();
     share_portal_lines(&portal_facts(&have), detect_pm(std::env::consts::OS, ""))
         .into_iter()
@@ -758,6 +776,13 @@ fn portal_facts(have: &dyn Fn(&str) -> bool) -> PortalFacts {
         backend_on_bus: have_busctl
             && bus(&["list", "--acquired"])
                 .is_some_and(|t| has_bus_name(&t, "org.freedesktop.impl.portal.desktop.hyprland")),
+        backend_activatable: have_busctl
+            && (bus(&["list", "--activatable"]).is_some_and(|t| {
+                has_bus_name(&t, "org.freedesktop.impl.portal.desktop.hyprland")
+            }) || std::fs::metadata("/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprland.service").is_ok()),
+        hypr_session_unit: have_systemctl
+            && sd(&["cat", "hyprland-session.target"]).is_some(),
+        omarchy_start: have("omarchy-session-start"),
         picker,
         remote_desktop_pref: remote_desktop_pref(&read(
             ".config/xdg-desktop-portal/hyprland-portals.conf",
@@ -1060,6 +1085,9 @@ mod tests {
             )),
             sources: Some(7),
             backend_on_bus: true,
+            backend_activatable: false,
+            hypr_session_unit: false,
+            omarchy_start: false,
             picker: None,
             remote_desktop_pref: false,
             have_systemctl: true,
@@ -1124,10 +1152,56 @@ mod tests {
         let l = share_portal_lines(&f, Pm::Dnf);
         assert_eq!(l.len(), 1, "one cause, no repeated ScreenCast row: {l:?}");
         assert!(l[0].1.contains("graphical-session.target"));
+        assert!(l[0].2.contains("uwsm"));
+        // idle portal unit is normal; only failed (or non-success result) warns
+        let mut f = good();
+        f.unit = Some(parse_show(
+            "Requisite=graphical-session.target\nActiveState=inactive\nResult=success",
+        ));
         assert!(
-            l[0].2
-                .contains("systemctl --user start hyprland-session.target")
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .all(|r| r.0 == Status::Ok)
         );
+        f.unit = Some(parse_show("ActiveState=inactive\nResult=exit-code"));
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.1.contains("xdg-desktop-portal.service"))
+        );
+        // D-Bus activatable backend is fine and sources are still checked
+        let mut f = good();
+        f.backend_on_bus = false;
+        f.backend_activatable = true;
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .all(|r| r.0 == Status::Ok)
+        );
+        f.sources = Some(1);
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.1.contains("no window source"))
+        );
+        // target inactive without Requisite: no warning
+        let mut f = good();
+        f.target_active = false;
+        f.unit = Some(parse_show("ActiveState=active\nResult=success"));
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .all(|r| r.0 == Status::Ok)
+        );
+        // fix text variants
+        let mut f = good();
+        f.target_active = false;
+        let fix = |f: &PortalFacts| share_portal_lines(f, Pm::Dnf)[0].2.clone();
+        assert!(fix(&f).contains("uwsm") && fix(&f).contains("0.57"));
+        f.omarchy_start = true;
+        assert!(fix(&f).contains("omarchy-session-start"));
+        f.hypr_session_unit = true;
+        assert!(fix(&f).contains("systemctl --user start hyprland-session.target"));
         let mut f = good();
         f.sources = Some(1);
         assert!(
