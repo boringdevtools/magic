@@ -49,6 +49,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("env", "ee"),
     ("github", "pr"),
     ("shot", "ss"),
+    ("power", "pp"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -272,6 +273,20 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         },
         shot::new,
     );
+    // Lane POWER: power profiles via `magic pp` (`pp`).
+    add(
+        ModeMeta {
+            // Fixed order: saver, balanced, performance.
+            recents: false,
+            ..meta(
+                "power",
+                "pp",
+                "Power profile",
+                "Switch power saver, balanced, performance",
+            )
+        },
+        tools_magic::power::new,
+    );
 }
 
 /// `palette.toml: quicklink ...` lines for the invalid `[[quicklink]]` urls.
@@ -336,11 +351,12 @@ mod tests {
             "env",
             "github",
             "shot",
+            "power",
             "runner",
         ];
         if cfg!(target_os = "linux") {
             want.insert(7, "wifi");
-            want.insert(want.len() - 7, "network");
+            want.insert(want.len() - 8, "network");
         }
         assert_eq!(ids, want);
         let paths = Paths::from(&Env::default());
@@ -355,7 +371,7 @@ mod tests {
     #[test]
     fn fixed_order_modes_have_no_recents() {
         for m in metas() {
-            if ["wifi", "usage", "tools", "convert", "github"].contains(&m.id.as_str()) {
+            if ["wifi", "usage", "tools", "convert", "github", "power"].contains(&m.id.as_str()) {
                 assert!(!m.recents, "{}", m.id);
             }
         }
