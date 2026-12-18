@@ -2836,6 +2836,7 @@ dependencies = [
  "cascivo-blitz",
  "cascivo-tui",
  "image",
+ "magic-sys",
  "palette-base",
  "palette-core",
  "palette-edit",
