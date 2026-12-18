@@ -1,6 +1,6 @@
 [package]
 name = "magic-palette"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 publish = false
 description = "magic palette daemon: layer-shell / winit shells and Blitz views"
@@ -38,7 +38,7 @@ toml = "1.2.3"
 # ellipsis (ui/ellipsis.rs); already linked through palette-edit
 unicode-segmentation = "1.13.3"
 unicode-width = "0.2.3"
-magic-sys = { version = "0.1.0", path = "../magic-sys" }
+magic-sys = { version = "0.1.1", path = "../magic-sys" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 smithay-client-toolkit = { version = "=0.21.1", default-features = false, features = [

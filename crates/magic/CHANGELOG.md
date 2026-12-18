@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.25](https://github.com/boringdevtools/magic/compare/v0.1.24...v0.1.25) - 2026-12-18
+
+### Added
+
+- *(share-pick)* xdph share picker with app filter and window previews ([#70](https://github.com/boringdevtools/magic/pull/70))
+
 ## [0.1.24](https://github.com/boringdevtools/magic/compare/v0.1.23...v0.1.24) - 2026-12-18
 
 ### Added
