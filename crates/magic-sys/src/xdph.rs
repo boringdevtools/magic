@@ -268,7 +268,7 @@ mod tests {
         assert_eq!(o[1].name, "HDMI-A-1");
         assert_eq!((o[1].x, o[1].y, o[1].w, o[1].h), (1920, -100, 2560, 1440));
         // name containing a colon, bad entries
-        let o = parse_outputs("4:a:b:0:0:10:10;zz;3:x:1:2;");
+        let o = parse_outputs("3:a:b:0:0:10:10;zz;3:x:1:2;");
         assert_eq!(o.len(), 1);
         assert_eq!(o[0].name, "a:b");
         assert!(parse_outputs("").is_empty());
