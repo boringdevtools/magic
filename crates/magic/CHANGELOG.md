@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.24](https://github.com/boringdevtools/magic/compare/v0.1.23...v0.1.24) - 2026-12-18
+
+### Added
+
+- *(palette)* power profile mode (>pp) ([#67](https://github.com/boringdevtools/magic/pull/67))
+
+### Fixed
+
+- *(share)* portal checks in magic doctor, grim fallback when the portal is down ([#69](https://github.com/boringdevtools/magic/pull/69))
+
 ## [0.1.23](https://github.com/boringdevtools/magic/compare/v0.1.22...v0.1.23) - 2026-12-16
 
 ### Added
