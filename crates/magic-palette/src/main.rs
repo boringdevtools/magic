@@ -1,5 +1,6 @@
 //! `magic-palette`: `daemon` | `query …` | `--plugin <name>` | `chrome-extension://…` (native host)
-//! | `--mock …` (offline demo, `src/mock`) | `annotate …` (screenshot editor, `src/annotate`).
+//! | `--mock …` (offline demo, `src/mock`) | `annotate …` (screenshot editor, `src/annotate`)
+//! | `share-pick …` (xdph custom picker, `src/share_pick`).
 //! Owner: T1.7 (argv dispatch bodies), T4.9 (native host).
 
 use std::process::ExitCode;
@@ -7,6 +8,7 @@ use std::process::ExitCode;
 const USAGE: &str =
     "usage: magic-palette daemon [--debug] | query [--mode m] [--json] [--plugins[=all]] <text> | --plugin <name> | chrome-extension://<id>/
        magic-palette --mock [--theme <name>] [--script <file>] [--keep] [--debug]   (offline demo)
+       magic-palette share-pick [--allow-token] [--list]   (xdph custom picker)
        magic-palette annotate --in <png> --out <png> [--colors …] [--color N] [--tool rect|arrow] [--width px] [--action copy|save|both]
 Normally started by `magic palette toggle`.";
 
@@ -26,6 +28,7 @@ enum Run {
     },
     Mock(magic_palette::mock::Options),
     Annotate(Vec<String>),
+    SharePick(Vec<String>),
     Help,
 }
 
@@ -48,6 +51,7 @@ fn parse(args: &[String]) -> Result<Run, String> {
             })
         }
         [a, rest @ ..] if a == "annotate" => Ok(Run::Annotate(rest.to_vec())),
+        [a, rest @ ..] if a == "share-pick" => Ok(Run::SharePick(rest.to_vec())),
         [p, name] if p == "--plugin" => Ok(Run::Plugin(name.clone())),
         [m, rest @ ..] if m == "--mock" || m == "demo" => {
             magic_palette::mock::parse_args(rest).map(Run::Mock)
@@ -100,6 +104,7 @@ fn main() -> ExitCode {
         )),
         Ok(Run::Mock(o)) => exit(magic_palette::mock::run(o)),
         Ok(Run::Annotate(a)) => exit(magic_palette::annotate::run(&a)),
+        Ok(Run::SharePick(a)) => exit(magic_palette::share_pick::run(&a)),
         Ok(Run::NativeHost(origin)) => exit(palette_kaihuman::native_host::run(&origin)),
         Err(e) => {
             eprintln!("magic-palette: {e}\n{USAGE}");
@@ -123,6 +128,10 @@ mod tests {
         assert_eq!(
             p(&["annotate", "--in", "a"]),
             Ok(Run::Annotate(vec!["--in".into(), "a".into()]))
+        );
+        assert_eq!(
+            p(&["share-pick", "--allow-token"]),
+            Ok(Run::SharePick(vec!["--allow-token".into()]))
         );
         assert_eq!(
             p(&["--plugin", "kaihuman"]),

@@ -4,6 +4,7 @@ pub mod desktop;
 pub mod input;
 pub mod wlinput;
 pub mod wm;
+pub mod xdph;
 
 use std::fmt;
 

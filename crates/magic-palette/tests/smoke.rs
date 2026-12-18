@@ -218,6 +218,11 @@ mod smoke {
     #[path = "annotate.rs"]
     mod annotate;
 
+    /// `magic-palette share-pick` (xdph picker, `-E 'test(/e2e_share_pick/)'`).
+    #[cfg(target_os = "linux")]
+    #[path = "share_pick.rs"]
+    mod share_pick;
+
     /// E3.1 / E3.2: the built-in editor toplevel (`-E 'test(/toplevel_layer|toplevel_winit/)'`).
     #[path = "toplevel.rs"]
     mod toplevel;

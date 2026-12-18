@@ -571,6 +571,14 @@ pub fn remote_desktop_pref(portals_conf: &str) -> bool {
         .any(|(k, v)| k.ends_with("RemoteDesktop") && !v.is_empty() && v != "none")
 }
 
+/// What `custom_picker_binary` points at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PickerFile {
+    Missing,
+    NotExecutable,
+    Executable,
+}
+
 /// Everything the `share (portal)` rows depend on (IO-free, built by `portal_facts`).
 #[derive(Debug, Clone, Default)]
 pub struct PortalFacts {
@@ -582,8 +590,10 @@ pub struct PortalFacts {
     pub backend_activatable: bool,
     pub hypr_session_unit: bool,
     pub omarchy_start: bool,
-    /// `custom_picker_binary` and whether it is on PATH / exists.
-    pub picker: Option<(String, bool)>,
+    /// `custom_picker_binary` and what is at that path (or on PATH).
+    pub picker: Option<(String, PickerFile)>,
+    /// `grim -h` lists `-T` (toplevel capture); `None` = no grim.
+    pub grim_t: Option<bool>,
     pub remote_desktop_pref: bool,
     pub have_systemctl: bool,
     pub have_busctl: bool,
@@ -660,13 +670,28 @@ pub fn share_portal_lines(f: &PortalFacts, pm: Pm) -> Vec<(Status, String, Strin
         }
     }
     match &f.picker {
-        Some((p, false)) => v.push(warn(
+        Some((p, PickerFile::Missing)) => v.push(warn(
             &format!("custom picker {p} (xdph.conf) not found: a dead picker looks like a cancel"),
             "remove custom_picker_binary from ~/.config/hypr/xdph.conf",
         )),
-        Some((p, true)) => v.push(warn(
-            &format!("custom picker {p} set in xdph.conf: if it dies, the picker never shows"),
-            "remove custom_picker_binary from ~/.config/hypr/xdph.conf to use the stock picker",
+        Some((p, PickerFile::NotExecutable)) => v.push(warn(
+            &format!(
+                "custom picker {p} (xdph.conf) is not executable: the share dialog never shows"
+            ),
+            &format!("chmod +x {p}"),
+        )),
+        Some((p, PickerFile::Executable)) => v.push(ok(&format!(
+            "custom picker {p} (xdph.conf, e.g. magic-palette share-pick via a wrapper)"
+        ))),
+        None => {}
+    }
+    match f.grim_t {
+        Some(true) => v.push(ok(
+            "grim -T: window previews in share-pick (toplevel capture)",
+        )),
+        Some(false) => v.push(warn(
+            "grim has no -T: share-pick shows app monograms instead of window previews",
+            "install grim >= 1.5 (toplevel capture)",
         )),
         None => {}
     }
@@ -732,6 +757,16 @@ fn probe(cmd: &str, args: &[&str]) -> Option<String> {
     status.success().then_some(s)
 }
 
+/// What is at a `custom_picker_binary` path.
+fn picker_file(p: &Path) -> PickerFile {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::metadata(p) {
+        Ok(m) if m.is_file() && m.permissions().mode() & 0o111 != 0 => PickerFile::Executable,
+        Ok(m) if m.is_file() => PickerFile::NotExecutable,
+        _ => PickerFile::Missing,
+    }
+}
+
 fn portal_facts(have: &dyn Fn(&str) -> bool) -> PortalFacts {
     let (have_systemctl, have_busctl) = (have("systemctl"), have("busctl"));
     let home = std::env::var_os("HOME")
@@ -740,12 +775,27 @@ fn portal_facts(have: &dyn Fn(&str) -> bool) -> PortalFacts {
     let read = |p: &str| std::fs::read_to_string(home.join(p)).unwrap_or_default();
     let sd = |a: &[&str]| probe("systemctl", &[&["--user"], a].concat());
     let picker = custom_picker(&read(".config/hypr/xdph.conf")).map(|p| {
-        let found = if p.contains('/') {
-            Path::new(&p).is_file()
+        let st = if p.contains('/') {
+            picker_file(Path::new(&p))
+        } else if have(&p) {
+            PickerFile::Executable
         } else {
-            have(&p)
+            PickerFile::Missing
         };
-        (p, found)
+        (p, st)
+    });
+    let grim_t = have("grim").then(|| {
+        std::process::Command::new("grim")
+            .arg("-h")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .is_ok_and(|o| {
+                magic_sys::wm::grim_help_has_t(&format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&o.stdout),
+                    String::from_utf8_lossy(&o.stderr)
+                ))
+            })
     });
     let bus = |a: &[&str]| probe("busctl", &[&["--user"], a].concat());
     PortalFacts {
@@ -784,6 +834,7 @@ fn portal_facts(have: &dyn Fn(&str) -> bool) -> PortalFacts {
             && sd(&["cat", "hyprland-session.target"]).is_some(),
         omarchy_start: have("omarchy-session-start"),
         picker,
+        grim_t,
         remote_desktop_pref: remote_desktop_pref(&read(
             ".config/xdg-desktop-portal/hyprland-portals.conf",
         )),
@@ -1089,6 +1140,7 @@ mod tests {
             hypr_session_unit: false,
             omarchy_start: false,
             picker: None,
+            grim_t: None,
             remote_desktop_pref: false,
             have_systemctl: true,
             have_busctl: true,
@@ -1133,6 +1185,20 @@ mod tests {
         assert!(!remote_desktop_pref(
             "[preferred]\n# RemoteDesktop=hyprland\nScreenCast=hyprland"
         ));
+    }
+
+    #[test]
+    fn picker_file_states() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("pick");
+        assert_eq!(picker_file(&p), PickerFile::Missing);
+        std::fs::write(&p, "#!/bin/sh\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(picker_file(&p), PickerFile::NotExecutable);
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(picker_file(&p), PickerFile::Executable);
+        assert_eq!(picker_file(d.path()), PickerFile::Missing);
     }
 
     #[test]
@@ -1217,17 +1283,34 @@ mod tests {
                 .any(|r| r.1.contains("not on the session bus"))
         );
         let mut f = good();
-        f.picker = Some(("/x/p".into(), false));
+        f.picker = Some(("/x/p".into(), PickerFile::Missing));
         assert!(
             share_portal_lines(&f, Pm::Dnf)
                 .iter()
-                .any(|r| r.1.contains("not found"))
+                .any(|r| r.0 == Status::Warn && r.1.contains("not found"))
         );
-        f.picker = Some(("/x/p".into(), true));
+        f.picker = Some(("/x/p".into(), PickerFile::NotExecutable));
+        let l = share_portal_lines(&f, Pm::Dnf);
+        let r = l.iter().find(|r| r.1.contains("not executable")).unwrap();
+        assert_eq!((r.0, r.2.as_str()), (Status::Warn, "chmod +x /x/p"));
+        f.picker = Some(("/x/p".into(), PickerFile::Executable));
         assert!(
             share_portal_lines(&f, Pm::Dnf)
                 .iter()
-                .any(|r| r.1.contains("custom picker"))
+                .any(|r| r.0 == Status::Ok && r.1.contains("custom picker /x/p"))
+        );
+        // grim -T: previews in share-pick (and `share --window` without covering windows)
+        let mut f = good();
+        f.grim_t = Some(false);
+        let l = share_portal_lines(&f, Pm::Dnf);
+        let r = l.iter().find(|r| r.1.contains("grim")).unwrap();
+        assert_eq!(r.0, Status::Warn);
+        assert!(r.1.contains("-T") && r.2.contains("1.5"));
+        f.grim_t = Some(true);
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.0 == Status::Ok && r.1.contains("grim -T"))
         );
         let mut f = good();
         f.remote_desktop_pref = true;
