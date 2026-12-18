@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
@@ -199,6 +200,8 @@ pub struct Picker {
     pool: Option<Pool>,
     region: Option<Receiver<Option<Pick>>>,
     slurp: PathBuf,
+    slurp_limit: Duration,
+    slurp_cancel: Arc<AtomicBool>,
     pub outcome: Option<Outcome>,
     trace: bool,
 }
@@ -224,6 +227,8 @@ impl Picker {
             pool: None,
             region: None,
             slurp: PathBuf::from("slurp"),
+            slurp_limit: SLURP_LIMIT,
+            slurp_cancel: Arc::new(AtomicBool::new(false)),
             outcome: None,
             trace: std::env::var_os("MAGIC_PALETTE_TRACE").is_some_and(|v| v == "1"),
         })
@@ -276,16 +281,11 @@ impl Picker {
         let (tx, rx) = mpsc::channel();
         let wake = shell.waker();
         let slurp = self.slurp.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.slurp_cancel = cancel.clone();
+        let limit = self.slurp_limit;
         std::thread::spawn(move || {
-            let out = std::process::Command::new(slurp)
-                .args(["-f", "%o@%X,%Y,%W,%H"])
-                .stdin(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .output();
-            let pick = out
-                .ok()
-                .filter(|o| o.status.success())
-                .and_then(|o| xdph::parse_slurp(&String::from_utf8_lossy(&o.stdout)));
+            let pick = run_slurp(&slurp, limit, &cancel).and_then(|o| xdph::parse_slurp(&o));
             let _ = tx.send(pick);
             wake.wake();
         });
@@ -293,6 +293,7 @@ impl Picker {
     }
 
     fn finish(&mut self, o: Outcome) -> Flow {
+        self.slurp_cancel.store(true, Ordering::SeqCst);
         self.outcome = Some(o);
         Flow::Exit
     }
@@ -352,6 +353,9 @@ impl Handler for Picker {
     fn event(&mut self, shell: &mut dyn Shell, ev: ShellEvent) -> Flow {
         // While slurp runs the surface is hidden: only its answer counts.
         if self.region.is_some() && ev != ShellEvent::Wake {
+            if matches!(ev, ShellEvent::Outside | ShellEvent::ToplevelClosed) {
+                return self.finish(Outcome::Cancel);
+            }
             return Flow::Continue;
         }
         match ev {
@@ -408,12 +412,50 @@ impl Handler for Picker {
     }
 }
 
+/// Longest a slurp selection may take before it counts as a cancel.
+const SLURP_LIMIT: Duration = Duration::from_secs(60);
+
+/// Run slurp; stdout when it exits 0 within `limit` and `cancel` stays unset (else it is killed).
+fn run_slurp(prog: &Path, limit: Duration, cancel: &AtomicBool) -> Option<String> {
+    use std::io::Read;
+    let mut child = std::process::Command::new(prog)
+        .args(["-f", "%o@%X,%Y,%W,%H"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut out = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut b = Vec::new();
+        let _ = out.read_to_end(&mut b);
+        String::from_utf8_lossy(&b).into_owned()
+    });
+    let t0 = Instant::now();
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st.success(),
+            Ok(None) if t0.elapsed() < limit && !cancel.load(Ordering::SeqCst) => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break false;
+            }
+        }
+    };
+    let text = reader.join().ok()?;
+    ok.then_some(text)
+}
+
 /// The model from xdph's env lists.
 pub fn model_from_env(allow_token: bool, can_region: bool) -> (Model, bool) {
-    let wins: Vec<Win> = std::env::var("XDPH_WINDOW_SHARING_LIST")
+    let lossy = |k: &str| std::env::var_os(k).map(|v| v.to_string_lossy().into_owned());
+    let wins: Vec<Win> = lossy("XDPH_WINDOW_SHARING_LIST")
         .map(|s| xdph::parse_windows(&s))
         .unwrap_or_default();
-    let outs = std::env::var("XDPH_OUTPUT_SHARING_LIST")
+    let outs = lossy("XDPH_OUTPUT_SHARING_LIST")
         .map(|s| xdph::parse_outputs(&s))
         .unwrap_or_default();
     let mut m = Model::new(wins, None, allow_token, can_region);
@@ -762,6 +804,20 @@ mod tests {
                 "[SELECTION]r/region:DP-1@10,20,300,200\n".into()
             ))
         );
+        // slurp that outlives its limit = cancel, and is killed
+        let mut p = picker(
+            Model::new(vec![win(1, "kitty", "zsh", None)], None, true, true),
+            d.path(),
+        );
+        p.slurp = script(d.path(), "slurp_slow", "exec sleep 30");
+        p.slurp_limit = Duration::from_millis(150);
+        p.event(&mut sh, key(Key::Tab));
+        p.event(&mut sh, key(Key::Tab));
+        p.event(&mut sh, key(Key::Enter));
+        let t0 = Instant::now();
+        run_null(&mut p, &mut sh);
+        assert_eq!(p.outcome, Some(Outcome::Cancel));
+        assert!(t0.elapsed() < Duration::from_secs(5));
         // slurp cancel (exit 1) = picker cancel
         let mut p = picker(Model::new(wins, None, true, true), d.path());
         p.slurp = script(d.path(), "slurp1", "echo cancelled >&2; exit 1");

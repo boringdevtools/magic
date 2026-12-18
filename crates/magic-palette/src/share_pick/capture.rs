@@ -49,9 +49,23 @@ impl TmpDir {
     }
 
     pub fn new_in(base: &Path) -> std::io::Result<Self> {
-        let p = base.join(format!("magic-share-pick-{}", std::process::id()));
-        std::fs::DirBuilder::new().mode(0o700).create(&p)?;
-        Ok(TmpDir(p))
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let mut last = None;
+        for n in 0..100u32 {
+            let p = base.join(format!(
+                "magic-share-pick-{}-{:x}",
+                std::process::id(),
+                nanos.wrapping_add(n.wrapping_mul(7919))
+            ));
+            match std::fs::DirBuilder::new().mode(0o700).create(&p) {
+                Ok(()) => return Ok(TmpDir(p)),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => last = Some(e),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(last.unwrap_or_else(|| std::io::Error::other("no free temp dir name")))
     }
 
     pub fn path(&self) -> &Path {
@@ -65,15 +79,16 @@ impl Drop for TmpDir {
     }
 }
 
-/// Run a child with a kill limit; `Some(stdout+stderr)` when it exited 0 in time.
+/// Run a child with a kill limit; `Some(stdout)` when it exited 0 in time.
 fn run_limited(prog: &OsString, args: &[&str], limit: Duration) -> Option<String> {
     run_output(prog, args, limit)
-        .filter(|(ok, _)| *ok)
-        .map(|(_, t)| t)
+        .filter(|(ok, _, _)| *ok)
+        .map(|(_, out, _)| out)
 }
 
-/// Like `run_limited` but keeps the output of a nonzero exit (`grim -h` may exit 1).
-fn run_output(prog: &OsString, args: &[&str], limit: Duration) -> Option<(bool, String)> {
+/// Like `run_limited` but keeps both streams of any exit (`grim -h` may exit 1):
+/// `(exited 0, stdout, stderr)`.
+fn run_output(prog: &OsString, args: &[&str], limit: Duration) -> Option<(bool, String, String)> {
     let mut child = Command::new(prog)
         .args(args)
         .stdin(Stdio::null())
@@ -81,21 +96,13 @@ fn run_output(prog: &OsString, args: &[&str], limit: Duration) -> Option<(bool, 
         .stderr(Stdio::piped())
         .spawn()
         .ok()?;
-    let mut readers = Vec::new();
-    if let Some(o) = child.stdout.take() {
-        readers.push(drain(o));
-    }
-    if let Some(e) = child.stderr.take() {
-        readers.push(drain(e));
-    }
+    let out = child.stdout.take().map(drain);
+    let err = child.stderr.take().map(drain);
     let ok = wait_limited(&mut child, limit);
-    let mut text = String::new();
-    for r in readers {
-        if let Ok(s) = r.join() {
-            text.push_str(&s);
-        }
-    }
-    Some((ok, text))
+    let get = |r: Option<std::thread::JoinHandle<String>>| {
+        r.and_then(|r| r.join().ok()).unwrap_or_default()
+    };
+    Some((ok, get(out), get(err)))
 }
 
 fn drain(mut r: impl Read + Send + 'static) -> std::thread::JoinHandle<String> {
@@ -143,8 +150,9 @@ pub fn lookup(tools: Tools, wake: Arc<dyn Wake>) -> Receiver<Lookup> {
         let monitors = json("monitors")
             .and_then(|j| wm::parse_hypr_monitors(&j).ok())
             .unwrap_or_default();
-        let grim_t =
-            run_limited(&tools.grim, &["-h"], LIMIT).is_some_and(|h| wm::grim_help_has_t(&h));
+        // grim -h prints to stderr or stdout, with exit 0 or 1: check both.
+        let grim_t = run_output(&tools.grim, &["-h"], LIMIT)
+            .is_some_and(|(_, o, e)| wm::grim_help_has_t(&o) || wm::grim_help_has_t(&e));
         let _ = tx.send(Lookup {
             clients,
             monitors,
@@ -420,6 +428,44 @@ esac"#,
         let rx = lookup(tools, Arc::new(Count(0.into())));
         let l = rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(l.clients.is_empty() && l.monitors.is_empty() && !l.grim_t);
+    }
+
+    #[test]
+    fn lookup_ignores_hyprctl_stderr_and_reads_grim_stderr() {
+        let d = tempfile::tempdir().unwrap();
+        let tools = Tools {
+            grim: script(d.path(), "grim", "echo '  -T <toplevel>  x' >&2; exit 1"),
+            hyprctl: script(
+                d.path(),
+                "hyprctl",
+                r#"echo 'warn: noise' >&2; case "$1" in clients) echo '[]';; monitors) echo '[]';; esac"#,
+            ),
+        };
+        let rx = lookup(tools, Arc::new(Count(0.into())));
+        let l = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(l.grim_t);
+        // stderr noise must not corrupt the JSON (an empty array parses; noise + [] would not)
+        let (ok, out, err) = run_output(
+            &script(d.path(), "h2", "echo err >&2; echo '[]'"),
+            &[],
+            LIMIT,
+        )
+        .unwrap();
+        assert!(ok);
+        assert_eq!((out.trim(), err.trim()), ("[]", "err"));
+    }
+
+    #[test]
+    fn tmpdir_survives_a_leftover_dir() {
+        let d = tempfile::tempdir().unwrap();
+        let a = TmpDir::new_in(d.path()).unwrap();
+        let b = TmpDir::new_in(d.path()).unwrap();
+        assert_ne!(a.path(), b.path());
+        let leftover = d
+            .path()
+            .join(format!("magic-share-pick-{}", std::process::id()));
+        std::fs::create_dir(&leftover).unwrap();
+        assert!(TmpDir::new_in(d.path()).is_ok());
     }
 
     #[test]
