@@ -319,9 +319,26 @@ impl IntoPlan for (Vec<String>, String) {
     }
 }
 
+/// Auto picked the portal and it failed for a reason other than a cancel, on a compositor
+/// where grim works: capture with grim instead.
+#[cfg(all(target_os = "linux", feature = "portal"))]
+fn fallback(requested: Backend, f: portal::Failure, wm: Option<wm::Wm>, have_grim: bool) -> bool {
+    requested == Backend::Auto && f == portal::Failure::Unavailable && wm.is_some() && have_grim
+}
+
+#[cfg(all(target_os = "linux", feature = "portal"))]
+fn portal_error(e: anyhow::Error, f: portal::Failure) -> anyhow::Error {
+    let hint = match f {
+        portal::Failure::Cancelled => "no picker window? run magic doctor",
+        portal::Failure::Unavailable => "run magic doctor",
+    };
+    e.context(hint)
+}
+
 fn share(o: Opts) -> Result<()> {
     let backend = resolve(&o)?;
-    let plan = plan(&o, backend)?;
+    #[allow(unused_mut)]
+    let mut plan = plan(&o, backend)?;
 
     // Portal picker first, so the URL is printed once something is selected.
     #[cfg(all(target_os = "linux", feature = "portal"))]
@@ -331,8 +348,25 @@ fn share(o: Opts) -> Result<()> {
                 eprintln!("share: Wayland: choose the window in the portal picker");
             }
             eprintln!("share: waiting for the screen-share picker...");
-            let c = portal::open(o.window.is_none(), !o.screen, o.control)?;
-            Some(c)
+            match portal::open(o.window.is_none(), !o.screen, o.control) {
+                Ok(c) => Some(c),
+                Err(e) => {
+                    let f = portal::failure_of(&e);
+                    let have_grim = super::doctor::have_bin("grim");
+                    if !fallback(o.backend, f, wm::Wm::detect(), have_grim) {
+                        return Err(portal_error(e, f));
+                    }
+                    eprintln!(
+                        "share: portal unavailable ({}); using grim. Details: magic doctor",
+                        super::doctor::first_portal_warn().unwrap_or_else(|| format!("{e:#}"))
+                    );
+                    plan = match self::plan(&o, Backend::Grim) {
+                        Ok(p) => p,
+                        Err(g) => return Err(e.context(format!("grim fallback failed too: {g:#}"))),
+                    };
+                    None
+                }
+            }
         }
         _ => None,
     };
@@ -478,6 +512,18 @@ fn open_browser(url: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "linux", feature = "portal"))]
+    #[test]
+    fn fallback_table() {
+        use portal::Failure::{Cancelled, Unavailable};
+        let h = Some(wm::Wm::Hypr);
+        assert!(fallback(Backend::Auto, Unavailable, h, true));
+        assert!(!fallback(Backend::Portal, Unavailable, h, true));
+        assert!(!fallback(Backend::Auto, Cancelled, h, true));
+        assert!(!fallback(Backend::Auto, Unavailable, None, true));
+        assert!(!fallback(Backend::Auto, Unavailable, h, false));
+    }
 
     #[test]
     fn wm_reexport_compiles() {

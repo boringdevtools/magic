@@ -504,6 +504,294 @@ impl Out {
     }
 }
 
+/// Fields of `systemctl --user show xdg-desktop-portal.service` the portal checks read.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnitShow {
+    pub requisite_graphical: bool,
+    pub active: String,
+    pub result: String,
+}
+
+pub fn parse_show(text: &str) -> UnitShow {
+    let mut u = UnitShow::default();
+    for l in text.lines() {
+        let Some((k, v)) = l.split_once('=') else {
+            continue;
+        };
+        match k.trim() {
+            "Requisite" => {
+                u.requisite_graphical = v
+                    .split_whitespace()
+                    .any(|w| w == "graphical-session.target")
+            }
+            "ActiveState" => u.active = v.trim().to_string(),
+            "Result" => u.result = v.trim().to_string(),
+            _ => {}
+        }
+    }
+    u
+}
+
+/// `busctl get-property ... AvailableSourceTypes` output (`u 7`): bit 1 monitor, 2 window.
+pub fn parse_sources(text: &str) -> Option<u32> {
+    text.trim().strip_prefix("u ")?.trim().parse().ok()
+}
+
+/// `busctl --user list` output: is `name` owned by some process (first column)?
+pub fn has_bus_name(list: &str, name: &str) -> bool {
+    list.lines()
+        .any(|l| l.split_whitespace().next() == Some(name))
+}
+
+fn conf_value(line: &str) -> Option<(&str, &str)> {
+    let l = line.trim();
+    if l.is_empty() || l.starts_with('#') {
+        return None;
+    }
+    let (k, v) = l.split_once('=')?;
+    let v = v.split(" #").next().unwrap_or(v);
+    Some((k.trim(), v.trim()))
+}
+
+/// `custom_picker_binary` of xdph.conf (hyprlang; last assignment wins).
+pub fn custom_picker(xdph_conf: &str) -> Option<String> {
+    xdph_conf
+        .lines()
+        .filter_map(conf_value)
+        .rfind(|(k, _)| *k == "custom_picker_binary")
+        .map(|(_, v)| v.to_string())
+        .filter(|v| !v.is_empty())
+}
+
+/// Does hyprland-portals.conf prefer a backend for RemoteDesktop (xdph has none)?
+pub fn remote_desktop_pref(portals_conf: &str) -> bool {
+    portals_conf
+        .lines()
+        .filter_map(conf_value)
+        .any(|(k, v)| k.ends_with("RemoteDesktop") && !v.is_empty() && v != "none")
+}
+
+/// Everything the `share (portal)` rows depend on (IO-free, built by `portal_facts`).
+#[derive(Debug, Clone, Default)]
+pub struct PortalFacts {
+    pub target_active: bool,
+    pub unit: Option<UnitShow>,
+    pub sources: Option<u32>,
+    pub backend_on_bus: bool,
+    /// Backend is D-Bus activatable (or its .service exists), so idle absence is fine.
+    pub backend_activatable: bool,
+    pub hypr_session_unit: bool,
+    pub omarchy_start: bool,
+    /// `custom_picker_binary` and whether it is on PATH / exists.
+    pub picker: Option<(String, bool)>,
+    pub remote_desktop_pref: bool,
+    pub have_systemctl: bool,
+    pub have_busctl: bool,
+}
+
+fn session_fix(f: &PortalFacts) -> &'static str {
+    if f.hypr_session_unit {
+        "systemctl --user start hyprland-session.target"
+    } else if f.omarchy_start {
+        "run omarchy-session-start"
+    } else {
+        "launch Hyprland via uwsm, or use Hyprland >= 0.57"
+    }
+}
+
+/// Rows (status, message, fix) for the Hyprland screen-share portal chain.
+pub fn share_portal_lines(f: &PortalFacts, pm: Pm) -> Vec<(Status, String, String)> {
+    let _ = pm;
+    let mut v = Vec::new();
+    let warn = |m: &str, fix: &str| (Status::Warn, m.to_string(), fix.to_string());
+    let ok = |m: &str| (Status::Ok, m.to_string(), String::new());
+    let mut cause_known = false;
+    if !f.have_systemctl {
+        v.push(warn(
+            "systemctl not found: portal session checks skipped",
+            "",
+        ));
+    } else if f.unit.as_ref().is_some_and(|u| u.requisite_graphical) && !f.target_active {
+        cause_known = true;
+        v.push(warn(
+            "graphical-session.target is inactive but xdg-desktop-portal requires it (screen-share portal will not start)",
+            session_fix(f),
+        ));
+    } else if f.target_active {
+        v.push(ok("graphical-session.target active"));
+    }
+    if let Some(u) = f.unit.as_ref().filter(|u| {
+        !cause_known
+            && (u.active == "failed"
+                || (u.active == "inactive" && !matches!(u.result.as_str(), "" | "success")))
+    }) {
+        let r = if u.result.is_empty() { "-" } else { &u.result };
+        v.push(warn(
+            &format!("xdg-desktop-portal.service {} (Result={r})", u.active),
+            "systemctl --user reset-failed xdg-desktop-portal.service && systemctl --user restart xdg-desktop-portal.service",
+        ));
+    }
+    if !f.have_busctl {
+        v.push(warn("busctl not found: portal backend checks skipped", ""));
+    } else if !cause_known {
+        let unit_failed = f.unit.as_ref().is_some_and(|u| u.active == "failed");
+        let backend_ok = f.backend_on_bus || (f.backend_activatable && !unit_failed);
+        if f.backend_on_bus {
+            v.push(ok("xdg-desktop-portal-hyprland on the session bus"));
+        } else if backend_ok {
+            v.push(ok(
+                "xdg-desktop-portal-hyprland starts on demand (D-Bus activation)",
+            ));
+        } else {
+            v.push(warn(
+                "xdg-desktop-portal-hyprland not on the session bus (ScreenCast has no backend)",
+                "systemctl --user restart xdg-desktop-portal-hyprland.service xdg-desktop-portal.service",
+            ));
+        }
+        if let Some(s) = f.sources.filter(|_| backend_ok) {
+            if s & 2 == 0 {
+                v.push(warn(
+                    &format!("ScreenCast offers no window source (AvailableSourceTypes={s})"),
+                    "check the xdph journal: journalctl --user -u xdg-desktop-portal-hyprland",
+                ));
+            } else {
+                v.push(ok("ScreenCast offers window and monitor sources"));
+            }
+        }
+    }
+    match &f.picker {
+        Some((p, false)) => v.push(warn(
+            &format!("custom picker {p} (xdph.conf) not found: a dead picker looks like a cancel"),
+            "remove custom_picker_binary from ~/.config/hypr/xdph.conf",
+        )),
+        Some((p, true)) => v.push(warn(
+            &format!("custom picker {p} set in xdph.conf: if it dies, the picker never shows"),
+            "remove custom_picker_binary from ~/.config/hypr/xdph.conf to use the stock picker",
+        )),
+        None => {}
+    }
+    if f.remote_desktop_pref {
+        v.push(warn(
+            "hyprland-portals.conf routes RemoteDesktop to hyprland: xdph has none, `share --control` will use grim",
+            "remove the RemoteDesktop line from ~/.config/xdg-desktop-portal/hyprland-portals.conf",
+        ));
+    }
+    v
+}
+
+#[cfg(all(target_os = "linux", feature = "portal"))]
+pub fn have_bin(name: &str) -> bool {
+    which(name).is_some()
+}
+
+/// First warning of the portal rows (for the `share` fallback message).
+#[cfg(all(target_os = "linux", feature = "portal"))]
+pub fn first_portal_warn() -> Option<String> {
+    if Wm::detect() != Some(Wm::Hypr) {
+        return None;
+    }
+    let have = |b: &str| which(b).is_some();
+    share_portal_lines(&portal_facts(&have), detect_pm(std::env::consts::OS, ""))
+        .into_iter()
+        .find(|r| r.0 == Status::Warn)
+        .map(|r| r.1)
+}
+
+/// Runs `cmd args` with a 5 s limit; stdout on success.
+fn probe(cmd: &str, args: &[&str]) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let mut c = Command::new(cmd)
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .stdout(Stdio::piped())
+        .spawn()
+        .ok()?;
+    let mut out = c.stdout.take()?;
+    let t = std::thread::spawn(move || {
+        let mut s = String::new();
+        std::io::Read::read_to_string(&mut out, &mut s)
+            .ok()
+            .map(|_| s)
+    });
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let status = loop {
+        match c.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(20))
+            }
+            _ => {
+                let _ = c.kill();
+                let _ = c.wait();
+                return None;
+            }
+        }
+    };
+    let s = t.join().ok()??;
+    status.success().then_some(s)
+}
+
+fn portal_facts(have: &dyn Fn(&str) -> bool) -> PortalFacts {
+    let (have_systemctl, have_busctl) = (have("systemctl"), have("busctl"));
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_default();
+    let read = |p: &str| std::fs::read_to_string(home.join(p)).unwrap_or_default();
+    let sd = |a: &[&str]| probe("systemctl", &[&["--user"], a].concat());
+    let picker = custom_picker(&read(".config/hypr/xdph.conf")).map(|p| {
+        let found = if p.contains('/') {
+            Path::new(&p).is_file()
+        } else {
+            have(&p)
+        };
+        (p, found)
+    });
+    let bus = |a: &[&str]| probe("busctl", &[&["--user"], a].concat());
+    PortalFacts {
+        target_active: have_systemctl && sd(&["is-active", "graphical-session.target"]).is_some(),
+        unit: have_systemctl
+            .then(|| {
+                sd(&[
+                    "show",
+                    "xdg-desktop-portal.service",
+                    "-p",
+                    "Requisite,ActiveState,Result",
+                ])
+            })
+            .flatten()
+            .map(|t| parse_show(&t)),
+        sources: have_busctl
+            .then(|| {
+                bus(&[
+                    "get-property",
+                    "org.freedesktop.portal.Desktop",
+                    "/org/freedesktop/portal/desktop",
+                    "org.freedesktop.portal.ScreenCast",
+                    "AvailableSourceTypes",
+                ])
+            })
+            .flatten()
+            .and_then(|t| parse_sources(&t)),
+        backend_on_bus: have_busctl
+            && bus(&["list", "--acquired"])
+                .is_some_and(|t| has_bus_name(&t, "org.freedesktop.impl.portal.desktop.hyprland")),
+        backend_activatable: have_busctl
+            && (bus(&["list", "--activatable"]).is_some_and(|t| {
+                has_bus_name(&t, "org.freedesktop.impl.portal.desktop.hyprland")
+            }) || std::fs::metadata("/usr/share/dbus-1/services/org.freedesktop.impl.portal.desktop.hyprland.service").is_ok()),
+        hypr_session_unit: have_systemctl
+            && sd(&["cat", "hyprland-session.target"]).is_some(),
+        omarchy_start: have("omarchy-session-start"),
+        picker,
+        remote_desktop_pref: remote_desktop_pref(&read(
+            ".config/xdg-desktop-portal/hyprland-portals.conf",
+        )),
+        have_systemctl,
+        have_busctl,
+    }
+}
+
 pub fn run(args: Vec<String>) -> anyhow::Result<()> {
     let fix = args.iter().any(|a| a == "--fix");
     if args.iter().any(|a| a == "-h" || a == "--help") {
@@ -668,6 +956,20 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    if cfg!(target_os = "linux") && Wm::detect() == Some(Wm::Hypr) {
+        o.head("share (portal)");
+        let have = |b: &str| which(b).is_some();
+        for (st, msg, fix) in share_portal_lines(&portal_facts(&have), pm) {
+            match st {
+                Status::Ok => o.ok(&msg),
+                Status::Warn => {
+                    o.optional_missing += 1;
+                    o.warn(&msg, &fix);
+                }
+            }
+        }
+    }
+
     o.head("palette");
     let palette = super::palette::doctor::Facts::collect(&exe, &which);
     for (st, msg, fix) in super::palette::doctor::palette_lines(&palette, pm) {
@@ -773,6 +1075,174 @@ mod tests {
         YdotoolSocket::NotUsable {
             tried: vec![("/tmp/.ydotool_socket".into(), p)],
         }
+    }
+
+    fn good() -> PortalFacts {
+        PortalFacts {
+            target_active: true,
+            unit: Some(parse_show(
+                "Requisite=graphical-session.target\nActiveState=active\nResult=success",
+            )),
+            sources: Some(7),
+            backend_on_bus: true,
+            backend_activatable: false,
+            hypr_session_unit: false,
+            omarchy_start: false,
+            picker: None,
+            remote_desktop_pref: false,
+            have_systemctl: true,
+            have_busctl: true,
+        }
+    }
+
+    #[test]
+    fn portal_parsers() {
+        let u = parse_show(
+            "Requisite=graphical-session.target\nActiveState=failed\nResult=dependency\n",
+        );
+        assert!(u.requisite_graphical);
+        assert_eq!(
+            (u.active.as_str(), u.result.as_str()),
+            ("failed", "dependency")
+        );
+        assert!(!parse_show("Requisite=\nActiveState=active").requisite_graphical);
+        assert_eq!(parse_sources("u 7\n"), Some(7));
+        assert_eq!(parse_sources("u 1"), Some(1));
+        assert_eq!(parse_sources("garbage"), None);
+        assert_eq!(parse_sources(""), None);
+        let l = "NAME PID\norg.freedesktop.impl.portal.desktop.hyprland 12 x\n";
+        assert!(has_bus_name(
+            l,
+            "org.freedesktop.impl.portal.desktop.hyprland"
+        ));
+        assert!(!has_bus_name(l, "org.freedesktop.impl.portal.desktop"));
+        assert_eq!(
+            custom_picker("screencopy {\n# custom_picker_binary = /x\n}"),
+            None
+        );
+        assert_eq!(
+            custom_picker(
+                "custom_picker_binary = /a\n  custom_picker_binary=/usr/local/bin/p # c\n"
+            ),
+            Some("/usr/local/bin/p".into())
+        );
+        assert!(remote_desktop_pref("[preferred]\nRemoteDesktop=hyprland"));
+        assert!(remote_desktop_pref(
+            "org.freedesktop.impl.portal.RemoteDesktop = hyprland"
+        ));
+        assert!(!remote_desktop_pref(
+            "[preferred]\n# RemoteDesktop=hyprland\nScreenCast=hyprland"
+        ));
+    }
+
+    #[test]
+    fn share_portal_all_good() {
+        let l = share_portal_lines(&good(), Pm::Dnf);
+        assert!(!l.is_empty() && l.iter().all(|(s, ..)| *s == Status::Ok));
+    }
+
+    #[test]
+    fn share_portal_fixes() {
+        let mut f = good();
+        f.target_active = false;
+        f.unit = Some(parse_show(
+            "Requisite=graphical-session.target\nActiveState=failed\nResult=dependency",
+        ));
+        f.backend_on_bus = false;
+        let l = share_portal_lines(&f, Pm::Dnf);
+        assert_eq!(l.len(), 1, "one cause, no repeated ScreenCast row: {l:?}");
+        assert!(l[0].1.contains("graphical-session.target"));
+        assert!(l[0].2.contains("uwsm"));
+        // idle portal unit is normal; only failed (or non-success result) warns
+        let mut f = good();
+        f.unit = Some(parse_show(
+            "Requisite=graphical-session.target\nActiveState=inactive\nResult=success",
+        ));
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .all(|r| r.0 == Status::Ok)
+        );
+        f.unit = Some(parse_show("ActiveState=inactive\nResult=exit-code"));
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.1.contains("xdg-desktop-portal.service"))
+        );
+        // D-Bus activatable backend is fine and sources are still checked
+        let mut f = good();
+        f.backend_on_bus = false;
+        f.backend_activatable = true;
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .all(|r| r.0 == Status::Ok)
+        );
+        f.sources = Some(1);
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.1.contains("no window source"))
+        );
+        // target inactive without Requisite: no warning
+        let mut f = good();
+        f.target_active = false;
+        f.unit = Some(parse_show("ActiveState=active\nResult=success"));
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .all(|r| r.0 == Status::Ok)
+        );
+        // fix text variants
+        let mut f = good();
+        f.target_active = false;
+        let fix = |f: &PortalFacts| share_portal_lines(f, Pm::Dnf)[0].2.clone();
+        assert!(fix(&f).contains("uwsm") && fix(&f).contains("0.57"));
+        f.omarchy_start = true;
+        assert!(fix(&f).contains("omarchy-session-start"));
+        f.hypr_session_unit = true;
+        assert!(fix(&f).contains("systemctl --user start hyprland-session.target"));
+        let mut f = good();
+        f.sources = Some(1);
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.0 == Status::Warn && r.1.contains("no window source"))
+        );
+        let mut f = good();
+        f.backend_on_bus = false;
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.1.contains("not on the session bus"))
+        );
+        let mut f = good();
+        f.picker = Some(("/x/p".into(), false));
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.1.contains("not found"))
+        );
+        f.picker = Some(("/x/p".into(), true));
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.1.contains("custom picker"))
+        );
+        let mut f = good();
+        f.remote_desktop_pref = true;
+        assert!(
+            share_portal_lines(&f, Pm::Dnf)
+                .iter()
+                .any(|r| r.1.contains("RemoteDesktop"))
+        );
+        let f = PortalFacts {
+            have_systemctl: false,
+            have_busctl: false,
+            ..good()
+        };
+        let l = share_portal_lines(&f, Pm::Dnf);
+        assert_eq!(l.iter().filter(|r| r.1.contains("not found")).count(), 2);
     }
 
     #[test]
