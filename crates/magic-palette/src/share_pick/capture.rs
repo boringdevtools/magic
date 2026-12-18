@@ -402,6 +402,11 @@ esac"#,
         assert_eq!(l.clients[0].toplevel.as_deref(), Some("abc"));
         assert_eq!(l.monitors.len(), 1);
         assert!(l.grim_t);
+        // The wake follows the send: wait for it (race fixed).
+        let t0 = Instant::now();
+        while wake.0.load(Ordering::SeqCst) == 0 && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         assert_eq!(wake.0.load(Ordering::SeqCst), 1);
     }
 

@@ -75,7 +75,7 @@ pub enum Chip {
 }
 
 /// A selectable tile, identified by window id / output name (stable across filtering).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Tile {
     Win(u32),
     Screen(String),
