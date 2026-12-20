@@ -50,6 +50,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("github", "pr"),
     ("shot", "ss"),
     ("power", "pp"),
+    ("transcribe", "dt"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -287,6 +288,20 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         },
         tools_magic::power::new,
     );
+    // Lane TRANSCRIBE: local whisper dictation via `magic transcribe` (`dt`, main search).
+    add(
+        ModeMeta {
+            main: true,
+            recents: false,
+            ..meta(
+                "transcribe",
+                "dt",
+                "Dictation",
+                "Start/stop local speech-to-text, Alt+Enter on Stop = copy only",
+            )
+        },
+        tools_magic::transcribe::new,
+    );
 }
 
 /// `palette.toml: quicklink ...` lines for the invalid `[[quicklink]]` urls.
@@ -352,11 +367,12 @@ mod tests {
             "github",
             "shot",
             "power",
+            "transcribe",
             "runner",
         ];
         if cfg!(target_os = "linux") {
             want.insert(7, "wifi");
-            want.insert(want.len() - 8, "network");
+            want.insert(want.len() - 9, "network");
         }
         assert_eq!(ids, want);
         let paths = Paths::from(&Env::default());
@@ -371,7 +387,17 @@ mod tests {
     #[test]
     fn fixed_order_modes_have_no_recents() {
         for m in metas() {
-            if ["wifi", "usage", "tools", "convert", "github", "power"].contains(&m.id.as_str()) {
+            if [
+                "wifi",
+                "usage",
+                "tools",
+                "convert",
+                "github",
+                "power",
+                "transcribe",
+            ]
+            .contains(&m.id.as_str())
+            {
                 assert!(!m.recents, "{}", m.id);
             }
         }
