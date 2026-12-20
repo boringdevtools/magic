@@ -9,7 +9,9 @@ description = "vv: tiny terminal file viewer/editor (tree, file ops, search, hig
 workspace = true
 
 [dependencies]
+cascivo-tui = "0.2"
 palette-edit = { path = "../palette-edit" }
+ratatui = "0.30"
 regex = "1.13.2"
 
 [dev-dependencies]

@@ -5888,7 +5888,9 @@ dependencies = [
 name = "vv"
 version = "0.1.0"
 dependencies = [
+ "cascivo-tui",
  "palette-edit",
+ "ratatui",
  "regex",
  "tempfile",
 ]
