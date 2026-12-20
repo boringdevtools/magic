@@ -122,13 +122,20 @@ impl App {
 
     /// Open (or switch to) a file, reveal it in the tree.
     pub fn open_file(&mut self, path: &Path) {
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let path = path.as_path();
+        let before = self.cur;
         if let Some(i) = self.bufs.iter().position(|b| b.path == path) {
             self.cur = i;
+            if i != before {
+                self.reset_modal();
+            }
         } else {
             match Buf::open(path) {
                 Ok((b, note)) => {
                     self.bufs.push(b);
                     self.cur = self.bufs.len() - 1;
+                    self.reset_modal();
                     if let Some(n) = note {
                         self.msg = n;
                     }
@@ -152,13 +159,26 @@ impl App {
             return self.overlay_key(k);
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        let capt = self.captures_tab();
+        let mut k = k;
+        if capt && ctrl && matches!(k.code, KeyCode::Char('h')) {
+            // Terminals send Backspace as Ctrl-h.
+            k = KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE);
+        }
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         match (k.code, ctrl) {
-            (KeyCode::Char('q'), true) => return self.try_quit(armed),
-            (KeyCode::Char('s'), true) => return self.save(),
-            (KeyCode::Char('h'), true) => return self.set_focus(Focus::Tree),
-            (KeyCode::Char('l'), true) => return self.set_focus(Focus::Editor),
+            (KeyCode::Char('q'), true) => {
+                self.leader = false;
+                return self.try_quit(armed);
+            }
+            (KeyCode::Char('s'), true) => {
+                self.leader = false;
+                return self.save();
+            }
+            (KeyCode::Char('h'), true) if !capt => return self.set_focus(Focus::Tree),
+            (KeyCode::Char('l'), true) if !capt => return self.set_focus(Focus::Editor),
             // Tab is global for now; editor modes may take it over in insert mode.
-            (KeyCode::Tab, _) if !self.captures_tab() => {
+            (KeyCode::Tab, _) if !capt => {
                 let f = if self.focus == Focus::Tree {
                     Focus::Editor
                 } else {
@@ -174,7 +194,38 @@ impl App {
         }
     }
 
+    /// Back to a clean modal state (after the current buffer changed or went away).
+    pub(crate) fn reset_modal(&mut self) {
+        self.vim.reset();
+        self.leader = false;
+    }
+
+    /// Bracketed paste: insert mode, the `/` `:` bar, a prompt or a picker query; else ignored.
+    pub fn paste(&mut self, text: &str) {
+        let line: String = text.chars().filter(|c| !c.is_control()).collect();
+        match &mut self.overlay {
+            Some(Overlay::Prompt(p)) => {
+                if !matches!(p.kind, prompt::Kind::Delete(_)) {
+                    p.text.push_str(&line);
+                }
+            }
+            Some(Overlay::Picker(_)) => self.picker_paste(&line),
+            None => {
+                if self.focus != Focus::Editor || self.bufs.is_empty() {
+                    return;
+                }
+                if self.vim.bar.is_some() {
+                    self.bar_paste(&line);
+                } else if self.vim.mode == Mode::Insert {
+                    let t = text.replace("\r\n", "\n").replace('\r', "\n");
+                    self.insert_text(t);
+                }
+            }
+        }
+    }
+
     fn set_focus(&mut self, f: Focus) {
+        self.leader = false;
         if f == Focus::Tree && !self.tree_visible {
             self.tree_visible = true;
         }

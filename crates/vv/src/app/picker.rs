@@ -45,6 +45,7 @@ pub struct Picker {
     root: PathBuf,
     cancel: Option<Arc<AtomicBool>>,
     rx: Option<Arc<Mutex<Receiver<search::Hit>>>>,
+    walk: Option<Arc<Mutex<Receiver<Vec<PathBuf>>>>>,
 }
 
 enum Act {
@@ -58,29 +59,41 @@ impl Picker {
         p.strip_prefix(root).unwrap_or(p).display().to_string()
     }
 
+    /// Starts the directory walk on a thread; `drain` delivers it.
     fn files(root: PathBuf) -> Picker {
-        let paths = search::walk(
-            &root,
-            &WalkOpts {
-                max_entries: MAX_FILES,
-                ..WalkOpts::default()
-            },
-        );
-        let all = paths
+        let mut p = Picker::blank(Kind::Files, root.clone());
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let paths = search::walk(
+                &root,
+                &WalkOpts {
+                    max_entries: MAX_FILES,
+                    ..WalkOpts::default()
+                },
+            );
+            let _ = tx.send(paths);
+        });
+        p.walk = Some(Arc::new(Mutex::new(rx)));
+        p
+    }
+
+    fn indexing(&self) -> bool {
+        self.walk.is_some()
+    }
+
+    fn set_paths(&mut self, paths: Vec<PathBuf>) {
+        self.all = paths
             .iter()
             .map(|p| Item {
-                label: Self::rel(&root, p),
+                label: Self::rel(&self.root, p),
                 path: p.clone(),
                 line: 0,
                 col: 0,
                 buf: 0,
             })
             .collect();
-        let mut p = Picker::blank(Kind::Files, root);
-        p.paths = paths;
-        p.all = all;
-        p.refilter();
-        p
+        self.paths = paths;
+        self.refilter();
     }
 
     fn blank(kind: Kind, root: PathBuf) -> Picker {
@@ -94,6 +107,7 @@ impl Picker {
             root,
             cancel: None,
             rx: None,
+            walk: None,
         }
     }
 
@@ -157,6 +171,18 @@ impl Picker {
 
     /// Drain grep results; true if the list changed.
     fn drain(&mut self) -> bool {
+        if let Some(w) = self.walk.clone() {
+            let got = w.lock().ok().map(|r| r.try_recv());
+            match got {
+                Some(Ok(paths)) => {
+                    self.walk = None;
+                    self.set_paths(paths);
+                    return true;
+                }
+                Some(Err(mpsc::TryRecvError::Empty)) => {}
+                _ => self.walk = None,
+            }
+        }
         let Some(rx) = self.rx.clone() else {
             return false;
         };
@@ -179,6 +205,13 @@ impl Picker {
             changed = true;
         }
         changed
+    }
+
+    fn paste(&mut self, s: &str) {
+        if !s.is_empty() {
+            self.query.push_str(s);
+            self.refilter();
+        }
     }
 
     fn key(&mut self, k: KeyEvent) -> Act {
@@ -237,6 +270,12 @@ impl App {
         self.overlay = Some(Overlay::Picker(Box::new(p)));
     }
 
+    pub(super) fn picker_paste(&mut self, s: &str) {
+        if let Some(Overlay::Picker(p)) = &mut self.overlay {
+            p.paste(s);
+        }
+    }
+
     /// Picker key; returns false when the overlay is not a picker.
     pub(super) fn picker_key(&mut self, k: KeyEvent) -> bool {
         let Some(Overlay::Picker(p)) = &mut self.overlay else {
@@ -258,8 +297,9 @@ impl App {
                     return true;
                 };
                 if p.kind == Kind::Buffers {
-                    if it.buf < self.bufs.len() {
+                    if it.buf < self.bufs.len() && it.buf != self.cur {
                         self.cur = it.buf;
+                        self.reset_modal();
                     }
                 } else {
                     self.open_file(&it.path);
@@ -301,12 +341,20 @@ impl App {
             Kind::Buffers => "buffers> ",
         };
         let q = format!("{title}{}", p.query);
+        let note = if p.indexing() { "  indexing…" } else { "" };
         let qw = q.chars().count() as u16;
-        let mut lines = vec![Line::from(Span::styled(q, self.styles.bold))];
+        let mut lines = vec![Line::from(vec![
+            Span::styled(q, self.styles.bold),
+            Span::styled(note, self.styles.muted),
+        ])];
         let rows = (r.height as usize).saturating_sub(1);
         let start = p.sel.saturating_sub(rows.saturating_sub(1));
         for (i, it) in p.items.iter().enumerate().skip(start).take(rows) {
-            let t: String = it.label.chars().take(r.width as usize - 2).collect();
+            let t: String = it
+                .label
+                .chars()
+                .take((r.width as usize).saturating_sub(2))
+                .collect();
             let st = if i == p.sel {
                 self.styles.bold
             } else {
@@ -318,6 +366,6 @@ impl App {
             )));
         }
         f.render_widget(Paragraph::new(lines), r);
-        f.set_cursor_position(Position::new(r.x + qw.min(r.width - 1), r.y));
+        f.set_cursor_position(Position::new(r.x + qw.min(r.width.saturating_sub(1)), r.y));
     }
 }

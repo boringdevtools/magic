@@ -1,4 +1,6 @@
-use ratatui::crossterm::event::{self, Event, KeyEventKind};
+use ratatui::crossterm::event::{
+    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind,
+};
 use std::path::PathBuf;
 use std::process::ExitCode;
 use vv::app::App;
@@ -9,6 +11,7 @@ const HELP: &str = "vv: tiny terminal file viewer/editor\n\nusage: vv [path]   (
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
+        let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
         ratatui::restore();
     }
 }
@@ -42,16 +45,21 @@ fn run(path: &std::path::Path) -> std::io::Result<()> {
         .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     let mut term = ratatui::try_init()?;
     let _guard = Restore;
+    ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste)?;
     while !app.quit {
         term.draw(|f| app.draw(f))?;
         if !event::poll(std::time::Duration::from_millis(50))? {
             app.tick();
             continue;
         }
-        if let Event::Key(k) = event::read()?
-            && k.kind != KeyEventKind::Release
-        {
-            app.key(k);
+        match event::read()? {
+            Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
+            Event::Paste(s) => app.paste(&s),
+            Event::Resize(..) => {
+                term.autoresize()?;
+                continue; // redraw at once
+            }
+            _ => {}
         }
         app.tick();
     }

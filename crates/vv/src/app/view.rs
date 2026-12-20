@@ -3,7 +3,9 @@
 use super::vim::Mode;
 use super::{App, Focus, Overlay};
 use crate::hl::Tok;
-use palette_edit::{SpanKind, TAB_CELLS};
+use palette_edit::SpanKind;
+use palette_edit::pos::next_boundary;
+use palette_edit::wrap::grapheme_cells;
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
@@ -159,10 +161,20 @@ impl App {
                 b.hl.as_ref()
                     .map(|c| c.spans(row.line, text))
                     .unwrap_or_default();
-            // Cells = (char, style) with tabs expanded; then cut to the visible window.
-            let mut cells: Vec<(char, Style)> = Vec::with_capacity(text.len());
+            // Cells = (grapheme, style) per display cell: tabs expanded, wide graphemes take
+            // `grapheme_cells` cells (the tail cells are None); then cut to the visible window.
+            let kinds: Vec<SpanKind> = row
+                .spans
+                .iter()
+                .flat_map(|(k, t)| t.chars().map(move |_| *k))
+                .collect();
+            let mut cells: Vec<(Option<String>, Style)> = Vec::with_capacity(text.len());
             let mut si = 0;
-            for (bi, ch) in text.char_indices() {
+            let mut kc = 0;
+            let mut bi = 0;
+            while bi < text.len() {
+                let end = next_boundary(text, bi).max(bi + 1).min(text.len());
+                let g = &text[bi..end];
                 while si < toks.len() && toks[si].end <= bi {
                     si += 1;
                 }
@@ -170,37 +182,45 @@ impl App {
                     .get(si)
                     .filter(|s| s.start <= bi)
                     .map_or(Tok::Plain, |s| s.tok);
-                let style = st.tok(tok);
-                if ch == '\t' {
-                    cells.extend(std::iter::repeat_n((' ', style), TAB_CELLS));
-                } else {
-                    cells.push((ch, style));
+                let base = st.tok(tok);
+                let w = grapheme_cells(g);
+                let n_chars = if g == "\t" { w } else { g.chars().count() };
+                for c in 0..w {
+                    let kind = kinds.get(kc + if g == "\t" { c } else { 0 }).copied();
+                    let style = match kind {
+                        Some(SpanKind::Selection) => base.add_modifier(Modifier::REVERSED),
+                        Some(SpanKind::Match) => base.add_modifier(Modifier::UNDERLINED),
+                        Some(SpanKind::MatchCurrent) => {
+                            base.add_modifier(Modifier::UNDERLINED | Modifier::REVERSED)
+                        }
+                        _ => base,
+                    };
+                    let sym = if c > 0 {
+                        (g == "\t").then(|| " ".to_string())
+                    } else if g == "\t" {
+                        Some(" ".to_string())
+                    } else {
+                        Some(g.to_string())
+                    };
+                    cells.push((sym, style));
                 }
-            }
-            // Selection / find matches from the editor's own frame (same cells as `cells`).
-            let kinds = row
-                .spans
-                .iter()
-                .flat_map(|(k, t)| t.chars().map(move |_| *k));
-            for ((_, style), k) in cells.iter_mut().zip(kinds) {
-                *style = match k {
-                    SpanKind::Selection => style.add_modifier(Modifier::REVERSED),
-                    SpanKind::Match => style.add_modifier(Modifier::UNDERLINED),
-                    SpanKind::MatchCurrent => {
-                        style.add_modifier(Modifier::UNDERLINED | Modifier::REVERSED)
-                    }
-                    _ => *style,
-                };
+                kc += n_chars;
+                bi = end;
             }
             let mut cur: Option<(Style, String)> = None;
-            for &(ch, style) in cells.iter().skip(b.hscroll).take(text_w) {
+            for (n, (sym, style)) in cells.iter().skip(b.hscroll).take(text_w).enumerate() {
+                let sym = match sym {
+                    Some(s) => s.as_str(),
+                    None if n == 0 => " ", // cut through a wide grapheme
+                    None => "",
+                };
                 match &mut cur {
-                    Some((s, t)) if *s == style => t.push(ch),
+                    Some((s, t)) if s == style => t.push_str(sym),
                     _ => {
                         if let Some((s, t)) = cur.take() {
                             spans.push(Span::styled(t, s));
                         }
-                        cur = Some((style, ch.to_string()));
+                        cur = Some((*style, sym.to_string()));
                     }
                 }
             }

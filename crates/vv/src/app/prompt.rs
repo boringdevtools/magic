@@ -103,7 +103,8 @@ impl App {
                     Ok(to) => {
                         for b in &mut self.bufs {
                             if let Ok(rest) = b.path.strip_prefix(&from) {
-                                b.path = to.join(rest);
+                                let np = to.join(rest);
+                                b.set_path(np.canonicalize().unwrap_or(np));
                             }
                         }
                         self.select(&to);
@@ -145,6 +146,7 @@ impl App {
                 if self.bufs.is_empty() {
                     self.focus = Focus::Tree;
                 }
+                self.reset_modal();
                 self.msg = format!("deleted {}", name_of(path));
             }
             Err(e) => self.msg = e.to_string(),

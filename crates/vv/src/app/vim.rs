@@ -46,7 +46,31 @@ fn class(c: char) -> u8 {
     }
 }
 
+impl Vim {
+    /// Normal mode, no pending operator, no bar (registers and last search stay).
+    pub fn reset(&mut self) {
+        self.mode = Mode::Normal;
+        self.pending = None;
+        self.bar = None;
+    }
+}
+
 impl App {
+    pub(super) fn insert_text(&mut self, t: String) {
+        if self.writable() {
+            self.ed(Cmd::Insert(t));
+        }
+    }
+
+    pub(super) fn bar_paste(&mut self, s: &str) {
+        let Some(bar) = &mut self.vim.bar else { return };
+        bar.text.push_str(s);
+        if bar.kind == '/' {
+            let t = bar.text.clone();
+            self.ed(Cmd::Find(FindCmd::Query(t)));
+        }
+    }
+
     pub fn mode(&self) -> Mode {
         self.vim.mode
     }
@@ -221,8 +245,8 @@ impl App {
                     }
                 }
             }
-            KeyCode::Char('p') => self.paste(false),
-            KeyCode::Char('P') => self.paste(true),
+            KeyCode::Char('p') => self.put_reg(false),
+            KeyCode::Char('P') => self.put_reg(true),
             KeyCode::Char('u') => {
                 if self.writable() {
                     self.ed(Cmd::Undo);
@@ -316,7 +340,7 @@ impl App {
         self.ed(Cmd::Cut);
     }
 
-    fn paste(&mut self, before: bool) {
+    fn put_reg(&mut self, before: bool) {
         if self.vim.reg.is_empty() || !self.writable() {
             return;
         }
@@ -611,7 +635,7 @@ impl App {
         } else if self.bufs.len() > 1 {
             self.bufs.remove(self.cur);
             self.cur = self.cur.min(self.bufs.len() - 1);
-            self.vim.mode = Mode::Normal;
+            self.reset_modal();
         } else {
             self.quit = true;
         }

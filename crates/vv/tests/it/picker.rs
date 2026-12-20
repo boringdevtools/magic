@@ -49,6 +49,25 @@ fn wait_items(a: &mut App) {
     panic!("no grep results");
 }
 
+fn wait_for(a: &mut App, needle: &str) {
+    let t = Instant::now();
+    while t.elapsed() < Duration::from_secs(2) {
+        a.tick();
+        let mut term = Terminal::new(TestBackend::new(80, 12)).unwrap();
+        term.draw(|f| a.draw(f)).unwrap();
+        let b = term.backend().buffer().clone();
+        let s: String = (0..12)
+            .flat_map(|y| (0..80).map(move |x| (x, y)))
+            .map(|(x, y)| b[(x, y)].symbol().to_string())
+            .collect();
+        if s.contains(needle) && !s.contains("indexing") {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never showed {needle}");
+}
+
 #[test]
 fn space_f_filters_and_opens() {
     let d = fixture();
@@ -56,6 +75,7 @@ fn space_f_filters_and_opens() {
     typ(&mut a, " f");
     assert!(a.overlay.is_some());
     typ(&mut a, "mainrs");
+    wait_for(&mut a, "src/main.rs");
     code(&mut a, KeyCode::Enter);
     assert!(a.overlay.is_none());
     assert!(a.current().unwrap().path.ends_with("src/main.rs"));

@@ -3,7 +3,7 @@
 use crate::hl;
 use palette_edit::{Cmd, Editor, MAX_TEXT, Options, Outcome};
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
 pub struct Buf {
@@ -17,13 +17,28 @@ pub struct Buf {
     size: (usize, usize),
     /// First visible display cell (horizontal scroll).
     pub hscroll: usize,
+    /// Highlighting allowed (false for binary / oversize placeholders).
+    lang_ok: bool,
+}
+
+fn pick_lang(path: &Path, first_line: &str, ok: bool) -> Option<hl::Lang> {
+    hl::Lang::from_path(path)
+        .or_else(|| hl::Lang::from_first_line(first_line))
+        .filter(|_| ok)
 }
 
 impl Buf {
     /// Read `path`; binary/non-UTF-8/oversize files become a read-only view.
     /// Returns the buffer and an optional note for the status line.
     pub fn open(path: &Path) -> io::Result<(Buf, Option<String>)> {
-        let len = fs::metadata(path)?.len() as usize;
+        let meta = fs::metadata(path)?;
+        if !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a regular file",
+            ));
+        }
+        let len = meta.len() as usize;
         let (text, note) = if len > MAX_TEXT {
             (format!("[file too large: {len} bytes]"), Some("too large"))
         } else {
@@ -42,9 +57,8 @@ impl Buf {
             }
         };
         let read_only = note.is_some();
-        let lang = hl::Lang::from_path(path)
-            .or_else(|| hl::Lang::from_first_line(text.lines().next().unwrap_or("")))
-            .filter(|_| !read_only || note == Some("not UTF-8"));
+        let lang_ok = !read_only || note == Some("not UTF-8");
+        let lang = pick_lang(path, text.lines().next().unwrap_or(""), lang_ok);
         let opts = Options {
             wrap: false,
             read_only,
@@ -58,8 +72,17 @@ impl Buf {
             hl_rev: None,
             size: (80, 24),
             hscroll: 0,
+            lang_ok,
         };
         Ok((buf, note.map(|n| format!("read-only: {n}"))))
+    }
+
+    /// Retarget after a rename: the language follows the new name.
+    pub fn set_path(&mut self, path: PathBuf) {
+        let first = self.editor.buffer().line(0).to_string();
+        self.hl = pick_lang(&path, &first, self.lang_ok).map(hl::Cache::new);
+        self.hl_rev = None;
+        self.path = path;
     }
 
     /// Tell the editor the text area size (cells).
@@ -131,9 +154,25 @@ impl Buf {
             .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
         let tmp = target.with_file_name(format!(".{name}.vv{}", std::process::id()));
         let text = self.editor.buffer().text_for_save();
-        fs::write(&tmp, text)?;
-        if let Ok(m) = fs::metadata(&target) {
-            let _ = fs::set_permissions(&tmp, m.permissions());
+        let perms = fs::metadata(&target).ok().map(|m| m.permissions());
+        let mut f = match create_tmp(&tmp) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&tmp);
+                create_tmp(&tmp)?
+            }
+            r => r?,
+        };
+        // Mode first (the temp starts private), then the data.
+        let written = match perms.or_else(default_perms) {
+            Some(p) => fs::set_permissions(&tmp, p),
+            None => Ok(()),
+        }
+        .and_then(|()| f.write_all(text.as_bytes()))
+        .and_then(|()| f.flush());
+        drop(f);
+        if let Err(e) = written {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
         }
         if let Err(e) = fs::rename(&tmp, &target) {
             let _ = fs::remove_file(&tmp);
@@ -141,5 +180,25 @@ impl Buf {
         }
         self.editor.mark_saved();
         Ok(())
+    }
+}
+
+fn create_tmp(p: &Path) -> io::Result<fs::File> {
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(p)
+}
+
+/// Permissions for a file that does not exist yet: the usual 0644 (None off unix).
+fn default_perms() -> Option<fs::Permissions> {
+    #[cfg(unix)]
+    {
+        Some(std::os::unix::fs::PermissionsExt::from_mode(0o644))
+    }
+    #[cfg(not(unix))]
+    {
+        None
     }
 }
