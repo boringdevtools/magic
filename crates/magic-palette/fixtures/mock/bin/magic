@@ -1,7 +1,7 @@
 #!/bin/sh
 # Mock stub: never touches the real program. Logs "<program> <args>" to $MAGIC_PALETTE_MOCK_LOG.
 # Answers what the palette's eee/ee modes ask: `repo --json`, `env ls`, `env decrypt <name>`,
-# and the power mode: `pp list`, `pp status`.
+# the power mode: `pp list`, `pp status`, and `transcribe status --json`.
 if [ -n "$MAGIC_PALETTE_MOCK_LOG" ]; then
   { printf "%s" "${0##*/}"; for a in "$@"; do printf " %s" "$a"; done; printf "\n"; } >> "$MAGIC_PALETTE_MOCK_LOG"
 fi
@@ -19,5 +19,7 @@ case "$*" in
     printf 'power-saver\nbalanced\nperformance\n' ;;
   "pp status")
     echo balanced ;;
+  "transcribe status --json")
+    echo '{"state":"idle","since":null,"model":"/mock/ggml-base.bin","ready":true,"problem":null}' ;;
   *) exit 0 ;;
 esac
