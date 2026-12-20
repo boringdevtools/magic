@@ -1,6 +1,6 @@
 [package]
 name = "palette-kaihuman"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 publish = false
 description = "kaihuman plugin for the magic palette (bundled into magic-palette, no UI dependency)"
