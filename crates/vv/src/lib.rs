@@ -2,3 +2,4 @@
 // Lanes add one `pub mod` line each.
 pub mod hl;
 pub mod search;
+pub mod fsx;
