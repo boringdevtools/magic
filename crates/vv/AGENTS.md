@@ -17,3 +17,4 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
 
 - Plan: `docs/plans/vv-plan.md`. Modules `hl`, `search`, `fsx` are pure/std-only; UI only in `app`.
 - `hl` API: `line(Lang, &mut State, &str) -> Vec<Span>` (spans = non-Plain parts only, sorted, char boundaries; `State` is `Copy + Eq`, carries comments/strings/heredoc/HTML/YAML/TOML-multiline across lines). `Cache::new(lang)`, then `edit(line)` / `splice(at, removed, inserted)` + `sync(n_lines, |i| text)` (returns lines relexed; stops on re-convergence) + `spans(idx, text)`. Call `sync` between structural edits.
+- `search`: `walk(root,&WalkOpts)` (skips .git/node_modules/target, hidden, simple .gitignore name globs incl. nested; sorted), `files(&[PathBuf], q)` -> `(score, idx)` best first, `grep(root,&GrepOpts,&AtomicBool,on_hit)` (UTF-8 text only, NUL in 8 KiB = binary, size cap, `Hit{path,line(1),col(char,0),text}`; run on a thread, cancel via flag).
