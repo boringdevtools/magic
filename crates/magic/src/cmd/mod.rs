@@ -16,4 +16,5 @@ pub mod slack;
 pub mod sync;
 pub mod teach;
 pub mod term;
+pub mod transcribe;
 pub mod update;

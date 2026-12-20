@@ -23,7 +23,7 @@
 set -eu
 
 REPO="boringdevtools/magic"
-LINKS="ee eee rr bt pp ap bk sy slk tch pal dr shot cg"
+LINKS="ee eee rr bt pp ap bk sy slk tch pal dr shot cg tx"
 MARKER_BEGIN="# >>> magic shell integration >>>"
 MARKER_END="# <<< magic shell integration <<<"
 

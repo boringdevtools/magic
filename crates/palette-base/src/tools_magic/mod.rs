@@ -5,6 +5,7 @@
 pub mod env;
 pub mod power;
 pub mod repos;
+pub mod transcribe;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
