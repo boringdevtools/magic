@@ -1,0 +1,15 @@
+[package]
+name = "vv"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "vv: tiny terminal file viewer/editor (tree, file ops, search, highlighting)"
+
+[lints]
+workspace = true
+
+[dependencies]
+palette-edit = { path = "../palette-edit" }
+
+[dev-dependencies]
+tempfile = "3"
