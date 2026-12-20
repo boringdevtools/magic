@@ -10,6 +10,7 @@ workspace = true
 
 [dependencies]
 palette-edit = { path = "../palette-edit" }
+regex = "1.13.2"
 
 [dev-dependencies]
 tempfile = "3"

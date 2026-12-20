@@ -16,3 +16,4 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
 ## vv
 
 - Plan: `docs/plans/vv-plan.md`. Modules `hl`, `search`, `fsx` are pure/std-only; UI only in `app`.
+- `search`: `walk(root,&WalkOpts)` (skips .git/node_modules/target, hidden, simple .gitignore name globs incl. nested; sorted), `files(&[PathBuf], q)` -> `(score, idx)` best first, `grep(root,&GrepOpts,&AtomicBool,on_hit)` (UTF-8 text only, NUL in 8 KiB = binary, size cap, `Hit{path,line(1),col(char,0),text}`; run on a thread, cancel via flag).
