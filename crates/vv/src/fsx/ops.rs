@@ -7,15 +7,9 @@ fn err(kind: ErrorKind, msg: String) -> io::Error {
     io::Error::new(kind, msg)
 }
 
-/// Lexically resolve `p` (relative paths are taken under `root`); `..` above the root is an error.
-fn resolve(root: &Path, p: &Path) -> io::Result<PathBuf> {
-    let full = if p.is_absolute() {
-        p.to_path_buf()
-    } else {
-        root.join(p)
-    };
+fn normalize(p: &Path) -> PathBuf {
     let mut out = PathBuf::new();
-    for c in full.components() {
+    for c in p.components() {
         match c {
             Component::ParentDir => {
                 out.pop();
@@ -24,7 +18,19 @@ fn resolve(root: &Path, p: &Path) -> io::Result<PathBuf> {
             other => out.push(other.as_os_str()),
         }
     }
-    if !out.starts_with(root) {
+    out
+}
+
+/// Lexically resolve `p` (relative paths are taken under `root`); `..` above the root is an error.
+pub(super) fn resolve(root: &Path, p: &Path) -> io::Result<PathBuf> {
+    let root = normalize(root);
+    let full = if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        root.join(p)
+    };
+    let out = normalize(&full);
+    if !out.starts_with(&root) {
         return Err(err(
             ErrorKind::PermissionDenied,
             format!("{} is outside {}", p.display(), root.display()),
@@ -33,30 +39,78 @@ fn resolve(root: &Path, p: &Path) -> io::Result<PathBuf> {
     Ok(out)
 }
 
-/// Resolve and also reject paths whose existing ancestors are symlinks leading out of the root.
+fn leaves(p: &Path, root: &Path) -> io::Error {
+    err(
+        ErrorKind::PermissionDenied,
+        format!(
+            "{} leaves {} through a symlink",
+            p.display(),
+            root.display()
+        ),
+    )
+}
+
+/// Resolve and also reject paths whose existing ancestors (leaf included) are symlinks leading
+/// out of the root, or dangling symlinks.
 fn confine(root: &Path, p: &Path) -> io::Result<PathBuf> {
     let out = resolve(root, p)?;
     let croot = root.canonicalize()?;
     let mut probe = out.as_path();
     loop {
-        if let Ok(c) = probe.canonicalize() {
-            if !c.starts_with(&croot) {
-                return Err(err(
-                    ErrorKind::PermissionDenied,
-                    format!(
-                        "{} leaves {} through a symlink",
-                        p.display(),
-                        root.display()
-                    ),
-                ));
+        match probe.canonicalize() {
+            Ok(c) => {
+                if !c.starts_with(&croot) {
+                    return Err(leaves(p, root));
+                }
+                return Ok(out);
             }
-            return Ok(out);
+            Err(_) => {
+                if probe.symlink_metadata().is_ok() {
+                    return Err(leaves(p, root)); // dangling link
+                }
+            }
         }
         match probe.parent() {
             Some(par) => probe = par,
             None => return Ok(out),
         }
     }
+}
+
+/// Like `confine`, but the final component is never followed (a symlink is itself the entry).
+fn confine_entry(root: &Path, p: &Path) -> io::Result<PathBuf> {
+    let out = resolve(root, p)?;
+    if out == normalize(root) {
+        return Ok(out);
+    }
+    if let Some(parent) = out.parent() {
+        confine(root, parent)?;
+    }
+    Ok(out)
+}
+
+/// Canonical form of an entry that may not exist yet: canonical existing ancestor + the rest.
+fn canon_entry(p: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut cur = p;
+    loop {
+        let is_leaf = rest.is_empty();
+        let followable = !is_leaf || cur.symlink_metadata().is_err();
+        if let Some(c) = cur.canonicalize().ok().filter(|_| followable) {
+            return rest.iter().rev().fold(c, |a, n| a.join(n));
+        }
+        match (cur.file_name(), cur.parent()) {
+            (Some(n), Some(par)) => {
+                rest.push(n.to_owned());
+                cur = par;
+            }
+            _ => return p.to_path_buf(),
+        }
+    }
+}
+
+fn into_itself(src: &Path, dst: &Path) -> bool {
+    dst.starts_with(src) || canon_entry(dst).starts_with(canon_entry(src))
 }
 
 fn exists(p: &Path) -> bool {
@@ -87,7 +141,7 @@ pub fn create(root: &Path, parent: &Path, name: &str) -> io::Result<PathBuf> {
         ));
     }
     let is_dir = trimmed.ends_with('/');
-    let target = confine(root, &dir.join(trimmed.trim_end_matches('/')))?;
+    let target = confine_entry(root, &dir.join(trimmed.trim_end_matches('/')))?;
     if target == dir {
         return Err(err(ErrorKind::InvalidInput, format!("bad name: {trimmed}")));
     }
@@ -119,8 +173,8 @@ pub fn create(root: &Path, parent: &Path, name: &str) -> io::Result<PathBuf> {
 /// Rename or move; never overwrites. Missing parent directories of `to` are created.
 pub fn rename(root: &Path, from: &Path, to: &Path) -> io::Result<PathBuf> {
     let root_c = resolve(root, root)?;
-    let src = confine(root, from)?;
-    let dst = confine(root, to)?;
+    let src = confine_entry(root, from)?;
+    let dst = confine_entry(root, to)?;
     if src == root_c {
         return Err(err(
             ErrorKind::InvalidInput,
@@ -139,7 +193,7 @@ pub fn rename(root: &Path, from: &Path, to: &Path) -> io::Result<PathBuf> {
             format!("{} already exists", dst.display()),
         ));
     }
-    if dst.starts_with(&src) {
+    if into_itself(&src, &dst) {
         return Err(err(
             ErrorKind::InvalidInput,
             format!("cannot move {} into itself", src.display()),
@@ -154,7 +208,7 @@ pub fn rename(root: &Path, from: &Path, to: &Path) -> io::Result<PathBuf> {
 
 /// Delete a file, symlink (not followed) or directory (recursive). The root itself is refused.
 pub fn delete(root: &Path, path: &Path) -> io::Result<()> {
-    let p = confine(root, path)?;
+    let p = confine_entry(root, path)?;
     if p == resolve(root, root)? {
         return Err(err(
             ErrorKind::InvalidInput,
@@ -171,8 +225,8 @@ pub fn delete(root: &Path, path: &Path) -> io::Result<()> {
 
 /// Copy a file or directory tree; never overwrites. Symlinks are copied as links (unix).
 pub fn copy(root: &Path, from: &Path, to: &Path) -> io::Result<PathBuf> {
-    let src = confine(root, from)?;
-    let dst = confine(root, to)?;
+    let src = confine_entry(root, from)?;
+    let dst = confine_entry(root, to)?;
     if !exists(&src) {
         return Err(err(
             ErrorKind::NotFound,
@@ -185,7 +239,7 @@ pub fn copy(root: &Path, from: &Path, to: &Path) -> io::Result<PathBuf> {
             format!("{} already exists", dst.display()),
         ));
     }
-    if dst.starts_with(&src) {
+    if into_itself(&src, &dst) {
         return Err(err(
             ErrorKind::InvalidInput,
             format!("cannot copy {} into itself", src.display()),
@@ -211,15 +265,15 @@ fn copy_any(src: &Path, dst: &Path) -> io::Result<()> {
         let target = ctx(std::fs::read_link(src), "read", src)?;
         #[cfg(unix)]
         {
-            ctx(std::os::unix::fs::symlink(&target, dst), "copy", src)
+            ctx(std::os::unix::fs::symlink(&target, dst), "create", dst)
         }
         #[cfg(not(unix))]
         {
             let _ = target;
-            ctx(std::fs::copy(src, dst).map(drop), "copy", src)
+            ctx(std::fs::copy(src, dst).map(drop), "copy to", dst)
         }
     } else {
-        ctx(std::fs::copy(src, dst).map(drop), "copy", src)
+        ctx(std::fs::copy(src, dst).map(drop), "copy to", dst)
     }
 }
 
@@ -342,19 +396,88 @@ mod tests {
     }
 
     #[cfg(unix)]
-    #[test]
-    fn symlink_escape_is_rejected_and_delete_keeps_target() {
-        let (_t, r) = root();
-        let (_o, out) = root();
-        fs::write(out.join("secret"), "s").unwrap();
-        std::os::unix::fs::symlink(&out, r.join("link")).unwrap();
-        assert_eq!(
-            create(&r, &r.join("link"), "x").unwrap_err().kind(),
-            ErrorKind::PermissionDenied
-        );
-        assert!(delete(&r, &r.join("link/secret")).is_err());
-        assert!(out.join("secret").exists());
-        // Deleting the link itself is refused only if it leaves the root: it does, so refuse too.
-        assert!(delete(&r, &r.join("link")).is_err() || out.join("secret").exists());
+    mod links {
+        use super::*;
+        use std::os::unix::fs::symlink;
+
+        fn two() -> (tempfile::TempDir, PathBuf, tempfile::TempDir, PathBuf) {
+            let (t, r) = root();
+            let (o, out) = root();
+            fs::write(out.join("secret"), "s").unwrap();
+            symlink(&out, r.join("link")).unwrap();
+            (t, r, o, out)
+        }
+
+        #[test]
+        fn delete_link_removes_only_link() {
+            let (_t, r, _o, out) = two();
+            delete(&r, &r.join("link")).unwrap();
+            assert!(r.join("link").symlink_metadata().is_err());
+            assert!(out.join("secret").exists() && out.exists());
+        }
+
+        #[test]
+        fn delete_through_link_refused() {
+            let (_t, r, _o, out) = two();
+            assert!(delete(&r, &r.join("link/secret")).is_err());
+            assert_eq!(fs::read_to_string(out.join("secret")).unwrap(), "s");
+        }
+
+        #[test]
+        fn create_through_link_refused() {
+            let (_t, r, _o, out) = two();
+            for n in ["link/x", "link/sub/x"] {
+                assert_eq!(
+                    create(&r, &r, n).unwrap_err().kind(),
+                    ErrorKind::PermissionDenied
+                );
+            }
+            assert!(!out.join("x").exists() && !out.join("sub").exists());
+        }
+
+        #[test]
+        fn dangling_link() {
+            let (_t, r) = root();
+            symlink(r.join("../nowhere-vv"), r.join("dang")).unwrap();
+            assert_eq!(
+                create(&r, &r, "dang/x").unwrap_err().kind(),
+                ErrorKind::PermissionDenied
+            );
+            delete(&r, &r.join("dang")).unwrap();
+            assert!(r.join("dang").symlink_metadata().is_err());
+        }
+
+        #[test]
+        fn link_to_dir_inside_root_is_ok_parent() {
+            let (_t, r) = root();
+            fs::create_dir(r.join("d")).unwrap();
+            symlink(r.join("d"), r.join("ln")).unwrap();
+            create(&r, &r, "ln/x").unwrap();
+            assert!(r.join("d/x").is_file());
+        }
+
+        #[test]
+        fn rename_and_copy_link_itself() {
+            let (_t, r, _o, out) = two();
+            copy(&r, &r.join("link"), &r.join("link3")).unwrap();
+            assert_eq!(
+                fs::read_link(r.join("link3")).unwrap(),
+                fs::read_link(r.join("link")).unwrap()
+            );
+            rename(&r, &r.join("link"), &r.join("link2")).unwrap();
+            assert!(r.join("link").symlink_metadata().is_err());
+            assert!(r.join("link2").symlink_metadata().is_ok());
+            assert!(out.join("secret").exists());
+        }
+
+        #[test]
+        fn copy_into_itself_via_link() {
+            let (_t, r) = root();
+            fs::create_dir(r.join("d")).unwrap();
+            symlink(r.join("d"), r.join("ln")).unwrap();
+            assert!(copy(&r, &r.join("d"), &r.join("ln/x")).is_err());
+            assert!(rename(&r, &r.join("d"), &r.join("ln/x")).is_err());
+            assert!(!r.join("d/x").exists());
+        }
     }
 }

@@ -11,7 +11,13 @@ pub struct Row {
     pub name: String,
     pub path: PathBuf,
     pub is_dir: bool,
+    /// Symlink (never expandable, even when it points at a directory).
+    pub is_link: bool,
     pub open: bool,
+}
+
+fn is_real_dir(p: &Path) -> bool {
+    std::fs::symlink_metadata(p).is_ok_and(|m| m.is_dir())
 }
 
 #[derive(Debug)]
@@ -64,7 +70,7 @@ impl Tree {
     }
 
     pub fn expand(&mut self, dir: &Path) {
-        if dir.is_dir() && dir.starts_with(&self.root) && dir != self.root {
+        if is_real_dir(dir) && dir.starts_with(&self.root) && dir != self.root {
             self.open.insert(dir.to_path_buf());
             self.rebuild();
         }
@@ -86,16 +92,14 @@ impl Tree {
 
     /// Re-read the disk; open dirs that vanished are forgotten.
     pub fn refresh(&mut self) {
-        self.open.retain(|p| p.is_dir());
+        self.open.retain(|p| is_real_dir(p));
         self.rebuild();
     }
 
     /// Expand every ancestor of `path` (under the root) so its row is visible.
     pub fn reveal(&mut self, path: &Path) {
-        let path = if path.is_absolute() {
-            path.to_path_buf()
-        } else {
-            self.root.join(path)
+        let Ok(path) = ops::resolve(&self.root, path) else {
+            return;
         };
         let Ok(rel) = path.strip_prefix(&self.root) else {
             return;
@@ -104,7 +108,7 @@ impl Tree {
         let comps: Vec<_> = rel.components().collect();
         for c in comps.iter().take(comps.len().saturating_sub(1)) {
             cur.push(c.as_os_str());
-            if cur.is_dir() {
+            if is_real_dir(&cur) {
                 self.open.insert(cur.clone());
             }
         }
@@ -119,6 +123,7 @@ impl Tree {
 
     pub fn rename(&mut self, from: &Path, to: &Path) -> io::Result<PathBuf> {
         let p = ops::rename(&self.root, from, to)?;
+        let from = &ops::resolve(&self.root, from)?;
         // Moved dirs keep their open state (and those of their children).
         let moved: Vec<PathBuf> = self
             .open
@@ -158,7 +163,7 @@ impl Tree {
         let Ok(rd) = std::fs::read_dir(dir) else {
             return;
         };
-        let mut ents: Vec<(String, PathBuf, bool)> = rd
+        let mut ents: Vec<(String, PathBuf, bool, bool)> = rd
             .flatten()
             .filter_map(|e| {
                 let name = e.file_name().to_string_lossy().into_owned();
@@ -166,10 +171,10 @@ impl Tree {
                     return None;
                 }
                 let path = e.path();
-                let is_dir = std::fs::metadata(&path)
-                    .map(|m| m.is_dir())
-                    .unwrap_or(false);
-                Some((name, path, is_dir))
+                let md = std::fs::symlink_metadata(&path).ok();
+                let is_dir = md.as_ref().is_some_and(|m| m.is_dir());
+                let is_link = md.is_some_and(|m| m.file_type().is_symlink());
+                Some((name, path, is_dir, is_link))
             })
             .collect();
         ents.sort_by(|a, b| {
@@ -177,13 +182,14 @@ impl Tree {
                 .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
                 .then_with(|| a.0.cmp(&b.0))
         });
-        for (name, path, is_dir) in ents {
+        for (name, path, is_dir, is_link) in ents {
             let open = is_dir && self.open.contains(&path);
             out.push(Row {
                 depth,
                 name,
                 path: path.clone(),
                 is_dir,
+                is_link,
                 open,
             });
             if open {
@@ -294,6 +300,39 @@ mod tests {
         tr.rename(&root.join("src"), &root.join("lib")).unwrap();
         assert!(tr.is_open(&root.join("lib")));
         assert!(!tr.is_open(&root.join("src")));
+    }
+
+    #[test]
+    fn reveal_ignores_outside_and_normalizes() {
+        let (_t, mut tr) = fixture();
+        let root = tr.root().to_path_buf();
+        tr.reveal(&root.join("src/../src/deep/x"));
+        assert!(tr.is_open(&root.join("src/deep")));
+        tr.reveal(&root.join("../elsewhere/x"));
+        assert_eq!(tr.rows().len(), 7);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_not_expandable() {
+        let (_t, mut tr) = fixture();
+        let root = tr.root().to_path_buf();
+        std::os::unix::fs::symlink(root.join("src"), root.join("ln")).unwrap();
+        tr.refresh();
+        let row = tr.rows().into_iter().find(|r| r.name == "ln").unwrap();
+        assert!(row.is_link && !row.is_dir);
+        tr.expand(&root.join("ln"));
+        assert!(!tr.is_open(&root.join("ln")));
+    }
+
+    #[test]
+    fn rename_with_unnormalized_from_keeps_open() {
+        let (_t, mut tr) = fixture();
+        let root = tr.root().to_path_buf();
+        tr.expand(&root.join("src"));
+        tr.rename(&root.join("Beta/../src"), &root.join("lib"))
+            .unwrap();
+        assert!(tr.is_open(&root.join("lib")));
     }
 
     #[test]
