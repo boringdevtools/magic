@@ -10,6 +10,7 @@ Lanes HL, SEARCH, FS run in parallel; each adds files under its own dir + one `p
 `src/lib.rs`, tests beside source (`cargo nextest run -p vv`). APP starts after they merge.
 
 ### HL: `src/hl/` (pure, no deps)
+
 - `Lang { Ts, Js, Html, Css, Rust, Bash, Json, Toml, Yaml }`, `Lang::from_path(&Path) -> Option<Lang>`
   (extensions, `.tsx/.jsx/.mjs/.cjs`, shebang via `Lang::from_first_line`).
 - `Tok { Plain, Keyword, Type, Func, String, Number, Comment, Punct, Tag, Attr, Key, Const }`.
@@ -19,6 +20,7 @@ Lanes HL, SEARCH, FS run in parallel; each adds files under its own dir + one `p
 - Hand-written lexers (no tree-sitter/syntect). Bench test: 10k mixed lines < 20 ms (release).
 
 ### SEARCH: `src/search/` (std + `regex`)
+
 - `walk(root, &WalkOpts) -> Vec<PathBuf>`: skip `.git`, `node_modules`, `target`, hidden (opt), simple
   `.gitignore` lines (names, `*` globs, trailing `/`); cap entries.
 - `files(&[PathBuf], query) -> Vec<(score, idx)>`: fuzzy subsequence, basename bonus.
@@ -27,6 +29,7 @@ Lanes HL, SEARCH, FS run in parallel; each adds files under its own dir + one `p
 - `replace` not in scope.
 
 ### FS: `src/fsx/` (std only)
+
 - `Tree` over a root: expand/collapse/toggle, `rows() -> Vec<Row{depth, name, path, is_dir, open}>`,
   dirs first then names (case-insensitive), `refresh()` keeps open dirs, `reveal(path)`.
 - Ops: `create(parent, name)` (`name/` = dir, nested `a/b/c.rs` ok, refuse existing), `rename(from, to)`
@@ -34,6 +37,7 @@ Lanes HL, SEARCH, FS run in parallel; each adds files under its own dir + one `p
   readable. Path inputs must stay under the root (reject `..` escapes).
 
 ### APP: `src/app/` + `src/main.rs` (after merge)
+
 - Layout: tree left (toggle), editor right, status line, one-line prompt/command bar, overlay picker.
 - Modes: normal / insert / visual-line light; keys: `hjkl`, `w b`, `gg G`, `0 $`, `i a o O`, `x dd yy p`,
   `u` / `Ctrl-r`, `/` `n N`, `:w :q :q! :wq :e <path>`, `Ctrl-s` save.
