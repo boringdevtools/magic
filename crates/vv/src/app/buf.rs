@@ -1,7 +1,7 @@
 //! One open file: editor buffer + highlight cache.
 
 use crate::hl;
-use palette_edit::{Cmd, Editor, MAX_TEXT, Options};
+use palette_edit::{Cmd, Editor, MAX_TEXT, Options, Outcome};
 use std::fs;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -83,6 +83,40 @@ impl Buf {
             fresh.sync(b.line_count(), |i| b.line(i));
             *c = fresh;
         }
+    }
+
+    /// Run an editor command and keep the highlight cache in step: single-line edits
+    /// relex one line, line-count changes splice the affected region, undo/redo reset.
+    pub fn run(&mut self, cmd: Cmd, now: u64) -> Outcome {
+        let synced = self.hl_rev == Some(self.editor.rev());
+        let n0 = self.editor.buffer().line_count();
+        let (a, b) = self.editor.sel().ordered();
+        let full = matches!(cmd, Cmd::Undo | Cmd::Redo);
+        let out = self.editor.command(cmd, now);
+        if out.changed.text
+            && synced
+            && !full
+            && let Some(c) = &mut self.hl
+        {
+            {
+                let buf = self.editor.buffer();
+                let n1 = buf.line_count();
+                let lo = a.line.saturating_sub(1);
+                let hi = (b.line.max(self.editor.sel().head.line).max(a.line) + 1).min(n0 - 1);
+                if n1 == n0 {
+                    for l in lo..=hi {
+                        c.edit(l);
+                    }
+                } else {
+                    let removed = hi - lo + 1;
+                    let inserted = (removed + n1).saturating_sub(n0);
+                    c.splice(lo, removed, inserted);
+                }
+                c.sync(n1, |i| buf.line(i));
+                self.hl_rev = Some(self.editor.rev());
+            }
+        }
+        out
     }
 
     pub fn dirty(&self) -> bool {

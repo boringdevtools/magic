@@ -6,12 +6,13 @@
 mod buf;
 mod style;
 mod view;
+mod vim;
 
 pub use buf::Buf;
 pub use style::Styles;
+pub use vim::Mode;
 
 use crate::fsx::{Row, Tree};
-use palette_edit::{Cmd, Motion};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -50,6 +51,7 @@ pub struct App {
     pub styles: Styles,
     /// Space was pressed; the next key picks the chord.
     pub leader: bool,
+    pub(crate) vim: vim::Vim,
     quit_armed: bool,
     clock: Box<dyn FnMut() -> u64>,
 }
@@ -89,6 +91,7 @@ impl App {
             overlay: None,
             styles: Styles::from_env(),
             leader: false,
+            vim: vim::Vim::default(),
             quit_armed: false,
             clock,
         };
@@ -151,7 +154,7 @@ impl App {
             (KeyCode::Char('h'), true) => return self.set_focus(Focus::Tree),
             (KeyCode::Char('l'), true) => return self.set_focus(Focus::Editor),
             // Tab is global for now; editor modes may take it over in insert mode.
-            (KeyCode::Tab, _) => {
+            (KeyCode::Tab, _) if !self.captures_tab() => {
                 let f = if self.focus == Focus::Tree {
                     Focus::Editor
                 } else {
@@ -286,25 +289,5 @@ impl App {
             _ => {}
         }
         self.tree_sel = self.tree_sel.min(self.tree.rows().len().saturating_sub(1));
-    }
-
-    /// Editor-focus keys. Stub: arrows only; vim modes replace this.
-    fn editor_key(&mut self, k: KeyEvent) {
-        let now = self.now();
-        let extend = k.modifiers.contains(KeyModifiers::SHIFT);
-        let m = match k.code {
-            KeyCode::Left => Motion::Left,
-            KeyCode::Right => Motion::Right,
-            KeyCode::Up => Motion::Up,
-            KeyCode::Down => Motion::Down,
-            KeyCode::Home => Motion::Home,
-            KeyCode::End => Motion::End,
-            KeyCode::PageUp => Motion::PageUp,
-            KeyCode::PageDown => Motion::PageDown,
-            _ => return,
-        };
-        if let Some(b) = self.current_mut() {
-            b.editor.command(Cmd::Move(m, extend), now);
-        }
     }
 }

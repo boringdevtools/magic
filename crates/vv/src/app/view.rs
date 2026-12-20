@@ -1,10 +1,12 @@
 //! Drawing: tree, editor (gutter + highlight + cursor), status line, bottom bar.
 
+use super::vim::Mode;
 use super::{App, Focus, Overlay};
 use crate::hl::Tok;
-use palette_edit::TAB_CELLS;
+use palette_edit::{SpanKind, TAB_CELLS};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
+use ratatui::style::Modifier;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
@@ -37,6 +39,16 @@ impl App {
         let (text, cursor) = match &self.overlay {
             Some(Overlay::Prompt(p)) => {
                 let t = format!("{}{}", p.label, p.text);
+                let c = t.chars().count() as u16;
+                (t, Some(c))
+            }
+            None if self.vim.bar.is_some() => {
+                let b = self
+                    .vim
+                    .bar
+                    .as_ref()
+                    .map(|b| format!("{}{}", b.kind, b.text));
+                let t = b.unwrap_or_default();
                 let c = t.chars().count() as u16;
                 (t, Some(c))
             }
@@ -163,6 +175,21 @@ impl App {
                     cells.push((ch, style));
                 }
             }
+            // Selection / find matches from the editor's own frame (same cells as `cells`).
+            let kinds = row
+                .spans
+                .iter()
+                .flat_map(|(k, t)| t.chars().map(move |_| *k));
+            for ((_, style), k) in cells.iter_mut().zip(kinds) {
+                *style = match k {
+                    SpanKind::Selection => style.add_modifier(Modifier::REVERSED),
+                    SpanKind::Match => style.add_modifier(Modifier::UNDERLINED),
+                    SpanKind::MatchCurrent => {
+                        style.add_modifier(Modifier::UNDERLINED | Modifier::REVERSED)
+                    }
+                    _ => *style,
+                };
+            }
             let mut cur: Option<(Style, String)> = None;
             for &(ch, style) in cells.iter().skip(b.hscroll).take(text_w) {
                 match &mut cur {
@@ -196,7 +223,11 @@ impl App {
     fn mode_label(&self) -> &'static str {
         match self.focus {
             Focus::Tree => "TREE",
-            Focus::Editor => "EDIT",
+            Focus::Editor => match self.vim.mode {
+                Mode::Normal => "NORMAL",
+                Mode::Insert => "INSERT",
+                Mode::Visual => "VISUAL",
+            },
         }
     }
 
