@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.26](https://github.com/boringdevtools/magic/compare/v0.1.25...v0.1.26) - 2026-12-20
+
+### Added
+
+- magic transcribe (tx) + palette dictation mode ([#72](https://github.com/boringdevtools/magic/pull/72))
+
 ## [0.1.25](https://github.com/boringdevtools/magic/compare/v0.1.24...v0.1.25) - 2026-12-18
 
 ### Added
