@@ -44,11 +44,16 @@ fn run(path: &std::path::Path) -> std::io::Result<()> {
     let _guard = Restore;
     while !app.quit {
         term.draw(|f| app.draw(f))?;
+        if !event::poll(std::time::Duration::from_millis(50))? {
+            app.tick();
+            continue;
+        }
         if let Event::Key(k) = event::read()?
             && k.kind != KeyEventKind::Release
         {
             app.key(k);
         }
+        app.tick();
     }
     Ok(())
 }

@@ -4,6 +4,8 @@
 //! `editor_key` (vim modes), `leader` (Space chords), `Buf::save`.
 
 mod buf;
+mod picker;
+mod prompt;
 mod style;
 mod view;
 mod vim;
@@ -28,12 +30,14 @@ pub enum Focus {
 pub struct Prompt {
     pub label: String,
     pub text: String,
+    pub(crate) kind: prompt::Kind,
 }
 
 /// Modal slot: swallows all keys while set. Pickers add variants.
 #[derive(Debug, Clone)]
 pub enum Overlay {
     Prompt(Prompt),
+    Picker(Box<picker::Picker>),
 }
 
 pub struct App {
@@ -204,16 +208,11 @@ impl App {
 
     /// Overlay keys: Esc closes, Enter closes (submit hook), text edits the prompt.
     fn overlay_key(&mut self, k: KeyEvent) {
-        let Some(Overlay::Prompt(p)) = &mut self.overlay else {
+        if self.picker_key(k) {
             return;
-        };
-        match k.code {
-            KeyCode::Esc | KeyCode::Enter => self.overlay = None, // TODO(file-ops): submit
-            KeyCode::Backspace => {
-                p.text.pop();
-            }
-            KeyCode::Char(c) => p.text.push(c),
-            _ => {}
+        }
+        if matches!(self.overlay, Some(Overlay::Prompt(_))) {
+            self.prompt_key(k);
         }
     }
 
@@ -226,7 +225,9 @@ impl App {
                     self.set_focus(Focus::Editor);
                 }
             }
-            'f' | '/' | 'b' => self.msg = format!("Space {c}: not yet"),
+            'f' => self.open_picker(picker::Kind::Files),
+            '/' => self.open_picker(picker::Kind::Grep),
+            'b' => self.open_picker(picker::Kind::Buffers),
             _ => {}
         }
     }
@@ -286,6 +287,9 @@ impl App {
             }
             KeyCode::Char(' ') => self.leader = true,
             KeyCode::Char('q') => self.try_quit(quit_armed),
+            KeyCode::Char(c @ ('a' | 'r' | 'd' | 'c')) => {
+                self.fileop_key(c);
+            }
             _ => {}
         }
         self.tree_sel = self.tree_sel.min(self.tree.rows().len().saturating_sub(1));
