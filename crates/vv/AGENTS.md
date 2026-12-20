@@ -16,3 +16,4 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
 ## vv
 
 - Plan: `docs/plans/vv-plan.md`. Modules `hl`, `search`, `fsx` are pure/std-only; UI only in `app`.
+- `fsx`: `Tree` (lazy rows: dirs first, case-insensitive; `expand/collapse/toggle/refresh/reveal`, hidden off by default) + `create/rename/delete/copy` (free fns take `root`; `Tree` methods wrap them and refresh). Lexical `..` and symlink-escape checks; never overwrite; root can't be renamed/deleted.
