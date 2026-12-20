@@ -371,6 +371,67 @@ pub fn drive_lines(
     v
 }
 
+/// Rows (status, message, fix) for the `tx` (transcribe) checks.
+pub fn transcribe_lines(
+    f: &super::transcribe::Facts,
+    have: &dyn Fn(&str) -> bool,
+    pm: Pm,
+) -> Vec<(Status, String, String)> {
+    let mut v = Vec::new();
+    let mut row = |ok: bool, good: String, bad: String, fix: String| {
+        v.push(if ok {
+            (Status::Ok, good, String::new())
+        } else {
+            (Status::Warn, bad, fix)
+        });
+    };
+    row(
+        f.cli_ok,
+        format!("whisper-cli ({})", f.whisper_cli.display()),
+        format!("whisper-cli not found at {}", f.whisper_cli.display()),
+        "build whisper.cpp there (cmake -B build && cmake --build build) or set whisper_dir in transcribe.toml".into(),
+    );
+    row(
+        f.model_ok,
+        format!("model ({})", f.model.display()),
+        format!("model not found at {}", f.model.display()),
+        "download a ggml model (models/download-ggml-model.sh base.en) or set model in transcribe.toml".into(),
+    );
+    match &f.recorder {
+        Ok(r) => row(true, format!("recorder {r}"), String::new(), String::new()),
+        Err(e) => row(
+            false,
+            String::new(),
+            e.clone(),
+            pkg_fix(
+                pm,
+                ["pulseaudio-utils", "pulseaudio-utils", "libpulse", ""],
+                "parecord",
+            ),
+        ),
+    }
+    for (bin, what, pkgs) in [
+        (
+            "wl-copy",
+            "wl-copy (copy the text)",
+            ["wl-clipboard", "wl-clipboard", "wl-clipboard", ""],
+        ),
+        (
+            "wtype",
+            "wtype (type the text)",
+            ["wtype", "wtype", "wtype", ""],
+        ),
+    ] {
+        row(
+            have(bin),
+            what.into(),
+            format!("{bin} not found"),
+            pkg_fix(pm, pkgs, bin),
+        );
+    }
+    v
+}
+
 /// Lines (status, message, fix) for the `share --control` checks on Hyprland/sway.
 pub fn share_control_lines(
     wm: Wm,
@@ -988,6 +1049,24 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    if cfg!(target_os = "linux")
+        && let Some(f) = super::transcribe::facts()
+    {
+        {
+            o.head("tx (transcribe)");
+            let have = |b: &str| which(b).is_some();
+            for (st, msg, fix) in transcribe_lines(&f, &have, pm) {
+                match st {
+                    Status::Ok => o.ok(&msg),
+                    Status::Warn => {
+                        o.optional_missing += 1;
+                        o.warn(&msg, &fix);
+                    }
+                }
+            }
+        }
+    }
+
     if let Some(wm) = Wm::detect() {
         o.head("share --control (Wayland)");
         let have = |b: &str| which(b).is_some();
@@ -1380,6 +1459,32 @@ mod tests {
         );
         assert_eq!(l[1].0, Status::Ok);
         assert_eq!(l[2].0, Status::Warn);
+    }
+
+    #[test]
+    fn transcribe_rows() {
+        use super::super::transcribe::Facts;
+        let good = Facts {
+            whisper_cli: "/w/whisper-cli".into(),
+            cli_ok: true,
+            model: "/w/m.bin".into(),
+            model_ok: true,
+            recorder: Ok("parecord"),
+        };
+        let l = transcribe_lines(&good, &|_| true, Pm::Dnf);
+        assert_eq!(l.len(), 5);
+        assert!(l.iter().all(|r| r.0 == Status::Ok));
+        let bad = Facts {
+            cli_ok: false,
+            model_ok: false,
+            recorder: Err("no recorder found".into()),
+            ..good
+        };
+        let l = transcribe_lines(&bad, &|_| false, Pm::Dnf);
+        assert!(l.iter().all(|r| r.0 == Status::Warn));
+        assert!(l[0].1.contains("/w/whisper-cli"));
+        assert!(l[2].2.contains("sudo dnf install pulseaudio-utils"));
+        assert!(l[3].2.contains("wl-clipboard"));
     }
 
     #[test]

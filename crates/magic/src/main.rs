@@ -18,7 +18,7 @@ struct Cli {
 }
 
 const OVERVIEW: &str = "First time? Run `magic doctor` to check your setup and see what to install.
-Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, pal, dr, ss).
+Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, pal, dr, ss, tx).
 Per-tool help: `magic <tool> --help`. Update: `magic update`.";
 
 #[derive(Subcommand)]
@@ -65,6 +65,9 @@ enum Cmd {
     /// shot screenshot, annotate, copy/save
     #[command(disable_help_flag = true, visible_alias = "ss")]
     Shot(Raw),
+    /// tx   local dictation with whisper.cpp (toggle, status)
+    #[command(disable_help_flag = true, visible_alias = "tx")]
+    Transcribe(Raw),
     /// cg   git changes TUI: files, diff, discard, commit + push, sync
     #[command(disable_help_flag = true, visible_alias = "cg")]
     Changes(Raw),
@@ -103,6 +106,7 @@ fn alias(name: &str) -> Option<Handler> {
         "dr" => Some(cmd::drive::run),
         "shot" => Some(cmd::shot::run),
         "cg" => Some(cmd::changes::run),
+        "tx" => Some(cmd::transcribe::run),
         _ => None,
     }
 }
@@ -152,6 +156,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Palette(r) => cmd::palette::run(r.args),
         Cmd::Drive(r) => cmd::drive::run(r.args),
         Cmd::Shot(r) => cmd::shot::run(r.args),
+        Cmd::Transcribe(r) => cmd::transcribe::run(r.args),
         Cmd::Changes(r) => cmd::changes::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),
