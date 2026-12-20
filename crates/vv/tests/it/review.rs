@@ -148,7 +148,7 @@ fn wide_chars_take_two_cells() {
     let s = screen(&mut a);
     let row = &s[0];
     let w = row.iter().position(|c| c == "世").unwrap();
-    let x = row.iter().position(|c| c == "x").unwrap();
+    let x = w + row[w..].iter().position(|c| c == "x").unwrap();
     assert_eq!(x - w, 4, "two wide chars = 4 cells");
     // caret after the CJK text sits on the same cell as the `x`
     typ(&mut a, "ll");
