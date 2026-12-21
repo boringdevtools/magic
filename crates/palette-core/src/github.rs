@@ -90,6 +90,19 @@ pub struct Watch {
     /// PRs of this watch take part in "approve all".
     #[serde(default)]
     pub approve: bool,
+    /// Approve every PR of this watch whatever its state: draft, conflict, unknown mergeable,
+    /// failing or pending checks, changes requested and being an assignee are ignored. Only your
+    /// own PRs (GitHub refuses those) and ones you approved already are left out. Implies
+    /// `approve`.
+    #[serde(default)]
+    pub force: bool,
+}
+
+impl Watch {
+    /// Takes part in "approve all" (`approve` or `force`).
+    pub fn approves(&self) -> bool {
+        self.approve || self.force
+    }
 }
 
 fn yes() -> bool {
@@ -377,6 +390,8 @@ pub struct Status {
     pub reasons: Vec<String>,
     /// I authored it or am an assignee.
     pub mine: bool,
+    /// I authored it (GitHub refuses to let you approve your own PR).
+    pub authored: bool,
     pub approved_by_me: bool,
     pub passed: usize,
     pub pending: usize,
@@ -411,13 +426,14 @@ pub fn status(pr: &Pr, me: Option<&str>) -> Status {
     if pr.review_decision == "CHANGES_REQUESTED" {
         reasons.push("changes requested".into());
     }
-    let mine =
-        me.is_some_and(|me| same(&pr.author, me) || pr.assignees.iter().any(|a| same(a, me)));
+    let authored = me.is_some_and(|me| same(&pr.author, me));
+    let mine = authored || me.is_some_and(|me| pr.assignees.iter().any(|a| same(a, me)));
     Status {
         ready: reasons.is_empty(),
         conflict,
         reasons,
         mine,
+        authored,
         approved_by_me: me.is_some_and(|me| pr.approvers.iter().any(|a| same(a, me))),
         passed,
         pending,
@@ -436,9 +452,15 @@ pub fn matches(w: &Watch, pr: &Pr) -> bool {
         && (w.draft || !pr.draft)
 }
 
-/// Whether "approve all" takes it.
+/// Whether "approve all" takes it. A `force` watch skips the ready, conflict and assignee rules.
 pub fn eligible(w: &Watch, st: &Status) -> bool {
-    w.approve && st.ready && !st.conflict && !st.mine && !st.approved_by_me
+    if st.authored || st.approved_by_me {
+        return false;
+    }
+    if w.force {
+        return true;
+    }
+    w.approve && st.ready && !st.conflict && !st.mine
 }
 
 // ---- cache ----
@@ -774,7 +796,7 @@ pub fn view(cfg: &Config, cache: &Cache) -> Vec<WatchView> {
                 .collect();
             WatchView {
                 name: w.name.clone(),
-                approve: w.approve,
+                approve: w.approves(),
                 entries,
                 errors,
             }
@@ -1083,6 +1105,39 @@ mod tests {
         let mut c4 = c3.clone();
         c4.me = None;
         assert!(approvable(&view(&cfg, &c4)).is_empty());
+    }
+
+    #[test]
+    fn force_watch_approves_whatever_the_state() {
+        let forced = CFG.replace("approve = true", "force = true");
+        let cfg = Config::parse(&forced).unwrap();
+        assert!(cfg.watch[0].force && !cfg.watch[0].approve && cfg.watch[0].approves());
+        let gh = Fake {
+            calls: RefCell::new(vec![]),
+            fail: None,
+        };
+        let mut c = sync(&cfg, &gh, None, 1000);
+        // #1 also fails CI and has me as an assignee.
+        let p1 = &mut c.repos.iter_mut().find(|r| r.repo == "o/a").unwrap().prs[0];
+        assert_eq!(p1.number, 1);
+        p1.checks[0].state = CheckState::Failure;
+        p1.assignees = vec!["me".into()];
+        let v = view(&cfg, &c);
+        assert!(v[0].approve);
+        let ok: Vec<u64> = approvable(&v).iter().map(|(_, p)| p.number).collect();
+        // #4 draft, #2 conflict and #1 failing/assigned are taken; #3 is mine (authored).
+        assert_eq!(ok, [4, 2, 1]);
+        // Approved by me already: left out.
+        let mut c2 = c.clone();
+        c2.repos.iter_mut().for_each(|r| {
+            r.prs
+                .iter_mut()
+                .for_each(|p| p.approvers = vec!["me".into()])
+        });
+        assert!(approvable(&view(&cfg, &c2)).is_empty());
+        // The same PRs without force: only the clean one, and #1 now fails.
+        let plain = Config::parse(CFG).unwrap();
+        assert!(approvable(&view(&plain, &c)).is_empty());
     }
 
     #[test]
