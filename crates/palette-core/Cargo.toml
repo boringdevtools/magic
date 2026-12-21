@@ -1,6 +1,6 @@
 [package]
 name = "palette-core"
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 publish = false
 description = "magic palette: protocol, manifest, engine, built-in modes, plugin host (UI-free)"
