@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.27](https://github.com/boringdevtools/magic/compare/v0.1.26...v0.1.27) - 2026-12-21
+
+### Added
+
+- *(palette)* force = true on a github.toml watch approves PRs whatever their state ([#76](https://github.com/boringdevtools/magic/pull/76))
+
 ## [0.1.26](https://github.com/boringdevtools/magic/compare/v0.1.25...v0.1.26) - 2026-12-20
 
 ### Added
