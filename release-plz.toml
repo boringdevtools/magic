@@ -21,6 +21,7 @@ changelog_include = ["magic-palette", "palette-core", "palette-base", "palette-e
 # shipped in magic's archive get an own tag per version (no GitHub release, no changelog) so
 # release-plz knows which of their commits a magic release already contains. `kh` is not shipped
 # here and stays unprocessed: an own tag name that is never created keeps it a new, unreleased crate.
+# `vv` is not shipped yet either: same treatment (without it, `v{{ version }}` matched magic's tags).
 [[package]]
 name = "palette-core"
 git_release_enable = false
@@ -43,6 +44,11 @@ git_tag_name = "magic-palette-v{{ version }}"
 name = "kh"
 release = false
 git_tag_name = "kh-v{{ version }}"
+
+[[package]]
+name = "vv"
+release = false
+git_tag_name = "vv-v{{ version }}"
 
 [[package]]
 name = "magic-sys"
