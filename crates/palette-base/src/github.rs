@@ -189,7 +189,13 @@ fn pr_row(w: &WatchView, e: &Entry, extra: &[ItemAction]) -> Item {
         flags.push("review required".into());
     }
     i.subtitle = Some(flags.join(" · "));
-    i.badge = Some(if st.conflict {
+    i.badge = Some(if e.eligible && !st.ready {
+        // A `force` watch takes it although it is not ready.
+        Badge {
+            text: "force approve".into(),
+            tone: Tone::Warn,
+        }
+    } else if st.conflict {
         Badge {
             text: "conflict".into(),
             tone: Tone::Bad,
@@ -213,7 +219,7 @@ fn pr_row(w: &WatchView, e: &Entry, extra: &[ItemAction]) -> Item {
     i.url = Some(p.url.clone());
     i.preview = true;
     let mut acts = Vec::new();
-    if !st.mine && !st.approved_by_me && p.number > 0 {
+    if (e.eligible || !st.mine) && !st.approved_by_me && p.number > 0 {
         acts.push(action(
             "approve",
             "Approve",
@@ -289,7 +295,7 @@ pub fn rows(cfg: &Config, cache: &Cache, now: u64, state: &SyncState) -> Vec<Ite
         });
         all.actions = extra.clone();
         out.push(all);
-    } else if !views.is_empty() && !cfg.watch.iter().any(|w| w.approve) {
+    } else if !views.is_empty() && !cfg.watch.iter().any(|w| w.approves()) {
         let mut r = row("approve_hint", "Approve all is off", "GitHub");
         r.subtitle =
             Some("Set approve = true on a watch in github.toml to enable approve all".into());
@@ -781,6 +787,28 @@ approve = true
         let r = items(&mut m);
         assert_eq!(r[0].id, "github:setup");
         assert_eq!(r[0].copy.as_deref(), Some(EXAMPLE));
+    }
+
+    #[test]
+    fn force_watch_offers_prs_that_are_not_ready() {
+        let d = tempfile::tempdir().unwrap();
+        let (mut m, _) = mode(d.path(), 1_000_000);
+        std::fs::write(
+            d.path().join("github.toml"),
+            CFG.replace("approve = true", "force = true"),
+        )
+        .unwrap();
+        let r = items(&mut m);
+        let all = r.iter().find(|i| i.id == "github:approve_all").unwrap();
+        // #4 has a conflict and a failing check, #3 is mine (authored): never.
+        assert_eq!(all.title, "Approve all 3 PRs ready");
+        assert!(all.confirm.as_deref().unwrap().contains("o/a#4 PR 4"));
+        let p4 = r.iter().find(|i| i.title == "#4 PR 4").unwrap();
+        let b = p4.badge.as_ref().unwrap();
+        assert_eq!((b.text.as_str(), b.tone), ("force approve", Tone::Warn));
+        assert!(p4.actions.iter().any(|a| a.id == "approve"));
+        let p3 = r.iter().find(|i| i.title == "#3 PR 3").unwrap();
+        assert!(p3.actions.iter().all(|a| a.id != "approve"));
     }
 
     #[test]

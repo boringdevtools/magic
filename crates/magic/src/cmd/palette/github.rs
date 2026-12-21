@@ -14,7 +14,7 @@ pub enum Format {
     Json,
 }
 
-/// What `status` reports: approvable PRs per watch (watches with `approve = true`).
+/// What `status` reports: approvable PRs per watch (watches with `approve` or `force`).
 #[derive(Debug, Default)]
 pub struct Report {
     /// (watch, approvable PRs of it; a PR in two watches counts in the first).
@@ -40,7 +40,7 @@ pub fn report(cfg: &Config, cache: Option<&Cache>, error: Option<String>) -> Rep
     let watches = cfg
         .watch
         .iter()
-        .filter(|w| w.approve)
+        .filter(|w| w.approves())
         .map(|w| {
             let prs = list
                 .iter()
