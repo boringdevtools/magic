@@ -1,0 +1,11 @@
+{
+  "name": "@boringdevtools/vv",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "lint": "cargo clippy -p vv --all-targets -- -D warnings",
+    "format:check": "cargo fmt -p vv --check",
+    "typecheck": "cargo check -p vv --all-targets",
+    "test": "cargo nextest run -p vv"
+  }
+}

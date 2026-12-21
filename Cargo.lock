@@ -5885,6 +5885,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "vv"
+version = "0.1.0"
+dependencies = [
+ "cascivo-tui",
+ "palette-edit",
+ "ratatui",
+ "regex",
+ "tempfile",
+]
+
+[[package]]
 name = "walkdir"
 version = "2.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

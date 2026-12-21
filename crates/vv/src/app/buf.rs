@@ -1,0 +1,204 @@
+//! One open file: editor buffer + highlight cache.
+
+use crate::hl;
+use palette_edit::{Cmd, Editor, MAX_TEXT, Options, Outcome};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+
+pub struct Buf {
+    pub path: PathBuf,
+    pub editor: Editor,
+    pub read_only: bool,
+    /// None = no known language.
+    pub hl: Option<hl::Cache>,
+    hl_rev: Option<u64>,
+    /// Text area size last sent to the editor.
+    size: (usize, usize),
+    /// First visible display cell (horizontal scroll).
+    pub hscroll: usize,
+    /// Highlighting allowed (false for binary / oversize placeholders).
+    lang_ok: bool,
+}
+
+fn pick_lang(path: &Path, first_line: &str, ok: bool) -> Option<hl::Lang> {
+    hl::Lang::from_path(path)
+        .or_else(|| hl::Lang::from_first_line(first_line))
+        .filter(|_| ok)
+}
+
+impl Buf {
+    /// Read `path`; binary/non-UTF-8/oversize files become a read-only view.
+    /// Returns the buffer and an optional note for the status line.
+    pub fn open(path: &Path) -> io::Result<(Buf, Option<String>)> {
+        let meta = fs::metadata(path)?;
+        if !meta.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "not a regular file",
+            ));
+        }
+        let len = meta.len() as usize;
+        let (text, note) = if len > MAX_TEXT {
+            (format!("[file too large: {len} bytes]"), Some("too large"))
+        } else {
+            let mut bytes = Vec::with_capacity(len);
+            fs::File::open(path)?.read_to_end(&mut bytes)?;
+            if bytes.iter().take(8192).any(|&b| b == 0) {
+                ("[binary file]".to_string(), Some("binary"))
+            } else {
+                match String::from_utf8(bytes) {
+                    Ok(t) => (t, None),
+                    Err(e) => (
+                        String::from_utf8_lossy(e.as_bytes()).into_owned(),
+                        Some("not UTF-8"),
+                    ),
+                }
+            }
+        };
+        let read_only = note.is_some();
+        let lang_ok = !read_only || note == Some("not UTF-8");
+        let lang = pick_lang(path, text.lines().next().unwrap_or(""), lang_ok);
+        let opts = Options {
+            wrap: false,
+            read_only,
+            ..Options::default()
+        };
+        let buf = Buf {
+            path: path.to_path_buf(),
+            editor: Editor::new(&text, opts),
+            read_only,
+            hl: lang.map(hl::Cache::new),
+            hl_rev: None,
+            size: (80, 24),
+            hscroll: 0,
+            lang_ok,
+        };
+        Ok((buf, note.map(|n| format!("read-only: {n}"))))
+    }
+
+    /// Retarget after a rename: the language follows the new name.
+    pub fn set_path(&mut self, path: PathBuf) {
+        let first = self.editor.buffer().line(0).to_string();
+        self.hl = pick_lang(&path, &first, self.lang_ok).map(hl::Cache::new);
+        self.hl_rev = None;
+        self.path = path;
+    }
+
+    /// Tell the editor the text area size (cells).
+    pub fn resize(&mut self, cols: usize, rows: usize, now: u64) {
+        if self.size != (cols, rows) {
+            self.size = (cols, rows);
+            self.editor.command(Cmd::Resize { cols, rows }, now);
+        }
+    }
+
+    /// Bring the highlight cache up to date (full relex when the text changed).
+    pub fn sync_hl(&mut self) {
+        let rev = self.editor.rev();
+        if self.hl_rev == Some(rev) {
+            return;
+        }
+        self.hl_rev = Some(rev);
+        if let Some(c) = &mut self.hl {
+            let mut fresh = hl::Cache::new(c.lang());
+            let b = self.editor.buffer();
+            fresh.sync(b.line_count(), |i| b.line(i));
+            *c = fresh;
+        }
+    }
+
+    /// Run an editor command and keep the highlight cache in step: single-line edits
+    /// relex one line, line-count changes splice the affected region, undo/redo reset.
+    pub fn run(&mut self, cmd: Cmd, now: u64) -> Outcome {
+        let synced = self.hl_rev == Some(self.editor.rev());
+        let n0 = self.editor.buffer().line_count();
+        let (a, b) = self.editor.sel().ordered();
+        let full = matches!(cmd, Cmd::Undo | Cmd::Redo);
+        let out = self.editor.command(cmd, now);
+        if out.changed.text
+            && synced
+            && !full
+            && let Some(c) = &mut self.hl
+        {
+            {
+                let buf = self.editor.buffer();
+                let n1 = buf.line_count();
+                let lo = a.line.saturating_sub(1);
+                let hi = (b.line.max(self.editor.sel().head.line).max(a.line) + 1).min(n0 - 1);
+                if n1 == n0 {
+                    for l in lo..=hi {
+                        c.edit(l);
+                    }
+                } else {
+                    let removed = hi - lo + 1;
+                    let inserted = (removed + n1).saturating_sub(n0);
+                    c.splice(lo, removed, inserted);
+                }
+                c.sync(n1, |i| buf.line(i));
+                self.hl_rev = Some(self.editor.rev());
+            }
+        }
+        out
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.editor.is_dirty()
+    }
+
+    /// Write via temp file + rename, keeping the mode; marks the editor saved.
+    pub fn save(&mut self) -> io::Result<()> {
+        let target = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
+        let name = target
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let tmp = target.with_file_name(format!(".{name}.vv{}", std::process::id()));
+        let text = self.editor.buffer().text_for_save();
+        let perms = fs::metadata(&target).ok().map(|m| m.permissions());
+        let mut f = match create_tmp(&tmp) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let _ = fs::remove_file(&tmp);
+                create_tmp(&tmp)?
+            }
+            r => r?,
+        };
+        // Mode first (the temp starts private), then the data.
+        let written = match perms.or_else(default_perms) {
+            Some(p) => fs::set_permissions(&tmp, p),
+            None => Ok(()),
+        }
+        .and_then(|()| f.write_all(text.as_bytes()))
+        .and_then(|()| f.flush());
+        drop(f);
+        if let Err(e) = written {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        if let Err(e) = fs::rename(&tmp, &target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(e);
+        }
+        self.editor.mark_saved();
+        Ok(())
+    }
+}
+
+fn create_tmp(p: &Path) -> io::Result<fs::File> {
+    let mut o = fs::OpenOptions::new();
+    o.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut o, 0o600);
+    o.open(p)
+}
+
+/// Permissions for a file that does not exist yet: the usual 0644 (None off unix).
+fn default_perms() -> Option<fs::Permissions> {
+    #[cfg(unix)]
+    {
+        Some(std::os::unix::fs::PermissionsExt::from_mode(0o644))
+    }
+    #[cfg(not(unix))]
+    {
+        None
+    }
+}

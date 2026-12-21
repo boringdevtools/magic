@@ -1,0 +1,282 @@
+//! Drawing: tree, editor (gutter + highlight + cursor), status line, bottom bar.
+
+use super::vim::Mode;
+use super::{App, Focus, Overlay};
+use crate::hl::Tok;
+use palette_edit::SpanKind;
+use palette_edit::pos::next_boundary;
+use palette_edit::wrap::grapheme_cells;
+use ratatui::Frame;
+use ratatui::layout::{Position, Rect};
+use ratatui::style::Modifier;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
+
+const TREE_W: u16 = 30;
+
+impl App {
+    pub fn draw(&mut self, f: &mut Frame) {
+        let a = f.area();
+        if a.height < 3 || a.width < 4 {
+            return;
+        }
+        let body_h = a.height - 2;
+        let tree_w = if self.tree_visible {
+            TREE_W.min(a.width / 2)
+        } else {
+            0
+        };
+        if tree_w > 0 {
+            self.draw_tree(f, Rect::new(a.x, a.y, tree_w, body_h));
+        }
+        let ed = Rect::new(a.x + tree_w, a.y, a.width - tree_w, body_h);
+        self.draw_editor(f, ed);
+        f.render_widget(
+            Paragraph::new(self.status_line(a.width)),
+            Rect::new(a.x, a.y + body_h, a.width, 1),
+        );
+        let bar = Rect::new(a.x, a.y + body_h + 1, a.width, 1);
+        f.render_widget(Clear, bar);
+        let (text, cursor) = match &self.overlay {
+            Some(Overlay::Prompt(p)) => {
+                let t = format!("{}{}", p.label, p.text);
+                let c = t.chars().count() as u16;
+                (t, Some(c))
+            }
+            Some(Overlay::Picker(_)) => (String::new(), None),
+            None if self.vim.bar.is_some() => {
+                let b = self
+                    .vim
+                    .bar
+                    .as_ref()
+                    .map(|b| format!("{}{}", b.kind, b.text));
+                let t = b.unwrap_or_default();
+                let c = t.chars().count() as u16;
+                (t, Some(c))
+            }
+            None if self.leader => ("Space-".into(), None),
+            None => (String::new(), None),
+        };
+        f.render_widget(Paragraph::new(Span::styled(text, self.styles.fg)), bar);
+        if let Some(c) = cursor {
+            f.set_cursor_position(Position::new(bar.x + c.min(bar.width - 1), bar.y));
+        }
+        self.draw_picker(f);
+    }
+
+    fn draw_tree(&mut self, f: &mut Frame, r: Rect) {
+        let st = self.styles;
+        let rows = self.tree.rows();
+        // Row 0 = root name; the rest scroll under it.
+        let h = r.height.saturating_sub(1) as usize;
+        self.tree_sel = self.tree_sel.min(rows.len().saturating_sub(1));
+        if self.tree_sel < self.tree_scroll {
+            self.tree_scroll = self.tree_sel;
+        } else if h > 0 && self.tree_sel >= self.tree_scroll + h {
+            self.tree_scroll = self.tree_sel + 1 - h;
+        }
+        let w = r.width.saturating_sub(1) as usize;
+        let root = self
+            .root
+            .file_name()
+            .map_or_else(|| "/".into(), |n| n.to_string_lossy().into_owned());
+        let mut lines = vec![Line::from(Span::styled(format!(" {root}/"), st.bold))];
+        for (i, row) in rows.iter().enumerate().skip(self.tree_scroll).take(h) {
+            let mark = if !row.is_dir {
+                "  "
+            } else if row.open {
+                "▾ "
+            } else {
+                "▸ "
+            };
+            let mut t = format!(
+                " {}{mark}{}",
+                "  ".repeat(row.depth.saturating_sub(1)),
+                row.name
+            );
+            t = t.chars().take(w).collect();
+            let pad = w.saturating_sub(t.chars().count());
+            t.push_str(&" ".repeat(pad));
+            let style = if i != self.tree_sel {
+                if row.is_dir { st.bold } else { st.fg }
+            } else if self.focus == Focus::Tree {
+                st.sel
+            } else {
+                st.sel_dim
+            };
+            lines.push(Line::from(Span::styled(t, style)));
+        }
+        f.render_widget(
+            Paragraph::new(lines),
+            Rect::new(r.x, r.y, r.width - 1, r.height),
+        );
+        let sep: Vec<Line> = (0..r.height)
+            .map(|_| Line::from(Span::styled("│", st.muted)))
+            .collect();
+        f.render_widget(
+            Paragraph::new(sep),
+            Rect::new(r.x + r.width - 1, r.y, 1, r.height),
+        );
+    }
+
+    fn draw_editor(&mut self, f: &mut Frame, r: Rect) {
+        let st = self.styles;
+        let now = self.now();
+        let focused = self.focus == Focus::Editor;
+        let Some(b) = self.bufs.get_mut(self.cur) else {
+            f.render_widget(Paragraph::new(Span::styled("  no file open", st.muted)), r);
+            return;
+        };
+        let digits = b.editor.buffer().line_count().to_string().len().max(3);
+        let gutter = digits as u16 + 1;
+        let text_w = r.width.saturating_sub(gutter) as usize;
+        b.resize(text_w.max(1), r.height as usize, now);
+        b.sync_hl();
+        let frame = b.editor.frame();
+        let caret = frame
+            .rows
+            .iter()
+            .enumerate()
+            .find_map(|(i, row)| row.caret_cell.map(|c| (i, c)));
+        // Keep the caret column visible.
+        if let Some((_, c)) = caret {
+            if c < b.hscroll {
+                b.hscroll = c;
+            } else if c >= b.hscroll + text_w {
+                b.hscroll = c + 1 - text_w.max(1);
+            }
+        }
+        let mut lines = Vec::with_capacity(frame.rows.len());
+        for row in &frame.rows {
+            let mut spans = Vec::new();
+            let num = if row.continued {
+                String::new()
+            } else {
+                (row.line + 1).to_string()
+            };
+            spans.push(Span::styled(format!("{num:>d$} ", d = digits), st.muted));
+            let text = b.editor.buffer().line(row.line);
+            let toks =
+                b.hl.as_ref()
+                    .map(|c| c.spans(row.line, text))
+                    .unwrap_or_default();
+            // Cells = (grapheme, style) per display cell: tabs expanded, wide graphemes take
+            // `grapheme_cells` cells (the tail cells are None); then cut to the visible window.
+            let kinds: Vec<SpanKind> = row
+                .spans
+                .iter()
+                .flat_map(|(k, t)| t.chars().map(move |_| *k))
+                .collect();
+            let mut cells: Vec<(Option<String>, Style)> = Vec::with_capacity(text.len());
+            let mut si = 0;
+            let mut kc = 0;
+            let mut bi = 0;
+            while bi < text.len() {
+                let end = next_boundary(text, bi).max(bi + 1).min(text.len());
+                let g = &text[bi..end];
+                while si < toks.len() && toks[si].end <= bi {
+                    si += 1;
+                }
+                let tok = toks
+                    .get(si)
+                    .filter(|s| s.start <= bi)
+                    .map_or(Tok::Plain, |s| s.tok);
+                let base = st.tok(tok);
+                let w = grapheme_cells(g);
+                let n_chars = if g == "\t" { w } else { g.chars().count() };
+                for c in 0..w {
+                    let kind = kinds.get(kc + if g == "\t" { c } else { 0 }).copied();
+                    let style = match kind {
+                        Some(SpanKind::Selection) => base.add_modifier(Modifier::REVERSED),
+                        Some(SpanKind::Match) => base.add_modifier(Modifier::UNDERLINED),
+                        Some(SpanKind::MatchCurrent) => {
+                            base.add_modifier(Modifier::UNDERLINED | Modifier::REVERSED)
+                        }
+                        _ => base,
+                    };
+                    let sym = if c > 0 {
+                        (g == "\t").then(|| " ".to_string())
+                    } else if g == "\t" {
+                        Some(" ".to_string())
+                    } else {
+                        Some(g.to_string())
+                    };
+                    cells.push((sym, style));
+                }
+                kc += n_chars;
+                bi = end;
+            }
+            let mut cur: Option<(Style, String)> = None;
+            for (n, (sym, style)) in cells.iter().skip(b.hscroll).take(text_w).enumerate() {
+                let sym = match sym {
+                    Some(s) => s.as_str(),
+                    None if n == 0 => " ", // cut through a wide grapheme
+                    None => "",
+                };
+                match &mut cur {
+                    Some((s, t)) if s == style => t.push_str(sym),
+                    _ => {
+                        if let Some((s, t)) = cur.take() {
+                            spans.push(Span::styled(t, s));
+                        }
+                        cur = Some((*style, sym.to_string()));
+                    }
+                }
+            }
+            if let Some((s, t)) = cur {
+                spans.push(Span::styled(t, s));
+            }
+            lines.push(Line::from(spans));
+        }
+        f.render_widget(Paragraph::new(lines), r);
+        if let (true, Some((i, c)), None) = (focused, caret, &self.overlay) {
+            let x = r.x
+                + gutter
+                + (c.saturating_sub(self.bufs[self.cur].hscroll) as u16).min(text_w as u16);
+            f.set_cursor_position(Position::new(
+                x.min(r.right().saturating_sub(1)),
+                r.y + i as u16,
+            ));
+        }
+    }
+
+    /// Mode label for the status line (editor modes override).
+    fn mode_label(&self) -> &'static str {
+        match self.focus {
+            Focus::Tree => "TREE",
+            Focus::Editor => match self.vim.mode {
+                Mode::Normal => "NORMAL",
+                Mode::Insert => "INSERT",
+                Mode::Visual => "VISUAL",
+            },
+        }
+    }
+
+    fn status_line(&self, width: u16) -> Line<'static> {
+        let st = self.styles;
+        let mut left = format!(" {} ", self.mode_label());
+        let mut right = String::new();
+        if let Some(b) = self.current() {
+            let p = b.path.strip_prefix(&self.root).unwrap_or(&b.path);
+            left.push_str(&p.display().to_string());
+            if b.dirty() {
+                left.push_str(" [+]");
+            }
+            if b.read_only {
+                left.push_str(" [RO]");
+            }
+            let (l, c) = b.editor.cursor_chars();
+            right = format!("{}:{} ", l + 1, c + 1);
+        }
+        if !self.msg.is_empty() {
+            left.push_str("  ");
+            left.push_str(&self.msg);
+        }
+        let w = width as usize;
+        let pad = w.saturating_sub(left.chars().count() + right.chars().count());
+        let mut s = format!("{left}{}{right}", " ".repeat(pad));
+        s = s.chars().take(w).collect();
+        Line::from(Span::styled(s, st.status))
+    }
+}

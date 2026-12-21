@@ -1,0 +1,18 @@
+[package]
+name = "vv"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "vv: tiny terminal file viewer/editor (tree, file ops, search, highlighting)"
+
+[lints]
+workspace = true
+
+[dependencies]
+cascivo-tui = "0.2"
+palette-edit = { path = "../palette-edit" }
+ratatui = "0.30"
+regex = "1.13.2"
+
+[dev-dependencies]
+tempfile = "3"
