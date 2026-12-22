@@ -5,7 +5,7 @@ use super::motion::{self, Motion, TextRange};
 use super::ops::past;
 use super::parse::{Action, Mv, Parsed};
 use crate::app::App;
-use palette_edit::pos::{prev_boundary, snap};
+use palette_edit::pos::{next_boundary, prev_boundary, snap};
 use palette_edit::{Pos, Sel};
 
 impl App {
@@ -89,7 +89,12 @@ impl App {
         let (a, b) = (self.vim.anchor, self.vim.head);
         let (a, b) = (a.min(b), a.max(b));
         let from = if a.line == b.line { a.col } else { 0 };
-        let chars = self.line(b.line)[from..b.col].chars().count();
+        let s = self.line(b.line);
+        let (mut col, mut chars) = (from, 0);
+        while col < b.col {
+            col = next_boundary(s, col);
+            chars += 1;
+        }
         (self.vim.mode, b.line - a.line, chars)
     }
 
@@ -99,10 +104,7 @@ impl App {
         let line = (a.line + lines).min(self.last_line());
         let s = self.line(line);
         let from = if lines == 0 { a.col } else { 0 };
-        let col = s[from..]
-            .char_indices()
-            .nth(chars)
-            .map_or(s.len(), |(i, _)| from + i);
+        let col = (0..chars).fold(from, |c, _| next_boundary(s, c));
         self.vim.mode = mode;
         self.vim.anchor = a;
         self.vim.head = Pos::new(line, col);
@@ -164,7 +166,12 @@ impl App {
                 self.show_selection();
             }
             Action::Key(c @ ('d' | 'x' | 'y' | 'c' | 's' | '>' | '<' | 'u' | 'U' | '~')) => {
-                let r = self.selection();
+                // `>` `<` take the lines of the two ends, not the newline past them.
+                let r = if matches!(c, '>' | '<') {
+                    self.lines_range(self.vim.anchor.line, self.vim.head.line)
+                } else {
+                    self.selection()
+                };
                 self.vim.mode = Mode::Normal;
                 self.set_cursor(r.start.min(self.vim.head));
                 let op = match c {

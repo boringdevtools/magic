@@ -3,11 +3,12 @@
 use super::motion::{self, Kind, Motion, TextRange};
 use super::parse::{Mv, What};
 use crate::app::App;
+use palette_edit::pos::{next_boundary, prev_boundary};
 use palette_edit::{MAX_TEXT, Pos};
 
 /// `p` moved past the char at it.
 pub(super) fn past(s: &str, col: usize) -> usize {
-    col + s[col..].chars().next().map_or(0, char::len_utf8)
+    next_boundary(s, col)
 }
 
 /// Byte column of the first non-blank (the last char of a blank line).
@@ -16,7 +17,7 @@ pub(super) fn first_non_blank(s: &str) -> usize {
     if col < s.len() {
         col
     } else {
-        s.len() - s.chars().next_back().map_or(0, char::len_utf8)
+        prev_boundary(s, s.len())
     }
 }
 
@@ -64,6 +65,8 @@ impl App {
     pub(super) fn operator(&mut self, op: char, what: What, count: Option<usize>) {
         let p = self.cursor();
         let range = match what {
+            // Vim refuses a count that has to move down from the last line.
+            What::Lines if count.is_some_and(|n| n > 1) && p.line == self.last_line() => None,
             What::Lines => {
                 let to = p.line.saturating_add(count.unwrap_or(1) - 1);
                 Some(self.lines_range(p.line, to))
@@ -75,6 +78,9 @@ impl App {
         };
         if let Some(r) = range {
             self.operate(op, r, 1);
+        } else if op == 'c' && matches!(what, What::Move(Mv::To(Motion::Left | Motion::Right))) {
+            // Vim: `ch`, `cl` with nowhere to go still insert.
+            self.start_insert(1, None, None);
         }
     }
 
@@ -92,7 +98,17 @@ impl App {
             Mv::To(Motion::Word { big }) if op == 'd' || op == 'y' => {
                 motion::dw_target(self.lines(), from, count, big)?
             }
-            m => self.target(m, count, from)?,
+            m => match self.target(m, count, from) {
+                Some(t) => t,
+                // On the buffer's last char `de` still takes it.
+                None if matches!(m, Mv::To(Motion::End { .. })) && self.on_last_char(from) => {
+                    motion::Target {
+                        pos: from,
+                        kind: Kind::CharInclusive,
+                    }
+                }
+                None => return None,
+            },
         };
         let (a, mut b) = (from.min(t.pos), from.max(t.pos));
         match t.kind {
@@ -109,11 +125,25 @@ impl App {
             }
             Kind::CharExclusive => {}
         }
+        // Vim: a multi-line delete from the indent to a line's end takes whole lines.
+        if op == 'd' && b.line > a.line {
+            let head = self.line(a.line);
+            if a.col <= head.len() - head.trim_start().len()
+                && self.line(b.line)[b.col..].trim().is_empty()
+            {
+                return Some(self.lines_range(a.line, b.line));
+            }
+        }
         Some(TextRange {
             start: a,
             end: b,
             linewise: false,
         })
+    }
+
+    fn on_last_char(&self, p: Pos) -> bool {
+        let s = self.line(p.line);
+        p.line == self.last_line() && !s.is_empty() && p.col == prev_boundary(s, s.len())
     }
 
     fn range_text(&self, r: TextRange) -> String {
@@ -278,13 +308,16 @@ impl App {
         }
     }
 
-    /// End column of the `n` chars from the caret, and how many there are.
+    /// End column of the `n` graphemes from the caret, and how many there are.
     fn chars_ahead(&self, n: usize) -> (usize, usize) {
         let p = self.cursor();
-        let s = &self.line(p.line)[p.col..];
-        let taken = s.chars().take(n);
-        let (len, found) = taken.fold((0, 0), |(l, k), c| (l + c.len_utf8(), k + 1));
-        (p.col + len, found)
+        let s = self.line(p.line);
+        let (mut end, mut found) = (p.col, 0);
+        while found < n && end < s.len() {
+            end = next_boundary(s, end);
+            found += 1;
+        }
+        (end, found)
     }
 
     pub(super) fn replace_chars(&mut self, c: char, n: usize) {
@@ -318,20 +351,28 @@ impl App {
 
     /// `J`: join `n` lines (at least two).
     pub(super) fn join(&mut self, n: usize) {
-        for _ in 1..n.max(2) {
-            let l = self.cursor().line;
-            if l >= self.last_line() {
-                break;
-            }
-            let (head, next) = (self.line(l), self.line(l + 1));
-            let rest = next.trim_start();
-            let space = !(head.is_empty()
-                || head.ends_with([' ', '\t'])
+        let l = self.cursor().line;
+        let hi = l.saturating_add(n.max(2) - 1).min(self.last_line());
+        if hi <= l {
+            return;
+        }
+        let mut out = self.line(l).to_string();
+        let keep = out.len();
+        let mut at = keep;
+        for i in l + 1..=hi {
+            let rest = self.line(i).trim_start();
+            let space = !(out.is_empty()
+                || out.ends_with([' ', '\t'])
                 || rest.is_empty()
                 || rest.starts_with(')'));
-            let (at, cut) = (Pos::new(l, head.len()), next.len() - rest.len());
-            self.replace(at, Pos::new(l + 1, cut), if space { " " } else { "" });
-            self.set_cursor(at);
+            at = out.len();
+            if space {
+                out.push(' ');
+            }
+            out.push_str(rest);
         }
+        let end = Pos::new(hi, self.line(hi).len());
+        self.replace(Pos::new(l, keep), end, &out[keep..]);
+        self.set_cursor(Pos::new(l, at));
     }
 }

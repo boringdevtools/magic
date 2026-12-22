@@ -313,3 +313,49 @@ fn read_only_changes_nothing() {
     keys(&mut a, "D");
     assert!(draw(&mut a).contains("read-only"));
 }
+
+#[test]
+fn single_keys_act_on_whole_graphemes() {
+    let thumb = "|\u{1f44d}\u{1f3fd}bc";
+    check(thumb, "x", "|bc");
+    check(thumb, "vd", "|bc");
+    check(thumb, "rq", "|qbc");
+    check(thumb, "lh", thumb);
+    check("|e\u{301}bc", "~", "E\u{301}|bc");
+    check("|e\u{301}bc", "aX\x1b", "e\u{301}|Xbc");
+}
+
+#[test]
+fn a_huge_join_count_is_fast() {
+    let (_d, mut a) = open_as("a.rs", &"a\n".repeat(30_000));
+    let start = std::time::Instant::now();
+    keys(&mut a, "99999J");
+    assert!(start.elapsed().as_secs() < 5, "{:?}", start.elapsed());
+    let text = a.current().unwrap().editor.text();
+    assert_eq!(text, format!("{}\n", vec!["a"; 30_000].join(" ")));
+}
+
+#[test]
+fn multi_line_delete_from_the_indent_takes_whole_lines() {
+    check("|{\n  a\n}\nb\n", "d%", "|b\n");
+    check("x\n\n|a\nb\n", "d}", "x\n|\n");
+}
+
+#[test]
+fn change_with_a_stuck_h_or_l_still_inserts() {
+    check("|ab", "chX\x1b", "|Xab");
+    check("|", "clX\x1b", "|X");
+}
+
+#[test]
+fn e_operators_take_the_last_char_of_the_buffer() {
+    check("ab |c", "de", "ab| ");
+    check("ab|c\n", "de", "a|b\n");
+}
+
+#[test]
+fn counted_line_commands_refuse_on_the_last_line() {
+    check("a\n|bc\n", "2dd", "a\n|bc\n");
+    check("a\n|bc\n", "3D", "a\n|bc\n");
+    check("a\n|bc\n", "2>>", "a\n|bc\n");
+}

@@ -3,6 +3,7 @@
 //! caller, and so is vim's "exclusive motion ending in column 0" operator adjustment.
 
 use palette_edit::Pos;
+use palette_edit::pos::{next_boundary as next_col, prev_boundary as prev_col};
 use palette_edit::wrap::{col_at_cell, str_cells};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,17 +114,6 @@ fn floor(s: &str, col: usize) -> usize {
         col -= 1;
     }
     col
-}
-
-fn prev_col(s: &str, col: usize) -> usize {
-    floor(s, col.saturating_sub(1))
-}
-
-fn next_col(s: &str, col: usize) -> usize {
-    s[col..]
-        .chars()
-        .next()
-        .map_or(s.len(), |c| col + c.len_utf8())
 }
 
 fn last_col(s: &str) -> usize {
@@ -357,6 +347,9 @@ pub fn motion(
         Motion::LineStart => on_line(0, CharExclusive),
         Motion::FirstNonBlank => on_line(first_non_blank(line), CharExclusive),
         Motion::LineEnd => {
+            if n > 1 && from.line == last {
+                return None;
+            }
             let l = from.line.saturating_add(n - 1).min(last);
             let s = &lines[l];
             let kind = if s.is_empty() {

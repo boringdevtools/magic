@@ -5,6 +5,7 @@ use super::ops::first_non_blank;
 use crate::app::App;
 use crate::hl::Lang;
 use palette_edit::Pos;
+use palette_edit::pos::snap;
 
 fn markers(lang: Option<Lang>) -> (&'static str, &'static str) {
     use Lang::*;
@@ -17,7 +18,7 @@ fn markers(lang: Option<Lang>) -> (&'static str, &'static str) {
 }
 
 fn indent(s: &str) -> usize {
-    s.len() - s.trim_start_matches([' ', '\t']).len()
+    s.len() - s.trim_start().len()
 }
 
 fn commented(s: &str, (open, close): (&str, &str)) -> bool {
@@ -55,7 +56,9 @@ fn toggle(lines: &[&str], m: (&str, &str)) -> Vec<String> {
                 } else {
                     format!(" {}", m.1)
                 };
-                format!("{}{} {}{close}", &l[..at], m.0, &l[at..])
+                // Another line's indent may end inside a wider space of this one.
+                let (lead, rest) = l.split_at(snap(l, at));
+                format!("{lead}{} {rest}{close}", m.0)
             }
         })
         .collect()

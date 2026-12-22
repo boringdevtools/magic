@@ -55,6 +55,8 @@ fn pattern(pat: &str, delim: char) -> String {
                 brace = false;
                 out.push('}');
             }
+            // Nothing to repeat yet: vim takes it literally.
+            '*' if out.is_empty() || out == "^" => out.push_str("\\*"),
             '(' | ')' | '|' | '+' | '?' | '{' | '}' if !class => {
                 out.push('\\');
                 out.push(c);

@@ -4,6 +4,7 @@ use super::motion::{self, Motion, Target};
 use super::parse::{Action, Mv, Parse, Parsed, What, parse};
 use super::{Mode, insert::Ins};
 use crate::app::App;
+use palette_edit::pos::next_boundary;
 use palette_edit::{Cmd, FindCmd, Motion as EdMotion, Pos};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
@@ -207,7 +208,7 @@ impl App {
         let p = self.cursor();
         let line = self.line(p.line);
         let len = line.len();
-        let after = p.col + line[p.col..].chars().next().map_or(0, char::len_utf8);
+        let after = next_boundary(line, p.col);
         let indent = len - line.trim_start().len();
         let right = What::Move(Mv::To(Motion::Right));
         let end = What::Move(Mv::To(Motion::LineEnd));

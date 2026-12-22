@@ -21,6 +21,7 @@ mod scroll;
 mod visual;
 
 use super::{App, Focus};
+use palette_edit::pos::prev_boundary;
 use palette_edit::{Cmd, Pos, Sel};
 use ratatui::crossterm::event::KeyEvent;
 use std::path::PathBuf;
@@ -184,7 +185,7 @@ impl App {
         }
         let s = self.line(p.line);
         if !s.is_empty() && p.col >= s.len() {
-            let col = s.len() - s.chars().next_back().map_or(0, char::len_utf8);
+            let col = prev_boundary(s, s.len());
             self.set_cursor(Pos::new(p.line, col));
         }
     }

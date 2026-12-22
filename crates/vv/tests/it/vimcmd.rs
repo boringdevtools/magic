@@ -243,3 +243,21 @@ fn open_below_the_last_line_without_final_newline() {
     check("a.txt", "a", "A\n\x1b", "a\n\n");
     check("a.txt", "a\nb", "joc\x1b", "a\nb\nc");
 }
+
+#[test]
+fn gcc_handles_non_ascii_indent() {
+    check("a.yaml", "\u{a0}# x\n", "gcc", "\u{a0}x\n");
+    check("a.rs", "\u{3000}// foo\n", "gcc", "\u{3000}foo\n");
+    check("a.rs", " a\n\u{3000}b\n", "2gcc", " // a\n// \u{3000}b\n");
+}
+
+#[test]
+fn visual_shift_stays_on_the_selected_lines() {
+    check("a.rs", "ab\n\ncd\n", "jv>", "ab\n\ncd\n");
+    check("a.rs", "ab\ncd\nef\n", "v$>", "    ab\ncd\nef\n");
+}
+
+#[test]
+fn substitute_takes_a_leading_star_literally() {
+    check("a.rs", "*a*\n", ":s/*/x/\n", "xa*\n");
+}
