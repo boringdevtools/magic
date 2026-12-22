@@ -1,12 +1,17 @@
 //! Git state: status and `HEAD` texts read on threads (drained by `tick`), tree marks,
-//! status-line text and gutter signs. Outside a repo (or without git) everything stays empty.
+//! status-line text, gutter signs and the hunk chords (`]c [c`, `Space h/u/B/c`).
+//! Outside a repo (or without git) everything stays empty.
 
 use super::linediff::{Hunk, diff};
-use super::{App, Buf};
+use super::{App, Buf, Overlay};
 use crate::changes::git::Git;
-use crate::changes::repo::{Kind, Repo, Status};
-use palette_edit::{Buffer, MAX_TEXT};
+use crate::changes::repo::{Blame, Kind, Repo, Res, Status};
+use palette_edit::{Buffer, Cmd, MAX_TEXT, Motion};
+use ratatui::Frame;
+use ratatui::layout::Rect;
 use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Clear, Paragraph};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -34,6 +39,26 @@ pub(crate) struct GitState {
     head_rx: Option<Receiver<Head>>,
     /// Numbers the fetched texts.
     seq: u64,
+    /// Buffer waiting for its `HEAD` text to jump to the first hunk.
+    jump: Option<PathBuf>,
+    blame_rx: Option<(Receiver<Res<Blame>>, At)>,
+    /// Blame text for the bottom bar, until the next key.
+    pub(crate) blame: String,
+}
+
+/// The buffer line a blame was asked for.
+#[derive(PartialEq, Eq)]
+struct At {
+    path: PathBuf,
+    line: usize,
+    rev: u64,
+}
+
+/// Rows of the `Space h` popup: `-` old lines, `+` new ones.
+#[derive(Debug, Clone)]
+pub struct Peek {
+    title: String,
+    lines: Vec<(char, String)>,
 }
 
 /// A finished `HEAD:src` read for the buffer at `path`.
@@ -106,6 +131,9 @@ impl GitState {
             focused: true,
             head_rx: None,
             seq: 0,
+            jump: None,
+            blame_rx: None,
+            blame: String::new(),
         };
         g.refresh();
         g
@@ -189,19 +217,29 @@ impl GitState {
         Some(renamed.unwrap_or(own))
     }
 
+    /// A key or paste: a pending jump is off, a shown blame goes.
+    pub(crate) fn on_input(&mut self) {
+        self.jump = None;
+        self.blame.clear();
+    }
+
+    /// `b`'s `HEAD` text, once it is the one for its current path and the current commit.
+    fn head<'a>(&self, b: &'a Buf) -> Option<&'a HeadText> {
+        let src = self.source(&b.path)?;
+        let oid = &self.status.as_ref()?.oid;
+        b.git
+            .head
+            .as_ref()
+            .filter(|h| h.src == src && h.oid == *oid)
+    }
+
     /// Source of the text `b` still lacks; `None` when its cache is current.
     fn wanted(&self, b: &Buf) -> Option<String> {
         if b.read_only {
             return None;
         }
         let src = self.source(&b.path)?;
-        let oid = &self.status.as_ref()?.oid;
-        let current = b
-            .git
-            .head
-            .as_ref()
-            .is_some_and(|h| h.src == src && h.oid == *oid);
-        (!current).then_some(src)
+        self.head(b).is_none().then_some(src)
     }
 
     fn fetch(&mut self, b: &Buf) {
@@ -296,6 +334,47 @@ impl Buf {
     }
 }
 
+/// The line a hunk is reached at, `last` being the last line a cursor can sit on.
+fn anchor(h: &Hunk, last: usize) -> usize {
+    h.new_start.min(last)
+}
+
+/// Index of the hunk at `line`: covering it, else (on the last line) one past the end.
+fn hunk_at(hunks: &[Hunk], line: usize, last: usize) -> Option<usize> {
+    hunks
+        .iter()
+        .position(|h| (h.new_start..h.new_start + h.new_len.max(1)).contains(&line))
+        .or_else(|| {
+            (line == last)
+                .then(|| hunks.iter().position(|h| h.new_start > last))
+                .flatten()
+        })
+}
+
+fn age(secs: u64) -> String {
+    const DAY: u64 = 86_400;
+    let (n, unit) = match secs {
+        0..60 => (secs, "s"),
+        60..3600 => (secs / 60, "m"),
+        3600..DAY => (secs / 3600, "h"),
+        _ if secs < 30 * DAY => (secs / DAY, "d"),
+        _ if secs < 365 * DAY => (secs / (30 * DAY), "mo"),
+        _ => (secs / (365 * DAY), "y"),
+    };
+    format!("{n}{unit} ago")
+}
+
+/// File text as one popup row: no control characters reach the terminal.
+fn printable(s: &str) -> String {
+    s.replace('\t', "    ")
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// Popup rows kept; more than any screen shows.
+const PEEK_MAX: usize = 500;
+
 /// Gutter sign of line `line` of `n`.
 pub(super) fn sign(hunks: &[Hunk], line: usize, n: usize) -> Option<char> {
     let i = hunks.partition_point(|h| h.new_start + h.new_len.max(1) <= line);
@@ -330,12 +409,14 @@ impl App {
             g.fetch(b);
             g.sync(b);
         }
+        changed |= self.drain_blame();
+        changed |= self.apply_jump();
         changed
     }
 
     /// True while a status or `HEAD` read is pending.
     pub fn git_busy(&self) -> bool {
-        self.git.status_rx.is_some() || self.git.head_rx.is_some()
+        self.git.status_rx.is_some() || self.git.head_rx.is_some() || self.git.blame_rx.is_some()
     }
 
     /// Terminal focus: polling stops while unfocused; regaining it reads at once.
@@ -398,5 +479,277 @@ impl App {
             }
         }
         s
+    }
+
+    /// The current buffer's hunks against a loaded `HEAD` file, with the cursor line and the
+    /// last line; `None` (and a message) when there is nothing to work on.
+    fn ready_hunks(&mut self) -> Option<(Vec<Hunk>, usize, usize)> {
+        let b = self.bufs.get(self.cur)?;
+        if b.read_only {
+            self.msg = "read-only buffer".into();
+            return None;
+        }
+        let problem = match (&self.git.repo, self.git.head(b)) {
+            (None, _) if self.git.status_rx.is_none() => Some("not a git repository"),
+            (_, None) => Some("git: HEAD not loaded yet"),
+            (_, Some(h)) if h.skip => Some("git: HEAD text too large"),
+            _ => None,
+        };
+        if let Some(p) = problem {
+            self.msg = p.into();
+            return None;
+        }
+        let hunks = self.hunks().to_vec();
+        Some((hunks, self.cur_pos().0, self.last_line()))
+    }
+
+    /// `]c` (`fwd`) / `[c`: the next or previous hunk, wrapping.
+    pub(super) fn hunk_jump(&mut self, fwd: bool) {
+        let Some((hunks, line, last)) = self.ready_hunks() else {
+            return;
+        };
+        if hunks.is_empty() {
+            self.msg = "no changes".into();
+            return;
+        }
+        let i = if fwd {
+            hunks
+                .iter()
+                .position(|h| anchor(h, last) > line)
+                .unwrap_or(0)
+        } else {
+            hunks
+                .iter()
+                .rposition(|h| anchor(h, last) < line)
+                .unwrap_or(hunks.len() - 1)
+        };
+        self.goto(anchor(&hunks[i], last), 0);
+        self.msg = format!("{}/{}", i + 1, hunks.len());
+    }
+
+    /// The hunk under the cursor and the `HEAD` lines it replaced.
+    fn hunk_here(&mut self) -> Option<(Hunk, Vec<String>, String)> {
+        let (hunks, line, last) = self.ready_hunks()?;
+        let Some(i) = hunk_at(&hunks, line, last) else {
+            self.msg = "no change at cursor".into();
+            return None;
+        };
+        let h = hunks[i];
+        let Some(head) = self.head_lines() else {
+            self.msg = "not in HEAD".into();
+            return None;
+        };
+        let old = head[h.old_start..h.old_start + h.old_len].to_vec();
+        Some((h, old, format!("hunk {}/{}", i + 1, hunks.len())))
+    }
+
+    /// `Space h`.
+    pub(super) fn peek_hunk(&mut self) {
+        let Some((h, old, title)) = self.hunk_here() else {
+            return;
+        };
+        let Some(b) = self.current() else { return };
+        let new = b.editor.buffer().lines();
+        let new = &new[h.new_start..h.new_start + h.new_len];
+        let lines = old
+            .iter()
+            .map(|l| ('-', l))
+            .chain(new.iter().map(|l| ('+', l)))
+            .take(PEEK_MAX)
+            .map(|(s, l)| (s, printable(l)))
+            .collect();
+        self.overlay = Some(Overlay::Peek(Peek { title, lines }));
+    }
+
+    pub(super) fn draw_peek(&self, f: &mut Frame) {
+        let Some(Overlay::Peek(p)) = &self.overlay else {
+            return;
+        };
+        let a = f.area();
+        let widest = p.lines.iter().map(|l| l.1.chars().count() + 1).max();
+        let w = widest.unwrap_or(0).max(p.title.len()).max(20);
+        let w = (w + 1).min(a.width as usize) as u16;
+        let rows = (a.height as usize).saturating_sub(2);
+        let h = (p.lines.len() + 1).min(rows) as u16;
+        let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
+        let st = self.styles;
+        let mut out = vec![Line::from(Span::styled(p.title.clone(), st.bold))];
+        let room = (h as usize).saturating_sub(1);
+        let shown = if p.lines.len() > room {
+            room.saturating_sub(1)
+        } else {
+            room
+        };
+        out.extend(p.lines.iter().take(shown).map(|(sign, t)| {
+            let style = if *sign == '-' { st.danger } else { st.ok };
+            Line::from(Span::styled(format!("{sign}{t}"), style))
+        }));
+        if p.lines.len() > shown {
+            let more = format!("… {} more", p.lines.len() - shown);
+            out.push(Line::from(Span::styled(more, st.muted)));
+        }
+        f.render_widget(Clear, r);
+        f.render_widget(Paragraph::new(out), r);
+    }
+
+    /// `Space u`: put the `HEAD` lines back as one undoable edit (not saved).
+    pub(super) fn revert_hunk(&mut self) {
+        if !self.writable() {
+            return;
+        }
+        let Some((h, old, _)) = self.hunk_here() else {
+            return;
+        };
+        let Some(b) = self.current() else { return };
+        // `head_text` decodes lossily: such a line would not come back as it was.
+        if old.iter().any(|l| l.contains('\u{fffd}')) {
+            self.msg = "HEAD text is not UTF-8".into();
+            return;
+        }
+        let (n, rev) = (b.editor.buffer().line_count(), b.editor.rev());
+        let end = h.new_start + h.new_len;
+        // Select the hunk's lines with one line end: the one after them, or (at the end of
+        // the buffer) the one before.
+        let text = if end < n {
+            self.goto(h.new_start, 0);
+            for _ in 0..h.new_len {
+                self.ed(Cmd::Move(Motion::Down, true));
+            }
+            old.iter().map(|l| format!("{l}\n")).collect()
+        } else {
+            let text = if h.new_start > 0 {
+                let len = self.llen(h.new_start - 1);
+                self.goto(h.new_start - 1, len);
+                old.iter().map(|l| format!("\n{l}")).collect()
+            } else {
+                self.goto(0, 0);
+                old.join("\n")
+            };
+            self.ed(Cmd::Move(Motion::DocEnd, true));
+            text
+        };
+        if !text.is_empty() {
+            self.ed(Cmd::Insert(text));
+        } else if self.current().is_some_and(|b| !b.editor.sel().is_empty()) {
+            self.ed(Cmd::Cut);
+        }
+        if self.current().is_some_and(|b| b.editor.rev() == rev) {
+            self.msg = "cannot revert: too large".into();
+        }
+        let line = h.new_start.min(self.last_line());
+        self.goto(line, 0);
+    }
+
+    fn at(&self) -> Option<At> {
+        let b = self.current()?;
+        Some(At {
+            path: b.path.clone(),
+            line: b.editor.cursor_chars().0,
+            rev: b.editor.rev(),
+        })
+    }
+
+    /// `Space B`: blame the cursor line of the buffer text on a thread.
+    pub(super) fn blame_line(&mut self) {
+        let Some(at) = self.at() else { return };
+        let Some(b) = self.bufs.get(self.cur) else {
+            return;
+        };
+        if b.read_only {
+            self.msg = "read-only buffer".into();
+            return;
+        }
+        let (Some(root), Some(src)) = (self.git.repo.clone(), self.git.source(&b.path)) else {
+            self.msg = "not a git repository".into();
+            return;
+        };
+        if self
+            .git
+            .head(b)
+            .is_some_and(|h| h.lines.is_none() && !h.skip)
+        {
+            self.git.blame = "not committed yet".into();
+            return;
+        }
+        let contents = b.editor.buffer().text_for_save();
+        let line = at.line + 1;
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(Git { root }.blame(&src, line, &contents));
+        });
+        self.git.blame_rx = Some((rx, at));
+    }
+
+    fn drain_blame(&mut self) -> bool {
+        let Some((rx, _)) = &self.git.blame_rx else {
+            return false;
+        };
+        let found = match rx.try_recv() {
+            Ok(f) => f,
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Disconnected) => Err("git blame failed".into()),
+        };
+        let asked = self.git.blame_rx.take().map(|(_, at)| at);
+        if asked != self.at() {
+            return false;
+        }
+        self.git.blame = match found {
+            Ok(b) if b.committed => {
+                printable(&format!("{}, {}, {}", b.author, age(b.age_secs), b.subject))
+            }
+            Ok(_) => "not committed yet".into(),
+            Err(e) => printable(&e),
+        };
+        true
+    }
+
+    /// True until the first status run has answered.
+    pub(super) fn git_loading(&self) -> bool {
+        self.git.status.is_none() && self.git.status_rx.is_some()
+    }
+
+    /// Changed files as `(tree letter, path)`; `None` outside a repo.
+    pub(super) fn changed_files(&self) -> Option<Vec<(char, PathBuf)>> {
+        let (repo, st) = (self.git.repo.as_ref()?, self.git.status.as_ref()?);
+        let mut seen = HashSet::new();
+        Some(
+            st.changes
+                .iter()
+                .map(|c| repo.join(c.path.trim_end_matches('/')))
+                .filter(|p| seen.insert(p.clone()))
+                .filter_map(|p| Some((*self.git.marks.get(&p)?, p)))
+                .collect(),
+        )
+    }
+
+    /// Put the cursor on the current buffer's first hunk, now or once its `HEAD` text is
+    /// here; a key or paste before that cancels it. Call after `open_file`.
+    pub(super) fn jump_to_first_hunk(&mut self) {
+        self.git.jump = self.current().map(|b| b.path.clone());
+        self.apply_jump();
+    }
+
+    fn apply_jump(&mut self) -> bool {
+        let Some(path) = &self.git.jump else {
+            return false;
+        };
+        let Some(b) = self
+            .bufs
+            .get(self.cur)
+            .filter(|b| b.path == *path && !b.read_only)
+        else {
+            self.git.jump = None;
+            return false;
+        };
+        if self.git.head(b).is_none() {
+            return false;
+        }
+        self.git.jump = None;
+        let Some(first) = self.hunks().first().copied() else {
+            return false;
+        };
+        let line = first.new_start.min(self.last_line());
+        self.goto(line, 0);
+        true
     }
 }

@@ -45,7 +45,7 @@ impl App {
                 let c = t.chars().count() as u16;
                 (t, Some(c))
             }
-            Some(Overlay::Picker(_)) => (String::new(), None),
+            Some(Overlay::Picker(_) | Overlay::Peek(_)) => (String::new(), None),
             None if self.vim.bar.is_some() => {
                 let b = self
                     .vim
@@ -57,13 +57,14 @@ impl App {
                 (t, Some(c))
             }
             None if self.leader => ("Space-".into(), None),
-            None => (String::new(), None),
+            None => (self.git.blame.clone(), None),
         };
         f.render_widget(Paragraph::new(Span::styled(text, self.styles.fg)), bar);
         if let Some(c) = cursor {
             f.set_cursor_position(Position::new(bar.x + c.min(bar.width - 1), bar.y));
         }
         self.draw_picker(f);
+        self.draw_peek(f);
     }
 
     fn draw_tree(&mut self, f: &mut Frame, r: Rect) {

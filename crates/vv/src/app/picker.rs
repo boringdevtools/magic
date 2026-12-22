@@ -1,4 +1,5 @@
-//! Overlay pickers: fuzzy files (`Space f`), live grep (`Space /`), open buffers (`Space b`).
+//! Overlay pickers: fuzzy files (`Space f`), live grep (`Space /`), open buffers (`Space b`),
+//! changed files (`Space c`).
 
 use super::{App, Focus, Overlay};
 use crate::search::{self, GrepOpts, WalkOpts};
@@ -21,6 +22,7 @@ pub enum Kind {
     Files,
     Grep,
     Buffers,
+    Changes,
 }
 
 #[derive(Debug, Clone)]
@@ -125,7 +127,7 @@ impl Picker {
                         .collect();
                 }
             }
-            Kind::Buffers => {
+            Kind::Buffers | Kind::Changes => {
                 let q = self.query.to_lowercase();
                 self.items = self
                     .all
@@ -240,6 +242,30 @@ impl Picker {
 impl App {
     pub(super) fn open_picker(&mut self, kind: Kind) {
         let p = match kind {
+            Kind::Changes => {
+                let files = self.changed_files();
+                let Some(files) = files.filter(|f| !f.is_empty()) else {
+                    self.msg = match self.changed_files() {
+                        Some(_) => "no changes".into(),
+                        None if self.git_loading() => "git: status not loaded yet".into(),
+                        None => "not a git repository".into(),
+                    };
+                    return;
+                };
+                let mut p = Picker::blank(Kind::Changes, self.root.clone());
+                p.all = files
+                    .into_iter()
+                    .map(|(mark, path)| Item {
+                        label: format!("{mark} {}", Picker::rel(&self.root, &path)),
+                        path,
+                        line: 0,
+                        col: 0,
+                        buf: 0,
+                    })
+                    .collect();
+                p.refilter();
+                p
+            }
             Kind::Files => Picker::files(self.root.clone()),
             Kind::Grep => Picker::blank(Kind::Grep, self.root.clone()),
             Kind::Buffers => {
@@ -301,6 +327,16 @@ impl App {
                         self.cur = it.buf;
                         self.reset_modal();
                     }
+                } else if p.kind == Kind::Changes {
+                    if !it.path.exists() {
+                        self.msg = format!("{}: deleted", Picker::rel(&self.root, &it.path));
+                        return true;
+                    }
+                    self.open_file(&it.path);
+                    // Not when the open failed and another buffer is still current.
+                    if self.current().is_some_and(|b| b.path == it.path) {
+                        self.jump_to_first_hunk();
+                    }
                 } else {
                     self.open_file(&it.path);
                     if it.line > 0
@@ -341,6 +377,7 @@ impl App {
             Kind::Files => "files> ",
             Kind::Grep => "grep> ",
             Kind::Buffers => "buffers> ",
+            Kind::Changes => "changes> ",
         };
         let q = format!("{title}{}", p.query);
         let note = if p.indexing() { "  indexing…" } else { "" };

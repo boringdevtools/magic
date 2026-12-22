@@ -41,6 +41,8 @@ pub struct Prompt {
 pub enum Overlay {
     Prompt(Prompt),
     Picker(Box<picker::Picker>),
+    /// The `Space h` hunk popup.
+    Peek(git::Peek),
 }
 
 pub struct App {
@@ -160,6 +162,7 @@ impl App {
     pub fn key(&mut self, k: KeyEvent) {
         let armed = std::mem::take(&mut self.quit_armed);
         self.msg.clear();
+        self.git.on_input();
         if self.overlay.is_some() {
             return self.overlay_key(k);
         }
@@ -208,7 +211,9 @@ impl App {
     /// Bracketed paste: insert mode, the `/` `:` bar, a prompt or a picker query; else ignored.
     pub fn paste(&mut self, text: &str) {
         let line: String = text.chars().filter(|c| !c.is_control()).collect();
+        self.git.on_input();
         match &mut self.overlay {
+            Some(Overlay::Peek(_)) => {}
             Some(Overlay::Prompt(p)) => {
                 if !matches!(p.kind, prompt::Kind::Delete(_)) {
                     p.text.push_str(&line);
@@ -265,6 +270,10 @@ impl App {
 
     /// Overlay keys: Esc closes, Enter closes (submit hook), text edits the prompt.
     fn overlay_key(&mut self, k: KeyEvent) {
+        if matches!(self.overlay, Some(Overlay::Peek(_))) {
+            self.overlay = None;
+            return;
+        }
         if self.picker_key(k) {
             return;
         }
@@ -285,6 +294,10 @@ impl App {
             'f' => self.open_picker(picker::Kind::Files),
             '/' => self.open_picker(picker::Kind::Grep),
             'b' => self.open_picker(picker::Kind::Buffers),
+            'c' => self.open_picker(picker::Kind::Changes),
+            'h' if self.focus == Focus::Editor => self.peek_hunk(),
+            'u' if self.focus == Focus::Editor => self.revert_hunk(),
+            'B' if self.focus == Focus::Editor => self.blame_line(),
             _ => {}
         }
     }

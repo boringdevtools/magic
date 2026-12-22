@@ -81,13 +81,13 @@ impl App {
             && (self.vim.mode == Mode::Insert || self.vim.bar.is_some())
     }
 
-    fn ed(&mut self, c: Cmd) -> Option<String> {
+    pub(super) fn ed(&mut self, c: Cmd) -> Option<String> {
         let now = self.now();
         let b = self.bufs.get_mut(self.cur)?;
         b.run(c, now).clipboard
     }
 
-    fn cur_pos(&self) -> (usize, usize) {
+    pub(super) fn cur_pos(&self) -> (usize, usize) {
         self.current().map_or((0, 0), |b| b.editor.cursor_chars())
     }
 
@@ -97,7 +97,7 @@ impl App {
             .unwrap_or_default()
     }
 
-    fn llen(&self, l: usize) -> usize {
+    pub(super) fn llen(&self, l: usize) -> usize {
         self.line_text(l).chars().count()
     }
 
@@ -106,7 +106,7 @@ impl App {
     }
 
     /// Last line a cursor may sit on (the empty line after a final newline is not a line).
-    fn last_line(&self) -> usize {
+    pub(super) fn last_line(&self) -> usize {
         let n = self.nlines();
         if n > 1 && self.llen(n - 1) == 0 {
             n - 2
@@ -115,13 +115,13 @@ impl App {
         }
     }
 
-    fn goto(&mut self, l: usize, c: usize) {
+    pub(super) fn goto(&mut self, l: usize, c: usize) {
         if let Some(b) = self.current_mut() {
             b.editor.set_cursor_chars(l, c);
         }
     }
 
-    fn writable(&mut self) -> bool {
+    pub(super) fn writable(&mut self) -> bool {
         if self.current().is_some_and(|b| b.read_only) {
             self.msg = "read-only buffer".into();
             false
@@ -173,6 +173,8 @@ impl App {
         if let Some(p) = self.vim.pending.take() {
             match (p, k.code) {
                 ('g', KeyCode::Char('g')) => self.goto(0, 0),
+                (']', KeyCode::Char('c')) => self.hunk_jump(true),
+                ('[', KeyCode::Char('c')) => self.hunk_jump(false),
                 ('d', KeyCode::Char('d')) => self.dd(),
                 ('y', KeyCode::Char('y')) => self.yank_line(),
                 _ => {}
@@ -211,7 +213,7 @@ impl App {
                 let last = self.last_line();
                 self.goto(last, 0);
             }
-            KeyCode::Char('g' | 'd' | 'y') => {
+            KeyCode::Char('g' | 'd' | 'y' | ']' | '[') => {
                 if let KeyCode::Char(ch) = k.code {
                     self.vim.pending = Some(ch);
                 }
