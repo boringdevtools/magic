@@ -51,3 +51,32 @@ source or in `crates/vv/tests/it/<topic>.rs` (TestBackend). A lane owns its file
 
 Lanes merge into `claude/dazzling-fermi-wrr2zt`; then docs (`site/pages/docs.md` section, README line), a tmux
 check of the real binary, a size check (`magic` ≤ 15.36 MB musl release) and one PR.
+
+## Lane DESIGN (after the first screenshots)
+
+See it: `bash scripts/vv-screenshots.sh <dir>` (PNG of every main screen). Look at the PNGs after each step. One
+idea: quiet dark ground, one accent for "where am I", colour only where it carries meaning. All colours come
+from the cascivo theme (every theme, `NO_COLOR` and 16-colour terminals must stay readable).
+
+1. Syntax: keyword, type/function, string, number, comment must be five clearly different hues in the default
+   theme (accent, info and success look the same there now). Derive missing hues in `style.rs` by rotating the
+   accent in a perceptual or HSL space at fixed lightness/contrast (≥ 4.5:1 on the theme background, unit test
+   over all themes); punctuation is dimmed, plain identifiers stay foreground.
+2. One `popup` helper for picker, hunk, help, which-key, completion, replace, output: rounded border in the
+   muted colour, title in the accent, its own surface background, one cell padding, key hints at the bottom
+   edge. Nothing of the code behind may touch the text. Picker: full-width selected row, matched characters in
+   the accent, directory part muted, count `3/120` right; preview syntax-highlighted.
+3. Editor: subtle cursor-line background, current line number bright, others muted, gutter sign as a coloured bar
+   (`▎` added green, changed amber, `▁` removed red) between number and text, one empty cell before the text.
+4. Tree: selection = surface background plus an accent bar at the left edge; the loud accent fill goes away.
+   Directories in the info hue, changed files coloured by state, thin muted separator, indent guides.
+5. Status line: mode as a filled block (NORMAL accent, INSERT success, VISUAL warning, TREE muted), then path
+   relative to the root with the directory muted, `●` when unsaved; right: `branch ↑1 ↓2 ~3`, language,
+   `line:col`, percent. Bottom bar merges into it when idle (no permanently empty last row).
+6. Tabs: active tab on the editor background with an accent underline or bar, others muted on the surface.
+7. Start screen: centred block (logo in the accent, version, keys in two columns, recent files with number keys).
+8. Help and which-key: keys as accent, text muted, help in two or three columns by width, grouped and filterable
+   by typing.
+9. `cg` panel: same frame style, drop `diff --git/index/---/+++` lines (keep the hunk header muted), added/removed
+   lines with a tinted background, syntax colours inside, line numbers, state letters coloured, `↑0 ↓0` hidden.
+10. Root: opening a file roots the tree at its git repository (else the file's directory) and reveals the file.

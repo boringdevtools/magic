@@ -18,6 +18,22 @@ pub struct Dot {
     pub ins: Vec<Ins>,
 }
 
+impl Dot {
+    /// A plain `i`.
+    pub(super) fn insert() -> Dot {
+        let cmd = Parsed {
+            count: None,
+            action: Action::Key('i'),
+            clip: false,
+        };
+        Dot {
+            cmd,
+            visual: None,
+            ins: Vec::new(),
+        }
+    }
+}
+
 fn is_change(a: &Action, visual: bool) -> bool {
     let keys = if visual {
         "dxcs><uU~pPJ"
@@ -45,6 +61,7 @@ impl App {
                     }
                 }
                 KeyCode::Char(c @ ('d' | 'u' | 'f' | 'b')) => self.scroll_keys(c, n),
+                KeyCode::Char(c @ ('o' | 'i')) if !visual => self.jump(c == 'i'),
                 _ => {}
             }
             return;
@@ -155,6 +172,9 @@ impl App {
             _ if visual => self.visual_exec(cmd),
             Action::Move(m) => {
                 if let Some(t) = self.target(m, count, self.cursor()) {
+                    if matches!(m, Mv::To(Motion::DocStart | Motion::DocEnd)) {
+                        self.record_jump();
+                    }
                     self.set_cursor(t.pos);
                     self.keep_want(m, t.pos);
                 }
@@ -232,6 +252,7 @@ impl App {
                     self.start_insert(n, Some(c), Some(auto));
                 }
             }
+            'H' | 'L' => self.cycle_buffer(c == 'L'),
             'J' => self.join(n),
             '~' => self.toggle_case(n),
             'p' | 'P' => self.put(c == 'P', n),

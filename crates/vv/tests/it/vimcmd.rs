@@ -81,10 +81,9 @@ fn gcc_toggles_with_count_and_dot() {
 }
 
 #[test]
-fn visual_gc_and_free_g_prefixes() {
+fn visual_gc() {
     check("a.ts", "a\nb\nc\n", "Vjgc", "// a\n// b\nc\n");
     check("a.ts", "a\nb\nc\n", "Vjgcj.", "// a\n// // b\n// c\n");
-    check("a.ts", "a\n", "gdgrx", "\n");
     let (_d, mut a) = open("a.ts", "a\nb\n");
     keys(&mut a, "vgc");
     assert_eq!(a.mode(), Mode::Normal);

@@ -40,22 +40,41 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
     run_tui(&git, &root)
 }
 
-/// Run `$VISUAL`/`$EDITOR`/vi on `root/path` with stdio on the tty.
-fn edit(root: &Path, path: &str) -> anyhow::Result<()> {
-    let ed = ["VISUAL", "EDITOR"]
+/// `$VISUAL`, else `$EDITOR`; `None` = use vv.
+fn editor(var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    ["VISUAL", "EDITOR"]
         .iter()
-        .find_map(|k| std::env::var(k).ok().filter(|v| !v.trim().is_empty()))
-        .unwrap_or_else(|| "vi".into());
+        .find_map(|k| var(k).filter(|v| !v.trim().is_empty()))
+}
+
+/// Run the editor on `root/path` with stdio on the tty.
+///
+/// Without an editor set, this binary runs again as `vv` (argv0 alias of
+/// `magic`; the `vv` binary ignores it), so vv draws on the tty even when
+/// our stdout is not one.
+fn edit(root: &Path, path: &str) -> anyhow::Result<()> {
     let tty = || {
         std::fs::OpenOptions::new()
             .read(true)
             .write(true)
             .open("/dev/tty")
     };
-    let mut parts = ed.split_whitespace();
-    let mut cmd = Command::new(parts.next().unwrap_or("vi"));
-    cmd.args(parts)
-        .arg(root.join(path))
+    let mut cmd = match editor(|k| std::env::var(k).ok()) {
+        Some(ed) => {
+            let mut parts = ed.split_whitespace();
+            let mut cmd = Command::new(parts.next().unwrap_or("vi"));
+            cmd.args(parts);
+            cmd
+        }
+        None => {
+            #[allow(unused_mut)]
+            let mut cmd = Command::new(std::env::current_exe()?);
+            #[cfg(unix)]
+            std::os::unix::process::CommandExt::arg0(&mut cmd, "vv");
+            cmd
+        }
+    };
+    cmd.arg(root.join(path))
         .stdin(tty()?)
         .stdout(tty()?)
         .stderr(tty()?)
@@ -120,4 +139,20 @@ fn event_loop(term: &mut Term, repo: &dyn Repo, root: &Path) -> anyhow::Result<(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::editor;
+
+    #[test]
+    fn editor_prefers_visual_and_skips_blank() {
+        let env = |v: &'static str, e: &'static str| {
+            move |k: &str| Some(if k == "VISUAL" { v } else { e }.to_string())
+        };
+        assert_eq!(editor(env("a", "b")).as_deref(), Some("a"));
+        assert_eq!(editor(env(" ", "b -w")).as_deref(), Some("b -w"));
+        assert_eq!(editor(env("", "")), None);
+        assert_eq!(editor(|_| None), None);
+    }
 }

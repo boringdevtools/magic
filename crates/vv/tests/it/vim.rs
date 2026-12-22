@@ -168,7 +168,7 @@ fn auto_indent_and_tab() {
     check("    |a", "ob\x1b", "    a\n    |b");
     check("    |a", "A\n\nc\x1b", "    a\n\n    |c");
     check("    |a\n", "o\x1b", "    a\n|\n");
-    check("|", "i[\nx\x1b", "[\n    |x");
+    check("|", "i[\nx\x1b", "[\n    |x\n]");
     check_in("a.yaml", "|a:", "ob: 1\x1b", "a:\n  b: |1");
     check("  a\n|", "i\tx\x1b", "  a\n  |x");
 }

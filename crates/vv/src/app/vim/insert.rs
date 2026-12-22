@@ -13,6 +13,14 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 pub enum Ins {
     Key(KeyCode),
     Paste(String),
+    /// An auto-closed pair: replayed as decided, not by the context at the repeat.
+    Pair(char, char),
+    /// Stepped over a closer.
+    Skip(char),
+    /// Backspace inside an empty pair.
+    Unpair(char, char),
+    /// The accepted completion's suffix.
+    Complete(String),
 }
 
 #[derive(Default)]
@@ -24,6 +32,8 @@ pub struct Session {
     /// Line whose indent was added automatically (dropped if nothing else gets typed).
     auto: Option<usize>,
     pub dot: Option<Dot>,
+    /// Started by a click inside insert mode: with nothing typed, `.` stays as it was.
+    restarted: bool,
 }
 
 fn blank_prefix(s: &str) -> &str {
@@ -63,14 +73,40 @@ impl App {
     }
 
     pub(super) fn type_in(&mut self, i: Ins) {
+        let i = match i {
+            Ins::Key(KeyCode::Char(c)) => self.auto_pair(c).unwrap_or(i),
+            Ins::Key(KeyCode::Backspace) => self.auto_unpair().unwrap_or(i),
+            i => i,
+        };
         self.apply(&i);
         self.vim.session.typed.push(i);
     }
 
     fn apply(&mut self, i: &Ins) {
         let code = match i {
-            Ins::Paste(t) => return self.ed(Cmd::Insert(t.clone())),
+            Ins::Paste(t) | Ins::Complete(t) => return self.ed(Cmd::Insert(t.clone())),
             Ins::Key(c) => *c,
+            Ins::Pair(open, close) => {
+                self.ed(Cmd::Insert(format!("{open}{close}")));
+                return self.ed(Cmd::Move(Motion::Left, false));
+            }
+            Ins::Skip(c) => {
+                let p = self.cursor();
+                return if self.line(p.line)[p.col..].starts_with(*c) {
+                    self.ed(Cmd::Move(Motion::Right, false))
+                } else {
+                    self.ed(Cmd::Insert(c.to_string()))
+                };
+            }
+            Ins::Unpair(open, close) => {
+                let p = self.cursor();
+                let (before, after) = self.line(p.line).split_at(p.col);
+                if before.ends_with(*open) && after.starts_with(*close) {
+                    self.ed(Cmd::Move(Motion::Right, false));
+                    self.ed(Cmd::Backspace);
+                }
+                return self.ed(Cmd::Backspace);
+            }
         };
         match code {
             KeyCode::Char(c) => self.ed(Cmd::Insert(c.to_string())),
@@ -118,7 +154,19 @@ impl App {
         // Blanks after the caret would add to the new indent.
         let rest = &self.line(p.line)[p.col..];
         let to = Pos::new(p.line, p.col + blank_prefix(rest).len());
-        self.replace(from, to, &format!("\n{indent}"));
+        let head = &self.line(p.line)[..p.col];
+        let next = rest.trim_start_matches([' ', '\t']);
+        // Between brackets the closer gets its own line, at the opener's indent.
+        let between = [('{', '}'), ('(', ')'), ('[', ']')]
+            .iter()
+            .any(|&(o, c)| head.ends_with(o) && next.starts_with(c));
+        if between {
+            let base = blank_prefix(head).to_string();
+            self.replace(from, to, &format!("\n{indent}\n{base}"));
+            self.set_cursor(Pos::new(p.line + 1, indent.len()));
+        } else {
+            self.replace(from, to, &format!("\n{indent}"));
+        }
         self.vim.session.auto = Some(p.line + 1);
     }
 
@@ -183,9 +231,56 @@ impl App {
             self.set_cursor(Pos::new(p.line, col));
         }
         self.end_change();
-        if let Some(mut dot) = self.vim.session.dot.take() {
+        self.keep_dot(typed);
+    }
+
+    /// The finished session becomes what `.` repeats.
+    fn keep_dot(&mut self, typed: Vec<Ins>) {
+        let restarted = self.vim.session.restarted && typed.is_empty();
+        if let Some(mut dot) = self.vim.session.dot.take()
+            && !restarted
+        {
             dot.ins = typed;
             self.vim.dot = Some(dot);
         }
+    }
+
+    /// The caret is about to be clicked elsewhere in insert mode: what was typed is one
+    /// undo step and one `.`. Follow with [`App::insert_resume`].
+    pub(in crate::app) fn insert_pause(&mut self) {
+        self.strip_auto_indent();
+        self.end_change();
+        let typed = std::mem::take(&mut self.vim.session.typed);
+        self.keep_dot(typed);
+    }
+
+    pub(in crate::app) fn insert_resume(&mut self) {
+        self.begin_change();
+        self.vim.session = Session {
+            count: 1,
+            restarted: true,
+            dot: Some(Dot::insert()),
+            ..Session::default()
+        };
+    }
+
+    /// The completion candidate at the caret: `old` (the one before) out, `new` in.
+    /// False = `new` did not fit.
+    pub(in crate::app) fn complete_with(&mut self, old: usize, new: &str) -> bool {
+        if old > 0 {
+            let p = self.cursor();
+            let from = Pos::new(p.line, p.col.saturating_sub(old));
+            self.replace(from, p, "");
+            let typed = &mut self.vim.session.typed;
+            if let Some(i) = typed.iter().rposition(|i| matches!(i, Ins::Complete(_))) {
+                typed.remove(i);
+            }
+        }
+        if new.is_empty() {
+            return false;
+        }
+        let rev = self.current().map(|b| b.editor.rev());
+        self.type_in(Ins::Complete(new.to_string()));
+        rev != self.current().map(|b| b.editor.rev())
     }
 }

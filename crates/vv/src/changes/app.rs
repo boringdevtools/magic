@@ -22,11 +22,14 @@ pub enum Mode {
     /// One-line commit message editor.
     Commit(String),
     Conflict,
+    /// Commit log overlay.
+    Log,
     Help,
 }
 
 const PAGE: usize = 10;
 
+#[derive(Clone)]
 pub struct App {
     pub status: Status,
     /// Files shown on the left (conflicted paths only in conflict mode).
@@ -40,7 +43,10 @@ pub struct App {
     pub quit: bool,
     /// Set when the loop must suspend the TUI and run the editor on this path.
     pub need_editor: Option<String>,
-    /// Mode to return to when the help overlay closes.
+    /// Text of the log view.
+    pub log: String,
+    pub log_scroll: usize,
+    /// Mode to return to when the help or log view closes.
     back: Mode,
 }
 
@@ -57,6 +63,8 @@ impl App {
             msg: String::new(),
             quit: false,
             need_editor: None,
+            log: String::new(),
+            log_scroll: 0,
             back: Mode::Normal,
         }
     }
@@ -81,8 +89,11 @@ impl App {
         let Some(st) = self.set_err(repo.status()) else {
             return false;
         };
-        if self.mode == Mode::Conflict && st.op.is_none() {
-            self.mode = Mode::Normal;
+        let conflicted = st.changes.iter().any(|c| c.kind == Kind::Conflicted);
+        match self.mode {
+            Mode::Conflict if st.op.is_none() && !conflicted => self.mode = Mode::Normal,
+            Mode::Normal if st.op.is_some() || conflicted => self.mode = Mode::Conflict,
+            _ => {}
         }
         self.list = if self.mode == Mode::Conflict {
             st.changes
@@ -125,9 +136,23 @@ impl App {
         self.scroll = self.scroll.min(self.diff.lines().count().saturating_sub(1));
     }
 
+    /// Would this key make git write (worktree, index or refs)?
+    pub fn mutates(&self, k: KeyEvent) -> bool {
+        match self.mode {
+            Mode::Confirm(_) => k.code == KeyCode::Char('y'),
+            Mode::Commit(_) => k.code == KeyCode::Enter,
+            Mode::Normal | Mode::Conflict => {
+                !k.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(k.code, KeyCode::Char(c) if " sfpmtaCA".contains(c))
+            }
+            Mode::Log | Mode::Help => false,
+        }
+    }
+
     pub fn key(&mut self, k: KeyEvent, repo: &dyn Repo) {
         match self.mode.clone() {
             Mode::Help => self.mode = self.back.clone(),
+            Mode::Log => self.log_key(k),
             Mode::Confirm(c) => {
                 self.mode = Mode::Normal;
                 if k.code == KeyCode::Char('y') {
@@ -138,6 +163,55 @@ impl App {
             }
             Mode::Commit(s) => self.commit_key(k, s, repo),
             Mode::Normal | Mode::Conflict => self.main_key(k, repo),
+        }
+    }
+
+    fn log_key(&mut self, k: KeyEvent) {
+        let last = self.log.lines().count().saturating_sub(1);
+        let at = self.log_scroll;
+        match k.code {
+            KeyCode::Char('c') if k.modifiers.contains(KeyModifiers::CONTROL) => self.quit = true,
+            KeyCode::Esc | KeyCode::Char('q' | 'l') => self.mode = self.back.clone(),
+            KeyCode::Char('j') | KeyCode::Down => self.log_scroll = (at + 1).min(last),
+            KeyCode::Char('k') | KeyCode::Up => self.log_scroll = at.saturating_sub(1),
+            KeyCode::PageDown => self.log_scroll = (at + PAGE).min(last),
+            KeyCode::PageUp => self.log_scroll = at.saturating_sub(PAGE),
+            KeyCode::Char('g') => self.log_scroll = 0,
+            KeyCode::Char('G') => self.log_scroll = last,
+            _ => {}
+        }
+    }
+
+    fn toggle_stage(&mut self, repo: &dyn Repo) {
+        let Some(c) = self.selected().cloned() else {
+            return;
+        };
+        if c.kind == Kind::Conflicted {
+            self.msg = "resolve the conflict first".into();
+            return;
+        }
+        // An untracked entry can share its path with a staged deletion.
+        let unstage = c.kind != Kind::Untracked
+            && self.status.staged.contains(&c.path)
+            && !self.status.partial.contains(&c.path);
+        let r = if unstage {
+            repo.unstage(&c).map(|_| format!("unstaged {}", c.path))
+        } else {
+            repo.stage(&c).map(|_| format!("staged {}", c.path))
+        };
+        if let Some(m) = self.set_err(r) {
+            self.msg = m;
+        }
+        self.refresh(repo);
+    }
+
+    fn edit_selected(&mut self) {
+        match self.selected() {
+            Some(c) if c.kind == Kind::Deleted => {
+                self.msg = format!("{} is deleted: nothing to edit", c.path);
+            }
+            Some(c) => self.need_editor = Some(c.path.clone()),
+            None => {}
         }
     }
 
@@ -228,7 +302,18 @@ impl App {
             }
             KeyCode::Tab => self.toggle_focus(),
             KeyCode::Char('h') | KeyCode::Left => self.focus = Focus::Left,
-            KeyCode::Char('l') | KeyCode::Right => self.focus = Focus::Right,
+            KeyCode::Right => self.focus = Focus::Right,
+            KeyCode::Char('l') => {
+                let r = repo.log();
+                if let Some(t) = self.set_err(r) {
+                    self.log = t;
+                    self.log_scroll = 0;
+                    self.back = self.mode.clone();
+                    self.mode = Mode::Log;
+                }
+            }
+            KeyCode::Char(' ') if !conflict && self.focus == Focus::Left => self.toggle_stage(repo),
+            KeyCode::Char('e') | KeyCode::Enter if !conflict => self.edit_selected(),
             KeyCode::Char('j') | KeyCode::Down => self.step(1, repo),
             KeyCode::Char('k') | KeyCode::Up => self.step(-1, repo),
             KeyCode::PageDown | KeyCode::Char(' ') => self.scroll += page,
@@ -271,6 +356,14 @@ impl App {
     }
 
     fn conflict_key(&mut self, ch: char, repo: &dyn Repo) {
+        self.resolve_key(ch, repo);
+        // The last file of an autostash pop: nothing to continue.
+        if matches!(ch, 'm' | 't' | 'a') && self.mode == Mode::Normal {
+            self.msg = "resolved: commit with c".into();
+        }
+    }
+
+    fn resolve_key(&mut self, ch: char, repo: &dyn Repo) {
         let path = self.selected().map(|c| c.path.clone());
         match (ch, path) {
             ('m' | 't', Some(p)) => {
@@ -344,7 +437,7 @@ fn prev_same(prev: &Option<String>, now: Option<&Change>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::super::repo::Op;
+    use super::super::repo::{Blame, Op};
     use super::*;
     use std::cell::RefCell;
 
@@ -436,6 +529,99 @@ mod tests {
         fn abort_op(&self) -> Res<()> {
             self.rec("abort".into())
         }
+        fn stage(&self, c: &Change) -> Res<()> {
+            self.rec(format!("stage {}", c.path))
+        }
+        fn unstage(&self, c: &Change) -> Res<()> {
+            self.rec(format!("unstage {}", c.path))
+        }
+        fn log(&self) -> Res<String> {
+            if self.fail {
+                return Err("boom".into());
+            }
+            Ok("c3 x\nc2 y\nc1 z\n".into())
+        }
+        fn head_text(&self, _: &str) -> Res<Option<String>> {
+            Ok(None)
+        }
+        fn blame(&self, _: &str, _: usize, _: &str) -> Res<Blame> {
+            Err("unused".into())
+        }
+    }
+
+    #[test]
+    fn space_toggles_stage_in_file_lane_and_scrolls_in_diff() {
+        let f = fake(vec![
+            ch("a", Kind::Modified),
+            ch("b", Kind::Modified),
+            ch("c", Kind::Modified),
+            ch("u", Kind::Untracked),
+        ]);
+        {
+            let mut s = f.st.borrow_mut();
+            s.staged = vec!["b".into(), "c".into(), "u".into()];
+            s.partial = vec!["c".into()];
+        }
+        let mut a = App::new();
+        a.refresh(&f);
+        for _ in 0..4 {
+            a.key(k(' '), &f);
+            a.key(k('j'), &f);
+        }
+        assert_eq!(f.calls(), ["stage a", "unstage b", "stage c", "stage u"]);
+        a.key(kc(KeyCode::Tab), &f);
+        a.key(k(' '), &f);
+        assert_eq!((a.scroll, f.calls().len()), (2, 4));
+    }
+
+    #[test]
+    fn log_view_scrolls_and_closes() {
+        for close in [kc(KeyCode::Esc), k('q'), k('l')] {
+            let f = two();
+            let mut a = App::new();
+            a.refresh(&f);
+            a.key(k('l'), &f);
+            assert_eq!(a.mode, Mode::Log);
+            assert_eq!(a.log.lines().count(), 3);
+            a.key(k('j'), &f);
+            a.key(kc(KeyCode::Down), &f);
+            a.key(k('j'), &f);
+            assert_eq!(a.log_scroll, 2);
+            a.key(k('k'), &f);
+            assert_eq!(a.log_scroll, 1);
+            a.key(k('G'), &f);
+            assert_eq!(a.log_scroll, 2);
+            a.key(k('g'), &f);
+            a.key(kc(KeyCode::PageDown), &f);
+            assert_eq!(a.log_scroll, 2);
+            a.key(kc(KeyCode::PageUp), &f);
+            assert_eq!((a.log_scroll, a.sel), (0, 0));
+            a.key(close, &f);
+            assert!(a.mode == Mode::Normal && !a.quit);
+        }
+        let (f, mut a) = conflicted();
+        a.key(k('l'), &f);
+        a.key(k('l'), &f);
+        assert_eq!(a.mode, Mode::Conflict);
+    }
+
+    #[test]
+    fn edit_keys() {
+        let f = fake(vec![ch("a", Kind::Modified), ch("d", Kind::Deleted)]);
+        let mut a = App::new();
+        a.refresh(&f);
+        for key in [k('e'), kc(KeyCode::Enter)] {
+            a.key(key, &f);
+            assert_eq!(a.need_editor.take().as_deref(), Some("a"));
+        }
+        a.key(k('j'), &f);
+        for key in [k('e'), kc(KeyCode::Enter)] {
+            a.msg.clear();
+            a.key(key, &f);
+            assert!(a.need_editor.is_none() && a.msg.contains("deleted"));
+        }
+        let copy = a.clone();
+        assert_eq!(copy.sel, 1);
     }
 
     fn k(c: char) -> KeyEvent {
@@ -506,8 +692,10 @@ mod tests {
         assert_eq!(a.scroll, 0);
         a.key(k('h'), &f);
         assert_eq!(a.focus, Focus::Left);
-        a.key(k('l'), &f);
+        a.key(kc(KeyCode::Right), &f);
         assert_eq!(a.focus, Focus::Right);
+        a.key(kc(KeyCode::Left), &f);
+        assert_eq!(a.focus, Focus::Left);
     }
 
     #[test]
@@ -622,6 +810,25 @@ mod tests {
         assert_eq!(a.need_editor.take().as_deref(), Some("x"));
     }
 
+    /// What git leaves after a finished or aborted operation.
+    fn clear(f: &Fake) {
+        let mut s = f.st.borrow_mut();
+        s.op = None;
+        s.changes.retain(|c| c.kind != Kind::Conflicted);
+    }
+
+    #[test]
+    fn refresh_enters_and_leaves_conflict_mode() {
+        let f = two();
+        f.st.borrow_mut().op = Some(Op::Merge);
+        let mut a = App::new();
+        a.refresh(&f);
+        assert_eq!(a.mode, Mode::Conflict);
+        clear(&f);
+        a.refresh(&f);
+        assert_eq!(a.mode, Mode::Normal);
+    }
+
     #[test]
     fn continue_and_abort() {
         let (mut f, mut a) = conflicted();
@@ -629,12 +836,12 @@ mod tests {
         a.key(k('C'), &f);
         assert_eq!(a.mode, Mode::Conflict);
         f.cont = Ok(Sync::Clean);
-        f.st.borrow_mut().op = None;
+        clear(&f);
         a.key(k('C'), &f);
         assert_eq!(a.mode, Mode::Normal);
         assert!(a.msg.contains("press p"));
         let (f, mut a) = conflicted();
-        f.st.borrow_mut().op = None;
+        clear(&f);
         a.key(k('A'), &f);
         assert_eq!(f.calls(), ["abort"]);
         assert_eq!(a.mode, Mode::Normal);

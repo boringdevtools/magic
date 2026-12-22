@@ -20,6 +20,8 @@ mod parse;
 mod scroll;
 mod visual;
 
+pub(super) use insert::Ins;
+
 use super::{App, Focus};
 use palette_edit::pos::prev_boundary;
 use palette_edit::{Cmd, Pos, Sel};
@@ -120,15 +122,67 @@ impl App {
         }
     }
 
-    /// `g` followed by a key that is not a motion (`gd`, `gr` plug in here).
-    fn g_prefix(&mut self, _c: char) {}
+    /// `g` followed by a key that is not a motion: `gd`, `gr`.
+    fn g_prefix(&mut self, c: char) {
+        if matches!(c, 'd' | 'r') && self.visual_head().is_some() {
+            self.leave_visual();
+        }
+        match c {
+            'd' => self.goto_definition(),
+            'r' => self.references(),
+            _ => {}
+        }
+    }
 
-    /// `]x` / `[x` (`]c` `[c` plug in here).
-    fn bracket_prefix(&mut self, _open: char, _c: char) {}
+    /// `]x` / `[x`: `]c` `[c` jump between git hunks.
+    fn bracket_prefix(&mut self, open: char, c: char) {
+        if c == 'c' {
+            self.hunk_jump(open == ']');
+        }
+    }
+
+    /// The keys go elsewhere: end insert mode like Esc does.
+    pub(super) fn leave_insert(&mut self) {
+        if self.vim.mode == Mode::Insert {
+            self.finish_insert();
+        }
+    }
+
+    /// Buffer `i` was reloaded from disk: what pointed into the old one is gone.
+    pub(super) fn buffer_swapped(&mut self, i: usize) {
+        if i != self.cur {
+            return;
+        }
+        match self.vim.mode {
+            Mode::Insert => {
+                self.vim.group = None;
+                self.begin_change();
+            }
+            Mode::Visual | Mode::VisualLine => self.reset_modal(),
+            Mode::Normal => {}
+        }
+    }
+
+    // --- char-column helpers for the other lanes ---
+
+    pub(super) fn cur_pos(&self) -> (usize, usize) {
+        self.current().map_or((0, 0), |b| b.editor.cursor_chars())
+    }
+
+    pub(super) fn llen(&self, l: usize) -> usize {
+        self.line(l).chars().count()
+    }
+
+    /// Caret (in visual mode: the visual cursor) to a char column.
+    pub(super) fn goto(&mut self, l: usize, c: usize) {
+        let s = self.line(l);
+        let col = s.char_indices().nth(c).map_or(s.len(), |(i, _)| i);
+        self.move_point(Pos::new(l, col));
+    }
 
     // --- editor helpers ---
 
-    fn ed(&mut self, c: Cmd) {
+    pub(super) fn ed(&mut self, c: Cmd) {
         let now = self.now();
         if let Some(b) = self.bufs.get_mut(self.cur) {
             b.run(c, now);
@@ -162,7 +216,7 @@ impl App {
         self.current().map_or(1, |b| b.editor.buffer().line_count())
     }
 
-    fn last_line(&self) -> usize {
+    pub(super) fn last_line(&self) -> usize {
         self.lines().len().saturating_sub(1)
     }
 
@@ -190,7 +244,7 @@ impl App {
         }
     }
 
-    fn writable(&mut self) -> bool {
+    pub(super) fn writable(&mut self) -> bool {
         if self.current().is_some_and(|b| b.read_only) {
             self.msg = "read-only buffer".into();
             false

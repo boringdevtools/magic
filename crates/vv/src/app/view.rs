@@ -1,5 +1,6 @@
 //! Drawing: tree, editor (gutter + highlight + cursor), status line, bottom bar.
 
+use super::git;
 use super::vim::Mode;
 use super::{App, Focus, Overlay};
 use crate::hl::Tok;
@@ -12,8 +13,17 @@ use ratatui::style::Modifier;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
+use std::path::Path;
 
 const TREE_W: u16 = 30;
+
+pub(super) struct Tab {
+    /// Cells from the left edge of the tab line.
+    pub x: u16,
+    pub width: u16,
+    pub buf: usize,
+    label: String,
+}
 
 impl App {
     pub fn draw(&mut self, f: &mut Frame) {
@@ -21,17 +31,31 @@ impl App {
         if a.height < 3 || a.width < 4 {
             return;
         }
+        if self.panel_shown() {
+            return self.draw_panel(f);
+        }
         let body_h = a.height - 2;
         let tree_w = if self.tree_visible {
             TREE_W.min(a.width / 2)
         } else {
             0
         };
+        self.hit = Default::default();
+        let out_h = self.output_height(body_h);
+        let top_h = body_h - out_h;
         if tree_w > 0 {
-            self.draw_tree(f, Rect::new(a.x, a.y, tree_w, body_h));
+            self.hit.tree = Rect::new(a.x, a.y, tree_w - 1, top_h);
+            self.draw_tree(f, Rect::new(a.x, a.y, tree_w, top_h));
         }
-        let ed = Rect::new(a.x + tree_w, a.y, a.width - tree_w, body_h);
+        let mut ed = Rect::new(a.x + tree_w, a.y, a.width - tree_w, top_h);
+        if self.bufs.len() > 1 && ed.height > 1 {
+            self.hit.tabs = Rect::new(ed.x, ed.y, ed.width, 1);
+            self.draw_tabs(f, self.hit.tabs);
+            ed.y += 1;
+            ed.height -= 1;
+        }
         self.draw_editor(f, ed);
+        self.draw_output(f, Rect::new(a.x, a.y + top_h, a.width, out_h));
         f.render_widget(
             Paragraph::new(self.status_line(a.width)),
             Rect::new(a.x, a.y + body_h, a.width, 1),
@@ -44,7 +68,8 @@ impl App {
                 let c = t.chars().count() as u16;
                 (t, Some(c))
             }
-            Some(Overlay::Picker(_)) => (String::new(), None),
+            Some(Overlay::Picker(_) | Overlay::Peek(_) | Overlay::Help(_)) => (String::new(), None),
+            Some(Overlay::Replace(r)) => r.bar(),
             None if self.vim.bar.is_some() => {
                 let b = self
                     .vim
@@ -56,13 +81,72 @@ impl App {
                 (t, Some(c))
             }
             None if self.leader => ("Space-".into(), None),
-            None => (String::new(), None),
+            None => (self.git.blame.clone(), None),
         };
         f.render_widget(Paragraph::new(Span::styled(text, self.styles.fg)), bar);
         if let Some(c) = cursor {
             f.set_cursor_position(Position::new(bar.x + c.min(bar.width - 1), bar.y));
         }
         self.draw_picker(f);
+        self.draw_peek(f);
+        self.draw_replace(f, Rect::new(a.x, a.y, a.width, body_h));
+        self.draw_help(f, Rect::new(a.x, a.y, a.width, body_h));
+    }
+
+    /// Buffer tabs that fit in `width`, always including the current one.
+    pub(super) fn tabs(&self, width: u16) -> Vec<Tab> {
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+        let labels: Vec<String> = self
+            .bufs
+            .iter()
+            .map(|b| {
+                let n = name(&b.path);
+                let twice = self.bufs.iter().filter(|o| name(&o.path) == n).count() > 1;
+                let parent = b.path.parent().and_then(name).filter(|_| twice);
+                let dir = parent.map_or_else(String::new, |p| p + "/");
+                let dirty = if b.dirty() { " +" } else { "" };
+                format!(" {dir}{}{dirty} ", n.unwrap_or_default())
+            })
+            .collect();
+        let w: Vec<usize> = labels
+            .iter()
+            .map(|l| Span::raw(l.as_str()).width())
+            .collect();
+        let cur = self.cur.min(w.len().saturating_sub(1));
+        let mut first = 0;
+        while first < cur && w[first..=cur].iter().sum::<usize>() > width as usize {
+            first += 1;
+        }
+        let mut x = 0;
+        let mut out = Vec::new();
+        for (buf, label) in labels.into_iter().enumerate().skip(first) {
+            if x >= width {
+                break;
+            }
+            let tw = (w[buf] as u16).min(width - x);
+            out.push(Tab {
+                x,
+                width: tw,
+                buf,
+                label,
+            });
+            x += tw;
+        }
+        out
+    }
+
+    fn draw_tabs(&self, f: &mut Frame, r: Rect) {
+        for t in self.tabs(r.width) {
+            let st = if t.buf == self.cur {
+                self.styles.status
+            } else {
+                self.styles.muted
+            };
+            f.render_widget(
+                Paragraph::new(Span::styled(t.label, st)),
+                Rect::new(r.x + t.x, r.y, t.width, 1),
+            );
+        }
     }
 
     fn draw_tree(&mut self, f: &mut Frame, r: Rect) {
@@ -77,6 +161,10 @@ impl App {
             self.tree_scroll = self.tree_sel + 1 - h;
         }
         let w = r.width.saturating_sub(1) as usize;
+        let marks: Vec<_> = rows
+            .iter()
+            .map(|row| self.git_mark(&row.path, row.is_dir))
+            .collect();
         let root = self
             .root
             .file_name()
@@ -95,8 +183,10 @@ impl App {
                 "  ".repeat(row.depth.saturating_sub(1)),
                 row.name
             );
-            t = t.chars().take(w).collect();
-            let pad = w.saturating_sub(t.chars().count());
+            // A git mark takes the two cells at the right edge.
+            let tw = w.saturating_sub(if marks[i].is_some() { 2 } else { 0 });
+            t = t.chars().take(tw).collect();
+            let pad = tw.saturating_sub(t.chars().count());
             t.push_str(&" ".repeat(pad));
             let style = if i != self.tree_sel {
                 if row.is_dir { st.bold } else { st.fg }
@@ -105,7 +195,13 @@ impl App {
             } else {
                 st.sel_dim
             };
-            lines.push(Line::from(Span::styled(t, style)));
+            let mut spans = vec![Span::styled(t, style)];
+            if let Some((c, color)) = marks[i] {
+                // The selected row keeps its own colours (contrast).
+                let color = if i == self.tree_sel { style } else { color };
+                spans.push(Span::styled(format!(" {c}"), color));
+            }
+            lines.push(Line::from(spans));
         }
         f.render_widget(
             Paragraph::new(lines),
@@ -123,12 +219,14 @@ impl App {
     fn draw_editor(&mut self, f: &mut Frame, r: Rect) {
         let st = self.styles;
         let now = self.now();
-        let focused = self.focus == Focus::Editor;
+        let focused = self.focus == Focus::Editor && !self.output_focused();
         let visual = self.visual_head();
         let (rnu, wrap) = (self.vim.rnu, self.vim.wrap);
         let pair = if focused { self.match_bracket() } else { None };
+        if self.bufs.get(self.cur).is_none() {
+            return self.draw_start(f, r);
+        }
         let Some(b) = self.bufs.get_mut(self.cur) else {
-            f.render_widget(Paragraph::new(Span::styled("  no file open", st.muted)), r);
             return;
         };
         let digits = b.editor.buffer().line_count().to_string().len().max(3);
@@ -141,6 +239,12 @@ impl App {
             b.hscroll = 0;
         }
         b.sync_hl();
+        self.hunks();
+        let Some(b) = self.bufs.get_mut(self.cur) else {
+            return;
+        };
+        self.hit.editor = r;
+        self.hit.text_x = r.x + gutter;
         let frame = b.editor.frame();
         let starts: Vec<usize> = (0..frame.rows.len())
             .map(|i| b.editor.row_start(i))
@@ -177,7 +281,15 @@ impl App {
             } else {
                 (row.line + 1).to_string()
             };
-            spans.push(Span::styled(format!("{num:>d$} ", d = digits), st.muted));
+            spans.push(Span::styled(format!("{num:>d$}", d = digits), st.muted));
+            let n = b.editor.buffer().line_count();
+            let sign = git::sign(b.git_hunks(), row.line, n).filter(|_| !row.continued);
+            spans.push(match sign {
+                Some('+') => Span::styled("+", st.ok),
+                Some('~') => Span::styled("~", st.warn),
+                Some(_) => Span::styled("_", st.danger),
+                None => Span::styled(" ", st.muted),
+            });
             let text = b.editor.buffer().line(row.line);
             let toks =
                 b.hl.as_ref()
@@ -272,11 +384,15 @@ impl App {
                 x.min(r.right().saturating_sub(1)),
                 r.y + i as u16,
             ));
+            self.draw_completion(f, r, x.min(r.right().saturating_sub(1)), r.y + i as u16);
         }
     }
 
     /// Mode label for the status line (editor modes override).
     fn mode_label(&self) -> &'static str {
+        if self.output_focused() {
+            return "OUTPUT";
+        }
         match self.focus {
             Focus::Tree => "TREE",
             Focus::Editor => match self.vim.mode {
@@ -309,6 +425,10 @@ impl App {
                 None => b.editor.cursor_chars(),
             };
             right = format!("{}:{} ", l + 1, c + 1);
+        }
+        let git = self.git_label();
+        if !git.is_empty() {
+            right = format!("{git}  {right}");
         }
         if !self.msg.is_empty() {
             left.push_str("  ");

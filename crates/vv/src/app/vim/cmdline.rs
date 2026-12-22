@@ -104,13 +104,20 @@ impl App {
         self.vim.last_search = line[s..e].to_string();
         self.vim.whole = has_word;
         self.vim.back = back;
+        if self.visual_head().is_none() {
+            self.record_jump();
+        }
         // From the word's start, so `#` leaves the current word.
         self.move_point(Pos::new(p.line, s));
-        self.search_jump(true, count);
+        self.seek(true, count, false);
     }
 
     /// Jump `count` matches in the search direction (`same`) or against it, wrapping.
     pub(super) fn search_jump(&mut self, same: bool, count: usize) {
+        self.seek(same, count, self.visual_head().is_none());
+    }
+
+    fn seek(&mut self, same: bool, count: usize, record: bool) {
         let q = self.vim.last_search.clone();
         if q.is_empty() {
             self.msg = "no previous search".into();
@@ -137,12 +144,19 @@ impl App {
             m.partition_point(|(s, _)| *s < head) + n - 1 - (count - 1) % n
         };
         let s = m[i % n].0;
+        if record {
+            self.record_jump();
+        }
         self.move_point(s);
         self.ed(Cmd::Find(FindCmd::Query(q)));
     }
 
     /// Run one `:` command line (without the colon).
     pub fn exec_command(&mut self, line: &str) {
+        // A shell command, taken as typed (no range, no other parsing).
+        if let Some(cmd) = line.trim().strip_prefix('!') {
+            return self.run_shell(cmd);
+        }
         if self.ex_range(line.trim_start()) {
             return;
         }
@@ -154,12 +168,13 @@ impl App {
             "" => {}
             "noh" | "nohlsearch" => self.ed(Cmd::Find(FindCmd::Close)),
             "set" => self.ex_set(arg),
-            "w" => self.save(),
+            "w" | "w!" => {
+                self.save(name == "w!");
+            }
             "q" => self.cmd_quit(false),
             "q!" => self.cmd_quit(true),
-            "wq" | "x" => {
-                self.save();
-                if self.current().is_none_or(|b| !b.dirty()) {
+            "wq" | "x" | "wq!" | "x!" => {
+                if self.save(name.ends_with('!')) && self.current().is_none_or(|b| !b.dirty()) {
                     self.cmd_quit(false);
                 }
             }
@@ -175,13 +190,15 @@ impl App {
 
     fn cmd_quit(&mut self, force: bool) {
         if !force && self.current().is_some_and(|b| b.dirty()) {
-            self.msg = "unsaved changes, :q! to discard".into();
-        } else if self.bufs.len() > 1 {
+            return self.msg = "unsaved changes, :q! to discard".into();
+        }
+        self.session_store();
+        if self.bufs.len() > 1 {
             self.bufs.remove(self.cur);
             self.cur = self.cur.min(self.bufs.len() - 1);
             self.reset_modal();
         } else {
-            self.quit = true;
+            self.shutdown();
         }
     }
 }

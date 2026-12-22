@@ -140,6 +140,7 @@ impl App {
         };
         if rest.trim().is_empty() {
             let col = first_non_blank(self.line(to));
+            self.record_jump();
             self.set_cursor(Pos::new(to, col));
         } else {
             self.msg = format!("unknown command: {}", rest.trim());
