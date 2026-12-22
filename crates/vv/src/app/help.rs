@@ -205,9 +205,16 @@ impl App {
         if !self.recent.is_empty() {
             lines.push(Line::default());
             lines.push(Line::from(Span::styled("  recent", st.bold)));
-            lines.extend(self.recent.iter().take(r.height as usize).map(|p| {
+            let recent = self.recent.iter().take(r.height as usize).enumerate();
+            lines.extend(recent.map(|(i, p)| {
                 let p = p.strip_prefix(&self.root).unwrap_or(p);
-                Line::from(Span::styled(format!("  {}", p.display()), st.fg))
+                // Keys 1-9 open these.
+                let n = if i < 9 {
+                    (i + 1).to_string()
+                } else {
+                    " ".into()
+                };
+                Line::from(Span::styled(format!("  {n} {}", p.display()), st.fg))
             }));
         }
         f.render_widget(Paragraph::new(lines), r);

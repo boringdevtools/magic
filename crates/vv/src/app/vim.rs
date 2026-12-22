@@ -610,12 +610,13 @@ impl App {
             .map_or((line, ""), |(a, b)| (a, b.trim()));
         match name {
             "" => {}
-            "w" => self.save(),
+            "w" | "w!" => {
+                self.save(name == "w!");
+            }
             "q" => self.cmd_quit(false),
             "q!" => self.cmd_quit(true),
-            "wq" | "x" => {
-                self.save();
-                if self.current().is_none_or(|b| !b.dirty()) {
+            "wq" | "x" | "wq!" | "x!" => {
+                if self.save(name.ends_with('!')) && self.current().is_none_or(|b| !b.dirty()) {
                     self.cmd_quit(false);
                 }
             }
@@ -631,8 +632,10 @@ impl App {
 
     fn cmd_quit(&mut self, force: bool) {
         if !force && self.current().is_some_and(|b| b.dirty()) {
-            self.msg = "unsaved changes, :q! to discard".into();
-        } else if self.bufs.len() > 1 {
+            return self.msg = "unsaved changes, :q! to discard".into();
+        }
+        self.session_store();
+        if self.bufs.len() > 1 {
             self.bufs.remove(self.cur);
             self.cur = self.cur.min(self.bufs.len() - 1);
             self.reset_modal();

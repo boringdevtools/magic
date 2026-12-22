@@ -1,11 +1,12 @@
 //! Command line entry, shared by the `vv` binary and `magic vv`.
 
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind,
+    self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
+    Event, KeyEventKind,
 };
 use std::path::PathBuf;
 
-use crate::app::App;
+use crate::app::{App, default_dir};
 
 const HELP: &str = "vv: tiny terminal file viewer/editor\n\nusage: vv [path]   (default: .)\n\nTree: j k h l, Enter open, R refresh, . hidden, Tab switch focus, Space e toggle tree, q quit\nEditor: arrows, Ctrl-s save, Ctrl-q quit";
 
@@ -13,7 +14,11 @@ const HELP: &str = "vv: tiny terminal file viewer/editor\n\nusage: vv [path]   (
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
+        let _ = ratatui::crossterm::execute!(
+            std::io::stdout(),
+            DisableMouseCapture,
+            DisableBracketedPaste
+        );
         ratatui::restore();
     }
 }
@@ -46,9 +51,13 @@ pub fn run(args: impl Iterator<Item = String>) -> u8 {
 fn tui(path: &std::path::Path) -> std::io::Result<()> {
     let mut app = App::new(path)
         .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    let env = std::env::var_os;
+    if let Some(dir) = default_dir(env("XDG_STATE_HOME"), env("HOME")) {
+        app.enable_session(dir);
+    }
     let mut term = ratatui::try_init()?;
     let _guard = Restore;
-    ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste)?;
+    ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste, EnableMouseCapture)?;
     while !app.quit {
         term.draw(|f| app.draw(f))?;
         if !event::poll(std::time::Duration::from_millis(50))? {
@@ -58,6 +67,7 @@ fn tui(path: &std::path::Path) -> std::io::Result<()> {
         match event::read()? {
             Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
             Event::Paste(s) => app.paste(&s),
+            Event::Mouse(m) => app.mouse(m),
             Event::Resize(..) => {
                 term.autoresize()?;
                 continue; // redraw at once

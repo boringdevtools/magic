@@ -27,7 +27,9 @@ impl App {
         } else {
             0
         };
+        self.hit = Default::default();
         if tree_w > 0 {
+            self.hit.tree = Rect::new(a.x, a.y, tree_w - 1, body_h);
             self.draw_tree(f, Rect::new(a.x, a.y, tree_w, body_h));
         }
         let ed = Rect::new(a.x + tree_w, a.y, a.width - tree_w, body_h);
@@ -136,6 +138,8 @@ impl App {
         let text_w = r.width.saturating_sub(gutter) as usize;
         b.resize(text_w.max(1), r.height as usize, now);
         b.sync_hl();
+        self.hit.editor = r;
+        self.hit.text_x = r.x + gutter;
         let frame = b.editor.frame();
         let caret = frame
             .rows

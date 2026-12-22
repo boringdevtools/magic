@@ -4,3 +4,4 @@ mod fileops;
 mod help;
 mod picker;
 mod review;
+mod session;

@@ -7,12 +7,14 @@ mod buf;
 mod help;
 mod picker;
 mod prompt;
+mod session;
 mod style;
 mod view;
 mod vim;
 
 pub use buf::Buf;
 pub use help::Help;
+pub(crate) use session::default_dir;
 pub use style::Styles;
 pub use vim::Mode;
 
@@ -62,6 +64,10 @@ pub struct App {
     pub leader: bool,
     pub(crate) vim: vim::Vim,
     quit_armed: bool,
+    /// Session directory; None = nothing is loaded or saved.
+    session: Option<PathBuf>,
+    pub(crate) hit: session::Hit,
+    last_disk: u64,
     clock: Box<dyn FnMut() -> u64>,
 }
 
@@ -103,6 +109,9 @@ impl App {
             leader: false,
             vim: vim::Vim::default(),
             quit_armed: false,
+            session: None,
+            hit: session::Hit::default(),
+            last_disk: 0,
             clock,
         };
         if let Some(f) = file {
@@ -142,6 +151,7 @@ impl App {
                     self.bufs.push(b);
                     self.cur = self.bufs.len() - 1;
                     self.reset_modal();
+                    self.session_restore();
                     if let Some(n) = note {
                         self.msg = n;
                     }
@@ -182,7 +192,8 @@ impl App {
             }
             (KeyCode::Char('s'), true) => {
                 self.leader = false;
-                return self.save();
+                self.save(false);
+                return;
             }
             (KeyCode::Char('h'), true) if !capt => return self.set_focus(Focus::Tree),
             (KeyCode::Char('l'), true) if !capt => return self.set_focus(Focus::Editor),
@@ -248,6 +259,7 @@ impl App {
 
     fn try_quit(&mut self, armed: bool) {
         if armed || !self.bufs.iter().any(Buf::dirty) {
+            self.session_store();
             self.quit = true;
         } else {
             self.msg = "unsaved changes: press again to quit".into();
@@ -255,16 +267,25 @@ impl App {
         }
     }
 
-    fn save(&mut self) {
-        let Some(b) = self.current_mut() else { return };
+    /// Save the current buffer; `force` overwrites a file changed on disk. False = failed.
+    fn save(&mut self, force: bool) -> bool {
+        let Some(b) = self.current_mut() else {
+            return true;
+        };
+        let mut ok = true;
         self.msg = if b.read_only {
             "read-only".into()
         } else {
-            match b.save() {
+            match if force { b.overwrite() } else { b.save() } {
                 Ok(()) => format!("saved {}", b.path.display()),
-                Err(e) => format!("save failed: {e}"),
+                Err(e) => {
+                    ok = false;
+                    format!("save failed: {e}")
+                }
             }
         };
+        self.session_store();
+        ok
     }
 
     /// Overlay keys: Esc closes, Enter closes (submit hook), text edits the prompt.
@@ -351,6 +372,15 @@ impl App {
             }
             KeyCode::Char(' ') => self.leader = true,
             KeyCode::Char('?') => self.open_help(),
+            KeyCode::Char(c @ '1'..='9') if self.bufs.is_empty() => {
+                // Start screen: open a recent file.
+                if let Some(p) = self.recent.get(c as usize - '1' as usize).cloned() {
+                    self.open_file(&p);
+                    if !self.bufs.is_empty() {
+                        self.focus = Focus::Editor;
+                    }
+                }
+            }
             KeyCode::Char('q') => self.try_quit(quit_armed),
             KeyCode::Char(c @ ('a' | 'r' | 'd' | 'c')) => {
                 self.fileop_key(c);
