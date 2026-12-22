@@ -502,3 +502,40 @@ fn wrapped_rows_align_and_clicks_land_on_them() {
     });
     assert_eq!(a.current().unwrap().editor.cursor_chars(), (0, 47));
 }
+
+#[test]
+fn visual_shows_empty_lines_and_the_newline() {
+    let d = fixture();
+    fs::write(d.path().join("src/e.txt"), "ab\n\ncd\n\n").unwrap();
+    let mut a = open(&d, "src/e.txt");
+    let sel = a.styles.selection.bg.unwrap();
+    // Text starts at x = 35 (tree 30, gutter 5).
+    let lit = |a: &mut App, x: u16, y: u16| render(a, 80, 12)[(x, y)].bg == sel;
+    keys(&mut a, "Vj");
+    assert!(lit(&mut a, 35, 0) && lit(&mut a, 37, 0) && !lit(&mut a, 38, 0));
+    assert!(lit(&mut a, 35, 1), "empty line");
+    assert!(!lit(&mut a, 35, 2));
+    keys(&mut a, "\x1bggvj");
+    assert!(lit(&mut a, 37, 0), "newline inside a charwise selection");
+    keys(&mut a, "\x1bggv");
+    assert!(!lit(&mut a, 37, 0), "newline not selected");
+    keys(&mut a, "\x1bGV");
+    let y = (0..12).rfind(|&y| lit(&mut a, 35, y));
+    assert_eq!(y, Some(3), "last line, empty");
+}
+
+#[test]
+fn visual_scrolls_only_when_the_cursor_leaves_the_view() {
+    let d = fixture();
+    // On an empty line a charwise selection ends at the start of the next line.
+    fs::write(d.path().join("src/long.txt"), "\n".repeat(40)).unwrap();
+    let mut a = open(&d, "src/long.txt");
+    keys(&mut a, "v");
+    // 12 rows, the last one is the status line.
+    keys(&mut a, &"j".repeat(10));
+    let b = render(&mut a, 80, 12);
+    assert!(row(&b, 0).contains("  1 "), "{}", row(&b, 0));
+    keys(&mut a, "j");
+    let b = render(&mut a, 80, 12);
+    assert!(row(&b, 0).contains("  2 "), "{}", row(&b, 0));
+}

@@ -81,3 +81,9 @@ opt-level = "s"
 opt-level = "s"
 [profile.palette.package.jiff]
 opt-level = "s"
+
+# `magic` release build: the editor and the regex parser are not hot; saves ~0.5 MB.
+[profile.release.package.vv]
+opt-level = "s"
+[profile.release.package.regex-syntax]
+opt-level = "s"

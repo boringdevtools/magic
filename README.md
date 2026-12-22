@@ -30,6 +30,9 @@ Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (default `kaihuman`, pl
 `magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity, `look` (`flat`/`card`).
 Terminal editor `vv [path]` (a tiny IDE: vim keys, tree, fuzzy find, project search and replace, go to definition,
 tasks, git) and git changes TUI `cg` are part of `magic`; `F1` in `vv` lists the keys.
+
+![vv](docs/screenshots/vv/editor.png)
+
 Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, knowledge, business invoices):
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
 Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).

@@ -14,6 +14,17 @@ impl App {
         matches!(self.vim.mode, Mode::Visual | Mode::VisualLine).then_some(self.vim.head)
     }
 
+    /// Lines whose newline is selected, first to last.
+    pub(in crate::app) fn visual_newlines(&self) -> Option<(usize, usize)> {
+        let head = self.visual_head()?;
+        let (a, b) = (self.vim.anchor.min(head), self.vim.anchor.max(head));
+        if self.vim.mode == Mode::VisualLine || b.col >= self.line(b.line).len() {
+            Some((a.line, b.line))
+        } else {
+            (b.line > a.line).then(|| (a.line, b.line - 1))
+        }
+    }
+
     pub(super) fn enter_visual(&mut self, mode: Mode, count: Option<usize>) {
         let p = self.cursor();
         self.vim.mode = mode;
@@ -79,8 +90,9 @@ impl App {
         } else {
             (r.start, r.end)
         };
+        let show = self.vim.head;
         if let Some(b) = self.current_mut() {
-            b.editor.set_sel(Sel { anchor, head });
+            b.editor.set_sel_showing(Sel { anchor, head }, show);
         }
     }
 

@@ -319,6 +319,15 @@ impl Editor {
         }
     }
 
+    /// [`Editor::set_sel`], but scroll `show` into view instead of the selection's head
+    /// (a selected newline ends at the start of the next line).
+    pub fn set_sel_showing(&mut self, sel: Sel, show: Pos) {
+        let top = self.top;
+        self.set_sel(sel);
+        let (row, _) = self.layout.locate_pos(&self.buf, self.buf.clamp(show));
+        self.top = view::keep_visible(top, row, self.opts.rows);
+    }
+
     /// First visible visual row.
     pub fn top(&self) -> usize {
         self.top

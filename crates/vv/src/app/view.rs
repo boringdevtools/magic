@@ -249,6 +249,7 @@ impl App {
         let now = self.now();
         let focused = self.focus == Focus::Editor && !self.output_focused();
         let visual = self.visual_head();
+        let newlines = self.visual_newlines();
         let (rnu, wrap) = (self.vim.rnu, self.vim.wrap);
         let pair = if focused { self.match_bracket() } else { None };
         if self.bufs.get(self.cur).is_none() {
@@ -391,6 +392,10 @@ impl App {
                 }
                 kc += n_chars;
                 bi = end;
+            }
+            // A selected newline shows as one cell, so empty lines are visible.
+            if row_end == text.len() && newlines.is_some_and(|(a, b)| (a..=b).contains(&row.line)) {
+                cells.push((Some(" ".to_string()), st.selection));
             }
             let mut cur: Option<(Style, String)> = None;
             for (n, (sym, style)) in cells.iter().skip(b.hscroll).take(text_w).enumerate() {

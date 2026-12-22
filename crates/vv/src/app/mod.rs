@@ -343,7 +343,7 @@ impl App {
             self.msg = "git is running".into();
             return false;
         }
-        let Some(b) = self.current_mut() else {
+        let Some(b) = self.bufs.get_mut(self.cur) else {
             return true;
         };
         let mut ok = true;
@@ -354,7 +354,10 @@ impl App {
             "changed on disk, :w! to overwrite".into()
         } else {
             match if force { b.overwrite() } else { b.save() } {
-                Ok(()) => format!("saved {}", b.path.display()),
+                Ok(()) => {
+                    let p = b.path.strip_prefix(&self.root).unwrap_or(&b.path);
+                    format!("saved {}", p.display())
+                }
                 Err(e) => {
                     ok = false;
                     format!("save failed: {e}")
