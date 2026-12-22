@@ -8,6 +8,7 @@ mod complete;
 mod help;
 mod picker;
 mod prompt;
+mod replace;
 mod session;
 mod style;
 mod symbols;
@@ -45,6 +46,7 @@ pub enum Overlay {
     Prompt(Prompt),
     Picker(Box<picker::Picker>),
     Help(Help),
+    Replace(Box<replace::Replace>),
 }
 
 pub struct App {
@@ -253,6 +255,7 @@ impl App {
             }
             Some(Overlay::Picker(_)) => self.picker_paste(&line),
             Some(Overlay::Help(_)) => {}
+            Some(Overlay::Replace(_)) => self.replace_paste(&line),
             None => {
                 if self.focus != Focus::Editor || self.bufs.is_empty() {
                     return;
@@ -318,6 +321,7 @@ impl App {
         match self.overlay {
             Some(Overlay::Prompt(_)) => self.prompt_key(k),
             Some(Overlay::Help(_)) => self.help_key(k),
+            Some(Overlay::Replace(_)) => self.replace_key(k),
             _ => {}
         }
     }
@@ -338,6 +342,7 @@ impl App {
             's' => self.file_symbols_picker(),
             'S' => self.project_symbols_picker(),
             '?' => self.open_help(),
+            'R' => self.open_replace(),
             _ => {}
         }
     }

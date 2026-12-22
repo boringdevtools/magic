@@ -89,7 +89,7 @@ fn read_preview(path: &Path) -> String {
 }
 
 /// Printable, at most `width` chars.
-fn clip(s: &str, width: usize) -> String {
+pub(super) fn clip(s: &str, width: usize) -> String {
     s.chars()
         .flat_map(|c| {
             let n = if c == '\t' { 4 } else { 1 };
@@ -482,7 +482,8 @@ impl App {
         };
         let def = self.definition_tick();
         let comp = self.completion_tick();
-        disk || found || def || comp
+        let replace = self.replace_tick();
+        disk || found || def || comp || replace
     }
 
     pub(super) fn draw_picker(&mut self, f: &mut Frame) {

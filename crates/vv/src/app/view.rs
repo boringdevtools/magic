@@ -62,6 +62,7 @@ impl App {
                 (t, Some(c))
             }
             Some(Overlay::Picker(_) | Overlay::Help(_)) => (String::new(), None),
+            Some(Overlay::Replace(r)) => r.bar(),
             None if self.vim.bar.is_some() => {
                 let b = self
                     .vim
@@ -80,6 +81,7 @@ impl App {
             f.set_cursor_position(Position::new(bar.x + c.min(bar.width - 1), bar.y));
         }
         self.draw_picker(f);
+        self.draw_replace(f, Rect::new(a.x, a.y, a.width, body_h));
         self.draw_help(f, Rect::new(a.x, a.y, a.width, body_h));
     }
 
