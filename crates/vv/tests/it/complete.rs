@@ -91,7 +91,9 @@ fn no_auto_quote_after_word_backslash_or_lifetime_position() {
     keys(&mut a, "iV<'a> &'a ");
     assert_eq!(text(&a), "V<'a> &'a ");
     keys(&mut a, "'");
-    assert_eq!(text(&a), "V<'a> &'a ''");
+    assert_eq!(text(&a), "V<'a> &'a '", "never paired in Rust");
+    keys(&mut a, " = 'x'");
+    assert_eq!(text(&a), "V<'a> &'a ' = 'x'");
 }
 
 #[test]

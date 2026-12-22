@@ -69,6 +69,8 @@ pub struct Picker {
     recent: Vec<PathBuf>,
     /// The `gr` word.
     word: String,
+    /// Files searched in memory; their hits on disk are dropped.
+    skip: Vec<PathBuf>,
     /// Last file read for the preview.
     preview: Option<(PathBuf, Arc<String>)>,
 }
@@ -129,7 +131,8 @@ impl Picker {
     }
 
     /// Whole-word, case-sensitive grep for `word`; typing narrows the hits.
-    pub(super) fn refs(root: PathBuf, word: String) -> Picker {
+    /// `unsaved` buffers are searched as they are in memory.
+    pub(super) fn refs(root: PathBuf, word: String, unsaved: &[(PathBuf, String)]) -> Picker {
         let mut p = Picker::blank(Kind::References, root);
         let edge = |c: Option<char>| {
             if c.is_some_and(|c| c.is_alphanumeric() || c == '_') {
@@ -145,6 +148,28 @@ impl Picker {
             edge(word.chars().last())
         );
         p.word = word;
+        if let Ok(re) = regex::Regex::new(&pattern) {
+            for (path, text) in unsaved {
+                let rel = Self::rel(&p.root, path);
+                for (n, line) in text.lines().enumerate() {
+                    if p.all.len() >= MAX_HITS {
+                        break;
+                    }
+                    let Some(m) = re.find(line) else { continue };
+                    let col = line[..m.start()].chars().count();
+                    p.all.push(Item {
+                        label: format!("{rel}:{}: {}", n + 1, line.trim()),
+                        key: String::new(),
+                        path: path.clone(),
+                        line: n + 1,
+                        col,
+                        buf: 0,
+                    });
+                }
+                p.skip.push(path.clone());
+            }
+        }
+        p.items = p.all.clone();
         p.grep(GrepOpts {
             pattern,
             regex: true,
@@ -218,6 +243,7 @@ impl Picker {
             scan: None,
             recent: Vec::new(),
             word: String::new(),
+            skip: Vec::new(),
             preview: None,
         }
     }
@@ -257,7 +283,19 @@ impl Picker {
                 col: 0,
                 buf: super::run::TYPED,
             });
+            self.sel = self.named_task().unwrap_or(self.items.len() - 1);
         }
+    }
+
+    /// The task the query names (its command starts with or contains it); a fuzzy hit is not
+    /// enough to run instead of what was typed.
+    fn named_task(&self) -> Option<usize> {
+        let q = self.query.trim().to_lowercase();
+        let tasks = &self.items[..self.items.len() - 1];
+        let cmds: Vec<String> = tasks.iter().map(|i| i.key.to_lowercase()).collect();
+        cmds.iter()
+            .position(|c| c.starts_with(&q))
+            .or_else(|| cmds.iter().position(|c| c.contains(&q)))
     }
 
     fn stop(&mut self) {
@@ -351,6 +389,9 @@ impl Picker {
         };
         while self.items.len() < MAX_HITS {
             let Ok(h) = rx.try_recv() else { break };
+            if self.skip.contains(&h.path) {
+                continue;
+            }
             let item = Item {
                 label: format!(
                     "{}:{}: {}",
@@ -501,7 +542,7 @@ impl App {
         };
         let def = self.definition_tick();
         let comp = self.completion_tick();
-        let replace = self.replace_tick();
+        let replace = self.replace_tick() | self.apply_tick();
         let output = self.output_tick();
         disk || found || def || comp || replace || output
     }

@@ -427,6 +427,7 @@ impl App {
     }
 
     fn start_job(&mut self, title: String, argv: &[String]) {
+        self.leave_insert();
         self.run.pane = None; // kills the previous job first
         let mut log = Log::default();
         let job = match Job::spawn(&self.root, argv) {
@@ -458,6 +459,9 @@ impl App {
     }
 
     pub(super) fn output_focus(&mut self, on: bool) {
+        if on && self.output_open() {
+            self.leave_insert();
+        }
         if let Some(p) = &mut self.run.pane {
             p.focused = on;
             self.leader = false;
@@ -605,12 +609,13 @@ impl App {
     /// Wheel (`Some(down)`) or click on screen row `row` of the pane at `r`.
     pub(super) fn output_mouse(&mut self, down: Option<bool>, row: u16, wheel: usize) {
         let y = self.hit.output.y;
+        if down.is_none() {
+            self.output_focus(true);
+        }
         let Some(p) = &mut self.run.pane else { return };
         match down {
             Some(down) => p.scroll(down, wheel),
             None => {
-                p.focused = true;
-                self.leader = false;
                 if row > y {
                     p.select(p.top + usize::from(row - y - 1));
                 }

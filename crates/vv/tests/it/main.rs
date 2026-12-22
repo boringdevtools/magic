@@ -9,3 +9,5 @@ mod replace;
 mod review;
 mod run;
 mod session;
+#[cfg(target_os = "linux")]
+mod signal;

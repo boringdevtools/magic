@@ -260,7 +260,9 @@ impl App {
 
     /// Open `path` with the cursor at (0-based) `line`, `col`.
     pub(super) fn show(&mut self, path: &Path, line: usize, col: usize) {
-        self.open_file(path);
+        // Buffers hold canonical paths; `path` may go through `..` or a link.
+        let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        self.open_file(&path);
         if let Some(b) = self.current_mut()
             && b.path == path
         {
@@ -409,7 +411,13 @@ impl App {
             self.msg = "no word under cursor".into();
             return;
         };
-        let p = Picker::refs(self.root.clone(), word);
+        let unsaved: Vec<(PathBuf, String)> = self
+            .bufs
+            .iter()
+            .filter(|b| b.dirty())
+            .map(|b| (b.path.clone(), b.editor.text()))
+            .collect();
+        let p = Picker::refs(self.root.clone(), word, &unsaved);
         self.overlay = Some(Overlay::Picker(Box::new(p)));
     }
 }

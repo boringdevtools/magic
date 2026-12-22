@@ -203,3 +203,15 @@ fn small_terminals_do_not_panic() {
         code(&mut a, KeyCode::Esc);
     }
 }
+
+#[test]
+fn cli_help_points_to_the_key_help() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_vv"))
+        .arg("--help")
+        .output()
+        .unwrap();
+    let s = String::from_utf8_lossy(&out.stdout);
+    for want in ["F1", "Space r", "Space R", "gr", ":!cmd", "Ctrl-n"] {
+        assert!(s.contains(want), "{want}\n{s}");
+    }
+}

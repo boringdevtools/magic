@@ -83,9 +83,18 @@ impl App {
         Some((before, before.chars().next_back(), after.chars().next()))
     }
 
+    fn rust(&self) -> bool {
+        self.current()
+            .is_some_and(|b| Lang::from_path(&b.path) == Some(Lang::Rust))
+    }
+
     /// Typed `ch`: step over an existing closer or insert a pair. False = type it as usual.
     pub(super) fn auto_pair(&mut self, ch: char) -> bool {
-        let Some((before, prev, next)) = self.around() else {
+        // In Rust `'` is mostly a lifetime or a label: never paired.
+        if ch == '\'' && self.rust() {
+            return false;
+        }
+        let Some((_, prev, next)) = self.around() else {
             return false;
         };
         if next == Some(ch) && PAIRS.iter().any(|p| p.1 == ch) {
@@ -97,11 +106,7 @@ impl App {
         };
         if open == close {
             let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\\' || c == ch;
-            let rust = self
-                .current()
-                .is_some_and(|b| Lang::from_path(&b.path) == Some(Lang::Rust));
-            let lifetime = ch == '\'' && rust && before.ends_with(['<', '&']);
-            if prev.is_some_and(word) || lifetime {
+            if prev.is_some_and(word) {
                 return false;
             }
         }
@@ -115,7 +120,7 @@ impl App {
         let Some((_, Some(prev), Some(next))) = self.around() else {
             return false;
         };
-        if !PAIRS.contains(&(prev, next)) {
+        if !PAIRS.contains(&(prev, next)) || (prev == '\'' && self.rust()) {
             return false;
         }
         self.edit(Cmd::Move(Motion::Right, false));

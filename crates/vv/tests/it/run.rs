@@ -42,6 +42,19 @@ fn wait(a: &mut App, wants: &[&str]) -> String {
     }
 }
 
+/// The job ended and its output line is in the pane (the status may show first).
+fn wait_line(a: &mut App, line: &str) {
+    let t = Instant::now();
+    loop {
+        let s = wait(a, &["exit status: 0"]);
+        if s.lines().any(|l| l.trim() == line) {
+            return;
+        }
+        assert!(t.elapsed() < Duration::from_secs(10), "{line}\n{s}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn dir(files: &[(&str, &str)]) -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     for (name, data) in files {
@@ -167,7 +180,7 @@ fn enter_on_a_location_opens_it_and_records_the_jump() {
     let d = dir(&[("a.txt", "x\n"), ("src/b.rs", "one\ntwo\nthree\n")]);
     let mut a = app(&d);
     bang(&mut a, "echo '  --> src/b.rs:3:2'");
-    wait(&mut a, &["exit status: 0"]);
+    wait_line(&mut a, "--> src/b.rs:3:2");
     typ(&mut a, "gg");
     code(&mut a, KeyCode::Enter);
     let b = a.current().unwrap();
@@ -201,4 +214,64 @@ fn tab_cycles_through_the_pane_and_scrolling_works() {
     assert!(screen(&mut a).contains("NORMAL"));
     code(&mut a, KeyCode::Tab);
     assert!(screen(&mut a).contains("OUTPUT"));
+}
+
+#[test]
+fn enter_runs_the_typed_command_unless_it_names_a_task() {
+    let files = [("a.txt", "x\n"), ("Makefile", "lints:\n\ttouch task\n")];
+    // `ls` only matches the task fuzzily.
+    let d = dir(&files);
+    let mut a = App::new(d.path()).unwrap();
+    typ(&mut a, " rls");
+    code(&mut a, KeyCode::Enter);
+    wait(&mut a, &["$ ls ", "exit status: 0"]);
+    assert!(!d.path().join("task").exists());
+    for query in ["", "lin", "make li"] {
+        let d = dir(&files);
+        let mut a = App::new(d.path()).unwrap();
+        typ(&mut a, " r");
+        typ(&mut a, query);
+        code(&mut a, KeyCode::Enter);
+        wait(&mut a, &["$ make lints", "exit status"]);
+    }
+}
+
+#[test]
+fn no_key_edits_the_buffer_while_the_pane_has_the_focus() {
+    use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+    for key in ['h', 'n', 'p'] {
+        let d = dir(&[("a.txt", "alpha al\n")]);
+        let mut a = app(&d);
+        bang(&mut a, "seq 1 3");
+        wait(&mut a, &["exit status: 0"]);
+        a.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+        typ(&mut a, "A");
+        let s = screen(&mut a);
+        let row = s.lines().position(|l| l.contains("exit status")).unwrap();
+        a.mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: 5,
+            row: row as u16 + 1,
+            modifiers: KeyModifiers::NONE,
+        });
+        a.key(KeyEvent::new(KeyCode::Char(key), KeyModifiers::CONTROL));
+        assert_eq!(a.current().unwrap().editor.text(), "alpha al\n", "{key}");
+    }
+}
+
+#[test]
+fn locations_through_dotdot_and_links_keep_the_line() {
+    let d = dir(&[("sub/a.txt", "x\n"), ("x.ts", "one\ntwo\nthree\n")]);
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(d.path().join("x.ts"), d.path().join("sub/l.ts")).unwrap();
+    for loc in ["../x.ts:3:2", "l.ts:3:2"] {
+        let mut a = App::new(&d.path().join("sub/a.txt")).unwrap();
+        bang(&mut a, &format!("echo {loc}"));
+        wait_line(&mut a, loc);
+        typ(&mut a, "gg");
+        code(&mut a, KeyCode::Enter);
+        let b = a.current().unwrap();
+        assert!(b.path.ends_with("x.ts"), "{loc}");
+        assert_eq!(b.editor.cursor_chars(), (2, 1), "{loc}");
+    }
 }

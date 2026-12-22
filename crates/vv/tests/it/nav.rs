@@ -307,3 +307,22 @@ fn gr_greps_the_whole_word() {
     let s = screen(&mut a);
     assert!(s.contains("a.rs:4") && !s.contains("d.rs:"), "{s}");
 }
+
+#[test]
+fn gr_searches_unsaved_buffers_in_memory() {
+    let d = fixture();
+    let mut a = open(&d, &["b.rs", "a.rs"]);
+    // Unsaved: a new use in a.rs, and b.rs no longer mentions it.
+    typ(&mut a, "ggOfn x() { helper() }");
+    code(&mut a, KeyCode::Esc);
+    a.open_file(&d.path().join("b.rs"));
+    typ(&mut a, "ggdd");
+    a.open_file(&d.path().join("a.rs"));
+    on(&mut a, "helper");
+    typ(&mut a, "gr");
+    wait(&mut a, "refs", |a| screen(a).contains("a.rs:5"));
+    std::thread::sleep(Duration::from_millis(100));
+    a.tick();
+    let s = screen(&mut a);
+    assert!(s.contains("a.rs:1: fn x()") && !s.contains("b.rs:"), "{s}");
+}

@@ -11,13 +11,15 @@ use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
 use regex::Regex;
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
 
 const MAX_HITS: usize = 1000;
 const MAX_FILE: u64 = 1 << 20;
@@ -265,8 +267,57 @@ fn replaced(f: &FileHits) -> String {
     out
 }
 
+/// What the apply thread did.
+struct Applied {
+    hits: usize,
+    written: Vec<PathBuf>,
+    skipped: Vec<String>,
+}
+
+/// An apply in the background.
+pub(super) struct Apply {
+    /// Buffers with unsaved changes, kept current by [`App::apply_tick`].
+    dirty: Arc<Mutex<HashSet<PathBuf>>>,
+    thread: JoinHandle<Applied>,
+    done: Receiver<()>,
+}
+
+fn write_all(root: &Path, files: &[FileHits], dirty: &Mutex<HashSet<PathBuf>>) -> Applied {
+    let mut out = Applied {
+        hits: 0,
+        written: Vec::new(),
+        skipped: Vec::new(),
+    };
+    for f in files {
+        let n = f.hits.iter().filter(|h| h.on).count();
+        if n == 0 {
+            continue;
+        }
+        let done = if dirty.lock().is_ok_and(|d| d.contains(&f.path)) {
+            Err("unsaved changes in an open buffer".into())
+        } else {
+            write_checked(root, &f.path, &f.content, &replaced(f))
+        };
+        match done {
+            Ok(()) => {
+                out.hits += n;
+                out.written.push(f.path.clone());
+            }
+            Err(why) => {
+                let p = f.path.strip_prefix(root).unwrap_or(&f.path);
+                out.skipped.push(format!("{}: {why}", p.display()));
+            }
+        }
+    }
+    out
+}
+
 impl App {
     pub(super) fn open_replace(&mut self) {
+        if self.replacing() {
+            self.msg = "still replacing".into();
+            return;
+        }
         self.overlay = Some(Overlay::Replace(Box::new(Replace {
             step: Step::Pattern,
             pattern: String::new(),
@@ -411,7 +462,7 @@ impl App {
         let Some(Overlay::Replace(r)) = &mut self.overlay else {
             return;
         };
-        let Step::List(l) = &r.step else { return };
+        let Step::List(l) = &mut r.step else { return };
         if l.rx.is_some() {
             self.msg = "still scanning".into();
             return;
@@ -420,37 +471,66 @@ impl App {
             self.msg = "nothing checked".into();
             return;
         }
-        let (mut hits, mut written, mut skipped) = (0, Vec::new(), Vec::new());
-        for f in &l.files {
-            let n = f.hits.iter().filter(|h| h.on).count();
-            if n == 0 {
-                continue;
-            }
-            let dirty = self.bufs.iter().any(|b| b.path == f.path && b.dirty());
-            let done = if dirty {
-                Err("unsaved changes in an open buffer".into())
-            } else {
-                write_checked(&self.root, &f.path, &f.content, &replaced(f))
-            };
-            match done {
-                Ok(()) => {
-                    hits += n;
-                    written.push(f.path.clone());
-                }
-                Err(why) => {
-                    let p = f.path.strip_prefix(&self.root).unwrap_or(&f.path);
-                    skipped.push(format!("{}: {why}", p.display()));
-                }
+        let files = std::mem::take(&mut l.files);
+        self.overlay = None;
+        let dirty = Arc::new(Mutex::new(self.dirty_paths()));
+        let (tx, done) = mpsc::channel();
+        let (root, seen) = (self.root.clone(), dirty.clone());
+        let thread = std::thread::spawn(move || {
+            let out = write_all(&root, &files, &seen);
+            let _ = tx.send(());
+            out
+        });
+        self.apply = Some(Apply {
+            dirty,
+            thread,
+            done,
+        });
+        self.msg = "replacing…".into();
+    }
+
+    fn dirty_paths(&self) -> HashSet<PathBuf> {
+        let dirty = self.bufs.iter().filter(|b| b.dirty());
+        dirty.map(|b| b.path.clone()).collect()
+    }
+
+    /// An apply is still writing.
+    pub fn replacing(&self) -> bool {
+        self.apply.is_some()
+    }
+
+    /// Tell the thread what became dirty; take its result when it is done.
+    pub(super) fn apply_tick(&mut self) -> bool {
+        let Some(a) = &self.apply else { return false };
+        if let Ok(mut d) = a.dirty.lock() {
+            *d = self.dirty_paths();
+        }
+        if a.done.try_recv() == Err(TryRecvError::Empty) {
+            return false;
+        }
+        self.finish_apply();
+        true
+    }
+
+    /// Wait for the writes (also on quit: a half-done replace would be worse).
+    pub(crate) fn finish_apply(&mut self) {
+        let Some(a) = self.apply.take() else { return };
+        let Ok(done) = a.thread.join() else {
+            self.msg = "replace failed".into();
+            return;
+        };
+        let mut msg = format!("replaced {} in {} files", done.hits, done.written.len());
+        self.reload_written(&done.written);
+        if !done.skipped.is_empty() {
+            msg = format!("{msg}, skipped {}", done.skipped.len());
+            if self.overlay.is_none() {
+                self.overlay = Some(Overlay::Replace(Box::new(Replace {
+                    step: Step::Report(done.skipped),
+                    pattern: String::new(),
+                    with: String::new(),
+                })));
             }
         }
-        let mut msg = format!("replaced {hits} in {} files", written.len());
-        if skipped.is_empty() {
-            self.overlay = None;
-        } else {
-            msg = format!("{msg}, skipped {}", skipped.len());
-            r.step = Step::Report(skipped);
-        }
-        self.reload_written(&written);
         self.msg = msg;
     }
 

@@ -49,6 +49,22 @@ fn preview(a: &mut App, pattern: &str, replacement: &str) -> String {
     }
 }
 
+/// Ticks until the apply thread is done.
+fn finish(a: &mut App) {
+    let t = Instant::now();
+    while a.replacing() {
+        a.tick();
+        assert!(t.elapsed() < Duration::from_secs(5), "timeout");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Enter on the preview, then wait for the writes.
+fn apply(a: &mut App) {
+    code(a, KeyCode::Enter);
+    finish(a);
+}
+
 fn dir(files: &[(&str, &[u8])]) -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     for (name, data) in files {
@@ -76,7 +92,7 @@ fn preview_toggle_and_apply_with_captures() {
     code(&mut a, KeyCode::Down);
     typ(&mut a, " ");
     assert!(screen(&mut a).contains("[ ] a.txt:1"));
-    code(&mut a, KeyCode::Enter);
+    apply(&mut a);
     assert!(a.overlay.is_none(), "{}", screen(&mut a));
     assert_eq!(read(d.path(), "a.txt"), b"n1 foo2\nbar\n");
     assert_eq!(read(d.path(), "sub/b.txt"), b"x n3\n");
@@ -90,7 +106,7 @@ fn toggle_all_and_esc_write_nothing() {
     preview(&mut a, "foo", "bar");
     typ(&mut a, "a");
     assert!(screen(&mut a).contains("0 checked"));
-    code(&mut a, KeyCode::Enter);
+    apply(&mut a);
     assert_eq!(read(d.path(), "a.txt"), b"foo foo\n");
     assert!(a.overlay.is_some());
     typ(&mut a, "a");
@@ -107,7 +123,7 @@ fn changed_since_preview_is_skipped_and_reported() {
     preview(&mut a, "foo", "bar");
     // Same length, so only the content tells.
     fs::write(d.path().join("a.txt"), "fox\n").unwrap();
-    code(&mut a, KeyCode::Enter);
+    apply(&mut a);
     let s = screen(&mut a);
     assert!(s.contains("a.txt: changed since preview"), "{s}");
     assert_eq!(read(d.path(), "a.txt"), b"fox\n");
@@ -126,7 +142,7 @@ fn dirty_buffer_is_skipped_clean_buffer_reloads() {
     typ(&mut a, "Ax");
     code(&mut a, KeyCode::Esc);
     preview(&mut a, "foo", "bar");
-    code(&mut a, KeyCode::Enter);
+    apply(&mut a);
     let s = screen(&mut a);
     assert!(s.contains("a.txt: unsaved changes"), "{s}");
     assert_eq!(read(d.path(), "a.txt"), b"foo\n");
@@ -148,7 +164,7 @@ fn bytes_and_mode_are_preserved() {
     fs::set_permissions(&p, fs::Permissions::from_mode(0o751)).unwrap();
     let mut a = App::new(d.path()).unwrap();
     preview(&mut a, "^foo$", "ba");
-    code(&mut a, KeyCode::Enter);
+    apply(&mut a);
     assert_eq!(
         read(d.path(), "a.txt"),
         b"\xef\xbb\xbfba\r\nkeep\nba\r\n\r\nba"
@@ -171,7 +187,7 @@ fn binary_and_non_utf8_are_left_alone() {
     let s = preview(&mut a, "foo", "bar");
     assert!(s.contains("1 hits"), "{s}");
     assert!(s.contains("2 files not searched"), "{s}");
-    code(&mut a, KeyCode::Enter);
+    apply(&mut a);
     assert_eq!(read(d.path(), "bin"), b"foo\0foo");
     assert_eq!(read(d.path(), "latin"), b"foo \xff\n");
     assert_eq!(read(d.path(), "ok"), b"bar\n");
@@ -192,7 +208,7 @@ fn symlinks_never_lead_out_of_the_root() {
     symlink(out.path().join("f"), d.path().join("f")).unwrap();
     fs::remove_dir_all(d.path().join("d")).unwrap();
     symlink(out.path().join("d"), d.path().join("d")).unwrap();
-    code(&mut a, KeyCode::Enter);
+    apply(&mut a);
     let s = screen(&mut a);
     assert!(s.contains("f: is a link now"), "{s}");
     assert!(s.contains("d/g: is a link now"), "{s}");
@@ -208,7 +224,7 @@ fn capped_preview_says_so_and_replaces_only_the_listed() {
     let s = preview(&mut a, "x", "y");
     assert!(s.contains("1000 hits"), "{s}");
     assert!(s.contains("capped"), "{s}");
-    code(&mut a, KeyCode::Enter);
+    apply(&mut a);
     let want = "y\n".repeat(1000) + &"x\n".repeat(200);
     assert_eq!(read(d.path(), "a.txt"), want.as_bytes());
 }
@@ -234,4 +250,37 @@ fn bad_regex_stays_at_the_pattern_and_scan_can_be_cancelled() {
     assert!(a.overlay.is_none());
     a.tick();
     assert_eq!(read(d.path(), "a.txt"), b"foo\n");
+}
+
+#[test]
+fn apply_runs_off_the_key_and_keeps_later_edits() {
+    let d = dir(&[("a.txt", b"foo\n"), ("b.txt", b"foo\n")]);
+    let mut a = App::new(d.path()).unwrap();
+    a.open_file(&d.path().join("a.txt"));
+    a.key(KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL));
+    preview(&mut a, "foo", "bar");
+    code(&mut a, KeyCode::Enter);
+    assert!(a.replacing(), "{}", a.msg);
+    typ(&mut a, "Ax");
+    code(&mut a, KeyCode::Esc);
+    finish(&mut a);
+    let b = a.current().unwrap();
+    assert_eq!((b.editor.buffer().line(0), b.dirty()), ("foox", true));
+    assert_eq!(read(d.path(), "b.txt"), b"bar\n");
+}
+
+#[test]
+fn quit_waits_for_the_apply() {
+    let names: Vec<String> = (0..300).map(|i| format!("f{i}")).collect();
+    let files: Vec<(&str, &[u8])> = names.iter().map(|n| (n.as_str(), &b"foo\n"[..])).collect();
+    let d = dir(&files);
+    let mut a = App::new(d.path()).unwrap();
+    preview(&mut a, "foo", "bar");
+    code(&mut a, KeyCode::Enter);
+    assert!(a.replacing());
+    a.key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+    assert!(a.quit);
+    for n in &names {
+        assert_eq!(read(d.path(), n), b"bar\n", "{n}");
+    }
 }

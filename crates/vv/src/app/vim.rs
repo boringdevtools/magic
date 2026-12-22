@@ -62,6 +62,13 @@ impl App {
         }
     }
 
+    /// The keys go elsewhere: end insert mode like Esc does.
+    pub(super) fn leave_insert(&mut self) {
+        if self.vim.mode == Mode::Insert {
+            self.insert_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        }
+    }
+
     pub(super) fn bar_paste(&mut self, s: &str) {
         let Some(bar) = &mut self.vim.bar else { return };
         bar.text.push_str(s);
@@ -657,7 +664,7 @@ impl App {
             self.cur = self.cur.min(self.bufs.len() - 1);
             self.reset_modal();
         } else {
-            self.quit = true;
+            self.shutdown();
         }
     }
 }

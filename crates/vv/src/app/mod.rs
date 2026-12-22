@@ -73,6 +73,7 @@ pub struct App {
     close_armed: Option<(PathBuf, u64)>,
     jumps: symbols::Jumps,
     run: run::Run,
+    apply: Option<replace::Apply>,
     completion: Option<complete::Completion>,
     pending_def: Option<symbols::Pending>,
     /// Session directory; None = nothing is loaded or saved.
@@ -123,6 +124,7 @@ impl App {
             close_armed: None,
             jumps: symbols::Jumps::default(),
             run: run::Run::default(),
+            apply: None,
             completion: None,
             pending_def: None,
             session: None,
@@ -291,12 +293,18 @@ impl App {
 
     fn try_quit(&mut self, armed: bool) {
         if armed || !self.bufs.iter().any(Buf::dirty) {
-            self.session_store();
-            self.quit = true;
+            self.shutdown();
         } else {
             self.msg = "unsaved changes: press again to quit".into();
             self.quit_armed = true;
         }
+    }
+
+    /// Finish what must not be cut off, save the session and quit. A job dies with the app.
+    pub fn shutdown(&mut self) {
+        self.finish_apply();
+        self.session_store();
+        self.quit = true;
     }
 
     /// Save the current buffer; `force` overwrites a file changed on disk. False = failed.
