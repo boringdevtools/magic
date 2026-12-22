@@ -291,7 +291,7 @@ fn click_selects_tree_rows_and_wheel_scrolls() {
     assert_eq!(a.current().unwrap().path, a.root.join("sub/in.txt"));
     assert_eq!(a.focus, Focus::Editor);
     click(&mut a, 3, 1);
-    assert!(!draw(&mut a).contains("  in.txt "), "directory closed");
+    assert!(!draw(&mut a).contains("     in.txt"), "directory closed");
 
     click(&mut a, 3, 2);
     assert_eq!(a.current().unwrap().path, a.root.join("a.txt"));

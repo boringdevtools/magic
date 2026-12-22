@@ -172,7 +172,12 @@ impl App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(p) = self.vim.pending.take() {
             match (p, k.code) {
-                ('g', KeyCode::Char('g')) => self.goto(0, 0),
+                ('g', KeyCode::Char('g')) => {
+                    self.record_jump();
+                    self.goto(0, 0);
+                }
+                ('g', KeyCode::Char('d')) => self.goto_definition(),
+                ('g', KeyCode::Char('r')) => self.references(),
                 ('d', KeyCode::Char('d')) => self.dd(),
                 ('y', KeyCode::Char('y')) => self.yank_line(),
                 _ => {}
@@ -187,7 +192,11 @@ impl App {
                     self.ed(Cmd::Redo);
                 }
             }
+            KeyCode::Char('o') if ctrl => self.jump(false),
+            KeyCode::Char('i') if ctrl => self.jump(true),
             _ if ctrl => {}
+            KeyCode::Char('H') => self.cycle_buffer(false),
+            KeyCode::Char('L') => self.cycle_buffer(true),
             KeyCode::Esc => {
                 self.ed(Cmd::Find(FindCmd::Close));
             }
@@ -208,6 +217,7 @@ impl App {
                 self.goto(a, b);
             }
             KeyCode::Char('G') => {
+                self.record_jump();
                 let last = self.last_line();
                 self.goto(last, 0);
             }

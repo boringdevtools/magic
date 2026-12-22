@@ -9,6 +9,7 @@ mod picker;
 mod prompt;
 mod session;
 mod style;
+mod symbols;
 mod view;
 mod vim;
 
@@ -64,6 +65,10 @@ pub struct App {
     pub leader: bool,
     pub(crate) vim: vim::Vim,
     quit_armed: bool,
+    /// Buffer and revision that a second `Space x` discards.
+    close_armed: Option<(PathBuf, u64)>,
+    jumps: symbols::Jumps,
+    pending_def: Option<symbols::Pending>,
     /// Session directory; None = nothing is loaded or saved.
     session: Option<PathBuf>,
     pub(crate) hit: session::Hit,
@@ -109,6 +114,9 @@ impl App {
             leader: false,
             vim: vim::Vim::default(),
             quit_armed: false,
+            close_armed: None,
+            jumps: symbols::Jumps::default(),
+            pending_def: None,
             session: None,
             hit: session::Hit::default(),
             last_disk: 0,
@@ -171,6 +179,11 @@ impl App {
     pub fn key(&mut self, k: KeyEvent) {
         let armed = std::mem::take(&mut self.quit_armed);
         self.msg.clear();
+        let close_chord =
+            k.code == KeyCode::Char(' ') || (self.leader && k.code == KeyCode::Char('x'));
+        if !close_chord {
+            self.close_armed = None;
+        }
         if self.overlay.is_some() {
             return self.overlay_key(k);
         }
@@ -199,6 +212,9 @@ impl App {
             (KeyCode::Char('l'), true) if !capt => return self.set_focus(Focus::Editor),
             // Tab is global for now; editor modes may take it over in insert mode.
             (KeyCode::Tab, _) if !capt => {
+                if self.can_jump_forward() {
+                    return self.jump(true);
+                }
                 let f = if self.focus == Focus::Tree {
                     Focus::Editor
                 } else {
@@ -312,6 +328,9 @@ impl App {
             'f' => self.open_picker(picker::Kind::Files),
             '/' => self.open_picker(picker::Kind::Grep),
             'b' => self.open_picker(picker::Kind::Buffers),
+            'x' => self.close_buffer(),
+            's' => self.file_symbols_picker(),
+            'S' => self.project_symbols_picker(),
             '?' => self.open_help(),
             _ => {}
         }

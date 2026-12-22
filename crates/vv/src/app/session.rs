@@ -22,6 +22,8 @@ const WHEEL: usize = 3;
 pub(crate) struct Hit {
     pub tree: Rect,
     pub editor: Rect,
+    /// Buffer tab line.
+    pub tabs: Rect,
     /// First column after the gutter.
     pub text_x: u16,
 }
@@ -201,7 +203,11 @@ impl App {
             None => {}
         }
         let at = Position::new(m.column, m.row);
-        if self.hit.tree.contains(at) {
+        if self.hit.tabs.contains(at) {
+            if down.is_none() {
+                self.click_tab(m.column - self.hit.tabs.x);
+            }
+        } else if self.hit.tree.contains(at) {
             match down {
                 Some(down) => self.wheel_tree(down),
                 None => self.click_tree(m.row),
@@ -221,6 +227,53 @@ impl App {
                 }
                 None => self.click_editor(at),
             }
+        }
+    }
+
+    fn click_tab(&mut self, x: u16) {
+        let tab = self.tabs(self.hit.tabs.width);
+        let Some(t) = tab.iter().find(|t| x >= t.x && x < t.x + t.width) else {
+            return;
+        };
+        let path = self.bufs[t.buf].path.clone();
+        self.leader = false;
+        self.focus = Focus::Editor;
+        self.open_file(&path);
+    }
+
+    /// `H` / `L`.
+    pub(super) fn cycle_buffer(&mut self, next: bool) {
+        let n = self.bufs.len();
+        if n < 2 {
+            return;
+        }
+        let i = (self.cur + if next { 1 } else { n - 1 }) % n;
+        let path = self.bufs[i].path.clone();
+        self.open_file(&path);
+    }
+
+    /// `Space x`: a dirty buffer needs it twice.
+    pub(super) fn close_buffer(&mut self) {
+        let Some(b) = self.current() else {
+            self.msg = "no open file".into();
+            return;
+        };
+        let armed = Some((b.path.clone(), b.editor.rev()));
+        if b.dirty() && self.close_armed != armed {
+            self.close_armed = armed;
+            self.msg = "unsaved changes: Space x again to discard".into();
+            return;
+        }
+        self.close_armed = None;
+        self.session_store();
+        self.bufs.remove(self.cur);
+        self.cur = self.cur.min(self.bufs.len().saturating_sub(1));
+        self.reset_modal();
+        if let Some(path) = self.current().map(|b| b.path.clone()) {
+            self.open_file(&path);
+        } else {
+            self.tree_visible = true;
+            self.focus = Focus::Tree;
         }
     }
 
