@@ -196,6 +196,7 @@ impl App {
 
     /// Back to a clean modal state (after the current buffer changed or went away).
     pub(crate) fn reset_modal(&mut self) {
+        self.end_change();
         self.vim.reset();
         self.leader = false;
     }

@@ -2,8 +2,6 @@
 //! char boundaries); `col == line.len()` is the line end. A normal-mode caret is clamped by the
 //! caller, and so is vim's "exclusive motion ending in column 0" operator adjustment.
 
-#![allow(dead_code)] // consumed by the operator layer
-
 use palette_edit::Pos;
 use palette_edit::wrap::{col_at_cell, str_cells};
 
@@ -405,8 +403,12 @@ pub fn dw_target(lines: &[String], from: Pos, count: Option<usize>, big: bool) -
     let n = count.unwrap_or(1).max(1);
     let prev = repeat(from, n - 1, |p| Some(word_fwd(lines, p, big))).unwrap_or(from);
     let mut pos = word_fwd(lines, prev, big);
-    if pos.line > prev.line && !lines[prev.line].is_empty() {
-        pos = Pos::new(prev.line, lines[prev.line].len());
+    if pos.line > prev.line {
+        pos = if lines[prev.line].is_empty() {
+            Pos::new(prev.line + 1, 0)
+        } else {
+            Pos::new(prev.line, lines[prev.line].len())
+        };
     }
     (pos != from).then_some(Target {
         pos,

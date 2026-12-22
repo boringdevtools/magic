@@ -5,7 +5,7 @@ use super::{App, Focus, Overlay};
 use crate::hl::Tok;
 use palette_edit::SpanKind;
 use palette_edit::pos::next_boundary;
-use palette_edit::wrap::grapheme_cells;
+use palette_edit::wrap::{grapheme_cells, str_cells};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
@@ -124,6 +124,7 @@ impl App {
         let st = self.styles;
         let now = self.now();
         let focused = self.focus == Focus::Editor;
+        let visual = self.visual_head();
         let Some(b) = self.bufs.get_mut(self.cur) else {
             f.render_widget(Paragraph::new(Span::styled("  no file open", st.muted)), r);
             return;
@@ -134,11 +135,18 @@ impl App {
         b.resize(text_w.max(1), r.height as usize, now);
         b.sync_hl();
         let frame = b.editor.frame();
-        let caret = frame
-            .rows
-            .iter()
-            .enumerate()
-            .find_map(|(i, row)| row.caret_cell.map(|c| (i, c)));
+        let caret = match visual {
+            Some(p) => frame
+                .rows
+                .iter()
+                .position(|row| row.line == p.line)
+                .map(|i| (i, str_cells(&b.editor.buffer().line(p.line)[..p.col]))),
+            None => frame
+                .rows
+                .iter()
+                .enumerate()
+                .find_map(|(i, row)| row.caret_cell.map(|c| (i, c))),
+        };
         // Keep the caret column visible.
         if let Some((_, c)) = caret {
             if c < b.hscroll {
@@ -249,6 +257,7 @@ impl App {
                 Mode::Normal => "NORMAL",
                 Mode::Insert => "INSERT",
                 Mode::Visual => "VISUAL",
+                Mode::VisualLine => "VISUAL LINE",
             },
         }
     }
@@ -266,7 +275,13 @@ impl App {
             if b.read_only {
                 left.push_str(" [RO]");
             }
-            let (l, c) = b.editor.cursor_chars();
+            let (l, c) = match self.visual_head() {
+                Some(p) => (
+                    p.line,
+                    b.editor.buffer().line(p.line)[..p.col].chars().count(),
+                ),
+                None => b.editor.cursor_chars(),
+            };
             right = format!("{}:{} ", l + 1, c + 1);
         }
         if !self.msg.is_empty() {

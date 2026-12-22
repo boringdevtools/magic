@@ -15,6 +15,8 @@ pub struct Buf {
     hl_rev: Option<u64>,
     /// Text area size last sent to the editor.
     size: (usize, usize),
+    /// Indent unit detected on open: a tab or some spaces.
+    pub indent: String,
     /// First visible display cell (horizontal scroll).
     pub hscroll: usize,
     /// Highlighting allowed (false for binary / oversize placeholders).
@@ -25,6 +27,34 @@ fn pick_lang(path: &Path, first_line: &str, ok: bool) -> Option<hl::Lang> {
     hl::Lang::from_path(path)
         .or_else(|| hl::Lang::from_first_line(first_line))
         .filter(|_| ok)
+}
+
+/// Tabs when most indented lines use them, else the smallest step of space indent, else the
+/// usual width of the language.
+fn detect_indent(text: &str, lang: Option<hl::Lang>) -> String {
+    let (mut tabs, mut spaces, mut step, mut prev) = (0, 0, usize::MAX, 0);
+    for l in text.lines().take(2000).filter(|l| !l.trim().is_empty()) {
+        if l.starts_with('\t') {
+            tabs += 1;
+            continue;
+        }
+        let n = l.len() - l.trim_start_matches(' ').len();
+        spaces += usize::from(n > 0);
+        // One space is comment alignment, not a step.
+        if n >= prev + 2 {
+            step = step.min(n - prev);
+        }
+        prev = n;
+    }
+    if tabs > spaces || (tabs > 0 && step == usize::MAX) {
+        return "\t".into();
+    }
+    use hl::Lang::*;
+    let default = match lang {
+        Some(Json | Yaml | Js | Ts | Html | Css) => 2,
+        _ => 4,
+    };
+    " ".repeat(if step <= 8 { step } else { default })
 }
 
 impl Buf {
@@ -64,7 +94,9 @@ impl Buf {
             read_only,
             ..Options::default()
         };
+        let indent = detect_indent(&text, lang);
         let buf = Buf {
+            indent,
             path: path.to_path_buf(),
             editor: Editor::new(&text, opts),
             read_only,
@@ -122,7 +154,6 @@ impl Buf {
     }
 
     /// [`Editor::replace_range`] that keeps the highlight cache in step.
-    #[allow(dead_code)] // for the vim operators
     pub fn replace_range(&mut self, a: Pos, b: Pos, text: &str, now: u64) -> Outcome {
         let synced = self.hl_rev == Some(self.editor.rev());
         let buf = self.editor.buffer();
