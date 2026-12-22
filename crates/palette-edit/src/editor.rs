@@ -324,6 +324,27 @@ impl Editor {
         self.top
     }
 
+    /// Visual row of the caret (from the start of the text).
+    pub fn caret_row(&mut self) -> usize {
+        self.layout.locate_pos(&self.buf, self.sel.head).0
+    }
+
+    /// Byte range `(start, end)` of the line shown on visual row `row` of the view.
+    fn row_range(&mut self, row: usize) -> (usize, usize) {
+        let (line, r) = self.layout.locate(&self.buf, self.top + row);
+        self.layout.row_span(&self.buf, line, r)
+    }
+
+    /// Byte column where view row `row` starts (0 unless wrapped).
+    pub fn row_start(&mut self, row: usize) -> usize {
+        self.row_range(row).0
+    }
+
+    /// Byte column where view row `row` ends.
+    pub fn row_end(&mut self, row: usize) -> usize {
+        self.row_range(row).1
+    }
+
     /// Scroll so the caret's visual row is `row_in_view` rows below the top (clamped to the
     /// view and the text).
     pub fn scroll_caret_to(&mut self, row_in_view: usize) {

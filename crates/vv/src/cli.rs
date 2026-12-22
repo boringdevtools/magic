@@ -46,11 +46,18 @@ pub fn run(args: impl Iterator<Item = String>) -> u8 {
 fn tui(path: &std::path::Path) -> std::io::Result<()> {
     let mut app = App::new(path)
         .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    app.set_clipboard(crate::app::system_clipboard());
     let mut term = ratatui::try_init()?;
     let _guard = Restore;
     ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste)?;
     while !app.quit {
         term.draw(|f| app.draw(f))?;
+        if let Some(seq) = app.take_escape() {
+            use std::io::Write;
+            let mut out = std::io::stdout();
+            out.write_all(seq.as_bytes())?;
+            out.flush()?;
+        }
         if !event::poll(std::time::Duration::from_millis(50))? {
             app.tick();
             continue;

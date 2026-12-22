@@ -78,7 +78,7 @@ impl App {
 
     /// `*` / `#`: search the word at or after the caret.
     pub(super) fn search_word(&mut self, back: bool, count: usize) {
-        let p = self.cursor();
+        let p = self.point();
         let line = self.line(p.line);
         let at = |i: usize| line[i..].chars().next();
         let has_word = line[p.col..].chars().any(is_word);
@@ -105,7 +105,7 @@ impl App {
         self.vim.whole = has_word;
         self.vim.back = back;
         // From the word's start, so `#` leaves the current word.
-        self.set_cursor(Pos::new(p.line, s));
+        self.move_point(Pos::new(p.line, s));
         self.search_jump(true, count);
     }
 
@@ -118,7 +118,7 @@ impl App {
         }
         let Some(b) = self.current() else { return };
         let buf = b.editor.buffer();
-        let head = b.editor.sel().head;
+        let head = self.point();
         let mut m = find_all(buf, &q);
         if self.vim.whole {
             m.retain(|(s, e)| {
@@ -137,18 +137,23 @@ impl App {
             m.partition_point(|(s, _)| *s < head) + n - 1 - (count - 1) % n
         };
         let s = m[i % n].0;
-        self.set_cursor(s);
+        self.move_point(s);
         self.ed(Cmd::Find(FindCmd::Query(q)));
     }
 
     /// Run one `:` command line (without the colon).
     pub fn exec_command(&mut self, line: &str) {
+        if self.ex_range(line.trim_start()) {
+            return;
+        }
         let line = line.trim();
         let (name, arg) = line
             .split_once(char::is_whitespace)
             .map_or((line, ""), |(a, b)| (a, b.trim()));
         match name {
             "" => {}
+            "noh" | "nohlsearch" => self.ed(Cmd::Find(FindCmd::Close)),
+            "set" => self.ex_set(arg),
             "w" => self.save(),
             "q" => self.cmd_quit(false),
             "q!" => self.cmd_quit(true),

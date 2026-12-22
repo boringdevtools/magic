@@ -2,18 +2,22 @@
 //!
 //! `vim/`: `parse` (pending keys -> command), `motion` (pure motions/objects), `normal`
 //! (commands, `.`), `ops` (operators, registers, paste), `visual`, `insert`, `cmdline`
-//! (`/`, `:`, `*`).
+//! (`/`, `:`, `*`), `comment` (`gc`), `ex` (ranges, `:s`, `:set`), `scroll` (Ctrl-d.., `zz`,
+//! bracket match). The system clipboard is `app::clipboard`.
 //!
 //! API for other lanes: [`App::mode`], `App::exec_command` (the `:` parser), `Vim::bar`
 //! (bottom-bar input owned by the editor; independent of `Overlay`), `App::g_prefix`,
 //! `App::bracket_prefix`.
 
 mod cmdline;
+mod comment;
+mod ex;
 mod insert;
 mod motion;
 mod normal;
 mod ops;
 mod parse;
+mod scroll;
 mod visual;
 
 use super::{App, Focus};
@@ -48,6 +52,12 @@ pub struct Vim {
     /// Unnamed register and whether it is linewise.
     reg: String,
     reg_lines: bool,
+    /// The running command was prefixed with `"+`.
+    clip: bool,
+    /// Lines of the last visual selection sent to `:`.
+    marks: Option<(usize, usize)>,
+    pub(super) rnu: bool,
+    pub(super) wrap: bool,
     /// Visual selection: anchor char and cursor char.
     anchor: Pos,
     head: Pos,

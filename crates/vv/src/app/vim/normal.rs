@@ -19,13 +19,13 @@ pub struct Dot {
 
 fn is_change(a: &Action, visual: bool) -> bool {
     let keys = if visual {
-        "dxcs><uU~pP"
+        "dxcs><uU~pPJ"
     } else {
         "xXsSCDiaIAoOJ~pP"
     };
     match *a {
         Action::Op(c, _) => c != 'y',
-        Action::Replace(_) => true,
+        Action::Replace(_) | Action::Comment => true,
         Action::Key(c) => keys.contains(c),
         _ => false,
     }
@@ -37,10 +37,14 @@ impl App {
         let visual = self.vim.mode != Mode::Normal;
         if k.modifiers.contains(KeyModifiers::CONTROL) {
             let n = std::mem::take(&mut self.vim.pending).parse().unwrap_or(1);
-            if k.code == KeyCode::Char('r') && !visual && self.writable() {
-                for _ in 0..n.min(1000) {
-                    self.ed(Cmd::Redo);
+            match k.code {
+                KeyCode::Char('r') if !visual && self.writable() => {
+                    for _ in 0..n.min(1000) {
+                        self.ed(Cmd::Redo);
+                    }
                 }
+                KeyCode::Char(c @ ('d' | 'u' | 'f' | 'b')) => self.scroll_keys(c, n),
+                _ => {}
             }
             return;
         }
@@ -135,10 +139,18 @@ impl App {
     }
 
     fn exec(&mut self, cmd: Parsed, visual: bool) {
+        self.vim.clip = cmd.clip;
+        self.dispatch(cmd, visual);
+        self.vim.clip = false;
+    }
+
+    fn dispatch(&mut self, cmd: Parsed, visual: bool) {
         let count = cmd.count;
         match cmd.action {
             Action::G(c) => self.g_prefix(c),
             Action::Bracket(open, c) => self.bracket_prefix(open, c),
+            Action::Comment => self.comment(visual, count),
+            Action::Z(c) => self.z_key(c),
             _ if visual => self.visual_exec(cmd),
             Action::Move(m) => {
                 if let Some(t) = self.target(m, count, self.cursor()) {

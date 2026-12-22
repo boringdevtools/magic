@@ -4,6 +4,7 @@
 //! `editor_key` (vim modes), `leader` (Space chords), `Buf::save`.
 
 mod buf;
+mod clipboard;
 mod picker;
 mod prompt;
 mod style;
@@ -11,6 +12,7 @@ mod view;
 mod vim;
 
 pub use buf::Buf;
+pub use clipboard::{Clipboard, system as system_clipboard};
 pub use style::Styles;
 pub use vim::Mode;
 
@@ -57,6 +59,8 @@ pub struct App {
     pub leader: bool,
     pub(crate) vim: vim::Vim,
     quit_armed: bool,
+    /// No-op until [`App::set_clipboard`].
+    clipboard: Box<dyn Clipboard>,
     clock: Box<dyn FnMut() -> u64>,
 }
 
@@ -97,6 +101,7 @@ impl App {
             leader: false,
             vim: vim::Vim::default(),
             quit_armed: false,
+            clipboard: Box::new(clipboard::Off),
             clock,
         };
         if let Some(f) = file {

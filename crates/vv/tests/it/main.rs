@@ -4,3 +4,4 @@ mod fileops;
 mod picker;
 mod review;
 mod vim;
+mod vimcmd;

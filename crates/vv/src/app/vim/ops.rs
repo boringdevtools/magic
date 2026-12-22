@@ -29,15 +29,25 @@ fn toggle(c: char) -> String {
 }
 
 impl App {
-    /// Every yank and delete goes through here (clipboard plugs in here).
+    /// Every yank and delete goes through here. Yanks (and `"+`) also copy to the clipboard.
     pub(super) fn set_register(&mut self, text: String, linewise: bool, is_yank: bool) {
-        let _ = is_yank;
+        if is_yank || self.vim.clip {
+            self.clipboard.copy(&text);
+        }
         self.vim.reg = text;
         self.vim.reg_lines = linewise;
     }
 
     /// Every paste reads through here: `(text, linewise)`.
     pub(super) fn register(&mut self) -> (String, bool) {
+        if self.vim.clip {
+            let text = self.clipboard.paste().unwrap_or_default();
+            if text.is_empty() {
+                self.msg = "clipboard is empty or unavailable".into();
+            }
+            let linewise = text.ends_with('\n');
+            return (text, linewise);
+        }
         (self.vim.reg.clone(), self.vim.reg_lines)
     }
 

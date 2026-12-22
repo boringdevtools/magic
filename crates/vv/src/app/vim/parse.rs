@@ -27,6 +27,10 @@ pub enum Action {
     Replace(char),
     G(char),
     Bracket(char, char),
+    /// `gcc`, or `gc` in visual mode.
+    Comment,
+    /// `zz zt zb`.
+    Z(char),
     Key(char),
 }
 
@@ -34,6 +38,8 @@ pub enum Action {
 pub struct Parsed {
     pub count: Option<usize>,
     pub action: Action,
+    /// `"+` / `"*`: use the system clipboard.
+    pub clip: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -61,7 +67,19 @@ fn count(k: &mut Keys) -> Option<usize> {
 
 pub fn parse(keys: &str, visual: bool) -> Parse {
     let mut k = keys.chars().peekable();
-    let first = count(&mut k);
+    let mut first = count(&mut k);
+    let mut clip = false;
+    if k.peek() == Some(&'"') {
+        k.next();
+        match k.next() {
+            None => return Parse::More,
+            Some('+' | '*') => clip = true,
+            Some(_) => return Parse::Bad,
+        }
+        if let Some(n) = count(&mut k) {
+            first = Some(first.unwrap_or(1).saturating_mul(n).min(MAX_COUNT));
+        }
+    }
     let mut total = first;
     let action = (|| {
         let c = k.next()?;
@@ -88,7 +106,15 @@ pub fn parse(keys: &str, visual: bool) -> Parse {
             let obj = Object::from_key(k.next()?);
             return Some(obj.map(|o| Action::Obj(o, c == 'a')));
         }
+        if c == 'g' && k.peek() == Some(&'c') {
+            k.next();
+            if !visual && k.next()? != 'c' {
+                return Some(None);
+            }
+            return Some(Some(Action::Comment));
+        }
         match c {
+            'z' => Some(Some(Action::Z(k.next()?))),
             'r' if !visual => Some(Some(Action::Replace(k.next()?))),
             ']' | '[' => Some(Some(Action::Bracket(c, k.next()?))),
             _ => motion(c, &mut k),
@@ -100,6 +126,7 @@ pub fn parse(keys: &str, visual: bool) -> Parse {
         Some(Some(action)) => Parse::Done(Parsed {
             count: total,
             action,
+            clip,
         }),
     }
 }
@@ -145,7 +172,14 @@ mod tests {
     #[test]
     fn counts_multiply_and_zero_is_a_motion() {
         let down = What::Move(Mv::To(Motion::Word { big: false }));
-        let done = |count, action| Parse::Done(Parsed { count, action });
+        let done = |count, action| {
+            let clip = false;
+            Parse::Done(Parsed {
+                count,
+                action,
+                clip,
+            })
+        };
         assert_eq!(parse("2d3w", false), done(Some(6), Action::Op('d', down)));
         assert_eq!(
             parse("10j", false),

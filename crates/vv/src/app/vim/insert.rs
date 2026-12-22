@@ -164,7 +164,18 @@ impl App {
                 self.apply(i);
             }
         }
+        let auto = self.vim.session.auto;
         self.strip_auto_indent();
+        // A new empty last line in a file without a final newline needs one to exist.
+        let p = self.cursor();
+        if auto == Some(p.line)
+            && p.line > 0
+            && p.line + 1 == self.raw_lines()
+            && self.line(p.line).is_empty()
+        {
+            self.replace(p, p, "\n");
+            self.set_cursor(p);
+        }
         self.vim.mode = Mode::Normal;
         let p = self.cursor();
         if p.col > 0 {

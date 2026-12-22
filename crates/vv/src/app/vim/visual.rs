@@ -56,6 +56,21 @@ impl App {
         }
     }
 
+    /// The visual cursor, else the caret.
+    pub(super) fn point(&self) -> Pos {
+        self.visual_head().unwrap_or_else(|| self.cursor())
+    }
+
+    /// Move the visual cursor (extending the selection), else the caret.
+    pub(super) fn move_point(&mut self, p: Pos) {
+        if self.visual_head().is_some() {
+            self.vim.head = p;
+            self.show_selection();
+        } else {
+            self.set_cursor(p);
+        }
+    }
+
     fn show_selection(&mut self) {
         let r = self.selection();
         let back = self.vim.head < self.vim.anchor;
@@ -160,6 +175,31 @@ impl App {
                 self.operate(op, r, n);
             }
             Action::Key(c @ ('p' | 'P')) => self.visual_put(c == 'p', n),
+            Action::Key('J') => {
+                let (a, b) = (self.vim.anchor.line, self.vim.head.line);
+                self.vim.mode = Mode::Normal;
+                self.set_cursor(Pos::new(a.min(b), 0));
+                self.join(a.abs_diff(b) + 1);
+            }
+            Action::Key(':') => {
+                let (a, b) = (self.vim.anchor.line, self.vim.head.line);
+                self.vim.marks = Some((a.min(b), a.max(b)));
+                self.leave_visual();
+                self.vim.bar = Some(super::Bar {
+                    kind: ':',
+                    text: "'<,'>".into(),
+                });
+            }
+            Action::Key(c @ ('/' | 'n' | 'N' | '*' | '#')) => match c {
+                '/' => {
+                    self.vim.bar = Some(super::Bar {
+                        kind: c,
+                        text: String::new(),
+                    })
+                }
+                'n' | 'N' => self.search_jump(c == 'n', n),
+                _ => self.search_word(c == '#', n),
+            },
             _ => {}
         }
     }
@@ -171,6 +211,8 @@ impl App {
         };
         let r = self.selection();
         self.vim.mode = Mode::Normal;
+        // The replaced text goes to the unnamed register only.
+        self.vim.clip = false;
         let old = if r.linewise {
             (r.start.line..=r.end.line)
                 .map(|l| format!("{}\n", self.line(l)))

@@ -3,9 +3,9 @@
 use super::vim::Mode;
 use super::{App, Focus, Overlay};
 use crate::hl::Tok;
-use palette_edit::SpanKind;
 use palette_edit::pos::next_boundary;
 use palette_edit::wrap::{grapheme_cells, str_cells};
+use palette_edit::{Options, Pos, SpanKind};
 use ratatui::Frame;
 use ratatui::layout::{Position, Rect};
 use ratatui::style::Modifier;
@@ -125,6 +125,8 @@ impl App {
         let now = self.now();
         let focused = self.focus == Focus::Editor;
         let visual = self.visual_head();
+        let (rnu, wrap) = (self.vim.rnu, self.vim.wrap);
+        let pair = if focused { self.match_bracket() } else { None };
         let Some(b) = self.bufs.get_mut(self.cur) else {
             f.render_widget(Paragraph::new(Span::styled("  no file open", st.muted)), r);
             return;
@@ -133,14 +135,24 @@ impl App {
         let gutter = digits as u16 + 1;
         let text_w = r.width.saturating_sub(gutter) as usize;
         b.resize(text_w.max(1), r.height as usize, now);
+        if b.editor.options().wrap != wrap {
+            let o = b.editor.options();
+            b.editor.set_options(Options { wrap, ..o });
+            b.hscroll = 0;
+        }
         b.sync_hl();
         let frame = b.editor.frame();
+        let starts: Vec<usize> = (0..frame.rows.len())
+            .map(|i| b.editor.row_start(i))
+            .collect();
+        let cursor_line = visual.map_or(b.editor.sel().head.line, |p| p.line);
         let caret = match visual {
-            Some(p) => frame
-                .rows
-                .iter()
-                .position(|row| row.line == p.line)
-                .map(|i| (i, str_cells(&b.editor.buffer().line(p.line)[..p.col]))),
+            Some(p) => (0..frame.rows.len())
+                .rfind(|&i| frame.rows[i].line == p.line && starts[i] <= p.col)
+                .map(|i| {
+                    let line = b.editor.buffer().line(p.line);
+                    (i, str_cells(&line[starts[i]..p.col]))
+                }),
             None => frame
                 .rows
                 .iter()
@@ -148,7 +160,7 @@ impl App {
                 .find_map(|(i, row)| row.caret_cell.map(|c| (i, c))),
         };
         // Keep the caret column visible.
-        if let Some((_, c)) = caret {
+        if let (false, Some((_, c))) = (wrap, caret) {
             if c < b.hscroll {
                 b.hscroll = c;
             } else if c >= b.hscroll + text_w {
@@ -156,10 +168,12 @@ impl App {
             }
         }
         let mut lines = Vec::with_capacity(frame.rows.len());
-        for row in &frame.rows {
+        for (ri, row) in frame.rows.iter().enumerate() {
             let mut spans = Vec::new();
             let num = if row.continued {
                 String::new()
+            } else if rnu && row.line != cursor_line {
+                row.line.abs_diff(cursor_line).to_string()
             } else {
                 (row.line + 1).to_string()
             };
@@ -179,8 +193,14 @@ impl App {
             let mut cells: Vec<(Option<String>, Style)> = Vec::with_capacity(text.len());
             let mut si = 0;
             let mut kc = 0;
-            let mut bi = 0;
-            while bi < text.len() {
+            let mut bi = starts[ri];
+            let row_end = match frame.rows.get(ri + 1) {
+                Some(next) if next.line == row.line => starts[ri + 1],
+                _ if wrap => b.editor.row_end(ri),
+                _ => text.len(),
+            };
+            let text = b.editor.buffer().line(row.line);
+            while bi < row_end {
                 let end = next_boundary(text, bi).max(bi + 1).min(text.len());
                 let g = &text[bi..end];
                 while si < toks.len() && toks[si].end <= bi {
@@ -193,6 +213,7 @@ impl App {
                 let base = st.tok(tok);
                 let w = grapheme_cells(g);
                 let n_chars = if g == "\t" { w } else { g.chars().count() };
+                let matched = pair == Some(Pos::new(row.line, bi));
                 for c in 0..w {
                     let kind = kinds.get(kc + if g == "\t" { c } else { 0 }).copied();
                     let style = match kind {
@@ -202,6 +223,11 @@ impl App {
                             base.add_modifier(Modifier::UNDERLINED | Modifier::REVERSED)
                         }
                         _ => base,
+                    };
+                    let style = if matched {
+                        style.add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                    } else {
+                        style
                     };
                     let sym = if c > 0 {
                         (g == "\t").then(|| " ".to_string())
