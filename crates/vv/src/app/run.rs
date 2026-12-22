@@ -9,7 +9,7 @@ use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::ops::Range;
@@ -339,6 +339,8 @@ struct Pane {
     page: usize,
     /// First `g` of `gg`.
     g: bool,
+    /// Where the drawn lines name a file, so frames do not ask the filesystem.
+    seen: HashMap<String, Option<Range<usize>>>,
 }
 
 impl Pane {
@@ -470,6 +472,7 @@ impl App {
             top: 0,
             page: 1,
             g: false,
+            seen: HashMap::new(),
         });
     }
 
@@ -646,16 +649,28 @@ impl App {
         head.push(Span::styled(hints, st.surface_muted));
         let mut lines = vec![Line::from(head)];
         for i in p.top..n.min(p.top + p.page) {
-            let text = clip(&p.log.get(i), w);
+            let full = p.log.get(i);
+            let text = clip(&full, w);
             let line = if i == p.sel {
                 let style = if p.focused { st.sel } else { st.sel_dim };
                 let pad = w.saturating_sub(Span::raw(text.as_str()).width());
                 Line::from(Span::styled(text + &" ".repeat(pad), style))
-            } else if let Some(at) = location(&self.root, &text) {
+            } else if let Some(at) = {
+                if p.seen.len() > MAX_LINES {
+                    p.seen.clear();
+                }
+                p.seen
+                    .entry(full.clone())
+                    .or_insert_with(|| location(&self.root, &full).map(|l| l.span))
+                    .clone()
+            } {
+                // The clipped line is a prefix of the clipped whole.
+                let cut = |to| clip(&full[..to], w).len().min(text.len());
+                let (a, b) = (cut(at.start), cut(at.end));
                 Line::from(vec![
-                    Span::raw(text[..at.span.start].to_string()),
-                    Span::styled(text[at.span.clone()].to_string(), st.accent),
-                    Span::raw(text[at.span.end..].to_string()),
+                    Span::raw(text[..a].to_string()),
+                    Span::styled(text[a..b].to_string(), st.accent),
+                    Span::raw(text[b..].to_string()),
                 ])
             } else {
                 Line::from(text)

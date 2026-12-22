@@ -27,6 +27,7 @@ pub use linediff::Hunk;
 pub(crate) use popup::{popup, wipe};
 pub(crate) use session::default_dir;
 pub use style::Styles;
+pub(crate) use style::tint;
 pub use vim::Mode;
 
 use crate::fsx::{Row, Tree};

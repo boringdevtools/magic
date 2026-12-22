@@ -352,3 +352,89 @@ fn selected_tree_row_keeps_the_git_colour() {
     assert_eq!(b[(x, y)].fg, a.styles.warn.fg.unwrap());
     assert_eq!(b[(27, y)].fg, a.styles.warn.fg.unwrap());
 }
+
+#[test]
+fn messages_are_not_cut_by_a_long_path() {
+    let d = tempfile::tempdir().unwrap();
+    let dir = d
+        .path()
+        .join("a_rather_long_directory_name/and_another_one_below_it");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join("x.rs"), "x\n").unwrap();
+    let mut a = App::new(d.path()).unwrap();
+    a.open_file(&dir.join("x.rs"));
+    a.msg = "changed on disk, :w! overwrites".into();
+    let s = row(&render(&mut a, 60, 12), 11);
+    assert!(s.contains("changed on disk, :w! overwrites"), "{s}");
+    assert!(s.contains("…") && s.contains("x.rs"), "{s}");
+}
+
+#[test]
+fn plain_text_on_the_cursor_line_takes_the_theme_fg() {
+    let d = tempfile::tempdir().unwrap();
+    fs::write(d.path().join("a.rs"), "let two\n").unwrap();
+    let mut a = App::new(&d.path().join("a.rs")).unwrap();
+    a.styles = styles(ColorDepth::TrueColor);
+    let st = a.styles;
+    let b = render(&mut a, 80, 12);
+    let (x, y) = find(&b, "two");
+    assert_eq!(b[(x, y)].bg, st.cursor_line.bg.unwrap());
+    assert_ne!(b[(x, y)].fg, ratatui::style::Color::Reset);
+    // Token and gutter colours stay.
+    let kw = st.tok(vv::hl::Tok::Keyword).fg.unwrap();
+    assert_eq!(b[find(&b, "let")].fg, kw);
+    assert_eq!(b[(x - 6, y)].fg, st.line_nr_cur.fg.unwrap());
+}
+
+#[test]
+fn preview_does_not_highlight_very_long_lines() {
+    let d = tempfile::tempdir().unwrap();
+    let long = format!("fn long() {{}} // {}\nfn short() {{}}\n", "a".repeat(3000));
+    fs::write(d.path().join("a.rs"), long).unwrap();
+    let mut a = open(&d, ".");
+    keys(&mut a, " f");
+    let t = std::time::Instant::now();
+    while !all(&render(&mut a, 140, 30)).contains("fn short") {
+        a.tick();
+        assert!(t.elapsed().as_secs() < 5);
+    }
+    let kw = a.styles.tok(vv::hl::Tok::Keyword).fg.unwrap();
+    let b = render(&mut a, 140, 30);
+    assert_eq!(b[find(&b, "fn short")].fg, kw);
+    assert_ne!(b[find(&b, "fn long")].fg, kw);
+}
+
+#[test]
+fn output_locations_are_read_from_the_whole_line_once() {
+    let d = fixture();
+    let mut a = open(&d, "src/main.rs");
+    // 80 columns cut the line right after `src/main.rs:`.
+    let pad = "-".repeat(67);
+    keys(&mut a, &format!(":!echo {pad} src/main.rs:123; echo two\n"));
+    let t = std::time::Instant::now();
+    while {
+        let s = all(&render(&mut a, 80, 20));
+        !(s.contains("exit status: 0") && s.contains("\ntwo "))
+    } {
+        a.tick();
+        assert!(t.elapsed().as_secs() < 5);
+    }
+    let accent = a.styles.accent.fg.unwrap();
+    let b = render(&mut a, 80, 20);
+    let at = find(&b, "src/main.rs:");
+    assert_eq!(b[at].fg, accent, "{}", all(&b));
+    // No filesystem lookup per frame.
+    fs::remove_file(d.path().join("src/main.rs")).unwrap();
+    let b = render(&mut a, 80, 20);
+    assert_eq!(b[at].fg, accent, "{}", all(&b));
+}
+
+#[test]
+fn start_screen_keeps_a_margin_beside_the_tree() {
+    let d = fixture();
+    let mut a = open(&d, ".");
+    let b = render(&mut a, 70, 20);
+    // Two columns would touch the separator: one column.
+    assert_ne!(find(&b, "Space r").1, find(&b, "Space f").1, "{}", all(&b));
+    assert!(find(&b, "Space f").0 >= 32, "{}", all(&b));
+}

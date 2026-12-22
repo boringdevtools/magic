@@ -370,7 +370,7 @@ impl App {
         let (w, h) = (r.width as usize, r.height as usize);
         let version = concat!("vv ", env!("CARGO_PKG_VERSION"));
 
-        // Key columns: two side by side when they fit, else one.
+        // Key columns: two side by side with a margin to spare, else one.
         let pad = |col: &[(&str, &str)]| {
             let keys = col.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
             let desc = col.iter().map(|(_, d)| d.len()).max().unwrap_or(0);
@@ -384,7 +384,7 @@ impl App {
         };
         let [left, right] = START_KEYS;
         let ((lk, lw), (rk, rw)) = (pad(&left), pad(&right));
-        let keys: Vec<Line> = if lw + GAP + rw <= w {
+        let keys: Vec<Line> = if lw + GAP + rw + 4 <= w {
             left.iter()
                 .zip(right)
                 .map(|(&a, b)| {

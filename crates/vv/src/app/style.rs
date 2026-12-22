@@ -3,7 +3,24 @@
 
 use crate::hl::Tok;
 use cascivo_tui::{Role, Theme, theme::ColorDepth};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+
+/// A background over drawn cells: its `fg` is only for text that has no colour.
+pub(crate) fn tint(buf: &mut Buffer, r: Rect, style: Style) {
+    let r = r.intersection(buf.area);
+    for y in r.top()..r.bottom() {
+        for x in r.left()..r.right() {
+            let cell = &mut buf[(x, y)];
+            let own = cell.fg;
+            cell.set_style(style);
+            if own != Color::Reset {
+                cell.fg = own;
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Styles {
@@ -266,14 +283,14 @@ impl Styles {
             title: raised(accent).add_modifier(Modifier::BOLD),
             matched: on(accent).add_modifier(Modifier::BOLD),
             bar: on(accent),
-            cursor_line: under(line),
+            cursor_line: on(fg).bg(out(line)),
             line_nr: on(muted),
             line_nr_cur: on(fg).add_modifier(Modifier::BOLD),
             sep: on(sep),
             dir: ty.add_modifier(Modifier::BOLD),
             punct: on(mix(fg, muted, 0.5)),
-            add_bg: under(mix(bg, rgb(Role::Success), 0.15)),
-            del_bg: under(mix(bg, rgb(Role::Danger), 0.15)),
+            add_bg: on(fg).bg(out(mix(bg, rgb(Role::Success), 0.15))),
+            del_bg: on(fg).bg(out(mix(bg, rgb(Role::Danger), 0.15))),
             mode_normal: block(accent),
             mode_insert: block(rgb(Role::Success)),
             mode_visual: block(rgb(Role::Warning)),

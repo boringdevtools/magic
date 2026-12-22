@@ -2,14 +2,17 @@
 
 use super::app::{App, Confirm, Focus, Mode};
 use super::repo::{Kind, Op};
-use crate::app::{Styles, pick_lang, popup, wipe};
+use crate::app::{Styles, pick_lang, popup, tint, wipe};
 use crate::hl::{self, Tok};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, BorderType, Paragraph};
+use std::cell::RefCell;
+use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 
 /// Lines lexed above the window, so strings and comments opened there still count.
 const LOOKBACK: usize = 200;
@@ -36,25 +39,95 @@ fn letter_style(k: &Kind, st: &Styles) -> Style {
 }
 
 /// One shown line of the diff lane.
-#[derive(Clone, Copy)]
-enum Row<'a> {
-    Info(&'a str),
-    Hunk(&'a str),
+#[derive(Clone)]
+enum Row<S> {
+    Info(S),
+    Hunk(S),
     Code {
         old: Option<u32>,
         new: Option<u32>,
         /// `+`, `-`, blank; two columns in a combined diff; empty for plain content.
-        sign: &'a str,
-        text: &'a str,
+        sign: S,
+        text: S,
     },
+}
+
+impl<S: Clone> Row<S> {
+    fn map<T>(&self, f: impl Fn(S) -> T) -> Row<T> {
+        match self.clone() {
+            Row::Info(s) => Row::Info(f(s)),
+            Row::Hunk(s) => Row::Hunk(f(s)),
+            Row::Code {
+                old,
+                new,
+                sign,
+                text,
+            } => Row::Code {
+                old,
+                new,
+                sign: f(sign),
+                text: f(text),
+            },
+        }
+    }
+}
+
+/// The rows of the last drawn diff, so a frame costs its window, not the diff.
+#[derive(Default)]
+struct Parsed {
+    diff: String,
+    rows: Vec<Row<Range<usize>>>,
+    /// Largest line number.
+    max: u32,
+}
+
+thread_local! {
+    static PARSED: RefCell<Rc<Parsed>> = RefCell::default();
+    #[cfg(test)]
+    static PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn parsed(diff: &str) -> Rc<Parsed> {
+    PARSED.with_borrow_mut(|p| {
+        // A plain byte compare: cheap next to parsing, and never stale.
+        if p.diff != diff {
+            #[cfg(test)]
+            PARSES.set(PARSES.get() + 1);
+            let range = |s: &str| {
+                let at = match s.is_empty() {
+                    true => 0,
+                    false => s.as_ptr() as usize - diff.as_ptr() as usize,
+                };
+                at..at + s.len()
+            };
+            let all = rows(diff);
+            let max = all
+                .iter()
+                .filter_map(|r| match *r {
+                    Row::Code { old, new, .. } => old.max(new),
+                    _ => None,
+                })
+                .max()
+                .unwrap_or(0);
+            *p = Rc::new(Parsed {
+                diff: diff.to_string(),
+                rows: all.iter().map(|r| r.map(range)).collect(),
+                max,
+            });
+        }
+        p.clone()
+    })
 }
 
 /// First line number after `mark` in a hunk header.
 fn start(header: &str, mark: char) -> u32 {
     header
         .split_whitespace()
+        .skip(1)
+        // The function context follows the closing `@@`.
+        .take_while(|w| !w.starts_with("@@"))
         .filter_map(|w| w.strip_prefix(mark))
-        .next_back()
+        .last()
         .and_then(|w| w.split(',').next()?.parse().ok())
         .unwrap_or(1)
 }
@@ -65,7 +138,7 @@ pub(super) fn shown_lines(diff: &str) -> usize {
 }
 
 /// The diff without its file headers. Text that is no diff is content, numbered.
-fn rows(diff: &str) -> Vec<Row<'_>> {
+fn rows(diff: &str) -> Vec<Row<&str>> {
     let is_diff = ["diff ", "@@", "* Unmerged", "Binary files"]
         .iter()
         .any(|p| diff.starts_with(p));
@@ -122,8 +195,11 @@ fn rows(diff: &str) -> Vec<Row<'_>> {
 }
 
 /// Tabs to the next multiple of 4, other control characters dropped.
-fn push_text(out: &mut String, col: &mut usize, s: &str) {
+fn push_text(out: &mut String, col: &mut usize, s: &str, max: usize) {
     for c in s.chars() {
+        if *col >= max {
+            break;
+        }
         if c == '\t' {
             let n = 4 - *col % 4;
             out.extend(std::iter::repeat_n(' ', n));
@@ -135,12 +211,12 @@ fn push_text(out: &mut String, col: &mut usize, s: &str) {
     }
 }
 
-fn code_spans(text: &str, toks: &[hl::Span], st: &Styles) -> Vec<Span<'static>> {
+fn code_spans(text: &str, toks: &[hl::Span], width: usize, st: &Styles) -> Vec<Span<'static>> {
     let mut col = 0;
     let mut out = Vec::new();
     let mut put = |part: &str, style: Style| {
         let mut s = String::new();
-        push_text(&mut s, &mut col, part);
+        push_text(&mut s, &mut col, part, width);
         if !s.is_empty() {
             out.push(Span::styled(s, style));
         }
@@ -157,51 +233,44 @@ fn code_spans(text: &str, toks: &[hl::Span], st: &Styles) -> Vec<Span<'static>> 
 
 /// The `height` rows from `top` on, each with its background tint.
 fn diff_lines(
-    rows: &[Row],
+    p: &Parsed,
     path: &str,
     top: usize,
     height: usize,
     width: usize,
     st: &Styles,
 ) -> Vec<(Line<'static>, Style)> {
+    let rows = &p.rows;
+    let at = |i: usize| rows.get(i).map(|r| r.map(|r| &p.diff[r]));
     let end = rows.len().min(top + height);
-    let first = match rows.first() {
-        Some(&Row::Code {
-            new: Some(1), text, ..
-        }) => text,
-        _ => match rows.get(..2) {
-            Some(
-                &[
-                    _,
-                    Row::Code {
-                        new: Some(1), text, ..
-                    },
-                ],
-            ) => text,
-            _ => "",
-        },
+    let first = match (at(0), at(1)) {
+        (
+            Some(Row::Code {
+                new: Some(1), text, ..
+            }),
+            _,
+        )
+        | (
+            _,
+            Some(Row::Code {
+                new: Some(1), text, ..
+            }),
+        ) => text,
+        _ => "",
     };
     let lang = pick_lang(Path::new(path), first, true);
     // A hunk starts from a fresh state, so nothing above it matters.
-    let from = rows[..top.min(end)]
+    let low = top.min(end).saturating_sub(LOOKBACK);
+    let from = rows[low..top.min(end)]
         .iter()
         .rposition(|r| matches!(r, Row::Hunk(_)))
-        .unwrap_or(0)
-        .max(top.saturating_sub(LOOKBACK));
-    let max = rows
-        .iter()
-        .filter_map(|r| match *r {
-            Row::Code { old, new, .. } => old.max(new),
-            _ => None,
-        })
-        .max()
-        .unwrap_or(0);
-    let digits = max.to_string().len().max(3);
+        .map_or(low, |i| low + i);
+    let digits = p.max.to_string().len().max(3);
     let (mut a, mut b) = (hl::State::default(), hl::State::default());
     let mut out = Vec::new();
     for (i, row) in rows.iter().enumerate().take(end).skip(from) {
         let mut tint = Style::new();
-        let line = match *row {
+        let line = match row.map(|r| &p.diff[r]) {
             Row::Hunk(l) => {
                 (a, b) = Default::default();
                 Line::styled(l.to_string(), st.muted)
@@ -214,7 +283,7 @@ fn diff_lines(
                 text,
             } => {
                 let lex = |state: &mut hl::State| {
-                    lang.map_or_else(Vec::new, |l| hl::line(l, state, text))
+                    lang.map_or_else(Vec::new, |l| hl::line_capped(l, state, text))
                 };
                 let removed = sign.contains('-');
                 let toks = if removed {
@@ -253,10 +322,10 @@ fn diff_lines(
                     .any(|m| text.starts_with(m))
                 {
                     let mut s = String::new();
-                    push_text(&mut s, &mut 0, text);
+                    push_text(&mut s, &mut 0, text, width);
                     spans.push(Span::styled(s, st.warn));
                 } else {
-                    spans.extend(code_spans(text, &toks, st));
+                    spans.extend(code_spans(text, &toks, width, st));
                 }
                 Line::from(spans)
             }
@@ -297,6 +366,36 @@ fn hints(m: &Mode) -> &'static [(&'static str, &'static str)] {
         Mode::Log => &[("j/k PgUp PgDn g/G", "scroll"), ("Esc/q/l", "close")],
         Mode::Help => &[("", "any key closes")],
     }
+}
+
+/// The hints that fit `width` whole; `? help` and `q quit` go last.
+fn fitting(all: &[(&'static str, &'static str)], width: u16) -> Vec<(&'static str, &'static str)> {
+    let pinned = |k: &str| k == "?" || k == "q";
+    // With the two blanks before the next one (the first has one).
+    let size = |&(k, what): &(&str, &str)| {
+        let key = if k.is_empty() {
+            0
+        } else {
+            k.chars().count() + 1
+        };
+        key + what.len() + 2
+    };
+    let room = usize::from(width) + 1;
+    let mut used: usize = all.iter().filter(|h| pinned(h.0)).map(size).sum();
+    let mut full = false;
+    all.iter()
+        .copied()
+        .filter(|h| {
+            if pinned(h.0) {
+                return true;
+            }
+            full |= used + size(h) > room;
+            if !full {
+                used += size(h);
+            }
+            !full
+        })
+        .collect()
 }
 
 const HELP: &[&str] = &[
@@ -390,7 +489,10 @@ pub fn draw(f: &mut Frame, app: &App, pal: &Styles) {
     f.render_widget(Paragraph::new(Line::from(hd)), head);
 
     let mut keys = vec![Span::raw(" ")];
-    for (i, &(k, what)) in hints(&app.mode).iter().enumerate() {
+    for (i, (k, what)) in fitting(hints(&app.mode), foot.width)
+        .into_iter()
+        .enumerate()
+    {
         if i > 0 {
             keys.push(Span::raw("  "));
         }
@@ -487,9 +589,9 @@ pub fn draw(f: &mut Frame, app: &App, pal: &Styles) {
             inner,
         );
     } else {
-        let all = rows(&app.diff);
+        let all = parsed(&app.diff);
         // `scroll` counts shown lines; the app clamps it to the raw ones, never fewer.
-        let top = app.scroll.min(all.len().saturating_sub(1));
+        let top = app.scroll.min(all.rows.len().saturating_sub(1));
         let shown = diff_lines(
             &all,
             path.unwrap_or(""),
@@ -498,10 +600,10 @@ pub fn draw(f: &mut Frame, app: &App, pal: &Styles) {
             inner.width as usize,
             pal,
         );
-        for (y, (line, tint)) in (inner.y..).zip(shown) {
+        for (y, (line, bg)) in (inner.y..).zip(shown) {
             let r = Rect::new(inner.x, y, inner.width, 1);
             f.render_widget(Paragraph::new(line), r);
-            f.buffer_mut().set_style(r, tint);
+            tint(f.buffer_mut(), r, bg);
         }
     }
 
@@ -787,5 +889,65 @@ mod tests {
     fn empty_list() {
         let (b, _) = render(&App::new());
         assert!(text(&b).contains("no changes"));
+    }
+
+    #[test]
+    fn hunk_starts_ignore_the_function_context() {
+        let h = "@@ -120,7 +130,7 @@ fn a() -> u32 +x";
+        assert_eq!((start(h, '-'), start(h, '+')), (120, 130));
+        let h = "@@@ -1,2 -3,4 +5,6 @@@ b() -> u8";
+        assert_eq!((start(h, '-'), start(h, '+')), (3, 5));
+    }
+
+    #[test]
+    fn a_diff_is_parsed_once_not_per_frame() {
+        let mut a = app();
+        a.diff = "@@ -1 +1 @@\n-parsed\n+once\n".into();
+        let before = PARSES.get();
+        render(&a);
+        render(&a);
+        assert_eq!(PARSES.get(), before + 1);
+        a.diff = "@@ -1 +1 @@\n-parsed\n+again\n".into();
+        assert!(text(&render(&a).0).contains("+again"));
+        assert_eq!(PARSES.get(), before + 2);
+    }
+
+    #[test]
+    fn long_lines_are_not_highlighted_and_plain_text_has_a_fg() {
+        let mut a = app();
+        let long = "a".repeat(3000);
+        a.diff = format!("@@ -1 +1,2 @@\n+let x // {long}\n+let two\n");
+        let (b, pal) = render(&a);
+        let kw = pal.tok(crate::hl::Tok::Keyword).fg.unwrap_or(Color::Reset);
+        let at = |needle: &str| {
+            let y = row_of(&b, needle);
+            let l: String = (0..b.area.width).map(|x| b[(x, y)].symbol()).collect();
+            let x = l[..l.find(needle).unwrap()].chars().count() as u16;
+            b[(x, y)].clone()
+        };
+        assert_eq!(at("let two").fg, kw);
+        assert_ne!(at("let x").fg, kw);
+        if pal.add_bg.bg.is_some() {
+            assert_ne!(at("two").fg, Color::Reset);
+        }
+    }
+
+    #[test]
+    fn narrow_footer_drops_whole_hints() {
+        let a = app();
+        let pal = Styles::from_env();
+        let mut t = Terminal::new(TestBackend::new(70, 14)).unwrap();
+        t.draw(|f| draw(f, &a, &pal)).unwrap();
+        let s = text(t.backend().buffer());
+        let foot = s.lines().nth(12).unwrap().trim();
+        assert!(foot.ends_with("? help  q quit"), "{foot}");
+        for hint in foot.split("  ") {
+            assert!(
+                hints(&Mode::Normal)
+                    .iter()
+                    .any(|(k, w)| hint == format!("{k} {w}")),
+                "{hint:?} in {foot}"
+            );
+        }
     }
 }

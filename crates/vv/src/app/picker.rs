@@ -835,14 +835,16 @@ impl App {
         let mut state = hl::State::default();
         let mut lines = Vec::with_capacity(rows);
         for (i, l) in window.iter().enumerate() {
-            let toks = lang.map_or_else(Vec::new, |g| hl::line(g, &mut state, l));
+            let toks = lang.map_or_else(Vec::new, |g| hl::line_capped(g, &mut state, l));
             let n = from + i;
             if n < first {
                 continue;
             }
             let mut spans = vec![Span::styled(format!("{:>5} ", n + 1), st.line_nr)];
             spans.extend(runs(l, width, |_, at| {
-                let tok = toks.iter().find(|t| t.start <= at && at < t.end);
+                // Spans are sorted: the first one not yet passed.
+                let next = toks.get(toks.partition_point(|t| t.end <= at));
+                let tok = next.filter(|t| t.start <= at);
                 st.tok(tok.map_or(Tok::Plain, |t| t.tok))
             }));
             lines.push(Line::from(spans));

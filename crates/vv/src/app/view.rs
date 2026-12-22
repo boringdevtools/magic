@@ -2,6 +2,7 @@
 
 use super::git;
 use super::picker::clip;
+use super::style::tint;
 use super::vim::Mode;
 use super::{App, Focus, Overlay};
 use crate::hl::{Lang, Tok};
@@ -384,7 +385,7 @@ impl App {
         for (i, row) in frame.rows.iter().enumerate().take(r.height as usize) {
             if row.line == cur_line {
                 let line = Rect::new(r.x, r.y + i as u16, r.width, 1);
-                f.buffer_mut().set_style(line, st.cursor_line);
+                tint(f.buffer_mut(), line, st.cursor_line);
             }
         }
         if let (true, Some((i, c)), None) = (focused, caret, &self.overlay) {
@@ -432,6 +433,11 @@ impl App {
             st.muted
         };
         let mut left = vec![Span::styled(format!(" {mode} "), block), Span::raw(" ")];
+        // Messages ask for a key press: the path gives way to them.
+        let msg_w = match self.msg.is_empty() {
+            true => 0,
+            false => cells(&self.msg) + 2,
+        };
         let (mut lang, mut pos, mut percent) = (String::new(), String::new(), String::new());
         if let Some(b) = self.current() {
             let p = b.path.strip_prefix(&self.root).unwrap_or(&b.path);
@@ -450,7 +456,8 @@ impl App {
             let ro = if b.read_only { " [RO]" } else { "" };
             // A long directory loses its front, never the file name.
             let used: usize = left.iter().map(Span::width).sum();
-            let room = w.saturating_sub(used + cells(&name) + cells(dirty) + cells(ro));
+            let taken = used + cells(&name) + cells(dirty) + cells(ro) + msg_w;
+            let room = w.saturating_sub(taken);
             if cells(&dir) > room {
                 let mut tail = dir.as_str();
                 while !tail.is_empty() && cells(tail) + 1 > room {

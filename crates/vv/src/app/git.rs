@@ -592,13 +592,13 @@ impl App {
             room
         };
         for (i, (sign, t)) in p.lines.iter().take(shown).enumerate() {
-            let (mark, tint) = if *sign == '-' {
+            let (mark, bg) = if *sign == '-' {
                 (st.danger, st.del_bg)
             } else {
                 (st.ok, st.add_bg)
             };
             // Without tints (16 colours, NO_COLOR) the whole line carries the sign's colour.
-            let text = if tint.bg.is_some() { st.fg } else { mark };
+            let text = if bg.bg.is_some() { st.fg } else { mark };
             let line = Line::from(vec![
                 Span::styled(sign.to_string(), mark),
                 Span::styled(clip(t, (inner.width as usize).saturating_sub(1)), text),
@@ -607,7 +607,7 @@ impl App {
             f.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
             // The tint runs from border to border.
             let row = Rect::new(r.x + 1, y, r.width.saturating_sub(2), 1);
-            f.buffer_mut().set_style(row, tint);
+            super::style::tint(f.buffer_mut(), row, bg);
         }
         if p.lines.len() > shown && shown < room {
             let more = format!("… {} more", p.lines.len() - shown);
