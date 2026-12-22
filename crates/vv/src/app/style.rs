@@ -48,6 +48,8 @@ pub struct Styles {
     pub cursor_line: Style,
     pub line_nr: Style,
     pub line_nr_cur: Style,
+    /// The bracket matching the one under the cursor.
+    pub bracket: Style,
     /// Thin separator.
     pub sep: Style,
     pub dir: Style,
@@ -120,6 +122,7 @@ impl Styles {
             cursor_line: p,
             line_nr: p,
             line_nr_cur: bold,
+            bracket: bold.add_modifier(Modifier::UNDERLINED),
             sep: p,
             dir: bold,
             punct: p,
@@ -162,6 +165,10 @@ impl Styles {
             matched: bold.fg(accent),
             bar: fg(accent),
             line_nr: dim,
+            bracket: bold
+                .fg(Color::White)
+                .bg(Color::DarkGray)
+                .add_modifier(Modifier::UNDERLINED),
             sep: dim,
             dir: bold.fg(Color::Cyan),
             punct: p.add_modifier(Modifier::DIM),
@@ -286,6 +293,10 @@ impl Styles {
             cursor_line: on(fg).bg(out(line)),
             line_nr: on(muted),
             line_nr_cur: on(fg).add_modifier(Modifier::BOLD),
+            bracket: bold
+                .fg(out(fg))
+                .bg(out(sel))
+                .add_modifier(Modifier::UNDERLINED),
             sep: on(sep),
             dir: ty.add_modifier(Modifier::BOLD),
             punct: on(mix(fg, muted, 0.5)),
@@ -503,6 +514,7 @@ mod tests {
                 s.cursor_line,
                 s.line_nr,
                 s.line_nr_cur,
+                s.bracket,
                 s.sep,
                 s.dir,
                 s.punct,
@@ -518,6 +530,7 @@ mod tests {
                 assert_eq!((st.fg, st.bg), (None, None), "{n} {st:?}");
             }
             assert!(s.sel.add_modifier.contains(Modifier::REVERSED));
+            assert!(s.bracket.add_modifier.contains(Modifier::UNDERLINED));
             assert!(s.matched.add_modifier.contains(Modifier::UNDERLINED));
         }
     }

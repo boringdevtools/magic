@@ -67,12 +67,12 @@ fn brackets_and_quotes_pair_and_step_over() {
 }
 
 #[test]
-fn backspace_removes_empty_pair_and_undoes_in_one_step() {
+fn backspace_removes_empty_pair_within_one_insert() {
     let (_d, mut a) = open("a.txt", "");
     keys(&mut a, "if(\x08");
     assert_eq!(text(&a), "f");
     keys(&mut a, "\x1bu");
-    assert_eq!(text(&a), "f()");
+    assert_eq!(text(&a), "", "the whole insert is one undo step");
     let (_d, mut a) = open("b.txt", "");
     keys(&mut a, "i''\x08");
     assert_eq!(
@@ -131,10 +131,10 @@ fn completion_cycles_accepts_and_cancels() {
 #[test]
 fn completion_undo_is_clean() {
     let (_d, mut a) = open("a.txt", "xylophone\n\n");
-    keys(&mut a, "jixy\x0e\x0e\x1bu");
-    assert_eq!(text(&a), "xylophone\nxy\n");
+    keys(&mut a, "jixy\x0e\x0e\x1b");
+    assert_eq!(text(&a), "xylophone\nxylophone\n");
     keys(&mut a, "u");
-    assert_eq!(text(&a), "xylophone\n\n");
+    assert_eq!(text(&a), "xylophone\n\n", "one insert, one undo step");
 }
 
 #[test]

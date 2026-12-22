@@ -4,6 +4,7 @@
 //! `editor_key` (vim modes), `leader` (Space chords), `Buf::save`.
 
 mod buf;
+mod clipboard;
 mod complete;
 mod git;
 mod help;
@@ -22,6 +23,7 @@ mod vim;
 
 pub use buf::Buf;
 pub(crate) use buf::pick_lang;
+pub use clipboard::{Clipboard, system as system_clipboard};
 pub use help::Help;
 pub use linediff::Hunk;
 pub(crate) use popup::{popup, wipe};
@@ -81,6 +83,8 @@ pub struct App {
     git: git::GitState,
     panel: Option<panel::Panel>,
     quit_armed: bool,
+    /// No-op until [`App::set_clipboard`].
+    clipboard: Box<dyn Clipboard>,
     /// Buffer and revision that a second `Space x` discards.
     close_armed: Option<(PathBuf, u64)>,
     jumps: symbols::Jumps,
@@ -136,6 +140,7 @@ impl App {
             leader: false,
             vim: vim::Vim::default(),
             quit_armed: false,
+            clipboard: Box::new(clipboard::Off),
             close_armed: None,
             jumps: symbols::Jumps::default(),
             run: run::Run::default(),
@@ -268,6 +273,7 @@ impl App {
 
     /// Back to a clean modal state (after the current buffer changed or went away).
     pub(crate) fn reset_modal(&mut self) {
+        self.end_change();
         self.vim.reset();
         self.leader = false;
     }
@@ -379,6 +385,10 @@ impl App {
 
     /// Space chords (`Space e` etc.); `Space f` / `/` / `b` arrive with the pickers.
     fn leader(&mut self, c: char) {
+        // The output pane can pass a chord on while a selection is still up.
+        if self.visual_head().is_some() {
+            self.reset_modal();
+        }
         match c {
             'e' => {
                 self.tree_visible = !self.tree_visible;

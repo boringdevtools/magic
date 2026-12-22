@@ -5,6 +5,7 @@ mod fileops;
 mod git;
 mod help;
 mod look;
+mod merge;
 mod nav;
 mod panel;
 mod picker;
@@ -14,3 +15,5 @@ mod run;
 mod session;
 #[cfg(target_os = "linux")]
 mod signal;
+mod vim;
+mod vimcmd;

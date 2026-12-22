@@ -4,7 +4,6 @@
 use super::picker::clip;
 use super::popup::popup;
 use super::style::Styles;
-use super::vim::Mode;
 use super::{App, Buf, Overlay, buf};
 use crate::search::{self, WalkOpts};
 use ratatui::Frame;
@@ -556,9 +555,7 @@ impl App {
                 new.editor.set_cursor_chars(line, col);
                 new.hscroll = b.hscroll;
                 *b = new;
-                if i == self.cur && self.vim.mode == Mode::Visual {
-                    self.reset_modal();
-                }
+                self.buffer_swapped(i);
             }
         }
     }

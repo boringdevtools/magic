@@ -96,9 +96,9 @@ fn insert_escape_and_enter() {
     assert_eq!(text(&a), "xyab\n");
     assert_eq!(cur(&a), (0, 1), "cursor one left after Esc");
     keys(&mut a, "A!\n\tz\x1b");
-    assert_eq!(text(&a), "xyab!\n\tz\n");
+    assert_eq!(text(&a), "xyab!\n    z\n");
     keys(&mut a, "ohi\x1bOtop\x1b");
-    assert_eq!(text(&a), "xyab!\n\tz\ntop\n\thi\n");
+    assert_eq!(text(&a), "xyab!\n    z\n    top\n    hi\n");
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn tab_in_insert_stays_in_editor() {
     let (_d, mut a) = open("");
     keys(&mut a, "i\t");
     assert_eq!(a.focus, vv::app::Focus::Editor);
-    assert_eq!(text(&a), "\t");
+    assert_eq!(text(&a), "    ");
     keys(&mut a, "\x1b\t");
     assert_eq!(
         a.focus,
@@ -177,9 +177,9 @@ fn visual_line_yank_delete_and_esc() {
     assert_eq!(text(&a), "1\n2\n3\n4\n");
     keys(&mut a, "Gp");
     assert_eq!(text(&a), "1\n2\n3\n4\n1\n2\n");
-    keys(&mut a, "ggvjd");
+    keys(&mut a, "ggVjd");
     assert_eq!(text(&a), "3\n4\n1\n2\n");
-    keys(&mut a, "Gkvjd");
+    keys(&mut a, "GkVjd");
     assert_eq!(text(&a), "3\n4\n", "block at the end");
     keys(&mut a, "Vj");
     assert!(draw(&mut a).contains("VISUAL"));
@@ -235,7 +235,7 @@ fn read_only_refuses_edits() {
     }
     assert!(draw(&mut a).contains("read-only"));
     keys(&mut a, "yyV");
-    assert_eq!(a.mode(), Mode::Visual, "visual yank is allowed");
+    assert_eq!(a.mode(), Mode::VisualLine, "visual yank is allowed");
 }
 
 #[test]

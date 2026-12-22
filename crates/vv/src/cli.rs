@@ -62,6 +62,7 @@ pub fn run(args: impl Iterator<Item = String>) -> u8 {
 fn tui(path: &std::path::Path) -> std::io::Result<()> {
     let mut app = App::new(path)
         .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+    app.set_clipboard(crate::app::system_clipboard());
     let env = std::env::var_os;
     if let Some(dir) = default_dir(env("XDG_STATE_HOME"), env("HOME")) {
         app.enable_session(dir);
@@ -113,6 +114,11 @@ fn events(
     });
     while !app.quit && !stop.load(Ordering::Relaxed) {
         term.draw(|f| app.draw(f))?;
+        if let Some(seq) = app.take_escape() {
+            let mut out = std::io::stdout();
+            out.write_all(seq.as_bytes())?;
+            out.flush()?;
+        }
         let e = match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(e) => e?,
             Err(RecvTimeoutError::Timeout) => {

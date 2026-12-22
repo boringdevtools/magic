@@ -193,8 +193,8 @@ impl Editor {
                     head: self.buf.end(),
                 }
             }
-            Cmd::Undo if !ro => self.undo_redo(true),
-            Cmd::Redo if !ro => self.undo_redo(false),
+            Cmd::Undo if !ro && !self.undo.in_group() => self.undo_redo(true),
+            Cmd::Redo if !ro && !self.undo.in_group() => self.undo_redo(false),
             Cmd::Indent if !ro => self.indent(now_ms),
             Cmd::Outdent if !ro => self.outdent(now_ms),
             Cmd::Copy => out.clipboard = Some(self.copy_text().0),
@@ -260,6 +260,98 @@ impl Editor {
             scroll: self.top != top0,
         };
         out
+    }
+
+    /// Replace `a..b` (any order, clamped) with `text` as one undoable edit; the caret ends
+    /// after the inserted text. No-op when read-only or the result would pass [`MAX_TEXT`].
+    pub fn replace_range(&mut self, a: Pos, b: Pos, text: &str, now_ms: u64) -> Outcome {
+        let mut out = Outcome::default();
+        let (a, b) = Sel {
+            anchor: self.buf.clamp(a),
+            head: self.buf.clamp(b),
+        }
+        .ordered();
+        let removed = self.buf.slice(a, b).len();
+        if self.opts.read_only || self.buf.len_bytes() - removed + text.len() > MAX_TEXT {
+            return out;
+        }
+        let (rev0, sel0, top0) = (self.buf.rev(), self.sel, self.top);
+        self.replace(a, b, text, Kind::Other, now_ms);
+        if self.buf.rev() == rev0 {
+            return out;
+        }
+        self.sticky = None;
+        self.preedit = None;
+        self.find_after_edit();
+        self.reveal();
+        let total = self.layout.total_rows(&self.buf);
+        self.top = view::clamp_top(self.top, total, self.opts.rows);
+        out.changed = Changed {
+            text: true,
+            cursor: self.sel != sel0,
+            scroll: self.top != top0,
+        };
+        out
+    }
+
+    /// Every edit until the matching [`Editor::end_group`] undoes and redoes as one step, which
+    /// restores the selection from before this call. Nests; `Undo`/`Redo` are ignored inside.
+    pub fn begin_group(&mut self) {
+        self.undo.begin_group(self.sel);
+    }
+
+    /// Close [`Editor::begin_group`]; a group without edits adds nothing.
+    pub fn end_group(&mut self) {
+        self.undo.end_group(self.sel);
+    }
+
+    /// Set the selection (clamped) and scroll the head into view.
+    pub fn set_sel(&mut self, sel: Sel) {
+        let sel = Sel {
+            anchor: self.buf.clamp(sel.anchor),
+            head: self.buf.clamp(sel.head),
+        };
+        if sel != self.sel {
+            self.sel = sel;
+            self.sticky = None;
+            self.undo.seal();
+            self.reveal();
+        }
+    }
+
+    /// First visible visual row.
+    pub fn top(&self) -> usize {
+        self.top
+    }
+
+    /// Visual row of the caret (from the start of the text).
+    pub fn caret_row(&mut self) -> usize {
+        self.layout.locate_pos(&self.buf, self.sel.head).0
+    }
+
+    /// Byte range `(start, end)` of the line shown on visual row `row` of the view.
+    fn row_range(&mut self, row: usize) -> (usize, usize) {
+        let (line, r) = self.layout.locate(&self.buf, self.top + row);
+        self.layout.row_span(&self.buf, line, r)
+    }
+
+    /// Byte column where view row `row` starts (0 unless wrapped).
+    pub fn row_start(&mut self, row: usize) -> usize {
+        self.row_range(row).0
+    }
+
+    /// Byte column where view row `row` ends.
+    pub fn row_end(&mut self, row: usize) -> usize {
+        self.row_range(row).1
+    }
+
+    /// Scroll so the caret's visual row is `row_in_view` rows below the top (clamped to the
+    /// view and the text).
+    pub fn scroll_caret_to(&mut self, row_in_view: usize) {
+        let (row, _) = self.layout.locate_pos(&self.buf, self.sel.head);
+        let top = row.saturating_sub(row_in_view.min(self.opts.rows - 1));
+        let total = self.layout.total_rows(&self.buf);
+        self.top = view::clamp_top(top, total, self.opts.rows);
     }
 
     /// Replace the whole text from outside (plugin push), as one undoable edit; the caret
@@ -1330,5 +1422,92 @@ mod tests {
         let out = e.command(ins("a"), 0);
         assert!(out.changed.text && out.changed.cursor);
         assert_eq!(e.cursor_chars(), (0, 2));
+    }
+
+    #[test]
+    fn editor_replace_range_one_step() {
+        let mut e = ed("abc\ndef");
+        let o = e.replace_range(Pos::new(1, 1), Pos::new(0, 2), "X\nYZ", 0);
+        assert!(o.changed.text);
+        assert_eq!(e.text(), "abX\nYZef");
+        assert_eq!(e.sel(), Sel::caret(Pos::new(1, 2)));
+        e.command(Cmd::Undo, 0);
+        assert_eq!(e.text(), "abc\ndef");
+        let big = "x".repeat(MAX_TEXT);
+        assert!(
+            !e.replace_range(Pos::default(), Pos::default(), &big, 0)
+                .changed
+                .any()
+        );
+        e.set_read_only(true);
+        assert!(
+            !e.replace_range(Pos::default(), Pos::new(0, 1), "", 0)
+                .changed
+                .any()
+        );
+        assert_eq!(e.text(), "abc\ndef");
+    }
+
+    #[test]
+    fn undo_group_is_one_step_and_nests() {
+        let mut e = ed("one two");
+        let before = Sel {
+            anchor: Pos::new(0, 0),
+            head: Pos::new(0, 3),
+        };
+        e.set_sel(before);
+        e.begin_group();
+        e.replace_range(Pos::new(0, 0), Pos::new(0, 3), "", 0);
+        e.begin_group();
+        run(&mut e, vec![ins("a"), ins(" "), ins("b")]);
+        e.end_group();
+        e.command(Cmd::Undo, 0); // ignored while a group is open
+        e.command(Cmd::Newline, 9_000);
+        e.end_group();
+        let after = e.sel();
+        assert_eq!(e.text(), "a b\n two");
+        e.command(Cmd::Undo, 9_000);
+        assert_eq!((e.text().as_str(), e.sel()), ("one two", before));
+        e.command(Cmd::Redo, 9_000);
+        assert_eq!((e.text().as_str(), e.sel()), ("a b\n two", after));
+        // Typing after a group is its own step.
+        e.command(ins("c"), 9_001);
+        e.command(Cmd::Undo, 9_001);
+        assert_eq!(e.text(), "a b\n two");
+    }
+
+    #[test]
+    fn undo_group_empty_adds_nothing() {
+        let mut e = ed("");
+        e.command(ins("a"), 0);
+        e.command(Cmd::Undo, 0);
+        e.begin_group();
+        e.replace_range(Pos::default(), Pos::default(), "", 0);
+        e.end_group();
+        e.end_group(); // unbalanced: no-op
+        e.command(Cmd::Redo, 0);
+        assert_eq!(e.text(), "a", "redo survives an empty group");
+    }
+
+    #[test]
+    fn editor_set_sel_top_and_scroll_caret_to() {
+        let text = (0..100)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut e = ed(&text);
+        e.command(Cmd::Resize { cols: 20, rows: 10 }, 0);
+        e.set_sel(Sel::caret(Pos::new(50, 99)));
+        assert_eq!(e.sel(), Sel::caret(Pos::new(50, 2)));
+        assert_eq!(e.top(), 41);
+        e.scroll_caret_to(0);
+        assert_eq!(e.top(), 50);
+        e.scroll_caret_to(5);
+        assert_eq!(e.top(), 45);
+        e.scroll_caret_to(99);
+        assert_eq!(e.top(), 41);
+        e.set_sel(Sel::caret(Pos::new(99, 0)));
+        e.scroll_caret_to(0);
+        assert_eq!(e.top(), 90);
     }
 }

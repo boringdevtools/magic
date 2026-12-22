@@ -2,9 +2,9 @@
 
 use super::picker::{Item, clip};
 use super::popup::wipe;
+use super::vim::Ins;
 use super::{App, Focus, Mode, symbols};
 use crate::hl::Lang;
-use palette_edit::{Cmd, Motion};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
@@ -36,8 +36,8 @@ pub(super) struct Completion {
     items: Vec<String>,
     seen: HashSet<String>,
     sel: Option<usize>,
-    /// The candidate is in the buffer as the last undo group.
-    inserted: bool,
+    /// Bytes of the candidate's suffix in the buffer (0 = none).
+    inserted: usize,
     /// Buffer, revision and cursor the popup belongs to; anything else makes it stale.
     at: At,
     /// Project symbols still coming in.
@@ -65,13 +65,6 @@ impl Drop for Completion {
 }
 
 impl App {
-    fn edit(&mut self, c: Cmd) {
-        let now = self.now();
-        if let Some(b) = self.current_mut() {
-            b.run(c, now);
-        }
-    }
-
     /// The characters before and after the cursor, and the text before it.
     fn around(&self) -> Option<(&str, Option<char>, Option<char>)> {
         let b = self.current()?;
@@ -89,45 +82,34 @@ impl App {
             .is_some_and(|b| Lang::from_path(&b.path) == Some(Lang::Rust))
     }
 
-    /// Typed `ch`: step over an existing closer or insert a pair. False = type it as usual.
-    pub(super) fn auto_pair(&mut self, ch: char) -> bool {
+    /// Typed `ch`: step over an existing closer or insert a pair. None = type it as usual.
+    pub(super) fn auto_pair(&self, ch: char) -> Option<Ins> {
         // In Rust `'` is mostly a lifetime or a label: never paired.
         if ch == '\'' && self.rust() {
-            return false;
+            return None;
         }
-        let Some((_, prev, next)) = self.around() else {
-            return false;
-        };
+        let (_, prev, next) = self.around()?;
         if next == Some(ch) && PAIRS.iter().any(|p| p.1 == ch) {
-            self.edit(Cmd::Move(Motion::Right, false));
-            return true;
+            return Some(Ins::Skip(ch));
         }
-        let Some(&(open, close)) = PAIRS.iter().find(|p| p.0 == ch) else {
-            return false;
-        };
+        let &(open, close) = PAIRS.iter().find(|p| p.0 == ch)?;
         if open == close {
             let word = |c: char| c.is_alphanumeric() || c == '_' || c == '\\' || c == ch;
             if prev.is_some_and(word) {
-                return false;
+                return None;
             }
         }
-        self.edit(Cmd::Insert(format!("{open}{close}")));
-        self.edit(Cmd::Move(Motion::Left, false));
-        true
+        Some(Ins::Pair(open, close))
     }
 
-    /// Backspace inside an empty pair removes both (one undo step).
-    pub(super) fn auto_unpair(&mut self) -> bool {
-        let Some((_, Some(prev), Some(next))) = self.around() else {
-            return false;
-        };
+    /// Backspace inside an empty pair removes both.
+    pub(super) fn auto_unpair(&self) -> Option<Ins> {
+        let (_, prev, next) = self.around()?;
+        let (prev, next) = (prev?, next?);
         if !PAIRS.contains(&(prev, next)) || (prev == '\'' && self.rust()) {
-            return false;
+            return None;
         }
-        self.edit(Cmd::Move(Motion::Right, false));
-        self.edit(Cmd::Backspace);
-        self.edit(Cmd::Backspace);
-        true
+        Some(Ins::Unpair(prev, next))
     }
 
     fn here_at(&self) -> Option<At> {
@@ -175,8 +157,8 @@ impl App {
                 true
             }
             KeyCode::Char('e') if ctrl && live.is_some() => {
-                if live.is_some_and(|c| c.inserted) {
-                    self.edit(Cmd::Undo);
+                if let Some(c) = live {
+                    self.complete_with(c.inserted, "");
                 }
                 true
             }
@@ -210,7 +192,7 @@ impl App {
             items: Vec::new(),
             seen: HashSet::new(),
             sel: None,
-            inserted: false,
+            inserted: 0,
             at,
             rx: None,
             cancel: Arc::new(AtomicBool::new(false)),
@@ -251,15 +233,12 @@ impl App {
 
     /// Put candidate `i` in place of the one inserted before.
     fn choose(&mut self, c: &mut Completion, i: usize) {
-        if c.inserted {
-            self.edit(Cmd::Undo);
-        }
-        // A cursor move seals the undo group, so undo only takes back the candidate.
-        self.edit(Cmd::Move(Motion::Left, false));
-        self.edit(Cmd::Move(Motion::Right, false));
-        let rev = self.current().map(|b| b.editor.rev());
-        self.edit(Cmd::Insert(c.items[i][c.prefix.len()..].to_string()));
-        c.inserted = rev != self.current().map(|b| b.editor.rev());
+        let new = c.items[i][c.prefix.len()..].to_string();
+        c.inserted = if self.complete_with(c.inserted, &new) {
+            new.len()
+        } else {
+            0
+        };
         c.sel = Some(i);
         if let Some(at) = self.here_at() {
             c.at = at;

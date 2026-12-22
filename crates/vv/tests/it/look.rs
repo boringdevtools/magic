@@ -4,7 +4,10 @@ use cascivo_tui::{Theme, theme::ColorDepth};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{
+    KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind,
+};
+use ratatui::style::Modifier;
 use std::fs;
 use vv::app::{App, Styles};
 
@@ -437,4 +440,65 @@ fn start_screen_keeps_a_margin_beside_the_tree() {
     // Two columns would touch the separator: one column.
     assert_ne!(find(&b, "Space r").1, find(&b, "Space f").1, "{}", all(&b));
     assert!(find(&b, "Space f").0 >= 32, "{}", all(&b));
+}
+
+#[test]
+fn visual_modes_have_the_block_and_light_the_cursor_end() {
+    let d = fixture();
+    let mut a = open(&d, "src/main.rs");
+    let st = a.styles;
+    for (k, label) in [("v", " VISUAL "), ("\x1bV", " VISUAL LINE ")] {
+        keys(&mut a, k);
+        let b = render(&mut a, 80, 12);
+        assert!(row(&b, 11).starts_with(label), "{}", row(&b, 11));
+        assert_eq!(b[(0, 11)].bg, st.mode_visual.bg.unwrap(), "{label}");
+    }
+    // Linewise: the editor caret is past the newline, the highlight stays on the line.
+    keys(&mut a, "j");
+    let b = render(&mut a, 80, 12);
+    let line = st.cursor_line.bg.unwrap();
+    assert_eq!(b[(70, 1)].bg, line);
+    assert_ne!(b[(70, 2)].bg, line);
+    assert_eq!(b[(32, 1)].fg, st.line_nr_cur.fg.unwrap());
+    assert_eq!(b[(32, 2)].fg, st.line_nr.fg.unwrap());
+    // Text starts after number, sign and blank; the selection shows on the lit row.
+    assert!(b[(35, 1)].modifier.contains(Modifier::REVERSED));
+}
+
+#[test]
+fn matching_bracket_stands_out_on_the_cursor_line() {
+    for depth in [ColorDepth::TrueColor, ColorDepth::None] {
+        let d = tempfile::tempdir().unwrap();
+        fs::write(d.path().join("a.txt"), "(a)\n").unwrap();
+        let mut a = open(&d, "a.txt");
+        a.styles = styles(depth);
+        let b = render(&mut a, 80, 12);
+        let x = (30..80).find(|&x| b[(x, 0)].symbol() == ")").unwrap();
+        let m = b[(x, 0)].modifier;
+        assert!(m.contains(Modifier::BOLD | Modifier::UNDERLINED));
+        if depth == ColorDepth::TrueColor {
+            assert_ne!(b[(x, 0)].bg, b[(x - 1, 0)].bg);
+        }
+    }
+}
+
+#[test]
+fn wrapped_rows_align_and_clicks_land_on_them() {
+    let d = tempfile::tempdir().unwrap();
+    let long: String = ('a'..='z').cycle().take(70).collect();
+    fs::write(d.path().join("a.txt"), format!("{long}\nend\n")).unwrap();
+    let mut a = open(&d, "a.txt");
+    keys(&mut a, ":set wrap\n");
+    let b = render(&mut a, 80, 12);
+    // Editor at 30, gutter of 5: 45 cells of text.
+    assert!(row(&b, 0).contains("  1  abc"), "{}", row(&b, 0));
+    let next: String = row(&b, 1).chars().skip(30).collect();
+    assert!(next.starts_with(&format!("     {}", &long[45..])), "{next}");
+    a.mouse(MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: 37,
+        row: 1,
+        modifiers: KeyModifiers::NONE,
+    });
+    assert_eq!(a.current().unwrap().editor.cursor_chars(), (0, 47));
 }

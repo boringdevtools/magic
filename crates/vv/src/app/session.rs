@@ -167,9 +167,7 @@ impl App {
                 new.editor.set_cursor_chars(line, col);
                 new.hscroll = b.hscroll;
                 *b = new;
-                if i == self.cur && self.vim.mode == Mode::Visual {
-                    self.reset_modal();
-                }
+                self.buffer_swapped(i);
                 self.msg = format!("reloaded {shown}");
                 redraw = true;
             } else if !b.warned {
@@ -253,6 +251,9 @@ impl App {
         let path = self.bufs[t.buf].path.clone();
         self.leader = false;
         self.focus = Focus::Editor;
+        if self.current().is_some_and(|b| b.path != path) {
+            self.leave_insert();
+        }
         self.open_file(&path);
     }
 
@@ -310,6 +311,7 @@ impl App {
 
     fn click_tree(&mut self, y: u16) {
         self.leader = false;
+        self.leave_insert();
         self.focus = Focus::Tree;
         // Row 0 is the root name.
         let Some(row) = (y - self.hit.tree.y).checked_sub(1) else {
@@ -328,7 +330,10 @@ impl App {
         }
         self.leader = false;
         self.focus = Focus::Editor;
-        if self.vim.mode != Mode::Insert {
+        let insert = self.vim.mode == Mode::Insert;
+        if insert {
+            self.insert_pause();
+        } else {
             self.reset_modal();
         }
         let row = (at.y - self.hit.editor.y) as usize;
@@ -358,6 +363,9 @@ impl App {
             let len = text.line(line).chars().count();
             b.editor
                 .set_cursor_chars(line, col.min(len.saturating_sub(1)));
+        }
+        if insert {
+            self.insert_resume();
         }
     }
 }
