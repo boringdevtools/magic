@@ -2,7 +2,7 @@
 
 use super::app::{App, Confirm, Focus, Mode};
 use super::repo::{Kind, Op};
-use crate::tui::Palette;
+use crate::app::Styles;
 use cascivo_tui::{Role, Theme, theme::ColorDepth};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
@@ -10,7 +10,7 @@ use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Borders, Clear, Paragraph};
 
-/// Theme colours the shared `Palette` does not carry.
+/// Theme colours the shared `Styles` does not carry.
 struct Hues {
     accent: Style,
     danger: Style,
@@ -43,7 +43,7 @@ pub fn letter(k: &Kind) -> char {
     }
 }
 
-fn diff_style(l: &str, pal: &Palette, h: &Hues) -> Style {
+fn diff_style(l: &str, pal: &Styles, h: &Hues) -> Style {
     if l.starts_with("<<<<<<<") || l.starts_with(">>>>>>>") || l.starts_with("=======") {
         h.warn
     } else if l.starts_with("@@") {
@@ -89,7 +89,7 @@ fn centered(a: Rect, w: u16, h: u16) -> Rect {
     Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h)
 }
 
-fn popup(f: &mut Frame, title: &str, lines: Vec<Line<'static>>, w: u16, pal: &Palette) {
+fn popup(f: &mut Frame, title: &str, lines: Vec<Line<'static>>, w: u16, pal: &Styles) {
     let r = centered(f.area(), w, lines.len() as u16 + 2);
     f.render_widget(Clear, r);
     let b = Block::default()
@@ -99,7 +99,7 @@ fn popup(f: &mut Frame, title: &str, lines: Vec<Line<'static>>, w: u16, pal: &Pa
     f.render_widget(Paragraph::new(lines).block(b), r);
 }
 
-pub fn draw(f: &mut Frame, app: &App, pal: &Palette) {
+pub fn draw(f: &mut Frame, app: &App, pal: &Styles) {
     let h = hues();
     let area = f.area();
     let [head, body, foot, stat] = Layout::vertical([
@@ -241,8 +241,8 @@ mod tests {
     use ratatui::backend::TestBackend;
     use ratatui::style::Color;
 
-    fn render(app: &App) -> (ratatui::buffer::Buffer, Palette) {
-        let pal = Palette::from_env();
+    fn render(app: &App) -> (ratatui::buffer::Buffer, Styles) {
+        let pal = Styles::from_env();
         let mut t = Terminal::new(TestBackend::new(90, 14)).unwrap();
         t.draw(|f| draw(f, app, &pal)).unwrap();
         (t.backend().buffer().clone(), pal)

@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>

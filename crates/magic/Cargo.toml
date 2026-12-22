@@ -19,6 +19,7 @@ onepassword = []
 
 [dependencies]
 magic-sys = { path = "../magic-sys" }
+vv = { path = "../vv" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 cascivo-tui = "0.2"

@@ -130,7 +130,7 @@ fn link_flag_creates_every_alias() {
         .unwrap();
     let err = String::from_utf8_lossy(&o.stderr);
     assert!(o.status.success(), "{err}");
-    for a in ["ee", "shot", "cg"] {
+    for a in ["ee", "shot", "cg", "vv"] {
         assert!(d.path().join(a).exists(), "{a}: {err}");
     }
     assert!(err.contains("cg"), "{err}");

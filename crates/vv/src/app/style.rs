@@ -15,6 +15,7 @@ pub struct Styles {
     pub sel_dim: Style,
     pub status: Style,
     pub warn: Style,
+    pub ok: Style,
     theme: Option<[Color; 6]>,
 }
 
@@ -43,6 +44,7 @@ impl Styles {
                 Style::new().fg(c(Role::Fg)).bg(c(Role::Surface2))
             },
             warn: Style::new().fg(c(Role::Warning)),
+            ok: Style::new().fg(c(Role::Success)),
             theme: (!none).then(|| {
                 [
                     c(Role::Accent),

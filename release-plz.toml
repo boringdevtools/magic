@@ -15,13 +15,13 @@ changelog_path = "crates/magic/CHANGELOG.md"
 # The release archive also ships magic-palette and the crates it is built from: their commits
 # count as magic's, so a palette-only change still opens a release PR. This needs them processed
 # (and tagged, below): release-plz ignores commits of `release = false` packages here.
-changelog_include = ["magic-palette", "palette-core", "palette-base", "palette-edit", "palette-kaihuman", "magic-sys"]
+changelog_include = ["magic-palette", "palette-core", "palette-base", "palette-edit", "palette-kaihuman", "magic-sys", "vv"]
 
 # The other workspace crates have no releases of their own (v<version> belongs to magic). The ones
 # shipped in magic's archive get an own tag per version (no GitHub release, no changelog) so
 # release-plz knows which of their commits a magic release already contains. `kh` is not shipped
 # here and stays unprocessed: an own tag name that is never created keeps it a new, unreleased crate.
-# `vv` is not shipped yet either: same treatment (without it, `v{{ version }}` matched magic's tags).
+# `vv` ships inside the `magic` binary (`magic vv`, `cg`).
 [[package]]
 name = "palette-core"
 git_release_enable = false
@@ -47,7 +47,8 @@ git_tag_name = "kh-v{{ version }}"
 
 [[package]]
 name = "vv"
-release = false
+git_release_enable = false
+changelog_update = false
 git_tag_name = "vv-v{{ version }}"
 
 [[package]]
