@@ -62,6 +62,7 @@ impl App {
             self.overlay = None;
             if k.code == KeyCode::Char('y') {
                 self.do_delete(&path);
+                self.git.refresh();
             }
             return;
         }
@@ -75,6 +76,7 @@ impl App {
                 let p = p.clone();
                 self.overlay = None;
                 self.submit(p);
+                self.git.refresh();
             }
             _ => {}
         }

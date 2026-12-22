@@ -1,5 +1,6 @@
 //! Drawing: tree, editor (gutter + highlight + cursor), status line, bottom bar.
 
+use super::git;
 use super::vim::Mode;
 use super::{App, Focus, Overlay};
 use crate::hl::Tok;
@@ -77,6 +78,10 @@ impl App {
             self.tree_scroll = self.tree_sel + 1 - h;
         }
         let w = r.width.saturating_sub(1) as usize;
+        let marks: Vec<_> = rows
+            .iter()
+            .map(|row| self.git_mark(&row.path, row.is_dir))
+            .collect();
         let root = self
             .root
             .file_name()
@@ -95,8 +100,10 @@ impl App {
                 "  ".repeat(row.depth.saturating_sub(1)),
                 row.name
             );
-            t = t.chars().take(w).collect();
-            let pad = w.saturating_sub(t.chars().count());
+            // A git mark takes the two cells at the right edge.
+            let tw = w.saturating_sub(if marks[i].is_some() { 2 } else { 0 });
+            t = t.chars().take(tw).collect();
+            let pad = tw.saturating_sub(t.chars().count());
             t.push_str(&" ".repeat(pad));
             let style = if i != self.tree_sel {
                 if row.is_dir { st.bold } else { st.fg }
@@ -105,7 +112,13 @@ impl App {
             } else {
                 st.sel_dim
             };
-            lines.push(Line::from(Span::styled(t, style)));
+            let mut spans = vec![Span::styled(t, style)];
+            if let Some((c, color)) = marks[i] {
+                // The selected row keeps its own colours (contrast).
+                let color = if i == self.tree_sel { style } else { color };
+                spans.push(Span::styled(format!(" {c}"), color));
+            }
+            lines.push(Line::from(spans));
         }
         f.render_widget(
             Paragraph::new(lines),
@@ -133,6 +146,10 @@ impl App {
         let text_w = r.width.saturating_sub(gutter) as usize;
         b.resize(text_w.max(1), r.height as usize, now);
         b.sync_hl();
+        self.hunks();
+        let Some(b) = self.bufs.get_mut(self.cur) else {
+            return;
+        };
         let frame = b.editor.frame();
         let caret = frame
             .rows
@@ -155,7 +172,15 @@ impl App {
             } else {
                 (row.line + 1).to_string()
             };
-            spans.push(Span::styled(format!("{num:>d$} ", d = digits), st.muted));
+            spans.push(Span::styled(format!("{num:>d$}", d = digits), st.muted));
+            let n = b.editor.buffer().line_count();
+            let sign = git::sign(b.git_hunks(), row.line, n).filter(|_| !row.continued);
+            spans.push(match sign {
+                Some('+') => Span::styled("+", st.ok),
+                Some('~') => Span::styled("~", st.warn),
+                Some(_) => Span::styled("_", st.danger),
+                None => Span::styled(" ", st.muted),
+            });
             let text = b.editor.buffer().line(row.line);
             let toks =
                 b.hl.as_ref()
@@ -268,6 +293,10 @@ impl App {
             }
             let (l, c) = b.editor.cursor_chars();
             right = format!("{}:{} ", l + 1, c + 1);
+        }
+        let git = self.git_label();
+        if !git.is_empty() {
+            right = format!("{git}  {right}");
         }
         if !self.msg.is_empty() {
             left.push_str("  ");

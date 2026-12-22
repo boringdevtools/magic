@@ -4,6 +4,8 @@
 //! `editor_key` (vim modes), `leader` (Space chords), `Buf::save`.
 
 mod buf;
+mod git;
+mod linediff;
 mod picker;
 mod prompt;
 mod style;
@@ -11,6 +13,7 @@ mod view;
 mod vim;
 
 pub use buf::Buf;
+pub use linediff::Hunk;
 pub use style::Styles;
 pub use vim::Mode;
 
@@ -56,6 +59,7 @@ pub struct App {
     /// Space was pressed; the next key picks the chord.
     pub leader: bool,
     pub(crate) vim: vim::Vim,
+    git: git::GitState,
     quit_armed: bool,
     clock: Box<dyn FnMut() -> u64>,
 }
@@ -82,6 +86,7 @@ impl App {
             (parent, Some(path))
         };
         let mut app = App {
+            git: git::GitState::new(&root),
             tree: Tree::new(&root)?,
             root,
             tree_visible: true,
@@ -255,6 +260,7 @@ impl App {
                 Err(e) => format!("save failed: {e}"),
             }
         };
+        self.git.refresh();
     }
 
     /// Overlay keys: Esc closes, Enter closes (submit hook), text edits the prompt.
@@ -329,6 +335,7 @@ impl App {
             }
             KeyCode::Char('R') => {
                 self.tree.refresh();
+                self.git.refresh();
                 self.msg = "refreshed".into();
             }
             KeyCode::Char('.') => {

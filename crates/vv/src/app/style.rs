@@ -16,6 +16,8 @@ pub struct Styles {
     pub status: Style,
     pub warn: Style,
     pub ok: Style,
+    pub danger: Style,
+    pub accent: Style,
     theme: Option<[Color; 6]>,
 }
 
@@ -45,6 +47,8 @@ impl Styles {
             },
             warn: Style::new().fg(c(Role::Warning)),
             ok: Style::new().fg(c(Role::Success)),
+            danger: Style::new().fg(c(Role::Danger)),
+            accent: Style::new().fg(c(Role::Accent)),
             theme: (!none).then(|| {
                 [
                     c(Role::Accent),

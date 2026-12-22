@@ -1,7 +1,8 @@
 //! Command line entry, shared by the `vv` binary and `magic vv`.
 
 use ratatui::crossterm::event::{
-    self, DisableBracketedPaste, EnableBracketedPaste, Event, KeyEventKind,
+    self, DisableBracketedPaste, DisableFocusChange, EnableBracketedPaste, EnableFocusChange,
+    Event, KeyEventKind,
 };
 use std::path::PathBuf;
 
@@ -13,7 +14,11 @@ const HELP: &str = "vv: tiny terminal file viewer/editor\n\nusage: vv [path]   (
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = ratatui::crossterm::execute!(std::io::stdout(), DisableBracketedPaste);
+        let _ = ratatui::crossterm::execute!(
+            std::io::stdout(),
+            DisableBracketedPaste,
+            DisableFocusChange
+        );
         ratatui::restore();
     }
 }
@@ -48,7 +53,7 @@ fn tui(path: &std::path::Path) -> std::io::Result<()> {
         .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     let mut term = ratatui::try_init()?;
     let _guard = Restore;
-    ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste)?;
+    ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste, EnableFocusChange)?;
     while !app.quit {
         term.draw(|f| app.draw(f))?;
         if !event::poll(std::time::Duration::from_millis(50))? {
@@ -58,6 +63,8 @@ fn tui(path: &std::path::Path) -> std::io::Result<()> {
         match event::read()? {
             Event::Key(k) if k.kind != KeyEventKind::Release => app.key(k),
             Event::Paste(s) => app.paste(&s),
+            Event::FocusGained => app.set_terminal_focus(true),
+            Event::FocusLost => app.set_terminal_focus(false),
             Event::Resize(..) => {
                 term.autoresize()?;
                 continue; // redraw at once

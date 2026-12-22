@@ -1,5 +1,6 @@
 //! One open file: editor buffer + highlight cache.
 
+use super::git::BufGit;
 use crate::hl;
 use palette_edit::{Cmd, Editor, MAX_TEXT, Options, Outcome};
 use std::fs;
@@ -19,6 +20,7 @@ pub struct Buf {
     pub hscroll: usize,
     /// Highlighting allowed (false for binary / oversize placeholders).
     lang_ok: bool,
+    pub(super) git: BufGit,
 }
 
 fn pick_lang(path: &Path, first_line: &str, ok: bool) -> Option<hl::Lang> {
@@ -73,6 +75,7 @@ impl Buf {
             size: (80, 24),
             hscroll: 0,
             lang_ok,
+            git: BufGit::default(),
         };
         Ok((buf, note.map(|n| format!("read-only: {n}"))))
     }

@@ -320,10 +320,12 @@ impl App {
 
     /// Drain background results; true when a redraw is needed.
     pub fn tick(&mut self) -> bool {
-        match &mut self.overlay {
+        let git = self.git_tick();
+        let picked = match &mut self.overlay {
             Some(Overlay::Picker(p)) => p.drain(),
             _ => false,
-        }
+        };
+        git | picked
     }
 
     pub(super) fn draw_picker(&self, f: &mut Frame) {
