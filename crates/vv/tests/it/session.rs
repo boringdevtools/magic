@@ -247,16 +247,16 @@ fn mouse_app(body: &str) -> (tempfile::TempDir, App) {
     (d, a)
 }
 
-// 80 columns: tree 0..30, gutter 30..34, text from 34.
+// 80 columns: tree 0..30, gutter 30..35, text from 35.
 #[test]
 fn click_places_the_cursor() {
     let (_d, mut a) = mouse_app("hello\n\tx日本y\nab\n");
     a.focus = Focus::Tree;
-    click(&mut a, 36, 0);
+    click(&mut a, 37, 0);
     assert_eq!((a.focus, cur(&a)), (Focus::Editor, (0, 2)));
-    click(&mut a, 34 + 4, 1);
+    click(&mut a, 35 + 4, 1);
     assert_eq!(cur(&a), (1, 1), "after a tab");
-    click(&mut a, 34 + 8, 1);
+    click(&mut a, 35 + 8, 1);
     assert_eq!(cur(&a), (1, 3), "after a wide grapheme");
     click(&mut a, 70, 2);
     assert_eq!(cur(&a), (2, 1), "normal mode stays on the last char");
@@ -275,7 +275,7 @@ fn click_follows_horizontal_scroll() {
     keys(&mut a, "$");
     let scrolled = a.current().unwrap().hscroll;
     assert!(scrolled > 0);
-    click(&mut a, 34 + 2, 0);
+    click(&mut a, 35 + 2, 0);
     assert_eq!(cur(&a), (0, scrolled + 2));
 }
 
@@ -291,15 +291,15 @@ fn click_selects_tree_rows_and_wheel_scrolls() {
     assert_eq!(a.current().unwrap().path, a.root.join("sub/in.txt"));
     assert_eq!(a.focus, Focus::Editor);
     click(&mut a, 3, 1);
-    assert!(!draw(&mut a).contains("     in.txt"), "directory closed");
+    assert!(!draw(&mut a).contains("│   in.txt"), "directory closed");
 
     click(&mut a, 3, 2);
     assert_eq!(a.current().unwrap().path, a.root.join("a.txt"));
     mouse(&mut a, MouseEventKind::ScrollDown, 50, 3);
-    assert!(draw(&mut a).contains(" 4 l3"));
-    assert!(!draw(&mut a).contains(" 1 l0"));
+    assert!(draw(&mut a).contains(" 4  l3"));
+    assert!(!draw(&mut a).contains(" 1  l0"));
     mouse(&mut a, MouseEventKind::ScrollUp, 50, 3);
-    assert!(draw(&mut a).contains(" 1 l0"));
+    assert!(draw(&mut a).contains(" 1  l0"));
 
     for i in 0..30 {
         fs::write(a.root.join(format!("z{i:02}")), "").unwrap();

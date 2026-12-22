@@ -229,8 +229,11 @@ fn picker_selected_row_and_matched_chars() {
     typ(&mut a, "mrs");
     let b = render(&mut a, 70, 20);
     let (l, _, r, _) = frame(&b);
-    let (bx, y) = find(&b, "▌").expect("bar");
-    assert_eq!(bx, l + 2);
+    // The tree has its own bar in column 0: look inside the frame.
+    let bx = l + 2;
+    let y = (0..b.area.height)
+        .find(|&y| b[(bx, y)].symbol() == "▌")
+        .expect("bar");
     let bg = b[(bx, y)].style().bg;
     let mods = b[(bx, y)].modifier;
     for x in bx..r - 1 {

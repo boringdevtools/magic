@@ -66,8 +66,8 @@ fn j_l_expands_and_enter_opens_file() {
     code(&mut a, KeyCode::Enter);
     assert_eq!(a.focus, Focus::Editor);
     let s = screen(&mut a);
-    assert!(s.contains("  1 fn main() {"), "{s}");
-    assert!(s.contains("  3 }"), "{s}");
+    assert!(s.contains("  1  fn main() {"), "{s}");
+    assert!(s.contains("  3  }"), "{s}");
     assert!(s.contains("src/main.rs"), "{s}");
 }
 
@@ -105,13 +105,13 @@ fn ctrl_s_saves_edit() {
         .unwrap()
         .editor
         .command(palette_edit::Cmd::Insert("X".into()), 0);
-    assert!(screen(&mut a).contains("[+]"));
+    assert!(screen(&mut a).contains("●"));
     ctrl(&mut a, 's');
     assert_eq!(
         fs::read_to_string(d.path().join("README.md")).unwrap(),
         "Xhello\n"
     );
-    assert!(!screen(&mut a).contains("[+]"));
+    assert!(!screen(&mut a).contains("●"));
 }
 
 #[test]

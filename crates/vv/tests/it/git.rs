@@ -69,15 +69,21 @@ pub(crate) fn screen(a: &mut App) -> Vec<String> {
 }
 
 fn status(a: &mut App) -> String {
-    screen(a)[12].trim_end().to_string()
+    screen(a)[13].trim_end().to_string()
 }
 
 /// Tree column of the row naming `name`.
 fn tree_row(a: &mut App, name: &str) -> String {
     let s = screen(a);
     s.iter()
-        .filter_map(|l| l.split_once('│'))
-        .map(|(t, _)| t.trim_end().to_string())
+        // Tree = 29 cells, then the separator (indent guides use the same glyph).
+        .map(|l| {
+            l.chars()
+                .take(29)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
         .find(|t| t.contains(name))
         .unwrap_or_else(|| panic!("no row {name}: {s:#?}"))
 }
@@ -86,7 +92,13 @@ fn tree_row(a: &mut App, name: &str) -> String {
 fn editor(a: &mut App) -> Vec<String> {
     screen(a)[..12]
         .iter()
-        .map(|l| l.split_once('│').map_or("", |x| x.1).trim_end().to_string())
+        .map(|l| {
+            l.chars()
+                .skip(30)
+                .collect::<String>()
+                .trim_end()
+                .to_string()
+        })
         .collect()
 }
 
@@ -187,19 +199,19 @@ fn gutter_signs_and_hunks() {
     assert_eq!(
         editor(&mut a)[..6],
         [
-            "  1 one",
-            "  2~TWO",
-            "  3 three",
-            "  4_five",
-            "  5 six",
-            "  6+seven",
+            "  1  one",
+            "  2▎ TWO",
+            "  3  three",
+            "  4▁ five",
+            "  5  six",
+            "  6▎ seven",
         ]
     );
     // Editing the buffer (unsaved) moves the signs with it.
     typ(&mut a, "Onew");
     key(&mut a, KeyCode::Esc);
     a.tick();
-    assert_eq!(editor(&mut a)[..2], ["  1+new", "  2 one"]);
+    assert_eq!(editor(&mut a)[..2], ["  1▎ new", "  2  one"]);
 }
 
 #[test]
@@ -210,7 +222,7 @@ fn removed_at_the_end_marks_the_last_line() {
     write(&d, "a.txt", "one");
     let mut a = open(&d, "a.txt");
     assert_eq!(a.hunks(), [hunk(1, 0, 1, 1)]);
-    assert_eq!(editor(&mut a)[0], "  1_one");
+    assert_eq!(editor(&mut a)[0], "  1▁ one");
 }
 
 #[test]
@@ -224,7 +236,7 @@ fn crlf_untracked_and_ignored() {
     assert!(a.hunks().is_empty());
     let mut a = open(&d, "new.txt");
     assert_eq!(a.hunks(), [hunk(0, 2, 0, 0)]);
-    assert_eq!(editor(&mut a)[..2], ["  1+a", "  2+b"]);
+    assert_eq!(editor(&mut a)[..2], ["  1▎ a", "  2▎ b"]);
     let mut a = open(&d, "x.log");
     assert!(a.hunks().is_empty());
 }
@@ -295,8 +307,8 @@ fn no_repo_shows_nothing() {
     fs::write(d.path().join("a.txt"), "a\n").unwrap();
     let mut a = open(&d, "a.txt");
     assert!(a.hunks().is_empty());
-    assert_eq!(editor(&mut a)[0], "  1 a");
-    assert!(status(&mut a).ends_with("1:1"), "{}", status(&mut a));
+    assert_eq!(editor(&mut a)[0], "  1  a");
+    assert!(status(&mut a).ends_with("1:1  100%"), "{}", status(&mut a));
 }
 
 pub(crate) fn chord(a: &mut App, c: char) {
@@ -492,7 +504,15 @@ fn space_blame_shows_in_the_bottom_bar() {
     write(&d, "a.txt", "one\ntwo\n");
     write(&d, "new.txt", "n\n");
     git(d.path(), &["mv", "old.txt", "ren.txt"]);
-    let bar = |a: &mut App| screen(a)[13].trim_end().to_string();
+    // The bar row only exists with a blame; else the status line is last.
+    let bar = |a: &mut App| {
+        let last = screen(a)[13].trim_end().to_string();
+        if last.starts_with(" NORMAL ") {
+            String::new()
+        } else {
+            last
+        }
+    };
 
     let mut a = open(&d, "a.txt");
     chord(&mut a, 'B');
