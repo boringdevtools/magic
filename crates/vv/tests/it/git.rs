@@ -270,7 +270,7 @@ fn idle_poll_follows_focus_and_refetches_head() {
     let mut a = App::with_clock(&d.path().join("a.txt"), Box::new(move || clock.get())).unwrap();
     settle(&mut a);
     write(&d, "a.txt", "b\n");
-    now.set(1000);
+    now.set(900);
     settle(&mut a);
     assert!(a.hunks().is_empty() && !status(&mut a).contains('~'));
     a.set_terminal_focus(false);
@@ -280,12 +280,13 @@ fn idle_poll_follows_focus_and_refetches_head() {
     a.set_terminal_focus(true);
     settle(&mut a);
     assert!(status(&mut a).contains("main ~1"), "{}", status(&mut a));
-    // The buffer still holds "a": equal to HEAD until HEAD moves.
+    // The clean buffer followed the disk to "b": a hunk until HEAD moves there too.
+    assert_eq!(a.hunks(), [hunk(0, 1, 0, 1)]);
     git(d.path(), &["commit", "-q", "-a", "-m", "b"]);
     now.set(20_000);
     settle(&mut a);
     assert!(!status(&mut a).contains('~'));
-    assert_eq!(a.hunks(), [hunk(0, 1, 0, 1)]);
+    assert!(a.hunks().is_empty());
 }
 
 #[test]

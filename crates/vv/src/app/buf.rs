@@ -4,9 +4,9 @@ use super::git::BufGit;
 use crate::hl;
 use palette_edit::{Cmd, Editor, MAX_TEXT, Options, Outcome};
 use std::fs;
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 pub struct Buf {
     pub path: PathBuf,
@@ -22,10 +22,20 @@ pub struct Buf {
     /// Highlighting allowed (false for binary / oversize placeholders).
     lang_ok: bool,
     pub(super) git: BufGit,
-    /// `stamp` of the file as this buffer last read or wrote it.
-    pub(super) disk: Option<u64>,
     /// A git operation changed the file under unsaved work: saving needs `:w!`.
     pub(super) stale: bool,
+    /// The file as last read or written.
+    pub(crate) disk: Stamp,
+    /// The status line already said that the file changed.
+    pub(crate) warned: bool,
+}
+
+/// mtime + length; None = no such file.
+pub(crate) type Stamp = Option<(SystemTime, u64)>;
+
+pub(crate) fn stamp(path: &Path) -> Stamp {
+    let m = fs::metadata(path).ok()?;
+    Some((m.modified().ok()?, m.len()))
 }
 
 fn pick_lang(path: &Path, first_line: &str, ok: bool) -> Option<hl::Lang> {
@@ -81,8 +91,9 @@ impl Buf {
             hscroll: 0,
             lang_ok,
             git: BufGit::default(),
-            disk: stamp(path),
             stale: false,
+            disk: meta.modified().ok().map(|t| (t, meta.len())),
+            warned: false,
         };
         Ok((buf, note.map(|n| format!("read-only: {n}"))))
     }
@@ -156,8 +167,20 @@ impl Buf {
         self.editor.is_dirty()
     }
 
-    /// Write via temp file + rename, keeping the mode; marks the editor saved.
+    /// [`Buf::overwrite`], unless the file changed or went away since it was read.
     pub fn save(&mut self) -> io::Result<()> {
+        let now = stamp(&self.path);
+        if now != self.disk {
+            let what = if now.is_some() { "changed" } else { "deleted" };
+            return Err(io::Error::other(format!(
+                "{what} on disk, :w! to overwrite"
+            )));
+        }
+        self.overwrite()
+    }
+
+    /// Write via temp file + rename, keeping the mode; marks the editor saved.
+    pub fn overwrite(&mut self) -> io::Result<()> {
         let target = fs::canonicalize(&self.path).unwrap_or_else(|_| self.path.clone());
         let name = target
             .file_name()
@@ -191,24 +214,12 @@ impl Buf {
         self.editor.mark_saved();
         self.disk = stamp(&self.path);
         self.stale = false;
+        self.warned = false;
         Ok(())
     }
 }
 
-/// A hash of the file's bytes (of its size and time when too large to read); `None` when
-/// there is no such file.
-pub(super) fn stamp(path: &Path) -> Option<u64> {
-    let meta = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
-    let mut h = DefaultHasher::new();
-    if meta.len() as usize > MAX_TEXT {
-        (meta.len(), meta.modified().ok()).hash(&mut h);
-    } else {
-        fs::read(path).ok()?.hash(&mut h);
-    }
-    Some(h.finish())
-}
-
-fn create_tmp(p: &Path) -> io::Result<fs::File> {
+pub(super) fn create_tmp(p: &Path) -> io::Result<fs::File> {
     let mut o = fs::OpenOptions::new();
     o.write(true).create_new(true);
     #[cfg(unix)]

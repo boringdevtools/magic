@@ -13,8 +13,17 @@ use ratatui::style::Modifier;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Clear, Paragraph};
+use std::path::Path;
 
 const TREE_W: u16 = 30;
+
+pub(super) struct Tab {
+    /// Cells from the left edge of the tab line.
+    pub x: u16,
+    pub width: u16,
+    pub buf: usize,
+    label: String,
+}
 
 impl App {
     pub fn draw(&mut self, f: &mut Frame) {
@@ -31,11 +40,22 @@ impl App {
         } else {
             0
         };
+        self.hit = Default::default();
+        let out_h = self.output_height(body_h);
+        let top_h = body_h - out_h;
         if tree_w > 0 {
-            self.draw_tree(f, Rect::new(a.x, a.y, tree_w, body_h));
+            self.hit.tree = Rect::new(a.x, a.y, tree_w - 1, top_h);
+            self.draw_tree(f, Rect::new(a.x, a.y, tree_w, top_h));
         }
-        let ed = Rect::new(a.x + tree_w, a.y, a.width - tree_w, body_h);
+        let mut ed = Rect::new(a.x + tree_w, a.y, a.width - tree_w, top_h);
+        if self.bufs.len() > 1 && ed.height > 1 {
+            self.hit.tabs = Rect::new(ed.x, ed.y, ed.width, 1);
+            self.draw_tabs(f, self.hit.tabs);
+            ed.y += 1;
+            ed.height -= 1;
+        }
         self.draw_editor(f, ed);
+        self.draw_output(f, Rect::new(a.x, a.y + top_h, a.width, out_h));
         f.render_widget(
             Paragraph::new(self.status_line(a.width)),
             Rect::new(a.x, a.y + body_h, a.width, 1),
@@ -48,7 +68,8 @@ impl App {
                 let c = t.chars().count() as u16;
                 (t, Some(c))
             }
-            Some(Overlay::Picker(_) | Overlay::Peek(_)) => (String::new(), None),
+            Some(Overlay::Picker(_) | Overlay::Peek(_) | Overlay::Help(_)) => (String::new(), None),
+            Some(Overlay::Replace(r)) => r.bar(),
             None if self.vim.bar.is_some() => {
                 let b = self
                     .vim
@@ -68,6 +89,64 @@ impl App {
         }
         self.draw_picker(f);
         self.draw_peek(f);
+        self.draw_replace(f, Rect::new(a.x, a.y, a.width, body_h));
+        self.draw_help(f, Rect::new(a.x, a.y, a.width, body_h));
+    }
+
+    /// Buffer tabs that fit in `width`, always including the current one.
+    pub(super) fn tabs(&self, width: u16) -> Vec<Tab> {
+        let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned());
+        let labels: Vec<String> = self
+            .bufs
+            .iter()
+            .map(|b| {
+                let n = name(&b.path);
+                let twice = self.bufs.iter().filter(|o| name(&o.path) == n).count() > 1;
+                let parent = b.path.parent().and_then(name).filter(|_| twice);
+                let dir = parent.map_or_else(String::new, |p| p + "/");
+                let dirty = if b.dirty() { " +" } else { "" };
+                format!(" {dir}{}{dirty} ", n.unwrap_or_default())
+            })
+            .collect();
+        let w: Vec<usize> = labels
+            .iter()
+            .map(|l| Span::raw(l.as_str()).width())
+            .collect();
+        let cur = self.cur.min(w.len().saturating_sub(1));
+        let mut first = 0;
+        while first < cur && w[first..=cur].iter().sum::<usize>() > width as usize {
+            first += 1;
+        }
+        let mut x = 0;
+        let mut out = Vec::new();
+        for (buf, label) in labels.into_iter().enumerate().skip(first) {
+            if x >= width {
+                break;
+            }
+            let tw = (w[buf] as u16).min(width - x);
+            out.push(Tab {
+                x,
+                width: tw,
+                buf,
+                label,
+            });
+            x += tw;
+        }
+        out
+    }
+
+    fn draw_tabs(&self, f: &mut Frame, r: Rect) {
+        for t in self.tabs(r.width) {
+            let st = if t.buf == self.cur {
+                self.styles.status
+            } else {
+                self.styles.muted
+            };
+            f.render_widget(
+                Paragraph::new(Span::styled(t.label, st)),
+                Rect::new(r.x + t.x, r.y, t.width, 1),
+            );
+        }
     }
 
     fn draw_tree(&mut self, f: &mut Frame, r: Rect) {
@@ -140,9 +219,11 @@ impl App {
     fn draw_editor(&mut self, f: &mut Frame, r: Rect) {
         let st = self.styles;
         let now = self.now();
-        let focused = self.focus == Focus::Editor;
+        let focused = self.focus == Focus::Editor && !self.output_focused();
+        if self.bufs.get(self.cur).is_none() {
+            return self.draw_start(f, r);
+        }
         let Some(b) = self.bufs.get_mut(self.cur) else {
-            f.render_widget(Paragraph::new(Span::styled("  no file open", st.muted)), r);
             return;
         };
         let digits = b.editor.buffer().line_count().to_string().len().max(3);
@@ -154,6 +235,8 @@ impl App {
         let Some(b) = self.bufs.get_mut(self.cur) else {
             return;
         };
+        self.hit.editor = r;
+        self.hit.text_x = r.x + gutter;
         let frame = b.editor.frame();
         let caret = frame
             .rows
@@ -267,11 +350,15 @@ impl App {
                 x.min(r.right().saturating_sub(1)),
                 r.y + i as u16,
             ));
+            self.draw_completion(f, r, x.min(r.right().saturating_sub(1)), r.y + i as u16);
         }
     }
 
     /// Mode label for the status line (editor modes override).
     fn mode_label(&self) -> &'static str {
+        if self.output_focused() {
+            return "OUTPUT";
+        }
         match self.focus {
             Focus::Tree => "TREE",
             Focus::Editor => match self.vim.mode {

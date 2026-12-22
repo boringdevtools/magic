@@ -14,6 +14,10 @@ cascivo-tui = "0.2"
 palette-edit = { path = "../palette-edit" }
 ratatui = "0.30"
 regex = "1.13.2"
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
 
 [dev-dependencies]
 tempfile = "3"

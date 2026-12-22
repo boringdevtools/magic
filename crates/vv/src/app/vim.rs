@@ -62,6 +62,13 @@ impl App {
         }
     }
 
+    /// The keys go elsewhere: end insert mode like Esc does.
+    pub(super) fn leave_insert(&mut self) {
+        if self.vim.mode == Mode::Insert {
+            self.insert_key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        }
+    }
+
     pub(super) fn bar_paste(&mut self, s: &str) {
         let Some(bar) = &mut self.vim.bar else { return };
         bar.text.push_str(s);
@@ -172,9 +179,14 @@ impl App {
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         if let Some(p) = self.vim.pending.take() {
             match (p, k.code) {
-                ('g', KeyCode::Char('g')) => self.goto(0, 0),
                 (']', KeyCode::Char('c')) => self.hunk_jump(true),
                 ('[', KeyCode::Char('c')) => self.hunk_jump(false),
+                ('g', KeyCode::Char('g')) => {
+                    self.record_jump();
+                    self.goto(0, 0);
+                }
+                ('g', KeyCode::Char('d')) => self.goto_definition(),
+                ('g', KeyCode::Char('r')) => self.references(),
                 ('d', KeyCode::Char('d')) => self.dd(),
                 ('y', KeyCode::Char('y')) => self.yank_line(),
                 _ => {}
@@ -189,7 +201,11 @@ impl App {
                     self.ed(Cmd::Redo);
                 }
             }
+            KeyCode::Char('o') if ctrl => self.jump(false),
+            KeyCode::Char('i') if ctrl => self.jump(true),
             _ if ctrl => {}
+            KeyCode::Char('H') => self.cycle_buffer(false),
+            KeyCode::Char('L') => self.cycle_buffer(true),
             KeyCode::Esc => {
                 self.ed(Cmd::Find(FindCmd::Close));
             }
@@ -210,6 +226,7 @@ impl App {
                 self.goto(a, b);
             }
             KeyCode::Char('G') => {
+                self.record_jump();
                 let last = self.last_line();
                 self.goto(last, 0);
             }
@@ -298,7 +315,9 @@ impl App {
                 self.goto(l, c.saturating_sub(1));
             }
             KeyCode::Char(ch) => {
-                self.ed(Cmd::Insert(ch.to_string()));
+                if !self.auto_pair(ch) {
+                    self.ed(Cmd::Insert(ch.to_string()));
+                }
             }
             KeyCode::Tab => {
                 self.ed(Cmd::Insert("\t".into()));
@@ -307,7 +326,9 @@ impl App {
                 self.ed(Cmd::Newline);
             }
             KeyCode::Backspace => {
-                self.ed(Cmd::Backspace);
+                if !self.auto_unpair() {
+                    self.ed(Cmd::Backspace);
+                }
             }
             KeyCode::Delete => {
                 self.ed(Cmd::Delete);
@@ -607,18 +628,21 @@ impl App {
     /// Run one `:` command line (without the colon).
     pub fn exec_command(&mut self, line: &str) {
         let line = line.trim();
+        if let Some(cmd) = line.strip_prefix('!') {
+            return self.run_shell(cmd);
+        }
         let (name, arg) = line
             .split_once(char::is_whitespace)
             .map_or((line, ""), |(a, b)| (a, b.trim()));
         match name {
             "" => {}
-            "w" => self.save(),
-            "w!" => self.write_buf(true),
+            "w" | "w!" => {
+                self.save(name == "w!");
+            }
             "q" => self.cmd_quit(false),
             "q!" => self.cmd_quit(true),
-            "wq" | "x" => {
-                self.save();
-                if self.current().is_none_or(|b| !b.dirty()) {
+            "wq" | "x" | "wq!" | "x!" => {
+                if self.save(name.ends_with('!')) && self.current().is_none_or(|b| !b.dirty()) {
                     self.cmd_quit(false);
                 }
             }
@@ -634,13 +658,15 @@ impl App {
 
     fn cmd_quit(&mut self, force: bool) {
         if !force && self.current().is_some_and(|b| b.dirty()) {
-            self.msg = "unsaved changes, :q! to discard".into();
-        } else if self.bufs.len() > 1 {
+            return self.msg = "unsaved changes, :q! to discard".into();
+        }
+        self.session_store();
+        if self.bufs.len() > 1 {
             self.bufs.remove(self.cur);
             self.cur = self.cur.min(self.bufs.len() - 1);
             self.reset_modal();
         } else {
-            self.quit = true;
+            self.shutdown();
         }
     }
 }

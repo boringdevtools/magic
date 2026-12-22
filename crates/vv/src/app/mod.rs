@@ -4,17 +4,25 @@
 //! `editor_key` (vim modes), `leader` (Space chords), `Buf::save`.
 
 mod buf;
+mod complete;
 mod git;
+mod help;
 mod linediff;
 mod panel;
 mod picker;
 mod prompt;
+mod replace;
+mod run;
+mod session;
 mod style;
+mod symbols;
 mod view;
 mod vim;
 
 pub use buf::Buf;
+pub use help::Help;
 pub use linediff::Hunk;
+pub(crate) use session::default_dir;
 pub use style::Styles;
 pub use vim::Mode;
 
@@ -44,6 +52,8 @@ pub enum Overlay {
     Picker(Box<picker::Picker>),
     /// The `Space h` hunk popup.
     Peek(git::Peek),
+    Help(Help),
+    Replace(Box<replace::Replace>),
 }
 
 pub struct App {
@@ -55,6 +65,8 @@ pub struct App {
     pub focus: Focus,
     pub bufs: Vec<Buf>,
     pub cur: usize,
+    /// Recently used files, most recent first (start screen).
+    pub recent: Vec<PathBuf>,
     pub msg: String,
     pub quit: bool,
     pub overlay: Option<Overlay>,
@@ -65,6 +77,17 @@ pub struct App {
     git: git::GitState,
     panel: Option<panel::Panel>,
     quit_armed: bool,
+    /// Buffer and revision that a second `Space x` discards.
+    close_armed: Option<(PathBuf, u64)>,
+    jumps: symbols::Jumps,
+    run: run::Run,
+    apply: Option<replace::Apply>,
+    completion: Option<complete::Completion>,
+    pending_def: Option<symbols::Pending>,
+    /// Session directory; None = nothing is loaded or saved.
+    session: Option<PathBuf>,
+    pub(crate) hit: session::Hit,
+    last_disk: u64,
     clock: Box<dyn FnMut() -> u64>,
 }
 
@@ -100,6 +123,7 @@ impl App {
             focus: Focus::Tree,
             bufs: Vec::new(),
             cur: 0,
+            recent: Vec::new(),
             msg: String::new(),
             quit: false,
             overlay: None,
@@ -107,6 +131,15 @@ impl App {
             leader: false,
             vim: vim::Vim::default(),
             quit_armed: false,
+            close_armed: None,
+            jumps: symbols::Jumps::default(),
+            run: run::Run::default(),
+            apply: None,
+            completion: None,
+            pending_def: None,
+            session: None,
+            hit: session::Hit::default(),
+            last_disk: 0,
             clock,
         };
         if let Some(f) = file {
@@ -146,6 +179,7 @@ impl App {
                     self.bufs.push(b);
                     self.cur = self.bufs.len() - 1;
                     self.reset_modal();
+                    self.session_restore();
                     if let Some(n) = note {
                         self.msg = n;
                     }
@@ -169,8 +203,19 @@ impl App {
         if self.panel_shown() {
             return self.panel_key(k);
         }
+        let close_chord =
+            k.code == KeyCode::Char(' ') || (self.leader && k.code == KeyCode::Char('x'));
+        if !close_chord {
+            self.close_armed = None;
+        }
         if self.overlay.is_some() {
             return self.overlay_key(k);
+        }
+        if self.complete_key(k) || self.output_key(k) {
+            return;
+        }
+        if k.code == KeyCode::F(1) {
+            return self.open_help();
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let capt = self.captures_tab();
@@ -187,12 +232,20 @@ impl App {
             }
             (KeyCode::Char('s'), true) => {
                 self.leader = false;
-                return self.save();
+                self.save(false);
+                return;
             }
             (KeyCode::Char('h'), true) if !capt => return self.set_focus(Focus::Tree),
             (KeyCode::Char('l'), true) if !capt => return self.set_focus(Focus::Editor),
             // Tab is global for now; editor modes may take it over in insert mode.
             (KeyCode::Tab, _) if !capt => {
+                if self.can_jump_forward() {
+                    return self.jump(true);
+                }
+                let pane_next = self.focus == Focus::Editor || self.bufs.is_empty();
+                if pane_next && self.output_open() {
+                    return self.output_focus(true);
+                }
                 let f = if self.focus == Focus::Tree {
                     Focus::Editor
                 } else {
@@ -229,8 +282,10 @@ impl App {
                 }
             }
             Some(Overlay::Picker(_)) => self.picker_paste(&line),
+            Some(Overlay::Help(_)) => {}
+            Some(Overlay::Replace(_)) => self.replace_paste(&line),
             None => {
-                if self.focus != Focus::Editor || self.bufs.is_empty() {
+                if self.focus != Focus::Editor || self.bufs.is_empty() || self.output_focused() {
                     return;
                 }
                 if self.vim.bar.is_some() {
@@ -257,35 +312,47 @@ impl App {
 
     fn try_quit(&mut self, armed: bool) {
         if armed || !self.bufs.iter().any(Buf::dirty) {
-            self.quit = true;
+            self.shutdown();
         } else {
             self.msg = "unsaved changes: press again to quit".into();
             self.quit_armed = true;
         }
     }
 
-    fn save(&mut self) {
-        self.write_buf(false);
+    /// Finish what must not be cut off, save the session and quit. A job dies with the app.
+    pub fn shutdown(&mut self) {
+        self.finish_apply();
+        self.session_store();
+        self.quit = true;
     }
 
-    /// Save the current buffer; `force` (`:w!`) overwrites a file git changed meanwhile.
-    pub(crate) fn write_buf(&mut self, force: bool) {
+    /// Save the current buffer; `force` overwrites a file changed on disk. False = failed.
+    fn save(&mut self, force: bool) -> bool {
         if self.git_mutating() {
             self.msg = "git is running".into();
-            return;
+            return false;
         }
-        let Some(b) = self.current_mut() else { return };
+        let Some(b) = self.current_mut() else {
+            return true;
+        };
+        let mut ok = true;
         self.msg = if b.read_only {
             "read-only".into()
         } else if b.stale && !force {
+            ok = false;
             "changed on disk, :w! to overwrite".into()
         } else {
-            match b.save() {
+            match if force { b.overwrite() } else { b.save() } {
                 Ok(()) => format!("saved {}", b.path.display()),
-                Err(e) => format!("save failed: {e}"),
+                Err(e) => {
+                    ok = false;
+                    format!("save failed: {e}")
+                }
             }
         };
         self.git.refresh();
+        self.session_store();
+        ok
     }
 
     /// Overlay keys: Esc closes, Enter closes (submit hook), text edits the prompt.
@@ -297,8 +364,11 @@ impl App {
         if self.picker_key(k) {
             return;
         }
-        if matches!(self.overlay, Some(Overlay::Prompt(_))) {
-            self.prompt_key(k);
+        match self.overlay {
+            Some(Overlay::Prompt(_)) => self.prompt_key(k),
+            Some(Overlay::Help(_)) => self.help_key(k),
+            Some(Overlay::Replace(_)) => self.replace_key(k),
+            _ => {}
         }
     }
 
@@ -319,6 +389,12 @@ impl App {
             'h' if self.focus == Focus::Editor => self.peek_hunk(),
             'u' if self.focus == Focus::Editor => self.revert_hunk(),
             'B' if self.focus == Focus::Editor => self.blame_line(),
+            'x' => self.close_buffer(),
+            's' => self.file_symbols_picker(),
+            'S' => self.project_symbols_picker(),
+            '?' => self.open_help(),
+            'R' => self.open_replace(),
+            'r' => self.open_run(),
             _ => {}
         }
     }
@@ -378,6 +454,16 @@ impl App {
                 self.msg = format!("hidden files {}", if on { "shown" } else { "hidden" });
             }
             KeyCode::Char(' ') => self.leader = true,
+            KeyCode::Char('?') => self.open_help(),
+            KeyCode::Char(c @ '1'..='9') if self.bufs.is_empty() => {
+                // Start screen: open a recent file.
+                if let Some(p) = self.recent.get(c as usize - '1' as usize).cloned() {
+                    self.open_file(&p);
+                    if !self.bufs.is_empty() {
+                        self.focus = Focus::Editor;
+                    }
+                }
+            }
             KeyCode::Char('q') => self.try_quit(quit_armed),
             KeyCode::Char(c @ ('a' | 'r' | 'd' | 'c')) => {
                 self.fileop_key(c);
