@@ -39,6 +39,8 @@ fn command(dir: &Path, args: &[&str]) -> Command {
         .env("GIT_EDITOR", "true")
         .env("GIT_SEQUENCE_EDITOR", "true")
         .env("LC_ALL", "C")
+        // Paths are file names, never globs or pathspec magic.
+        .env("GIT_LITERAL_PATHSPECS", "1")
         .stdin(Stdio::null());
     c
 }
@@ -660,6 +662,22 @@ mod tests {
         assert!(r.join("del.txt").exists() && r.join("ren.txt").exists());
         assert!(!r.join("new.rs").exists() && !r.join("ren2.txt").exists());
         assert!(!r.join("u.txt").exists());
+    }
+
+    #[test]
+    fn discard_takes_paths_literally() {
+        let Some(e) = setup() else { return };
+        let r = &e.a.root;
+        fs::write(r.join("*"), "v1\n").unwrap();
+        commit_all(r, "star");
+        fs::write(r.join("*"), "v2\n").unwrap();
+        let stale = find(&e.a, "*");
+        // The file leaves the repo behind the status' back: `*` must not glob.
+        git(r, &["--literal-pathspecs", "rm", "-q", "-f", "--", "*"]);
+        git(r, &["commit", "-q", "-m", "gone"]);
+        fs::write(r.join("base.txt"), "x\n").unwrap();
+        let _ = e.a.discard(&stale);
+        assert_eq!(read(&e.a, "base.txt"), "x\n");
     }
 
     #[test]
