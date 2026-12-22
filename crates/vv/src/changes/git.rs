@@ -33,7 +33,9 @@ fn msg(o: &Out) -> String {
 
 fn command(dir: &Path, args: &[&str]) -> Command {
     let mut c = Command::new("git");
-    c.args(args)
+    // A repo's config must not make a mere status run a program.
+    c.args(["-c", "core.fsmonitor=false"])
+        .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_EDITOR", "true")
@@ -321,6 +323,7 @@ impl Repo for Git {
             "-L",
             &range,
             "--porcelain",
+            "--no-textconv",
             "--contents",
             "-",
             "--",
@@ -820,6 +823,22 @@ mod tests {
     fn staged(g: &Git) -> (Vec<String>, Vec<String>) {
         let s = g.status().unwrap();
         (s.staged, s.partial)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn status_runs_no_fsmonitor_program() {
+        use std::os::unix::fs::PermissionsExt;
+        let Some(e) = setup() else { return };
+        let r = &e.a.root;
+        let marker = r.join(".git/ran");
+        let hook = r.join(".git/fsmonitor.sh");
+        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        git(r, &["config", "core.fsmonitor", hook.to_str().unwrap()]);
+        let _ = fs::remove_file(&marker);
+        e.a.status().unwrap();
+        assert!(!marker.exists());
     }
 
     #[test]
