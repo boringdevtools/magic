@@ -613,6 +613,7 @@ impl App {
         match name {
             "" => {}
             "w" => self.save(),
+            "w!" => self.write_buf(true),
             "q" => self.cmd_quit(false),
             "q!" => self.cmd_quit(true),
             "wq" | "x" => {

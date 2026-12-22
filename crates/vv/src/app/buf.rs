@@ -24,6 +24,8 @@ pub struct Buf {
     pub(super) git: BufGit,
     /// `stamp` of the file as this buffer last read or wrote it.
     pub(super) disk: Option<u64>,
+    /// A git operation changed the file under unsaved work: saving needs `:w!`.
+    pub(super) stale: bool,
 }
 
 fn pick_lang(path: &Path, first_line: &str, ok: bool) -> Option<hl::Lang> {
@@ -80,6 +82,7 @@ impl Buf {
             lang_ok,
             git: BufGit::default(),
             disk: stamp(path),
+            stale: false,
         };
         Ok((buf, note.map(|n| format!("read-only: {n}"))))
     }
@@ -187,6 +190,7 @@ impl Buf {
         }
         self.editor.mark_saved();
         self.disk = stamp(&self.path);
+        self.stale = false;
         Ok(())
     }
 }

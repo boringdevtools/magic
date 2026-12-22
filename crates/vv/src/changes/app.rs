@@ -89,8 +89,11 @@ impl App {
         let Some(st) = self.set_err(repo.status()) else {
             return false;
         };
-        if self.mode == Mode::Conflict && st.op.is_none() {
-            self.mode = Mode::Normal;
+        let conflicted = st.changes.iter().any(|c| c.kind == Kind::Conflicted);
+        match self.mode {
+            Mode::Conflict if st.op.is_none() && !conflicted => self.mode = Mode::Normal,
+            Mode::Normal if st.op.is_some() || conflicted => self.mode = Mode::Conflict,
+            _ => {}
         }
         self.list = if self.mode == Mode::Conflict {
             st.changes
@@ -131,6 +134,19 @@ impl App {
 
     fn clamp_scroll(&mut self) {
         self.scroll = self.scroll.min(self.diff.lines().count().saturating_sub(1));
+    }
+
+    /// Would this key make git write (worktree, index or refs)?
+    pub fn mutates(&self, k: KeyEvent) -> bool {
+        match self.mode {
+            Mode::Confirm(_) => k.code == KeyCode::Char('y'),
+            Mode::Commit(_) => k.code == KeyCode::Enter,
+            Mode::Normal | Mode::Conflict => {
+                !k.modifiers.contains(KeyModifiers::CONTROL)
+                    && matches!(k.code, KeyCode::Char(c) if " sfpmtaCA".contains(c))
+            }
+            Mode::Log | Mode::Help => false,
+        }
     }
 
     pub fn key(&mut self, k: KeyEvent, repo: &dyn Repo) {
@@ -340,6 +356,14 @@ impl App {
     }
 
     fn conflict_key(&mut self, ch: char, repo: &dyn Repo) {
+        self.resolve_key(ch, repo);
+        // The last file of an autostash pop: nothing to continue.
+        if matches!(ch, 'm' | 't' | 'a') && self.mode == Mode::Normal {
+            self.msg = "resolved: commit with c".into();
+        }
+    }
+
+    fn resolve_key(&mut self, ch: char, repo: &dyn Repo) {
         let path = self.selected().map(|c| c.path.clone());
         match (ch, path) {
             ('m' | 't', Some(p)) => {
@@ -532,7 +556,6 @@ mod tests {
             ch("b", Kind::Modified),
             ch("c", Kind::Modified),
             ch("u", Kind::Untracked),
-            ch("x", Kind::Conflicted),
         ]);
         {
             let mut s = f.st.borrow_mut();
@@ -546,9 +569,6 @@ mod tests {
             a.key(k('j'), &f);
         }
         assert_eq!(f.calls(), ["stage a", "unstage b", "stage c", "stage u"]);
-        a.key(k(' '), &f);
-        assert!(a.msg.contains("resolve") && f.calls().len() == 4);
-        a.key(k('k'), &f);
         a.key(kc(KeyCode::Tab), &f);
         a.key(k(' '), &f);
         assert_eq!((a.scroll, f.calls().len()), (2, 4));
@@ -790,6 +810,25 @@ mod tests {
         assert_eq!(a.need_editor.take().as_deref(), Some("x"));
     }
 
+    /// What git leaves after a finished or aborted operation.
+    fn clear(f: &Fake) {
+        let mut s = f.st.borrow_mut();
+        s.op = None;
+        s.changes.retain(|c| c.kind != Kind::Conflicted);
+    }
+
+    #[test]
+    fn refresh_enters_and_leaves_conflict_mode() {
+        let f = two();
+        f.st.borrow_mut().op = Some(Op::Merge);
+        let mut a = App::new();
+        a.refresh(&f);
+        assert_eq!(a.mode, Mode::Conflict);
+        clear(&f);
+        a.refresh(&f);
+        assert_eq!(a.mode, Mode::Normal);
+    }
+
     #[test]
     fn continue_and_abort() {
         let (mut f, mut a) = conflicted();
@@ -797,12 +836,12 @@ mod tests {
         a.key(k('C'), &f);
         assert_eq!(a.mode, Mode::Conflict);
         f.cont = Ok(Sync::Clean);
-        f.st.borrow_mut().op = None;
+        clear(&f);
         a.key(k('C'), &f);
         assert_eq!(a.mode, Mode::Normal);
         assert!(a.msg.contains("press p"));
         let (f, mut a) = conflicted();
-        f.st.borrow_mut().op = None;
+        clear(&f);
         a.key(k('A'), &f);
         assert_eq!(f.calls(), ["abort"]);
         assert_eq!(a.mode, Mode::Normal);

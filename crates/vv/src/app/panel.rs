@@ -6,7 +6,7 @@
 use super::buf::stamp;
 use super::{App, Buf, Focus};
 use crate::changes::app::{App as Changes, Mode};
-use crate::changes::git::Git;
+use crate::changes::git::{Git, batch_ssh_on_this_thread};
 use crate::changes::repo::Status;
 use crate::changes::view;
 use ratatui::Frame;
@@ -43,6 +43,8 @@ struct InFlight {
     /// Which opening of the panel asked; a late `q` or edit must not hit a newer one.
     opening: u64,
     refresh: bool,
+    /// Git may be writing files, the index or refs.
+    mutating: bool,
 }
 
 pub(crate) struct Panel {
@@ -63,6 +65,7 @@ pub(crate) struct Panel {
 }
 
 fn work(git: Git, jobs: Receiver<Job>, done: Sender<Done>) {
+    batch_ssh_on_this_thread(&git.root);
     let mut app = Changes::new();
     for job in jobs {
         let t0 = Instant::now();
@@ -134,11 +137,13 @@ impl Panel {
             }
         };
         let refresh = matches!(job, Job::Open | Job::Refresh);
+        let mutating = matches!(&job, Job::Key(k) if self.view.mutates(*k));
         if self.jobs.send(job).is_ok() {
             self.busy = Some(InFlight {
                 since: Instant::now(),
                 opening: self.opening,
                 refresh,
+                mutating,
             });
         }
     }
@@ -161,6 +166,25 @@ impl App {
         self.panel.as_ref().is_some_and(|p| p.busy.is_some())
     }
 
+    /// True while the running job may be writing.
+    pub(super) fn git_mutating(&self) -> bool {
+        let busy = self.panel.as_ref().and_then(|p| p.busy.as_ref());
+        busy.is_some_and(|b| b.mutating)
+    }
+
+    /// Block until a writing git job ends (exiting would cut its pipes half way);
+    /// `notice` runs first if there is anything to wait for.
+    pub fn wait_git(&mut self, notice: impl FnOnce()) {
+        if !self.git_mutating() {
+            return;
+        }
+        notice();
+        while self.git_mutating() {
+            std::thread::sleep(Duration::from_millis(20));
+            self.panel_tick();
+        }
+    }
+
     /// `Space g`.
     pub(super) fn open_panel(&mut self) {
         if self.panel.is_none() {
@@ -181,7 +205,10 @@ impl App {
         p.open = false;
         p.reopen = false;
         p.queue.clear();
-        self.sync_disk();
+        // A running job may be half way through the files: its answer reloads.
+        if p.busy.is_none() {
+            self.sync_disk();
+        }
         self.report_disk();
     }
 
@@ -245,8 +272,11 @@ impl App {
         let edit = p.view.need_editor.take().map(|f| p.root.join(f));
         let quit = std::mem::take(&mut p.view.quit);
         let current = p.open && job.opening == p.opening;
-        p.pump();
+        // Before the next job starts writing.
         self.sync_disk();
+        if let Some(p) = &mut self.panel {
+            p.pump();
+        }
         if current && (quit || edit.is_some()) {
             self.close_panel();
             if let Some(path) = edit {
@@ -273,15 +303,18 @@ impl App {
         for i in 0..self.bufs.len() {
             let b = &mut self.bufs[i];
             let now = stamp(&b.path);
-            if now == b.disk {
+            // A stale buffer whose edits were undone can follow the disk again.
+            if now == b.disk && !(b.stale && !b.dirty() && now.is_some()) {
                 continue;
             }
             let path = b.path.display().to_string();
             if now.is_none() {
                 b.disk = None;
+                b.stale = true;
                 notes.push(format!("deleted on disk: {path} (buffer kept)"));
             } else if b.dirty() {
                 b.disk = now;
+                b.stale = true;
                 notes.push(format!("changed on disk: {path} (unsaved buffer kept)"));
             } else {
                 match Buf::open(&b.path) {

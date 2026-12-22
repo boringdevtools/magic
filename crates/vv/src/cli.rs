@@ -52,7 +52,14 @@ fn tui(path: &std::path::Path) -> std::io::Result<()> {
     let mut app = App::new(path)
         .map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
     let mut term = ratatui::try_init()?;
-    let _guard = Restore;
+    let guard = Restore;
+    let ran = event_loop(&mut term, &mut app);
+    drop(guard);
+    app.wait_git(|| eprintln!("vv: waiting for git…"));
+    ran
+}
+
+fn event_loop(term: &mut ratatui::DefaultTerminal, app: &mut App) -> std::io::Result<()> {
     ratatui::crossterm::execute!(std::io::stdout(), EnableBracketedPaste, EnableFocusChange)?;
     while !app.quit {
         term.draw(|f| app.draw(f))?;

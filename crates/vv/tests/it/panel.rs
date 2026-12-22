@@ -333,3 +333,130 @@ fn closing_while_busy_lets_it_finish_and_reopens() {
     assert_eq!(git(d.path(), &["log", "-1", "--format=%s"]), "m");
     assert_eq!(read(&d, "a.txt"), "A\n");
 }
+
+#[test]
+fn autostash_conflict_can_be_resolved_without_an_operation() {
+    let Some(d) = repo(&[("a.txt", "a\n")]) else {
+        return;
+    };
+    let r = with_remote(&d);
+    r.theirs("a.txt", "theirs\n");
+    write(&d, "a.txt", "mine\n");
+    let mut a = open(&d, ".");
+    panel(&mut a);
+    press(&mut a, "s");
+    assert!(shown(&mut a).contains("m mine"), "{}", shown(&mut a));
+    press(&mut a, "C");
+    assert!(shown(&mut a).contains("commit with c"), "{}", shown(&mut a));
+    press(&mut a, "A");
+    assert!(shown(&mut a).contains("git stash"), "{}", shown(&mut a));
+    press(&mut a, "m");
+    assert_eq!(read(&d, "a.txt"), "mine\n");
+    assert!(!shown(&mut a).contains("m mine"), "{}", shown(&mut a));
+    assert!(shown(&mut a).contains("commit with c"), "{}", shown(&mut a));
+    assert_eq!(git(d.path(), &["status", "--porcelain"]), "M a.txt");
+    assert_eq!(git(d.path(), &["diff", "--cached", "--name-only"]), "");
+}
+
+#[test]
+fn opening_on_an_existing_merge_conflict_enters_conflict_mode() {
+    let Some(d) = repo(&[("a.txt", "a\n")]) else {
+        return;
+    };
+    identity(d.path());
+    git(d.path(), &["checkout", "-q", "-b", "other"]);
+    write(&d, "a.txt", "other\n");
+    git(d.path(), &["commit", "-q", "-am", "other"]);
+    git(d.path(), &["checkout", "-q", "main"]);
+    write(&d, "a.txt", "main\n");
+    git(d.path(), &["commit", "-q", "-am", "main"]);
+    let o = std::process::Command::new("git")
+        .args(["merge", "other"])
+        .current_dir(d.path())
+        .output()
+        .unwrap();
+    assert!(!o.status.success());
+    let mut a = open(&d, ".");
+    panel(&mut a);
+    assert!(shown(&mut a).contains("m mine"), "{}", shown(&mut a));
+}
+
+#[test]
+fn a_stale_dirty_buffer_needs_w_bang() {
+    let Some(d) = repo(&[("a.txt", "one\n")]) else {
+        return;
+    };
+    write(&d, "a.txt", "two\n");
+    let mut a = open(&d, "a.txt");
+    typ(&mut a, "ix");
+    key(&mut a, KeyCode::Esc);
+    panel(&mut a);
+    press(&mut a, "dyq");
+    ctrl(&mut a, 's');
+    assert_eq!(a.msg, "changed on disk, :w! to overwrite");
+    typ(&mut a, ":w");
+    key(&mut a, KeyCode::Enter);
+    assert_eq!(a.msg, "changed on disk, :w! to overwrite");
+    assert_eq!(read(&d, "a.txt"), "one\n");
+    typ(&mut a, ":w!");
+    key(&mut a, KeyCode::Enter);
+    assert_eq!(read(&d, "a.txt"), "xtwo\n");
+    typ(&mut a, "iy");
+    ctrl(&mut a, 's');
+    assert!(a.msg.starts_with("saved "), "{}", a.msg);
+}
+
+#[cfg(unix)]
+fn hook(d: &TempDir, body: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    write(d, ".git/hooks/pre-commit", body);
+    let p = d.path().join(".git/hooks/pre-commit");
+    fs::set_permissions(p, fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn no_reload_and_no_save_while_git_runs() {
+    let Some(d) = repo(&[("a.txt", "a\n"), ("b.txt", "b\n")]) else {
+        return;
+    };
+    identity(d.path());
+    hook(&d, "#!/bin/sh\necho hooked > b.txt\nsleep 1.5\n");
+    write(&d, "a.txt", "A\n");
+    let mut a = open(&d, "b.txt");
+    panel(&mut a);
+    press(&mut a, "cm");
+    key(&mut a, KeyCode::Enter);
+    run_for(&mut a, 600);
+    key(&mut a, KeyCode::Char('q'));
+    assert!(!panel_open(&mut a));
+    assert_eq!(text(&a), "b\n", "reloaded while git was running");
+    ctrl(&mut a, 's');
+    assert_eq!(a.msg, "git is running");
+    settle(&mut a);
+    assert_eq!(text(&a), "hooked\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn quitting_waits_for_a_running_git_job() {
+    let Some(d) = repo(&[("a.txt", "a\n")]) else {
+        return;
+    };
+    identity(d.path());
+    slow_commit_hook(&d);
+    write(&d, "a.txt", "A\n");
+    let mut a = open(&d, ".");
+    panel(&mut a);
+    press(&mut a, "cm");
+    key(&mut a, KeyCode::Enter);
+    run_for(&mut a, 500);
+    key(&mut a, KeyCode::Char('q'));
+    key(&mut a, KeyCode::Char('q'));
+    assert!(a.quit);
+    let mut said = false;
+    a.wait_git(|| said = true);
+    assert!(said);
+    assert_eq!(git(d.path(), &["log", "-1", "--format=%s"]), "m");
+    a.wait_git(|| panic!("nothing left to wait for"));
+}

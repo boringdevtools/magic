@@ -66,11 +66,18 @@ pub fn parse_status(raw: &[u8]) -> Status {
             let from = fields.next().unwrap_or("").to_string();
             let mut it = r.splitn(9, ' ');
             let xy = it.next().unwrap_or("");
-            if let Some(path) = it.nth(7) {
+            let score = it.nth(6).unwrap_or("");
+            if let Some(path) = it.next() {
                 index_state(&mut st, xy, path);
+                // A copy leaves its source alone: for us the path is just new.
+                let kind = if score.starts_with('C') {
+                    Kind::Added
+                } else {
+                    Kind::Renamed { from }
+                };
                 st.changes.push(Change {
                     path: path.to_string(),
-                    kind: Kind::Renamed { from },
+                    kind,
                 });
             }
         } else if let Some(r) = f.strip_prefix("u ") {

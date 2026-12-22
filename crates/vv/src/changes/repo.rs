@@ -65,7 +65,7 @@ pub enum Push {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Sync {
     Clean,
-    /// Paths with conflicts; an op (rebase/merge) is in progress.
+    /// Paths with conflicts; from a rebase/merge, or (no op) an autostash pop.
     Conflicts(Vec<String>),
 }
 

@@ -265,9 +265,20 @@ impl App {
     }
 
     fn save(&mut self) {
+        self.write_buf(false);
+    }
+
+    /// Save the current buffer; `force` (`:w!`) overwrites a file git changed meanwhile.
+    pub(crate) fn write_buf(&mut self, force: bool) {
+        if self.git_mutating() {
+            self.msg = "git is running".into();
+            return;
+        }
         let Some(b) = self.current_mut() else { return };
         self.msg = if b.read_only {
             "read-only".into()
+        } else if b.stale && !force {
+            "changed on disk, :w! to overwrite".into()
         } else {
             match b.save() {
                 Ok(()) => format!("saved {}", b.path.display()),
