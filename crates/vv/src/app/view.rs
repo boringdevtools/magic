@@ -200,11 +200,18 @@ impl App {
             };
             let name = clip(&format!("{mark}{}", row.name), tw.saturating_sub(used));
             let pad = tw.saturating_sub(used + Span::raw(name.as_str()).width());
-            // The selected row keeps one set of colours (contrast).
-            let color = |c: Style| if selected { base } else { c };
+            // The selection is a subtle background, so git colours stay; other names take
+            // its colours (contrast).
+            let color = |c: Style| match selected {
+                false => c,
+                true if c.fg.is_none() || c.fg == base.bg => base,
+                true => base.patch(c),
+            };
             let name_style = match git {
+                _ if row.is_dir && selected => base,
                 _ if row.is_dir => st.dir,
-                Some((_, c)) => c,
+                Some((_, c)) => color(c),
+                None if selected => base,
                 None => st.fg,
             };
             let mut spans = vec![
@@ -214,7 +221,7 @@ impl App {
                     Span::raw(" ")
                 },
                 Span::styled(guides, base.patch(st.sep)),
-                Span::styled(name, color(name_style)),
+                Span::styled(name, name_style),
                 Span::styled(" ".repeat(pad), base),
             ];
             if let Some((c, style)) = git {

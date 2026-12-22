@@ -2,14 +2,17 @@
 //! A file is written only if it still has the bytes the preview was made from.
 
 use super::picker::clip;
+use super::popup::popup;
+use super::style::Styles;
 use super::vim::Mode;
 use super::{App, Buf, Overlay, buf};
 use crate::search::{self, WalkOpts};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use regex::Regex;
 use std::collections::HashSet;
 use std::fs;
@@ -38,6 +41,10 @@ struct Hit {
     line: usize,
     before: String,
     after: String,
+    /// Where the match starts in both snippets, and its length in each.
+    at: usize,
+    old_len: usize,
+    new_len: usize,
     on: bool,
 }
 
@@ -148,6 +155,9 @@ fn find(re: &Regex, with: &str, content: &str, room: usize) -> (Vec<Hit>, bool) 
                 line: n + 1,
                 before: snippet(&[dots, pre, m.as_str(), post]),
                 after: snippet(&[dots, pre, &new, post]),
+                at: dots.len() + pre.len(),
+                old_len: m.len(),
+                new_len: new.len(),
                 with: new,
                 on: true,
             });
@@ -560,14 +570,19 @@ impl App {
         let Some(Overlay::Replace(r)) = &mut self.overlay else {
             return;
         };
-        let width = body.width as usize;
+        let (title, hints) = match r.step {
+            Step::Pattern | Step::With(_) => return,
+            Step::Report(_) => ("Not written", "Enter/Esc close"),
+            Step::List(_) => ("Replace", "Space toggle  a all  Enter apply  Esc cancel"),
+        };
+        let area = popup(f, &st, body, title, hints);
+        let width = area.width as usize;
         let row = |t: String, style| Line::from(Span::styled(clip(&t, width), style));
         let mut lines = Vec::new();
         match &mut r.step {
-            Step::Pattern | Step::With(_) => return,
+            Step::Pattern | Step::With(_) => {}
             Step::Report(skipped) => {
-                lines.push(row(" Not written  (Enter/Esc close)".into(), st.status));
-                lines.extend(skipped.iter().map(|s| row(format!(" {s}"), st.fg)));
+                lines.extend(skipped.iter().map(|s| row(s.clone(), st.fg)));
             }
             Step::List(l) => {
                 let all = l.files.iter().flat_map(|f| &f.hits);
@@ -575,16 +590,12 @@ impl App {
                 let busy = if l.rx.is_some() { "  scanning…" } else { "" };
                 lines.push(row(
                     format!(
-                        " /{}/ -> {}   {} hits, {checked} checked{busy}",
+                        "/{}/ -> {}   {} hits, {checked} checked{busy}",
                         r.pattern,
                         r.with,
                         l.rows.len()
                     ),
-                    st.status,
-                ));
-                lines.push(row(
-                    " Space toggle  a all  Enter apply  Esc cancel".into(),
-                    st.muted,
+                    st.bold,
                 ));
                 let mut notes = Vec::new();
                 if l.capped {
@@ -597,32 +608,66 @@ impl App {
                     ));
                 }
                 if !notes.is_empty() {
-                    lines.push(row(format!(" {}", notes.join("; ")), st.bold));
+                    lines.push(row(notes.join("; "), st.warn));
                 }
-                l.page = (body.height as usize).saturating_sub(lines.len());
+                l.page = (area.height as usize).saturating_sub(lines.len());
                 let start = l.sel.saturating_sub(l.page.saturating_sub(1));
                 for (i, &(fi, hi)) in l.rows.iter().enumerate().skip(start).take(l.page) {
                     let file = &l.files[fi];
-                    let h = &file.hits[hi];
                     let p = file.path.strip_prefix(root).unwrap_or(&file.path);
-                    let head = format!(
-                        "{}[{}] {}:{}  ",
-                        if i == l.sel { '>' } else { ' ' },
-                        if h.on { 'x' } else { ' ' },
-                        p.display(),
-                        h.line
-                    );
-                    let half = width.saturating_sub(head.chars().count() + 4) / 2;
-                    let t = format!(
-                        "{head}{} -> {}",
-                        clip(&h.before, half),
-                        clip(&h.after, half)
-                    );
-                    lines.push(row(t, if i == l.sel { st.sel } else { st.fg }));
+                    lines.push(hit_line(&st, p, &file.hits[hi], i == l.sel, width));
                 }
             }
         }
-        f.render_widget(Clear, body);
-        f.render_widget(Paragraph::new(lines), body);
+        f.render_widget(Paragraph::new(lines), area);
     }
+}
+
+/// `▌[x] dir/name:line  before -> after`, the match tinted as removed and added.
+fn hit_line(st: &Styles, path: &Path, h: &Hit, selected: bool, width: usize) -> Line<'static> {
+    let base = if selected { st.sel } else { Style::new() };
+    // Muted text may be unreadable on the selection.
+    let muted = if selected { base } else { st.muted };
+    let name = path
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+    let mut dir = path.display().to_string();
+    dir.truncate(dir.len().saturating_sub(name.len()));
+    let check = match h.on {
+        true if selected => ("[x] ", base),
+        true => ("[x] ", st.ok),
+        false => ("[ ] ", muted),
+    };
+    let mut spans = vec![
+        if selected {
+            Span::styled("▌", base.patch(st.bar))
+        } else {
+            Span::raw(" ")
+        },
+        Span::styled(check.0, check.1),
+        Span::styled(clip(&dir, width), muted),
+        Span::styled(clip(&format!("{name}:{}", h.line), width), base),
+        Span::styled("  ", base),
+    ];
+    let used: usize = spans.iter().map(Span::width).sum();
+    let half = width.saturating_sub(used + 4) / 2;
+    // Without tints (16 colours) the text itself takes the state colour.
+    let tint = |bg: Style, fg: Style| base.patch(if bg.bg.is_some() { bg } else { fg });
+    let mut side = |text: &str, len: usize, style: Style| {
+        let a = h.at.min(text.len());
+        let b = (h.at + len).min(text.len());
+        let mut room = half;
+        for (part, style) in [(&text[..a], base), (&text[a..b], style), (&text[b..], base)] {
+            let part = clip(part, room);
+            room = room.saturating_sub(Span::raw(part.as_str()).width());
+            spans.push(Span::styled(part, style));
+        }
+        spans.push(Span::styled(" -> ", muted));
+    };
+    side(&h.before, h.old_len, tint(st.del_bg, st.danger));
+    side(&h.after, h.new_len, tint(st.add_bg, st.ok));
+    spans.pop();
+    let used: usize = spans.iter().map(Span::width).sum();
+    spans.push(Span::styled(" ".repeat(width.saturating_sub(used)), base));
+    Line::from(spans)
 }

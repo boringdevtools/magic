@@ -163,3 +163,192 @@ fn no_color_gutter_signs_stay_distinct() {
     let b = render(&mut a, 80, 12);
     assert_eq!(b[(3, y)].fg, a.styles.warn.fg.unwrap());
 }
+
+/// Cell of the first `needle` on screen (all symbols here are one cell wide).
+fn find(b: &Buffer, needle: &str) -> (u16, u16) {
+    (0..b.area.height)
+        .find_map(|y| {
+            let r = row(b, y);
+            r.find(needle).map(|i| (r[..i].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("{needle}\n{}", all(b)))
+}
+
+fn all(b: &Buffer) -> String {
+    (0..b.area.height)
+        .map(|y| row(b, y))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+#[test]
+fn start_screen_is_a_centred_block() {
+    let d = fixture();
+    let mut a = open(&d, ".");
+    a.recent = vec![a.root.join("src/main.rs")];
+    let st = a.styles;
+    let b = render(&mut a, 120, 30);
+    let version = format!("vv {}", env!("CARGO_PKG_VERSION"));
+    let (x, y) = find(&b, &version);
+    // Editor area: columns 30..120, rows 0..29.
+    let mid = x + version.len() as u16 / 2;
+    assert!(mid.abs_diff(75) <= 2, "{mid}\n{}", all(&b));
+    assert!((3..14).contains(&y), "{}", all(&b));
+    assert_eq!(b[(x, y)].fg, st.muted.fg.unwrap());
+    assert_eq!(b[find(&b, "\\_/")].fg, st.accent.fg.unwrap());
+    let key = find(&b, "Space f");
+    assert_eq!(b[key].fg, st.accent.fg.unwrap());
+    // Two columns.
+    assert_eq!(find(&b, "Space r").1, key.1, "{}", all(&b));
+    let (x, y) = find(&b, "src/main.rs");
+    let (x, y) = if x < 30 {
+        find(&b, "1 src/")
+    } else {
+        (x - 2, y)
+    };
+    assert_eq!(b[(x, y)].fg, st.accent.fg.unwrap(), "{}", all(&b));
+    assert_eq!(b[(x + 2, y)].fg, st.muted.fg.unwrap());
+
+    // Tree open leaves 40 columns: nothing is cut.
+    let s = all(&render(&mut a, 70, 20));
+    for want in [
+        "find file",
+        "toggle tree",
+        "run task",
+        "quit",
+        "src/main.rs",
+    ] {
+        assert!(s.contains(want), "{want}\n{s}");
+    }
+    let s = all(&render(&mut a, 50, 20));
+    assert!(s.contains("toggle tree") && s.contains("run task"), "{s}");
+}
+
+#[test]
+fn which_key_and_help_are_framed() {
+    let d = fixture();
+    let mut a = open(&d, "src/main.rs");
+    let st = a.styles;
+    keys(&mut a, " ");
+    let b = render(&mut a, 80, 24);
+    assert!(all(&b).contains("╭ Space "), "{}", all(&b));
+    assert!(row(&b, 21).contains('╯'), "{}", all(&b));
+    let (x, y) = find(&b, "find file");
+    assert_eq!(b[(x - 2, y)].fg, st.accent.fg.unwrap());
+    assert_eq!(b[(x, y)].fg, st.muted.fg.unwrap());
+
+    keys(&mut a, "?");
+    let b = render(&mut a, 80, 24);
+    assert!(all(&b).contains("╭ Keys "), "{}", all(&b));
+    assert!(row(&b, 1).contains("> "), "{}", all(&b));
+    assert_eq!(b[find(&b, "Ctrl-s")].fg, st.accent.fg.unwrap());
+    assert_eq!(b[find(&b, "save")].fg, st.muted.fg.unwrap());
+    let head = find(&b, "General");
+    assert!(b[head].modifier.contains(ratatui::style::Modifier::BOLD));
+    // Wider screens get more columns.
+    let narrow = all(&b);
+    assert!(!narrow.contains("Pickers"), "{narrow}");
+    let b = render(&mut a, 200, 40);
+    assert_eq!(find(&b, "General").1, 2);
+    let heads = row(&b, 2);
+    assert!(heads.matches('│').count() == 2, "{heads}");
+    let first: Vec<&str> = heads.split_whitespace().collect();
+    assert!(first.len() > 3, "one column: {}", all(&b));
+}
+
+#[test]
+fn help_filters_by_typing() {
+    let d = fixture();
+    let mut a = open(&d, ".");
+    keys(&mut a, "?BLAME");
+    let s = all(&render(&mut a, 80, 24));
+    assert!(s.contains("> BLAME"), "{s}");
+    assert!(s.contains("Space B") && s.contains("Leader"), "{s}");
+    for gone in ["find file", "General", "Motion"] {
+        assert!(!s.contains(gone), "{gone}\n{s}");
+    }
+    // j, k and q are text now.
+    keys(&mut a, "qjk");
+    let s = all(&render(&mut a, 80, 24));
+    assert!(s.contains("> BLAMEqjk") && s.contains("no match"), "{s}");
+    for _ in 0..3 {
+        a.key(KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE));
+    }
+    assert!(all(&render(&mut a, 80, 24)).contains("Space B"));
+    // Keys match too.
+    keys(&mut a, "\x1bctrl-s");
+    assert!(all(&render(&mut a, 80, 24)).contains("save"));
+    // Esc clears, then closes.
+    keys(&mut a, "\x1b");
+    let s = all(&render(&mut a, 80, 24));
+    assert!(s.contains("General"), "{s}");
+    keys(&mut a, "\x1b");
+    assert!(a.overlay.is_none());
+}
+
+#[test]
+fn replace_rows_are_tinted_and_the_selection_is_full_width() {
+    let d = fixture();
+    let mut a = open(&d, ".");
+    keys(&mut a, " Rtwo\nzwei\n");
+    let t = std::time::Instant::now();
+    while !all(&render(&mut a, 80, 12)).contains("1 hits") {
+        a.tick();
+        assert!(t.elapsed().as_secs() < 5);
+    }
+    let st = a.styles;
+    let b = render(&mut a, 80, 12);
+    assert!(all(&b).contains("╭ Replace "), "{}", all(&b));
+    let (x, y) = find(&b, "[x] src/main.rs:2");
+    assert_eq!(b[(x - 1, y)].symbol(), "▌");
+    assert_eq!(b[(x - 1, y)].fg, st.bar.fg.unwrap());
+    assert_eq!(b[(77, y)].bg, st.sel.bg.unwrap());
+    let at = find(&b, "two -> zwei");
+    assert_eq!(b[at].bg, st.del_bg.bg.unwrap());
+    assert_eq!(b[(at.0 + 7, at.1)].bg, st.add_bg.bg.unwrap());
+}
+
+#[test]
+fn output_marks_locations_status_and_selection() {
+    let d = fixture();
+    let mut a = open(&d, "src/main.rs");
+    keys(&mut a, ":!echo at src/main.rs:2:1 end; echo two\n");
+    let t = std::time::Instant::now();
+    while {
+        let s = all(&render(&mut a, 80, 20));
+        !(s.contains("exit status: 0") && s.contains("\ntwo "))
+    } {
+        a.tick();
+        assert!(t.elapsed().as_secs() < 5);
+    }
+    let st = a.styles;
+    let b = render(&mut a, 80, 20);
+    assert_eq!(b[find(&b, "exit status")].fg, st.ok.fg.unwrap());
+    let y = (0..20)
+        .find(|&y| row(&b, y).starts_with("at "))
+        .unwrap_or_else(|| panic!("{}", all(&b)));
+    let x = 3;
+    assert_eq!(b[(x, y)].fg, st.accent.fg.unwrap(), "{}", all(&b));
+    assert_ne!(b[(x + 16, y)].fg, st.accent.fg.unwrap());
+    // The cursor follows the last line.
+    assert_eq!(b[(79, y + 1)].bg, st.sel.bg.unwrap(), "{}", all(&b));
+    assert_eq!(b[(79, y)].bg, st.surface.bg.unwrap());
+}
+
+#[test]
+fn selected_tree_row_keeps_the_git_colour() {
+    let Some(d) = super::git::repo(&[("a.txt", "one\n")]) else {
+        return;
+    };
+    super::git::write(&d, "a.txt", "two\n");
+    let mut a = super::git::open(&d, "a.txt");
+    a.styles = styles(ColorDepth::TrueColor);
+    a.focus = vv::app::Focus::Tree;
+    a.tree_sel = 0;
+    let b = render(&mut a, 80, 12);
+    let (x, y) = find(&b, "a.txt");
+    assert!(x < 30);
+    assert_eq!(b[(x, y)].bg, a.styles.sel.bg.unwrap(), "{}", all(&b));
+    assert_eq!(b[(x, y)].fg, a.styles.warn.fg.unwrap());
+    assert_eq!(b[(27, y)].fg, a.styles.warn.fg.unwrap());
+}
