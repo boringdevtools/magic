@@ -537,7 +537,7 @@ fn quote_object(lines: &[String], p: Pos, quote: char, around: bool) -> Option<T
         }
         escaped = c == '\\' && !escaped;
     }
-    let pair = at.chunks_exact(2).find(|q| q[1] >= p.col)?;
+    let pair = at.as_chunks::<2>().0.iter().find(|q| q[1] >= p.col)?;
     let (mut start, mut end) = (pair[0], pair[1] + 1);
     if !around {
         (start, end) = (start + 1, pair[1]);
