@@ -7,16 +7,19 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
 
-/// A background over drawn cells: its `fg` is only for text that has no colour.
+/// A background under drawn cells: a cell keeps its own colours (e.g. the selection).
 pub(crate) fn tint(buf: &mut Buffer, r: Rect, style: Style) {
     let r = r.intersection(buf.area);
     for y in r.top()..r.bottom() {
         for x in r.left()..r.right() {
             let cell = &mut buf[(x, y)];
-            let own = cell.fg;
+            let (fg, bg) = (cell.fg, cell.bg);
             cell.set_style(style);
-            if own != Color::Reset {
-                cell.fg = own;
+            if fg != Color::Reset {
+                cell.fg = fg;
+            }
+            if bg != Color::Reset {
+                cell.bg = bg;
             }
         }
     }
@@ -48,6 +51,8 @@ pub struct Styles {
     pub cursor_line: Style,
     pub line_nr: Style,
     pub line_nr_cur: Style,
+    /// Visual selection: one solid ground under the token colours.
+    pub selection: Style,
     /// The bracket matching the one under the cursor.
     pub bracket: Style,
     /// Thin separator.
@@ -122,6 +127,7 @@ impl Styles {
             cursor_line: p,
             line_nr: p,
             line_nr_cur: bold,
+            selection: p.add_modifier(Modifier::REVERSED),
             bracket: bold.add_modifier(Modifier::UNDERLINED),
             sep: p,
             dir: bold,
@@ -165,6 +171,7 @@ impl Styles {
             matched: bold.fg(accent),
             bar: fg(accent),
             line_nr: dim,
+            selection: Style::new().bg(Color::DarkGray),
             bracket: bold
                 .fg(Color::White)
                 .bg(Color::DarkGray)
@@ -293,6 +300,7 @@ impl Styles {
             cursor_line: on(fg).bg(out(line)),
             line_nr: on(muted),
             line_nr_cur: on(fg).add_modifier(Modifier::BOLD),
+            selection: Style::new().bg(out(mix(bg, accent, 0.22))),
             bracket: bold
                 .fg(out(fg))
                 .bg(out(sel))
@@ -514,6 +522,7 @@ mod tests {
                 s.cursor_line,
                 s.line_nr,
                 s.line_nr_cur,
+                s.selection,
                 s.bracket,
                 s.sep,
                 s.dir,

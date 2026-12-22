@@ -462,7 +462,7 @@ fn visual_modes_have_the_block_and_light_the_cursor_end() {
     assert_eq!(b[(32, 1)].fg, st.line_nr_cur.fg.unwrap());
     assert_eq!(b[(32, 2)].fg, st.line_nr.fg.unwrap());
     // Text starts after number, sign and blank; the selection shows on the lit row.
-    assert!(b[(35, 1)].modifier.contains(Modifier::REVERSED));
+    assert_eq!(b[(35, 1)].bg, st.selection.bg.unwrap());
 }
 
 #[test]

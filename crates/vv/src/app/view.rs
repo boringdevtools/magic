@@ -369,7 +369,7 @@ impl App {
                 for c in 0..w {
                     let kind = kinds.get(kc + if g == "\t" { c } else { 0 }).copied();
                     let style = match kind {
-                        Some(SpanKind::Selection) => base.add_modifier(Modifier::REVERSED),
+                        Some(SpanKind::Selection) => base.patch(st.selection),
                         Some(SpanKind::Match) => base.add_modifier(Modifier::UNDERLINED),
                         Some(SpanKind::MatchCurrent) => {
                             base.add_modifier(Modifier::UNDERLINED | Modifier::REVERSED)
