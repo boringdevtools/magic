@@ -22,6 +22,9 @@ impl App {
         if a.height < 3 || a.width < 4 {
             return;
         }
+        if self.panel_shown() {
+            return self.draw_panel(f);
+        }
         let body_h = a.height - 2;
         let tree_w = if self.tree_visible {
             TREE_W.min(a.width / 2)

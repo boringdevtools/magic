@@ -4,6 +4,7 @@ use super::git::BufGit;
 use crate::hl;
 use palette_edit::{Cmd, Editor, MAX_TEXT, Options, Outcome};
 use std::fs;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
@@ -21,6 +22,8 @@ pub struct Buf {
     /// Highlighting allowed (false for binary / oversize placeholders).
     lang_ok: bool,
     pub(super) git: BufGit,
+    /// `stamp` of the file as this buffer last read or wrote it.
+    pub(super) disk: Option<u64>,
 }
 
 fn pick_lang(path: &Path, first_line: &str, ok: bool) -> Option<hl::Lang> {
@@ -76,6 +79,7 @@ impl Buf {
             hscroll: 0,
             lang_ok,
             git: BufGit::default(),
+            disk: stamp(path),
         };
         Ok((buf, note.map(|n| format!("read-only: {n}"))))
     }
@@ -182,8 +186,22 @@ impl Buf {
             return Err(e);
         }
         self.editor.mark_saved();
+        self.disk = stamp(&self.path);
         Ok(())
     }
+}
+
+/// A hash of the file's bytes (of its size and time when too large to read); `None` when
+/// there is no such file.
+pub(super) fn stamp(path: &Path) -> Option<u64> {
+    let meta = fs::metadata(path).ok().filter(fs::Metadata::is_file)?;
+    let mut h = DefaultHasher::new();
+    if meta.len() as usize > MAX_TEXT {
+        (meta.len(), meta.modified().ok()).hash(&mut h);
+    } else {
+        fs::read(path).ok()?.hash(&mut h);
+    }
+    Some(h.finish())
 }
 
 fn create_tmp(p: &Path) -> io::Result<fs::File> {

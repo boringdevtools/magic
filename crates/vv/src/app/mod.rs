@@ -6,6 +6,7 @@
 mod buf;
 mod git;
 mod linediff;
+mod panel;
 mod picker;
 mod prompt;
 mod style;
@@ -62,6 +63,7 @@ pub struct App {
     pub leader: bool,
     pub(crate) vim: vim::Vim,
     git: git::GitState,
+    panel: Option<panel::Panel>,
     quit_armed: bool,
     clock: Box<dyn FnMut() -> u64>,
 }
@@ -89,6 +91,7 @@ impl App {
         };
         let mut app = App {
             git: git::GitState::new(&root),
+            panel: None,
             tree: Tree::new(&root)?,
             root,
             tree_visible: true,
@@ -163,6 +166,9 @@ impl App {
         let armed = std::mem::take(&mut self.quit_armed);
         self.msg.clear();
         self.git.on_input();
+        if self.panel_shown() {
+            return self.panel_key(k);
+        }
         if self.overlay.is_some() {
             return self.overlay_key(k);
         }
@@ -212,6 +218,9 @@ impl App {
     pub fn paste(&mut self, text: &str) {
         let line: String = text.chars().filter(|c| !c.is_control()).collect();
         self.git.on_input();
+        if self.panel_shown() {
+            return self.panel_paste(&line);
+        }
         match &mut self.overlay {
             Some(Overlay::Peek(_)) => {}
             Some(Overlay::Prompt(p)) => {
@@ -295,6 +304,7 @@ impl App {
             '/' => self.open_picker(picker::Kind::Grep),
             'b' => self.open_picker(picker::Kind::Buffers),
             'c' => self.open_picker(picker::Kind::Changes),
+            'g' => self.open_panel(),
             'h' if self.focus == Focus::Editor => self.peek_hunk(),
             'u' if self.focus == Focus::Editor => self.revert_hunk(),
             'B' if self.focus == Focus::Editor => self.blame_line(),

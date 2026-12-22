@@ -35,7 +35,7 @@ pub(crate) struct GitState {
     again: bool,
     /// Clock time of the last finished run (`None` = stamp on the next tick).
     done_at: Option<u64>,
-    focused: bool,
+    pub(super) focused: bool,
     head_rx: Option<Receiver<Head>>,
     /// Numbers the fetched texts.
     seq: u64,
@@ -411,12 +411,16 @@ impl App {
         }
         changed |= self.drain_blame();
         changed |= self.apply_jump();
+        changed |= self.panel_tick();
         changed
     }
 
-    /// True while a status or `HEAD` read is pending.
+    /// True while a status or `HEAD` read, or a job of the changes panel, is pending.
     pub fn git_busy(&self) -> bool {
-        self.git.status_rx.is_some() || self.git.head_rx.is_some() || self.git.blame_rx.is_some()
+        self.git.status_rx.is_some()
+            || self.git.head_rx.is_some()
+            || self.git.blame_rx.is_some()
+            || self.panel_busy()
     }
 
     /// Terminal focus: polling stops while unfocused; regaining it reads at once.
@@ -701,6 +705,18 @@ impl App {
             Err(e) => printable(&e),
         };
         true
+    }
+
+    /// The repo root; `None` and a message while unknown or outside a repo.
+    pub(super) fn repo_root(&mut self) -> Option<PathBuf> {
+        if self.git.repo.is_none() {
+            self.msg = if self.git_loading() {
+                "git: status not loaded yet".into()
+            } else {
+                "not a git repository".into()
+            };
+        }
+        self.git.repo.clone()
     }
 
     /// True until the first status run has answered.

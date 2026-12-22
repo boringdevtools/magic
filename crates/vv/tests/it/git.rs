@@ -9,7 +9,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use vv::app::{App, Hunk};
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(crate) fn git(dir: &Path, args: &[&str]) -> String {
     let o = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t"])
         .args(["-c", "commit.gpgsign=false", "-c", "core.autocrlf=false"])
@@ -22,7 +22,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 }
 
 /// Repo with `files` committed; `None` without git.
-fn repo(files: &[(&str, &str)]) -> Option<tempfile::TempDir> {
+pub(crate) fn repo(files: &[(&str, &str)]) -> Option<tempfile::TempDir> {
     Command::new("git").arg("--version").output().ok()?;
     let d = tempfile::tempdir().unwrap();
     git(d.path(), &["init", "-q", "-b", "main"]);
@@ -34,13 +34,13 @@ fn repo(files: &[(&str, &str)]) -> Option<tempfile::TempDir> {
     Some(d)
 }
 
-fn write(d: &tempfile::TempDir, p: &str, t: &str) {
+pub(crate) fn write(d: &tempfile::TempDir, p: &str, t: &str) {
     let p = d.path().join(p);
     fs::create_dir_all(p.parent().unwrap()).unwrap();
     fs::write(p, t).unwrap();
 }
 
-fn settle(a: &mut App) {
+pub(crate) fn settle(a: &mut App) {
     let t0 = Instant::now();
     loop {
         a.tick();
@@ -52,14 +52,14 @@ fn settle(a: &mut App) {
     }
 }
 
-fn open(d: &tempfile::TempDir, p: &str) -> App {
+pub(crate) fn open(d: &tempfile::TempDir, p: &str) -> App {
     let mut a = App::new(&d.path().join(p)).unwrap();
     screen(&mut a);
     settle(&mut a);
     a
 }
 
-fn screen(a: &mut App) -> Vec<String> {
+pub(crate) fn screen(a: &mut App) -> Vec<String> {
     let mut t = Terminal::new(TestBackend::new(90, 14)).unwrap();
     t.draw(|f| a.draw(f)).unwrap();
     let b = t.backend().buffer().clone();
@@ -90,10 +90,10 @@ fn editor(a: &mut App) -> Vec<String> {
         .collect()
 }
 
-fn key(a: &mut App, c: KeyCode) {
+pub(crate) fn key(a: &mut App, c: KeyCode) {
     a.key(KeyEvent::new(c, KeyModifiers::NONE));
 }
-fn typ(a: &mut App, s: &str) {
+pub(crate) fn typ(a: &mut App, s: &str) {
     for c in s.chars() {
         key(a, KeyCode::Char(c));
     }
@@ -298,15 +298,15 @@ fn no_repo_shows_nothing() {
     assert!(status(&mut a).ends_with("1:1"), "{}", status(&mut a));
 }
 
-fn chord(a: &mut App, c: char) {
+pub(crate) fn chord(a: &mut App, c: char) {
     typ(a, &format!(" {c}"));
 }
 
-fn line(a: &App) -> usize {
+pub(crate) fn line(a: &App) -> usize {
     a.current().unwrap().editor.cursor_chars().0
 }
 
-fn text(a: &App) -> String {
+pub(crate) fn text(a: &App) -> String {
     a.current().unwrap().editor.buffer().text_for_save()
 }
 
