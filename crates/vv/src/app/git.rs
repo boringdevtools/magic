@@ -3,6 +3,8 @@
 //! Outside a repo (or without git) everything stays empty.
 
 use super::linediff::{Hunk, diff};
+use super::picker::clip;
+use super::popup::popup;
 use super::{App, Buf, Overlay};
 use crate::changes::git::Git;
 use crate::changes::repo::{Blame, Kind, Repo, Res, Status};
@@ -11,7 +13,7 @@ use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
@@ -570,30 +572,51 @@ impl App {
             return;
         };
         let a = f.area();
-        let widest = p.lines.iter().map(|l| l.1.chars().count() + 1).max();
-        let w = widest.unwrap_or(0).max(p.title.len()).max(20);
-        let w = (w + 1).min(a.width as usize) as u16;
-        let rows = (a.height as usize).saturating_sub(2);
-        let h = (p.lines.len() + 1).min(rows) as u16;
+        let hints = "any key closes";
+        let width = |s: &str| Span::raw(s).width();
+        let widest = p.lines.iter().map(|l| width(&clip(&l.1, 500)) + 1).max();
+        let w = widest
+            .unwrap_or(0)
+            .max(width(&p.title) + 2)
+            .max(width(hints) + 2);
+        // Two border and two padding cells.
+        let w = (w + 4).min(a.width as usize) as u16;
+        let h = (p.lines.len() + 2).min(a.height as usize) as u16;
         let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
         let st = self.styles;
-        let mut out = vec![Line::from(Span::styled(p.title.clone(), st.bold))];
-        let room = (h as usize).saturating_sub(1);
+        let inner = popup(f, &st, r, &p.title, hints);
+        let room = inner.height as usize;
         let shown = if p.lines.len() > room {
             room.saturating_sub(1)
         } else {
             room
         };
-        out.extend(p.lines.iter().take(shown).map(|(sign, t)| {
-            let style = if *sign == '-' { st.danger } else { st.ok };
-            Line::from(Span::styled(format!("{sign}{t}"), style))
-        }));
-        if p.lines.len() > shown {
-            let more = format!("… {} more", p.lines.len() - shown);
-            out.push(Line::from(Span::styled(more, st.muted)));
+        for (i, (sign, t)) in p.lines.iter().take(shown).enumerate() {
+            let (mark, tint) = if *sign == '-' {
+                (st.danger, st.del_bg)
+            } else {
+                (st.ok, st.add_bg)
+            };
+            // Without tints (16 colours, NO_COLOR) the whole line carries the sign's colour.
+            let text = if tint.bg.is_some() { st.fg } else { mark };
+            let line = Line::from(vec![
+                Span::styled(sign.to_string(), mark),
+                Span::styled(clip(t, (inner.width as usize).saturating_sub(1)), text),
+            ]);
+            let y = inner.y + i as u16;
+            f.render_widget(Paragraph::new(line), Rect::new(inner.x, y, inner.width, 1));
+            // The tint runs from border to border.
+            let row = Rect::new(r.x + 1, y, r.width.saturating_sub(2), 1);
+            f.buffer_mut().set_style(row, tint);
         }
-        f.render_widget(Clear, r);
-        f.render_widget(Paragraph::new(out), r);
+        if p.lines.len() > shown && shown < room {
+            let more = format!("… {} more", p.lines.len() - shown);
+            let y = inner.y + shown as u16;
+            f.render_widget(
+                Paragraph::new(Span::styled(more, st.muted)),
+                Rect::new(inner.x, y, inner.width, 1),
+            );
+        }
     }
 
     /// `Space u`: put the `HEAD` lines back as one undoable edit (not saved).

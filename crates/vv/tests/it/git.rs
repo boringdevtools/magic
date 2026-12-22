@@ -350,6 +350,7 @@ fn space_h_previews_the_hunk_and_any_key_closes() {
     chord(&mut a, 'h');
     let s = screen(&mut a).join("\n");
     assert!(s.contains("-two") && s.contains("+TWO"), "{s}");
+    assert!(s.contains("╭") && s.contains("any key closes"), "{s}");
     key(&mut a, KeyCode::Char('j'));
     assert!(!screen(&mut a).join("\n").contains("-two"));
     assert_eq!(line(&a), 1, "the closing key does nothing else");

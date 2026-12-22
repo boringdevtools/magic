@@ -1,6 +1,7 @@
 //! Insert-mode helpers: `Ctrl-n` / `Ctrl-p` word completion and auto-closed pairs.
 
-use super::picker::Item;
+use super::picker::{Item, clip};
+use super::popup::wipe;
 use super::{App, Focus, Mode, symbols};
 use crate::hl::Lang;
 use palette_edit::{Cmd, Motion};
@@ -8,7 +9,7 @@ use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -321,13 +322,16 @@ impl App {
             .skip(first)
             .take(h as usize)
             .map(|(i, s)| {
-                let style = if i == sel { st.sel } else { st.status };
-                let text = format!(" {s:<w$}", w = w.saturating_sub(1) as usize);
-                Line::from(Span::styled(text, style))
+                let style = if i == sel { st.sel } else { st.surface };
+                // One cell of padding.
+                let text = format!(" {}", clip(s, (w as usize).saturating_sub(2)));
+                // Padded to the popup's width so the background covers the row.
+                let pad = (w as usize).saturating_sub(Span::raw(text.as_str()).width());
+                Line::styled(text + &" ".repeat(pad), style)
             })
             .collect();
         let area = Rect::new(left, top, w, h);
-        f.render_widget(Clear, area);
+        wipe(f, area, st.surface);
         f.render_widget(Paragraph::new(lines), area);
     }
 }

@@ -1,13 +1,17 @@
 //! Overlay pickers: fuzzy files (`Space f`), live grep (`Space /`), open buffers (`Space b`),
 //! changed files (`Space c`), symbols, definitions and references; with a file preview when wide enough.
 
+use super::popup::popup;
+use super::style::Styles;
 use super::{App, Focus, Overlay};
+use crate::hl::{self, Lang, Tok};
 use crate::search::{self, GrepOpts, WalkOpts};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::{Position, Rect};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
+use ratatui::widgets::Paragraph;
 use std::fs::File;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -21,6 +25,8 @@ const SHOWN: usize = 200;
 /// Terminal width from which the preview pane shows.
 const PREVIEW_FROM: u16 = 100;
 const PREVIEW_BYTES: u64 = 1 << 20;
+/// Lines lexed above the preview window to get comments and strings right.
+const LOOK_BACK: usize = 200;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -60,6 +66,8 @@ pub struct Picker {
     pub items: Vec<Item>,
     pub sel: usize,
     all: Vec<Item>,
+    /// Fuzzy matches before the cut to `SHOWN`.
+    found: usize,
     paths: Vec<PathBuf>,
     root: PathBuf,
     cancel: Option<Arc<AtomicBool>>,
@@ -93,16 +101,55 @@ fn read_preview(path: &Path) -> String {
     }
 }
 
-/// Printable, at most `width` chars.
+/// Printable (tabs expanded), at most `width` cells, in runs of equal style; `style` gets the
+/// char index and byte offset.
+fn runs(s: &str, width: usize, style: impl Fn(usize, usize) -> Style) -> Vec<Span<'static>> {
+    let mut out: Vec<Span> = Vec::new();
+    let mut used = 0;
+    let mut utf8 = [0; 4];
+    for (i, (at, c)) in s.char_indices().enumerate() {
+        let (text, w) = match c {
+            '\t' => ("    ", 4.min(width - used)),
+            c if c.is_control() => continue,
+            c => {
+                let t: &str = c.encode_utf8(&mut utf8);
+                (t, Span::raw(t).width())
+            }
+        };
+        if used + w > width || (c == '\t' && w == 0) {
+            break;
+        }
+        used += w;
+        let text = if c == '\t' { &text[..w] } else { text };
+        let st = style(i, at);
+        match out.last_mut() {
+            Some(last) if last.style == st => last.content.to_mut().push_str(text),
+            _ => out.push(Span::styled(text.to_string(), st)),
+        }
+    }
+    out
+}
+
+/// Printable, at most `width` cells.
 pub(super) fn clip(s: &str, width: usize) -> String {
-    s.chars()
-        .flat_map(|c| {
-            let n = if c == '\t' { 4 } else { 1 };
-            std::iter::repeat_n(if c == '\t' { ' ' } else { c }, n)
-        })
-        .filter(|c| !c.is_control())
-        .take(width)
+    runs(s, width, |_, _| Style::new())
+        .into_iter()
+        .map(|s| s.content.into_owned())
         .collect()
+}
+
+/// Char indices of the first case-insensitive `needle` in `hay`, from char `from` on.
+fn substring(hay: &str, needle: &str, from: usize) -> Vec<usize> {
+    let low = |c: char| c.to_lowercase().next().unwrap_or(c);
+    let h: Vec<char> = hay.chars().map(low).collect();
+    let n: Vec<char> = needle.chars().map(low).collect();
+    if n.is_empty() || from >= h.len() {
+        return Vec::new();
+    }
+    h[from..]
+        .windows(n.len())
+        .position(|w| w == n)
+        .map_or_else(Vec::new, |i| (from + i..from + i + n.len()).collect())
 }
 
 enum Act {
@@ -236,6 +283,7 @@ impl Picker {
             items: Vec::new(),
             sel: 0,
             all: Vec::new(),
+            found: 0,
             paths: Vec::new(),
             root,
             cancel: None,
@@ -249,14 +297,105 @@ impl Picker {
         }
     }
 
+    fn title(&self) -> String {
+        match self.kind {
+            Kind::Changes => "Changed files".into(),
+            Kind::Files => "Find file".into(),
+            Kind::Grep => "Grep".into(),
+            Kind::Buffers => "Buffers".into(),
+            Kind::Symbols => "Symbols".into(),
+            Kind::Project => "Project symbols".into(),
+            Kind::Definitions => "Definitions".into(),
+            Kind::References => format!("References: {}", clip(&self.word, 40)),
+            Kind::Run => "Run".into(),
+        }
+    }
+
+    /// `shown/total` for the prompt row.
+    fn count(&self) -> String {
+        match self.kind {
+            Kind::Grep => {
+                let more = if self.items.len() >= MAX_HITS {
+                    "+"
+                } else {
+                    ""
+                };
+                format!("{}{more}", self.items.len())
+            }
+            Kind::Buffers | Kind::Changes | Kind::References => {
+                format!("{}/{}", self.items.len(), self.all.len())
+            }
+            _ => format!("{}/{}", self.found, self.all.len()),
+        }
+    }
+
+    /// One list row: directory / location part muted, matched chars marked.
+    fn row(&self, it: &Item, selected: bool, width: usize, st: &Styles) -> Line<'static> {
+        let label = it.label.as_str();
+        let chars = |bytes: usize| label[..bytes].chars().count();
+        // Chars in `muted` are dimmed.
+        let mut muted = 0..0;
+        let matched = match self.kind {
+            Kind::Files => {
+                muted = 0..label.rfind('/').map_or(0, |i| chars(i + 1));
+                search::positions(label, &self.query)
+            }
+            Kind::Buffers | Kind::Changes => {
+                // A two-char mark comes before the path.
+                muted = 2..label.rfind('/').map_or(0, |i| chars(i + 1));
+                substring(label, &self.query, 2)
+            }
+            Kind::Grep | Kind::References => {
+                let at = format!("{}:{}: ", Self::rel(&self.root, &it.path), it.line);
+                let skip = if label.starts_with(&at) {
+                    at.chars().count()
+                } else {
+                    0
+                };
+                muted = 0..skip;
+                let needle = if self.query.is_empty() {
+                    &self.word
+                } else {
+                    &self.query
+                };
+                substring(label, needle, skip)
+            }
+            _ if !it.key.is_empty() && label.starts_with(&it.key) => {
+                muted = it.key.chars().count()..label.chars().count();
+                search::positions(&it.key, &self.query)
+            }
+            _ => Vec::new(),
+        };
+        let base = if selected { st.sel } else { Style::new() };
+        let bar = if selected {
+            Span::styled("▌ ", base.patch(st.bar))
+        } else {
+            Span::raw("  ")
+        };
+        let mut spans = vec![bar];
+        spans.extend(runs(label, width.saturating_sub(2), |i, _| {
+            if matched.contains(&i) {
+                base.patch(st.matched)
+            } else if !selected && muted.contains(&i) {
+                st.muted
+            } else {
+                base
+            }
+        }));
+        Line::from(spans)
+    }
+
     fn refilter(&mut self) {
         self.sel = 0;
         match self.kind {
             Kind::Files | Kind::Symbols | Kind::Project | Kind::Definitions | Kind::Run => {
                 if self.query.is_empty() {
+                    self.found = self.all.len();
                     self.items = self.all.iter().take(SHOWN).cloned().collect();
                 } else {
-                    self.items = search::files(&self.paths, &self.query)
+                    let matches = search::files(&self.paths, &self.query);
+                    self.found = matches.len();
+                    self.items = matches
                         .into_iter()
                         .take(SHOWN)
                         .map(|(_, i)| self.all[i].clone())
@@ -596,45 +735,75 @@ impl App {
         } else {
             (a.width * 4 / 5).max(a.width.min(20)).min(a.width)
         };
-        let h = (a.height * 3 / 4).max(a.height.min(5)).min(a.height);
+        let h = (a.height * 3 / 4).max(a.height.min(7)).min(a.height);
         let r = Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h);
-        f.render_widget(Clear, r);
-        let title = match p.kind {
-            Kind::Changes => "changes> ".into(),
-            Kind::Files => "files> ".into(),
-            Kind::Grep => "grep> ".into(),
-            Kind::Buffers => "buffers> ".into(),
-            Kind::Symbols => "symbols> ".into(),
-            Kind::Project => "project symbols> ".into(),
-            Kind::Definitions => "definitions> ".into(),
-            Kind::References => format!("refs {}> ", p.word),
-            Kind::Run => "run> ".into(),
-        };
-        let q = format!("{title}{}", p.query);
-        let note = if p.indexing() { "  indexing…" } else { "" };
-        let qw = q.chars().count() as u16;
-        let mut lines = vec![Line::from(vec![
-            Span::styled(q, st.bold),
-            Span::styled(note, st.muted),
-        ])];
-        let rows = (r.height as usize).saturating_sub(1);
+        let enter = if p.kind == Kind::Run { "run" } else { "open" };
+        let hints = format!("↑↓ select  Enter {enter}  Esc close");
+        let r = popup(f, &st, r, &p.title(), &hints);
+        if r.width == 0 || r.height == 0 {
+            return;
+        }
+        let line = |y| Rect::new(r.x, y, r.width, 1);
+        let query = Line::from(vec![
+            Span::styled("> ", st.accent),
+            Span::styled(p.query.clone(), st.bold),
+        ]);
+        let qw = query.width();
+        f.render_widget(Paragraph::new(query), line(r.y));
+        let note = if p.indexing() { "indexing…  " } else { "" };
+        let note = Line::styled(format!("{note}{}", p.count()), st.muted);
+        if qw + 1 + note.width() <= r.width as usize {
+            f.render_widget(Paragraph::new(note.right_aligned()), line(r.y));
+        }
+        let cursor = r.x + (qw as u16).min(r.width - 1);
+        f.set_cursor_position(Position::new(cursor, r.y));
+        if r.height < 3 {
+            return;
+        }
+        let rule = Span::styled("─".repeat(r.width as usize), st.sep);
+        f.render_widget(Paragraph::new(rule), line(r.y + 1));
+        let body = Rect::new(r.x, r.y + 2, r.width, r.height - 2);
+        let rows = body.height as usize;
         let start = p.sel.saturating_sub(rows.saturating_sub(1));
         let preview = wide && p.kind != Kind::Run;
         let lw = if preview { r.width * 2 / 5 } else { r.width };
-        for (i, it) in p.items.iter().enumerate().skip(start).take(rows) {
-            let t = clip(&it.label, (lw as usize).saturating_sub(3));
-            let style = if i == p.sel { st.bold } else { st.fg };
-            lines.push(Line::from(Span::styled(
-                format!("{} {t}", if i == p.sel { '>' } else { ' ' }),
-                style,
-            )));
+        let list_w = if preview { lw.saturating_sub(1) } else { lw };
+        let lines: Vec<Line> = p
+            .items
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(rows)
+            .map(|(i, it)| p.row(it, i == p.sel, list_w as usize, &st))
+            .collect();
+        f.render_widget(
+            Paragraph::new(lines),
+            Rect::new(body.x, body.y, list_w, body.height),
+        );
+        // The selection runs over the whole list width.
+        if p.sel < p.items.len() && p.sel - start < rows {
+            let y = body.y + (p.sel - start) as u16;
+            let row = Rect::new(body.x, y, list_w, 1);
+            let buf = f.buffer_mut();
+            for x in row.left()..row.right() {
+                let cell = &mut buf[(x, y)];
+                if cell.symbol() == " " {
+                    cell.set_style(st.sel);
+                }
+            }
         }
-        f.render_widget(Paragraph::new(lines), r);
-        f.set_cursor_position(Position::new(r.x + qw.min(r.width.saturating_sub(1)), r.y));
-        let Some(it) = p.items.get(p.sel).filter(|_| preview && rows > 0) else {
+        if !preview {
+            return;
+        }
+        let edge = vec![Line::styled("│", st.sep); rows];
+        f.render_widget(
+            Paragraph::new(edge),
+            Rect::new(body.x + lw, body.y, 1, body.height),
+        );
+        let Some(it) = p.items.get(p.sel) else {
             return;
         };
-        let pr = Rect::new(r.x + lw, r.y + 1, r.width - lw, r.height - 1);
+        let pr = Rect::new(body.x + lw + 1, body.y, body.width - lw - 1, body.height);
         // Line numbers refer to the buffer when the file is open.
         let open = self.bufs.iter().find(|b| b.path == it.path && !b.read_only);
         let text = match (&p.preview, open) {
@@ -648,28 +817,56 @@ impl App {
         };
         let hit = it.line.checked_sub(1);
         let first = hit.map_or(0, |l| l.saturating_sub(rows / 2));
-        let window: Vec<&str> = match open {
+        let from = first.saturating_sub(LOOK_BACK);
+        let take = first - from + rows;
+        let (head, window): (&str, Vec<&str>) = match open {
             Some(b) => {
                 let buf = b.editor.buffer();
-                (first..buf.line_count().min(first + rows))
-                    .map(|i| buf.line(i))
-                    .collect()
+                let end = buf.line_count().min(from + take);
+                (buf.line(0), (from..end).map(|i| buf.line(i)).collect())
             }
-            None => text.lines().skip(first).take(rows).collect(),
+            None => (
+                text.lines().next().unwrap_or(""),
+                text.lines().skip(from).take(take).collect(),
+            ),
         };
-        let width = (pr.width as usize).saturating_sub(7);
-        let lines: Vec<Line> = window
-            .iter()
-            .enumerate()
-            .map(|(i, l)| {
-                let n = first + i;
-                let style = if Some(n) == hit { st.sel } else { st.fg };
-                Line::from(vec![
-                    Span::styled(format!("│{:>5} ", n + 1), st.muted),
-                    Span::styled(clip(l, width), style),
-                ])
-            })
-            .collect();
+        let lang = Lang::from_path(&it.path).or_else(|| Lang::from_first_line(head));
+        let width = (pr.width as usize).saturating_sub(6);
+        let mut state = hl::State::default();
+        let mut lines = Vec::with_capacity(rows);
+        for (i, l) in window.iter().enumerate() {
+            let toks = lang.map_or_else(Vec::new, |g| hl::line(g, &mut state, l));
+            let n = from + i;
+            if n < first {
+                continue;
+            }
+            let mut spans = vec![Span::styled(format!("{:>5} ", n + 1), st.line_nr)];
+            spans.extend(runs(l, width, |_, at| {
+                let tok = toks.iter().find(|t| t.start <= at && at < t.end);
+                st.tok(tok.map_or(Tok::Plain, |t| t.tok))
+            }));
+            lines.push(Line::from(spans));
+        }
         f.render_widget(Paragraph::new(lines), pr);
+        if let Some(y) = hit.and_then(|l| l.checked_sub(first)).filter(|&y| y < rows) {
+            mark_line(f, Rect::new(pr.x, pr.y + y as u16, pr.width, 1), &st);
+        }
+    }
+}
+
+/// Selection background under a line that keeps its token colours.
+fn mark_line(f: &mut Frame, r: Rect, st: &Styles) {
+    let mark = match st.sel.bg {
+        Some(bg) => Style::new().bg(bg),
+        None => Style::new().add_modifier(Modifier::REVERSED),
+    };
+    let buf = f.buffer_mut();
+    buf.set_style(r, mark);
+    // 16 colours: a dim token may have the selection's own colour.
+    for x in r.left()..r.right() {
+        let cell = &mut buf[(x, r.y)];
+        if st.sel.bg == Some(cell.fg) {
+            cell.fg = st.sel.fg.unwrap_or_default();
+        }
     }
 }
