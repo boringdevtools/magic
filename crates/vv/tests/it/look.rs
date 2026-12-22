@@ -232,7 +232,7 @@ fn which_key_and_help_are_framed() {
     keys(&mut a, " ");
     let b = render(&mut a, 80, 24);
     assert!(all(&b).contains("╭ Space "), "{}", all(&b));
-    assert!(row(&b, 21).contains('╯'), "{}", all(&b));
+    assert!(row(&b, 22).contains('╯'), "{}", all(&b));
     let (x, y) = find(&b, "find file");
     assert_eq!(b[(x - 2, y)].fg, st.accent.fg.unwrap());
     assert_eq!(b[(x, y)].fg, st.muted.fg.unwrap());

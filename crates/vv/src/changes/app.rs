@@ -133,7 +133,9 @@ impl App {
     }
 
     fn clamp_scroll(&mut self) {
-        self.scroll = self.scroll.min(self.diff.lines().count().saturating_sub(1));
+        self.scroll = self
+            .scroll
+            .min(super::view::shown_lines(&self.diff).saturating_sub(1));
     }
 
     /// Would this key make git write (worktree, index or refs)?

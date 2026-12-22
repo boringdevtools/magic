@@ -21,8 +21,10 @@ mod view;
 mod vim;
 
 pub use buf::Buf;
+pub(crate) use buf::pick_lang;
 pub use help::Help;
 pub use linediff::Hunk;
+pub(crate) use popup::{popup, wipe};
 pub(crate) use session::default_dir;
 pub use style::Styles;
 pub use vim::Mode;

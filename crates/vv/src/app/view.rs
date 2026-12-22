@@ -89,7 +89,8 @@ impl App {
             Some(Overlay::Replace(r)) => r.bar(),
             None => match &self.vim.bar {
                 Some(b) => typed(format!("{}{}", b.kind, b.text)),
-                None if self.leader => ("Space-".into(), None),
+                // The which-key popup says it already.
+                None if self.leader => (String::new(), None),
                 None => (self.git.blame.clone(), None),
             },
         }

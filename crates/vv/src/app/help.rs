@@ -14,7 +14,7 @@ use ratatui::widgets::Paragraph;
 type Key = (&'static str, &'static str, &'static str);
 
 const KEYS: &[Key] = &[
-    ("General", "F1", "help (also ? in tree, Space ?)"),
+    ("General", "F1", "help (? in tree)"),
     ("General", "Ctrl-s", "save"),
     ("General", "Ctrl-q", "quit (twice if unsaved)"),
     ("General", "Tab", "switch tree / editor"),
@@ -42,7 +42,8 @@ const KEYS: &[Key] = &[
     ("Tree", "R", "refresh"),
     ("Tree", ".", "show hidden files"),
     ("Tree", "q", "quit"),
-    ("Pickers", "Up / Down, Ctrl-p / Ctrl-n", "select"),
+    ("Pickers", "Up / Down", "select"),
+    ("Pickers", "Ctrl-p / Ctrl-n", "select"),
     ("Pickers", "Enter / Esc", "open / close"),
     ("Navigate", "H / L", "previous / next buffer"),
     ("Navigate", "gd", "go to definition"),
@@ -92,7 +93,7 @@ const KEYS: &[Key] = &[
     ("Commands", ":<n>", "go to line"),
     ("Commands", ":s / :%s", "substitute (flags g i)"),
     ("Commands", ":noh", "clear search highlight"),
-    ("Commands", ":set rnu|nornu|wrap|nowrap", "options"),
+    ("Commands", ":set <opt>", "rnu nornu wrap nowrap"),
     ("Commands", ":!cmd", "run command"),
 ];
 
@@ -182,7 +183,7 @@ fn flow(rows: &[Row], n: usize) -> Vec<Column> {
         let width = col
             .iter()
             .map(|r| match r {
-                Row::Key(_, d) => keys + d.len() + 4,
+                Row::Key(_, d) => keys + 2 + d.len(),
                 Row::Head(h) => h.len(),
                 Row::Blank => 0,
             })
@@ -197,15 +198,34 @@ fn flow(rows: &[Row], n: usize) -> Vec<Column> {
     out
 }
 
-/// As many columns (up to 3) as fit into `width` without cutting anything.
+/// Two columns from about 90 terminal cells, three when really wide; the widest give way
+/// (descriptions get clipped) until all fit.
 fn columns(rows: &[Row], width: usize) -> Vec<Column> {
-    for n in [3, 2] {
-        let cols = flow(rows, n);
-        if cols.iter().map(|c| c.width).sum::<usize>() + GAP * (n - 1) <= width {
-            return cols;
-        }
+    let n = match width {
+        150.. => 3,
+        84.. => 2,
+        _ => 1,
+    };
+    let mut cols = flow(rows, n);
+    let room = width.saturating_sub(GAP * (n - 1));
+    while cols.iter().map(|c| c.width).sum::<usize>() > room {
+        let Some(widest) = cols.iter_mut().max_by_key(|c| c.width) else {
+            break;
+        };
+        widest.width -= 1;
     }
-    flow(rows, 1)
+    cols
+}
+
+/// `d` in at most `width` cells, ending in `…` when cut.
+fn ellipsis(d: &str, width: usize) -> String {
+    if Span::raw(d).width() <= width {
+        d.to_string()
+    } else if width == 0 {
+        String::new()
+    } else {
+        clip(d, width - 1) + "…"
+    }
 }
 
 fn grid_line(cols: &[Column], y: usize, st: &Styles) -> Line<'static> {
@@ -213,13 +233,17 @@ fn grid_line(cols: &[Column], y: usize, st: &Styles) -> Line<'static> {
     for c in cols {
         let (cells, used) = match c.rows.get(y) {
             Some(&Row::Head(h)) => (vec![Span::styled(h, st.bold)], h.len()),
-            Some(&Row::Key(k, d)) => (
-                vec![
-                    Span::styled(format!("  {k:<w$}  ", w = c.keys), st.accent),
-                    Span::styled(d, st.muted),
-                ],
-                c.keys + 4 + d.len(),
-            ),
+            Some(&Row::Key(k, d)) => {
+                let d = ellipsis(d, c.width.saturating_sub(c.keys + 2));
+                let used = c.keys + 2 + Span::raw(d.as_str()).width();
+                (
+                    vec![
+                        Span::styled(format!("{k:<w$}", w = c.keys + 2), st.accent),
+                        Span::styled(d, st.muted),
+                    ],
+                    used,
+                )
+            }
             _ => (Vec::new(), 0),
         };
         spans.extend(cells);
