@@ -3,6 +3,8 @@
 //! API for other lanes: [`App::mode`], `App::exec_command` (the `:` parser), `Vim::bar`
 //! (bottom-bar input owned by the editor; independent of `Overlay`).
 
+mod motion;
+
 use super::{App, Focus};
 use palette_edit::find::find_all;
 use palette_edit::{Cmd, FindCmd, Motion, Pos};
