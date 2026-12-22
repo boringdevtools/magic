@@ -62,21 +62,25 @@ fn diff_style(l: &str, pal: &Styles, h: &Hues) -> Style {
 fn hints(m: &Mode) -> &'static str {
     match m {
         Mode::Normal => {
-            "d discard  D all  c commit+push  s sync  p push  f fetch  r refresh  ? help  q quit"
+            "spc stage  e edit  l log  d/D discard  c commit  s sync  p push  f fetch  ? help  q quit"
         }
         Mode::Confirm(_) => "y confirm  any other key cancels",
         Mode::Commit(_) => "Enter commit+push  Esc cancel",
         Mode::Conflict => "m mine  t remote  e edit  a mark resolved  C continue  A abort  ? help",
+        Mode::Log => "j/k PgUp PgDn g/G scroll  Esc/q/l close",
         Mode::Help => "any key closes",
     }
 }
 
 const HELP: &[&str] = &[
     "j/k ↑/↓     select file / scroll diff",
-    "Tab h/l ←/→ switch lane",
+    "Tab h ←/→   switch lane",
     "PgUp PgDn space g G   scroll diff",
+    "space       stage / unstage file (file lane)",
+    "e Enter     edit file",
+    "l           log",
     "d / D       discard file / all (y confirms)",
-    "c           commit all and push",
+    "c           commit staged (else all) and push",
     "f s r p     fetch, sync, refresh, push",
     "conflicts:  m mine, t remote, e edit,",
     "            a mark resolved, C continue, A abort",
@@ -131,6 +135,28 @@ pub fn draw(f: &mut Frame, app: &App, pal: &Styles) {
     }
     f.render_widget(Paragraph::new(Line::from(hd)), head);
 
+    f.render_widget(
+        Paragraph::new(Span::styled(format!(" {}", hints(&app.mode)), pal.muted)),
+        foot,
+    );
+    f.render_widget(Paragraph::new(Span::raw(format!(" {}", app.msg))), stat);
+
+    if app.mode == Mode::Log {
+        let lines: Vec<Line> = app
+            .log
+            .lines()
+            .skip(app.log_scroll)
+            .take(body.height.saturating_sub(2) as usize)
+            .map(|l| Line::from(l.to_string()))
+            .collect();
+        let b = Block::default()
+            .borders(Borders::ALL)
+            .title(" Log ")
+            .border_style(h.accent.add_modifier(Modifier::BOLD));
+        f.render_widget(Paragraph::new(lines).block(b), body);
+        return;
+    }
+
     let [left, right] =
         Layout::horizontal([Constraint::Ratio(1, 3), Constraint::Ratio(2, 3)]).areas(body);
     let lane = |t: String, on: bool| {
@@ -161,8 +187,14 @@ pub fn draw(f: &mut Frame, app: &App, pal: &Styles) {
             } else {
                 Style::new()
             };
+            let mark = match c.kind {
+                Kind::Untracked | Kind::Conflicted => ' ',
+                _ if st.partial.contains(&c.path) => '◐',
+                _ if st.staged.contains(&c.path) => '●',
+                _ => ' ',
+            };
             Line::from(Span::styled(
-                format!(" {} {}", letter(&c.kind), c.path),
+                format!(" {mark} {} {}", letter(&c.kind), c.path),
                 style,
             ))
         })
@@ -191,12 +223,6 @@ pub fn draw(f: &mut Frame, app: &App, pal: &Styles) {
         right,
     );
 
-    f.render_widget(
-        Paragraph::new(Span::styled(format!(" {}", hints(&app.mode)), pal.muted)),
-        foot,
-    );
-    f.render_widget(Paragraph::new(Span::raw(format!(" {}", app.msg))), stat);
-
     match &app.mode {
         Mode::Confirm(c) => {
             let q = match c {
@@ -217,13 +243,11 @@ pub fn draw(f: &mut Frame, app: &App, pal: &Styles) {
                 Span::raw(format!("> {s}")),
                 Span::styled("█", pal.muted),
             ])];
-            popup(
-                f,
-                "Commit message",
-                l,
-                area.width.saturating_sub(6).min(80),
-                pal,
-            );
+            let title = match st.staged.len() {
+                0 => "Commit message".to_string(),
+                n => format!("Commit staged ({n})"),
+            };
+            popup(f, &title, l, area.width.saturating_sub(6).min(80), pal);
         }
         Mode::Help => {
             let l = HELP.iter().map(|s| Line::from(s.to_string())).collect();
@@ -302,10 +326,43 @@ mod tests {
             "@@ -1 +1 @@",
             "+new",
             "hello status",
-            "d discard",
+            "spc stage",
+            "d/D discard",
+            "q quit",
         ] {
             assert!(t.contains(s), "missing {s:?} in\n{t}");
         }
+    }
+
+    #[test]
+    fn staged_markers_and_commit_title() {
+        let mut a = app();
+        a.status.staged = vec!["src/a.rs".into(), "bad.rs".into(), "new.txt".into()];
+        a.status.partial = vec!["bad.rs".into()];
+        let t = text(&render(&a).0);
+        assert!(t.contains("● M src/a.rs"), "{t}");
+        assert!(!t.contains("● U") && !t.contains("◐ !"), "{t}");
+        a.list[1].kind = Kind::Modified;
+        a.status.partial = vec!["new.txt".into()];
+        assert!(text(&render(&a).0).contains("◐ M new.txt"));
+        a.mode = Mode::Commit(String::new());
+        assert!(text(&render(&a).0).contains("Commit staged (3)"));
+        a.status.staged.clear();
+        assert!(text(&render(&a).0).contains("Commit message"));
+    }
+
+    #[test]
+    fn log_view() {
+        let mut a = app();
+        a.mode = Mode::Log;
+        a.log = "aaa first\nbbb second\n".into();
+        a.log_scroll = 1;
+        let t = text(&render(&a).0);
+        assert!(t.contains(" Log ") && t.contains("bbb second"), "{t}");
+        assert!(
+            !t.contains("aaa first") && t.contains("Esc/q/l close"),
+            "{t}"
+        );
     }
 
     #[test]

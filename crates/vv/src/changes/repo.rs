@@ -36,6 +36,21 @@ pub struct Status {
     pub behind: u32,
     pub changes: Vec<Change>,
     pub op: Option<Op>,
+    /// HEAD commit id; `None` without a commit.
+    pub oid: Option<String>,
+    /// Paths with an index change.
+    pub staged: Vec<String>,
+    /// Paths with an index change and an unstaged one.
+    pub partial: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blame {
+    pub author: String,
+    pub age_secs: u64,
+    pub subject: String,
+    /// `false` = the line is not in any commit yet.
+    pub committed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,7 +86,17 @@ pub trait Repo {
     /// `reset --hard HEAD` + `clean -fd` (ignored files stay).
     fn discard_all(&self) -> Res<()>;
     fn fetch(&self) -> Res<()>;
-    /// `add -A`, `commit -m msg`, push (`-u origin <branch>` without upstream).
+    /// Add the path (both sides of a rename) to the index; refuses conflicts.
+    fn stage(&self, c: &Change) -> Res<()>;
+    /// Take the path (and a rename's origin) out of the index; worktree kept.
+    fn unstage(&self, c: &Change) -> Res<()>;
+    /// Last 200 commits, one per line: hash, age, author, subject. Empty without commits.
+    fn log(&self) -> Res<String>;
+    /// Content of `HEAD:path`; `None` if not a file there.
+    fn head_text(&self, path: &str) -> Res<Option<String>>;
+    /// Blame of the 1-based `line` of `contents`, as the unsaved text of `path`.
+    fn blame(&self, path: &str, line: usize, contents: &str) -> Res<Blame>;
+    /// Commit the staged set (nothing staged: `add -A` first), then push (`-u origin <branch>` without upstream).
     fn commit_push(&self, msg: &str) -> Res<Push>;
     /// Push existing commits (after a sync).
     fn push(&self) -> Res<Push>;
