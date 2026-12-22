@@ -110,9 +110,10 @@ impl App {
         let (root, file) = if path.is_dir() {
             (path, None)
         } else {
-            let parent = path
-                .parent()
-                .map_or_else(|| PathBuf::from("/"), Path::to_path_buf);
+            let parent = path.parent().unwrap_or(Path::new("/"));
+            // The repository (`.git` is a file in worktrees), else the file's directory.
+            let repo = parent.ancestors().find(|d| d.join(".git").exists());
+            let parent = repo.unwrap_or(parent).to_path_buf();
             (parent, Some(path))
         };
         let mut app = App {
