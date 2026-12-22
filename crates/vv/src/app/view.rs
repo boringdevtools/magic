@@ -44,7 +44,7 @@ impl App {
                 let c = t.chars().count() as u16;
                 (t, Some(c))
             }
-            Some(Overlay::Picker(_)) => (String::new(), None),
+            Some(Overlay::Picker(_) | Overlay::Help(_)) => (String::new(), None),
             None if self.vim.bar.is_some() => {
                 let b = self
                     .vim
@@ -63,6 +63,7 @@ impl App {
             f.set_cursor_position(Position::new(bar.x + c.min(bar.width - 1), bar.y));
         }
         self.draw_picker(f);
+        self.draw_help(f, Rect::new(a.x, a.y, a.width, body_h));
     }
 
     fn draw_tree(&mut self, f: &mut Frame, r: Rect) {
@@ -124,8 +125,10 @@ impl App {
         let st = self.styles;
         let now = self.now();
         let focused = self.focus == Focus::Editor;
+        if self.bufs.get(self.cur).is_none() {
+            return self.draw_start(f, r);
+        }
         let Some(b) = self.bufs.get_mut(self.cur) else {
-            f.render_widget(Paragraph::new(Span::styled("  no file open", st.muted)), r);
             return;
         };
         let digits = b.editor.buffer().line_count().to_string().len().max(3);

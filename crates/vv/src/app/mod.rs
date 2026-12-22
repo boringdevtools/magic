@@ -4,6 +4,7 @@
 //! `editor_key` (vim modes), `leader` (Space chords), `Buf::save`.
 
 mod buf;
+mod help;
 mod picker;
 mod prompt;
 mod style;
@@ -11,6 +12,7 @@ mod view;
 mod vim;
 
 pub use buf::Buf;
+pub use help::Help;
 pub use style::Styles;
 pub use vim::Mode;
 
@@ -38,6 +40,7 @@ pub struct Prompt {
 pub enum Overlay {
     Prompt(Prompt),
     Picker(Box<picker::Picker>),
+    Help(Help),
 }
 
 pub struct App {
@@ -49,6 +52,8 @@ pub struct App {
     pub focus: Focus,
     pub bufs: Vec<Buf>,
     pub cur: usize,
+    /// Recently used files, most recent first (start screen).
+    pub recent: Vec<PathBuf>,
     pub msg: String,
     pub quit: bool,
     pub overlay: Option<Overlay>,
@@ -90,6 +95,7 @@ impl App {
             focus: Focus::Tree,
             bufs: Vec::new(),
             cur: 0,
+            recent: Vec::new(),
             msg: String::new(),
             quit: false,
             overlay: None,
@@ -158,6 +164,9 @@ impl App {
         if self.overlay.is_some() {
             return self.overlay_key(k);
         }
+        if k.code == KeyCode::F(1) {
+            return self.open_help();
+        }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         let capt = self.captures_tab();
         let mut k = k;
@@ -210,6 +219,7 @@ impl App {
                 }
             }
             Some(Overlay::Picker(_)) => self.picker_paste(&line),
+            Some(Overlay::Help(_)) => {}
             None => {
                 if self.focus != Focus::Editor || self.bufs.is_empty() {
                     return;
@@ -262,8 +272,10 @@ impl App {
         if self.picker_key(k) {
             return;
         }
-        if matches!(self.overlay, Some(Overlay::Prompt(_))) {
-            self.prompt_key(k);
+        match self.overlay {
+            Some(Overlay::Prompt(_)) => self.prompt_key(k),
+            Some(Overlay::Help(_)) => self.help_key(k),
+            _ => {}
         }
     }
 
@@ -279,6 +291,7 @@ impl App {
             'f' => self.open_picker(picker::Kind::Files),
             '/' => self.open_picker(picker::Kind::Grep),
             'b' => self.open_picker(picker::Kind::Buffers),
+            '?' => self.open_help(),
             _ => {}
         }
     }
@@ -337,6 +350,7 @@ impl App {
                 self.msg = format!("hidden files {}", if on { "shown" } else { "hidden" });
             }
             KeyCode::Char(' ') => self.leader = true,
+            KeyCode::Char('?') => self.open_help(),
             KeyCode::Char('q') => self.try_quit(quit_armed),
             KeyCode::Char(c @ ('a' | 'r' | 'd' | 'c')) => {
                 self.fileop_key(c);
