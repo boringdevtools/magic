@@ -50,8 +50,8 @@ fn cur(a: &App) -> (usize, usize) {
 fn click(a: &mut App, line: u16, col: u16) {
     a.mouse(MouseEvent {
         kind: MouseEventKind::Down(MouseButton::Left),
-        // Gutter: three digits and the sign column.
-        column: 4 + col,
+        // Gutter: three digits, the sign and one blank.
+        column: 5 + col,
         row: line,
         modifiers: KeyModifiers::NONE,
     });

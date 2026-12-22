@@ -66,8 +66,8 @@ fn j_l_expands_and_enter_opens_file() {
     code(&mut a, KeyCode::Enter);
     assert_eq!(a.focus, Focus::Editor);
     let s = screen(&mut a);
-    assert!(s.contains("  1 fn main() {"), "{s}");
-    assert!(s.contains("  3 }"), "{s}");
+    assert!(s.contains("  1  fn main() {"), "{s}");
+    assert!(s.contains("  3  }"), "{s}");
     assert!(s.contains("src/main.rs"), "{s}");
 }
 
@@ -105,13 +105,13 @@ fn ctrl_s_saves_edit() {
         .unwrap()
         .editor
         .command(palette_edit::Cmd::Insert("X".into()), 0);
-    assert!(screen(&mut a).contains("[+]"));
+    assert!(screen(&mut a).contains("●"));
     ctrl(&mut a, 's');
     assert_eq!(
         fs::read_to_string(d.path().join("README.md")).unwrap(),
         "Xhello\n"
     );
-    assert!(!screen(&mut a).contains("[+]"));
+    assert!(!screen(&mut a).contains("●"));
 }
 
 #[test]
@@ -146,4 +146,54 @@ fn binary_file_is_read_only() {
     ctrl(&mut a, 's');
     assert_eq!(fs::read(d.path().join("b.bin")).unwrap(), [0u8, 1, 2]);
     assert!(screen(&mut a).contains("[binary file]"));
+}
+
+#[test]
+fn opening_a_file_roots_at_the_repo_and_reveals_it() {
+    // `.git` as a directory, then as a file (worktree, submodule).
+    for git_dir in [true, false] {
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().canonicalize().unwrap();
+        if git_dir {
+            std::fs::create_dir(root.join(".git")).unwrap();
+        } else {
+            std::fs::write(root.join(".git"), "gitdir: nowhere\n").unwrap();
+        }
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        for i in 0..30 {
+            std::fs::write(root.join(format!("a/b/f{i:02}")), "").unwrap();
+        }
+        let file = root.join("a/b/f29");
+        let mut a = vv::app::App::new(&file).unwrap();
+        assert_eq!(a.root, root);
+        assert_eq!(a.tree.rows()[a.tree_sel].path, file);
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 12)).unwrap();
+        t.draw(|f| a.draw(f)).unwrap();
+        let screen: String = t
+            .backend()
+            .buffer()
+            .content
+            .iter()
+            .map(|c| c.symbol())
+            .collect();
+        assert!(!screen.contains("f00") && screen.matches("f29").count() > 1);
+        // A directory is opened as given.
+        assert_eq!(
+            vv::app::App::new(&root.join("a")).unwrap().root,
+            root.join("a")
+        );
+    }
+}
+
+#[test]
+fn file_under_a_hidden_dir_or_outside_a_repo() {
+    let d = tempfile::tempdir().unwrap();
+    let root = d.path().canonicalize().unwrap();
+    std::fs::create_dir(root.join(".h")).unwrap();
+    std::fs::write(root.join(".h/x"), "").unwrap();
+    let a = vv::app::App::new(&root.join(".h/x")).unwrap();
+    assert_eq!(a.root, root.join(".h"));
+    std::fs::create_dir(root.join(".git")).unwrap();
+    let a = vv::app::App::new(&root.join(".h/x")).unwrap();
+    assert_eq!((a.root.as_path(), a.bufs.len()), (root.as_path(), 1));
 }

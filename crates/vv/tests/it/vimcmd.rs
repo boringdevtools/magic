@@ -132,20 +132,20 @@ fn set_options_and_noh() {
     let (_d, mut a) = open("a.txt", &format!("{}end\nb\nc\n", "word ".repeat(20)));
     keys(&mut a, "jj:set rnu\n");
     let b = screen(&mut a);
-    assert!(row(&b, 0).contains("  2 word"), "{}", row(&b, 0));
-    assert!(row(&b, 2).contains("  3 c"), "{}", row(&b, 2));
+    assert!(row(&b, 0).contains("  2  word"), "{}", row(&b, 0));
+    assert!(row(&b, 2).contains("  3  c"), "{}", row(&b, 2));
     assert!(!row(&b, 1).contains("end"));
     keys(&mut a, ":set nornu wrap\n");
     let b = screen(&mut a);
     let all: String = (0..10).map(|y| row(&b, y)).collect();
     assert!(all.contains("end"), "{all}");
-    assert!(row(&b, 0).contains("  1 word"));
+    assert!(row(&b, 0).contains("  1  word"));
     keys(&mut a, "k$");
     assert_eq!(line(&a), 1);
     keys(&mut a, ":set nowrap\n:noh\n");
     assert_eq!(a.msg, "");
     let b = screen(&mut a);
-    assert!(row(&b, 1).contains("  2 "), "{}", row(&b, 1));
+    assert!(row(&b, 1).contains("  2  "), "{}", row(&b, 1));
 }
 
 #[derive(Default, Clone)]
@@ -204,7 +204,7 @@ fn half_and_full_page_and_z_keys() {
     ctrl(&mut a, 'u');
     assert_eq!((line(&a), top(&a)), (0, 0));
     ctrl(&mut a, 'f');
-    assert_eq!((line(&a), top(&a)), (9, 9));
+    assert_eq!((line(&a), top(&a)), (10, 10));
     ctrl(&mut a, 'b');
     assert_eq!((line(&a), top(&a)), (0, 0));
     keys(&mut a, ":50\nzz");
@@ -212,7 +212,7 @@ fn half_and_full_page_and_z_keys() {
     keys(&mut a, "zt");
     assert_eq!(top(&a), 49);
     keys(&mut a, "zb");
-    assert_eq!(top(&a), 40);
+    assert_eq!(top(&a), 39);
 }
 
 #[test]

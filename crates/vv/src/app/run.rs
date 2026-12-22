@@ -2,15 +2,17 @@
 //! Nothing runs on open or on listing tasks: only Enter on a row or a typed command.
 
 use super::picker::{Item, Kind, Picker, clip};
+use super::popup::wipe;
 use super::{App, Focus, Overlay};
 use ratatui::Frame;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Clear, Paragraph};
-use std::collections::VecDeque;
+use ratatui::widgets::Paragraph;
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::Read;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -337,6 +339,8 @@ struct Pane {
     page: usize,
     /// First `g` of `gg`.
     g: bool,
+    /// Where the drawn lines name a file, so frames do not ask the filesystem.
+    seen: HashMap<String, Option<Range<usize>>>,
 }
 
 impl Pane {
@@ -361,8 +365,16 @@ pub(super) struct Run {
     pane: Option<Pane>,
 }
 
+struct Location {
+    /// Bytes of the reference in the line.
+    span: Range<usize>,
+    path: PathBuf,
+    line: usize,
+    col: usize,
+}
+
 /// The first `path:line[:col]` in `line` that names a file, relative to `root` or above it.
-fn location(root: &Path, line: &str) -> Option<(PathBuf, usize, usize)> {
+fn location(root: &Path, line: &str) -> Option<Location> {
     let sep = |c: char| c.is_whitespace() || "()[]{}<>\"'`,=".contains(c);
     line.split(sep).find_map(|tok| {
         let parts: Vec<&str> = tok.split(':').collect();
@@ -377,8 +389,16 @@ fn location(root: &Path, line: &str) -> Option<(PathBuf, usize, usize)> {
                 .find(|p| p.is_file())?
         };
         let col = parts.get(i + 1).and_then(|c| c.parse().ok()).unwrap_or(1);
-        path.is_file()
-            .then(|| (path, parts[i].parse().unwrap_or(1), col))
+        // `tok` is a slice of `line`.
+        let start = tok.as_ptr() as usize - line.as_ptr() as usize;
+        let last = i + usize::from(parts.get(i + 1).is_some_and(|c| c.parse::<usize>().is_ok()));
+        let len = parts[..=last].join(":").len();
+        path.is_file().then(|| Location {
+            span: start..start + len,
+            path,
+            line: parts[i].parse().unwrap_or(1),
+            col,
+        })
     })
 }
 
@@ -452,6 +472,7 @@ impl App {
             top: 0,
             page: 1,
             g: false,
+            seen: HashMap::new(),
         });
     }
 
@@ -526,7 +547,10 @@ impl App {
 
     fn output_open_location(&mut self) {
         let Some(p) = &self.run.pane else { return };
-        let Some((path, line, col)) = location(&self.root, &p.log.get(p.sel)) else {
+        let Some(Location {
+            path, line, col, ..
+        }) = location(&self.root, &p.log.get(p.sel))
+        else {
             self.msg = "no path:line here".into();
             return;
         };
@@ -590,24 +614,70 @@ impl App {
             .min(p.sel)
             .max((p.sel + 1).saturating_sub(p.page))
             .min(n.saturating_sub(p.page));
-        let status = match &p.job {
-            Some(j) => j.status.map_or("running".into(), |s| s.to_string()),
-            None => "failed".into(),
+        let (status, state) = match &p.job {
+            Some(j) => match j.status {
+                None => ("running".into(), st.warn),
+                Some(s) if s.success() => (s.to_string(), st.ok),
+                Some(s) => (s.to_string(), st.danger),
+            },
+            None => ("failed".into(), st.danger),
         };
         let w = r.width as usize;
-        let head = format!("── [{status}] $ {} ", clip(&p.title, w));
-        let head = format!("{:─<w$}", clip(&head, w));
-        let style = if p.focused { st.status } else { st.muted };
-        let mut lines = vec![Line::from(Span::styled(head, style))];
+        let title = if p.focused {
+            st.title
+        } else {
+            st.surface_muted
+        };
+        let mut head = vec![
+            Span::styled("── ", st.border),
+            Span::styled(format!("[{status}]"), state),
+            Span::styled(format!(" $ {} ", clip(&p.title, w)), title),
+        ];
+        let used: usize = head.iter().map(Span::width).sum();
+        let hints = if p.focused {
+            " Enter open  Ctrl-c kill  Esc close "
+        } else {
+            " Tab focus "
+        };
+        let hints = if used + Span::raw(hints).width() < w {
+            hints
+        } else {
+            ""
+        };
+        let fill = w.saturating_sub(used + Span::raw(hints).width());
+        head.push(Span::styled("─".repeat(fill), st.border));
+        head.push(Span::styled(hints, st.surface_muted));
+        let mut lines = vec![Line::from(head)];
         for i in p.top..n.min(p.top + p.page) {
-            let style = match (i == p.sel, p.focused) {
-                (true, true) => st.sel,
-                (true, false) => st.sel_dim,
-                _ => st.fg,
+            let full = p.log.get(i);
+            let text = clip(&full, w);
+            let line = if i == p.sel {
+                let style = if p.focused { st.sel } else { st.sel_dim };
+                let pad = w.saturating_sub(Span::raw(text.as_str()).width());
+                Line::from(Span::styled(text + &" ".repeat(pad), style))
+            } else if let Some(at) = {
+                if p.seen.len() > MAX_LINES {
+                    p.seen.clear();
+                }
+                p.seen
+                    .entry(full.clone())
+                    .or_insert_with(|| location(&self.root, &full).map(|l| l.span))
+                    .clone()
+            } {
+                // The clipped line is a prefix of the clipped whole.
+                let cut = |to| clip(&full[..to], w).len().min(text.len());
+                let (a, b) = (cut(at.start), cut(at.end));
+                Line::from(vec![
+                    Span::raw(text[..a].to_string()),
+                    Span::styled(text[a..b].to_string(), st.accent),
+                    Span::raw(text[b..].to_string()),
+                ])
+            } else {
+                Line::from(text)
             };
-            lines.push(Line::from(Span::styled(clip(&p.log.get(i), w), style)));
+            lines.push(line);
         }
-        f.render_widget(Clear, r);
+        wipe(f, r, st.surface);
         f.render_widget(Paragraph::new(lines), r);
     }
 
@@ -686,7 +756,7 @@ mod tests {
         fs::create_dir_all(root.join("src")).unwrap();
         fs::write(root.join("src/a.rs"), "").unwrap();
         let file = root.join("src/a.rs");
-        let at = |s| location(&root, s);
+        let at = |s| location(&root, s).map(|l| (l.path, l.line, l.col));
         assert_eq!(at("  --> src/a.rs:3:5"), Some((file.clone(), 3, 5)));
         assert_eq!(at("at f (src/a.rs:7)"), Some((file.clone(), 7, 1)));
         assert_eq!(at("crate/src/a.rs:2: bad"), Some((file, 2, 1)));

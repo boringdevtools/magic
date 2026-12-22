@@ -4,6 +4,7 @@ mod editor;
 mod fileops;
 mod git;
 mod help;
+mod look;
 mod merge;
 mod nav;
 mod panel;

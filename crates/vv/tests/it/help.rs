@@ -215,3 +215,25 @@ fn cli_help_points_to_the_key_help() {
         assert!(s.contains(want), "{want}\n{s}");
     }
 }
+
+#[test]
+fn help_uses_two_columns_from_ninety_cells() {
+    let d = fixture();
+    let mut a = app(&d, ".");
+    key(&mut a, '?');
+    for (w, two) in [(80, false), (90, true), (110, true)] {
+        let s = screen_at(&mut a, w, 30);
+        let row = s.lines().find(|l| l.contains("General")).unwrap();
+        let after = row.split("General").nth(1).unwrap();
+        assert_eq!(after.chars().any(char::is_alphabetic), two, "{w}\n{s}");
+    }
+}
+
+#[test]
+fn which_key_does_not_repeat_space_in_the_bar() {
+    let d = fixture();
+    let mut a = app(&d, "a.txt");
+    key(&mut a, ' ');
+    let s = screen(&mut a);
+    assert!(s.contains("toggle tree") && !s.contains("Space-"), "{s}");
+}

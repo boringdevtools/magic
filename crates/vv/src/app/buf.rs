@@ -40,7 +40,7 @@ pub(crate) fn stamp(path: &Path) -> Stamp {
     Some((m.modified().ok()?, m.len()))
 }
 
-fn pick_lang(path: &Path, first_line: &str, ok: bool) -> Option<hl::Lang> {
+pub(crate) fn pick_lang(path: &Path, first_line: &str, ok: bool) -> Option<hl::Lang> {
     hl::Lang::from_path(path)
         .or_else(|| hl::Lang::from_first_line(first_line))
         .filter(|_| ok)

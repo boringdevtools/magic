@@ -196,7 +196,7 @@ fn space_f_lists_recent_first() {
     typ(&mut a, " f");
     wait(&mut a, "walk", |a| !screen(a).contains("indexing"));
     let s = screen(&mut a);
-    assert!(s.contains("> c.rs"), "{s}");
+    assert!(s.contains("▌ c.rs"), "{s}");
     // Once in the tree, once in the list.
     assert_eq!(s.matches("c.rs").count(), 2, "{s}");
     code(&mut a, KeyCode::Enter);
