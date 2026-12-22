@@ -4,6 +4,7 @@
 //! `editor_key` (vim modes), `leader` (Space chords), `Buf::save`.
 
 mod buf;
+mod complete;
 mod help;
 mod picker;
 mod prompt;
@@ -68,6 +69,7 @@ pub struct App {
     /// Buffer and revision that a second `Space x` discards.
     close_armed: Option<(PathBuf, u64)>,
     jumps: symbols::Jumps,
+    completion: Option<complete::Completion>,
     pending_def: Option<symbols::Pending>,
     /// Session directory; None = nothing is loaded or saved.
     session: Option<PathBuf>,
@@ -116,6 +118,7 @@ impl App {
             quit_armed: false,
             close_armed: None,
             jumps: symbols::Jumps::default(),
+            completion: None,
             pending_def: None,
             session: None,
             hit: session::Hit::default(),
@@ -186,6 +189,9 @@ impl App {
         }
         if self.overlay.is_some() {
             return self.overlay_key(k);
+        }
+        if self.complete_key(k) {
+            return;
         }
         if k.code == KeyCode::F(1) {
             return self.open_help();

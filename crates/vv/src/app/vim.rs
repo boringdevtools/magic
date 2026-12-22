@@ -306,7 +306,9 @@ impl App {
                 self.goto(l, c.saturating_sub(1));
             }
             KeyCode::Char(ch) => {
-                self.ed(Cmd::Insert(ch.to_string()));
+                if !self.auto_pair(ch) {
+                    self.ed(Cmd::Insert(ch.to_string()));
+                }
             }
             KeyCode::Tab => {
                 self.ed(Cmd::Insert("\t".into()));
@@ -315,7 +317,9 @@ impl App {
                 self.ed(Cmd::Newline);
             }
             KeyCode::Backspace => {
-                self.ed(Cmd::Backspace);
+                if !self.auto_unpair() {
+                    self.ed(Cmd::Backspace);
+                }
             }
             KeyCode::Delete => {
                 self.ed(Cmd::Delete);

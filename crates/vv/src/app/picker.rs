@@ -481,7 +481,8 @@ impl App {
             _ => false,
         };
         let def = self.definition_tick();
-        disk || found || def
+        let comp = self.completion_tick();
+        disk || found || def || comp
     }
 
     pub(super) fn draw_picker(&mut self, f: &mut Frame) {

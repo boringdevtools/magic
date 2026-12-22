@@ -104,6 +104,15 @@ fn lang_of(path: &Path, first_line: &str) -> Option<Lang> {
     Lang::from_path(path).or_else(|| Lang::from_first_line(first_line))
 }
 
+/// Non-alphanumeric characters (besides `_`) that are part of an identifier.
+pub(super) fn word_chars(path: &Path, first_line: &str) -> &'static [char] {
+    match lang_of(path, first_line) {
+        Some(Lang::Ts | Lang::Js) => &['$'],
+        Some(Lang::Css | Lang::Html | Lang::Toml | Lang::Yaml) => &['-'],
+        _ => &[],
+    }
+}
+
 /// Symbols of a file on disk; big, binary and unknown files have none.
 fn file_symbols(path: &Path) -> Vec<Sym> {
     // Don't read what has an extension we don't know.
@@ -137,7 +146,7 @@ fn item(root: &Path, path: &Path, s: Sym) -> Item {
 }
 
 /// Walk and scan on a thread: one batch per file with (matching) symbols.
-fn scan(
+pub(super) fn scan(
     root: PathBuf,
     skip: Vec<PathBuf>,
     want: Option<String>,
@@ -318,11 +327,7 @@ impl App {
         let b = self.current()?;
         let (l, c) = b.editor.cursor_chars();
         let buf = b.editor.buffer();
-        let extra: &[char] = match lang_of(&b.path, buf.line(0)) {
-            Some(Lang::Ts | Lang::Js) => &['$'],
-            Some(Lang::Css | Lang::Html | Lang::Toml | Lang::Yaml) => &['-'],
-            _ => &[],
-        };
+        let extra = word_chars(&b.path, buf.line(0));
         let is = |ch: &char| ch.is_alphanumeric() || *ch == '_' || extra.contains(ch);
         let chars: Vec<char> = buf.line(l).chars().collect();
         let start = (c..chars.len()).find(|&i| is(&chars[i]))?;

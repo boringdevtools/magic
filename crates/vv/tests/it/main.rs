@@ -1,4 +1,5 @@
 mod app;
+mod complete;
 mod editor;
 mod fileops;
 mod help;

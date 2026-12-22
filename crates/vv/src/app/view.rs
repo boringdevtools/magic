@@ -316,6 +316,7 @@ impl App {
                 x.min(r.right().saturating_sub(1)),
                 r.y + i as u16,
             ));
+            self.draw_completion(f, r, x.min(r.right().saturating_sub(1)), r.y + i as u16);
         }
     }
 
