@@ -9,6 +9,7 @@ mod help;
 mod picker;
 mod prompt;
 mod replace;
+mod run;
 mod session;
 mod style;
 mod symbols;
@@ -71,6 +72,7 @@ pub struct App {
     /// Buffer and revision that a second `Space x` discards.
     close_armed: Option<(PathBuf, u64)>,
     jumps: symbols::Jumps,
+    run: run::Run,
     completion: Option<complete::Completion>,
     pending_def: Option<symbols::Pending>,
     /// Session directory; None = nothing is loaded or saved.
@@ -120,6 +122,7 @@ impl App {
             quit_armed: false,
             close_armed: None,
             jumps: symbols::Jumps::default(),
+            run: run::Run::default(),
             completion: None,
             pending_def: None,
             session: None,
@@ -192,7 +195,7 @@ impl App {
         if self.overlay.is_some() {
             return self.overlay_key(k);
         }
-        if self.complete_key(k) {
+        if self.complete_key(k) || self.output_key(k) {
             return;
         }
         if k.code == KeyCode::F(1) {
@@ -222,6 +225,10 @@ impl App {
             (KeyCode::Tab, _) if !capt => {
                 if self.can_jump_forward() {
                     return self.jump(true);
+                }
+                let pane_next = self.focus == Focus::Editor || self.bufs.is_empty();
+                if pane_next && self.output_open() {
+                    return self.output_focus(true);
                 }
                 let f = if self.focus == Focus::Tree {
                     Focus::Editor
@@ -257,7 +264,7 @@ impl App {
             Some(Overlay::Help(_)) => {}
             Some(Overlay::Replace(_)) => self.replace_paste(&line),
             None => {
-                if self.focus != Focus::Editor || self.bufs.is_empty() {
+                if self.focus != Focus::Editor || self.bufs.is_empty() || self.output_focused() {
                     return;
                 }
                 if self.vim.bar.is_some() {
@@ -343,6 +350,7 @@ impl App {
             'S' => self.project_symbols_picker(),
             '?' => self.open_help(),
             'R' => self.open_replace(),
+            'r' => self.open_run(),
             _ => {}
         }
     }

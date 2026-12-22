@@ -37,11 +37,13 @@ impl App {
             0
         };
         self.hit = Default::default();
+        let out_h = self.output_height(body_h);
+        let top_h = body_h - out_h;
         if tree_w > 0 {
-            self.hit.tree = Rect::new(a.x, a.y, tree_w - 1, body_h);
-            self.draw_tree(f, Rect::new(a.x, a.y, tree_w, body_h));
+            self.hit.tree = Rect::new(a.x, a.y, tree_w - 1, top_h);
+            self.draw_tree(f, Rect::new(a.x, a.y, tree_w, top_h));
         }
-        let mut ed = Rect::new(a.x + tree_w, a.y, a.width - tree_w, body_h);
+        let mut ed = Rect::new(a.x + tree_w, a.y, a.width - tree_w, top_h);
         if self.bufs.len() > 1 && ed.height > 1 {
             self.hit.tabs = Rect::new(ed.x, ed.y, ed.width, 1);
             self.draw_tabs(f, self.hit.tabs);
@@ -49,6 +51,7 @@ impl App {
             ed.height -= 1;
         }
         self.draw_editor(f, ed);
+        self.draw_output(f, Rect::new(a.x, a.y + top_h, a.width, out_h));
         f.render_widget(
             Paragraph::new(self.status_line(a.width)),
             Rect::new(a.x, a.y + body_h, a.width, 1),
@@ -199,7 +202,7 @@ impl App {
     fn draw_editor(&mut self, f: &mut Frame, r: Rect) {
         let st = self.styles;
         let now = self.now();
-        let focused = self.focus == Focus::Editor;
+        let focused = self.focus == Focus::Editor && !self.output_focused();
         if self.bufs.get(self.cur).is_none() {
             return self.draw_start(f, r);
         }
@@ -324,6 +327,9 @@ impl App {
 
     /// Mode label for the status line (editor modes override).
     fn mode_label(&self) -> &'static str {
+        if self.output_focused() {
+            return "OUTPUT";
+        }
         match self.focus {
             Focus::Tree => "TREE",
             Focus::Editor => match self.vim.mode {

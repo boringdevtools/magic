@@ -35,6 +35,8 @@ pub enum Kind {
     Definitions,
     /// `gr`.
     References,
+    /// `Space r`.
+    Run,
 }
 
 #[derive(Debug, Clone)]
@@ -223,7 +225,7 @@ impl Picker {
     fn refilter(&mut self) {
         self.sel = 0;
         match self.kind {
-            Kind::Files | Kind::Symbols | Kind::Project | Kind::Definitions => {
+            Kind::Files | Kind::Symbols | Kind::Project | Kind::Definitions | Kind::Run => {
                 if self.query.is_empty() {
                     self.items = self.all.iter().take(SHOWN).cloned().collect();
                 } else {
@@ -244,6 +246,17 @@ impl Picker {
                     .collect();
             }
             Kind::Grep => self.start_grep(),
+        }
+        // The typed command is always the last row.
+        if self.kind == Kind::Run && !self.query.trim().is_empty() {
+            self.items.push(Item {
+                label: format!("$ {}", self.query),
+                key: self.query.clone(),
+                path: PathBuf::new(),
+                line: 0,
+                col: 0,
+                buf: super::run::TYPED,
+            });
         }
     }
 
@@ -398,7 +411,9 @@ impl App {
             Kind::Files => Picker::files(self.root.clone(), self.recent.clone()),
             Kind::Grep => Picker::blank(Kind::Grep, self.root.clone()),
             // The other kinds are built in `symbols.rs`.
-            Kind::Symbols | Kind::Project | Kind::Definitions | Kind::References => return,
+            Kind::Symbols | Kind::Project | Kind::Definitions | Kind::References | Kind::Run => {
+                return;
+            }
             Kind::Buffers => {
                 let mut p = Picker::blank(Kind::Buffers, self.root.clone());
                 p.all = self
@@ -454,6 +469,10 @@ impl App {
                 let Some(it) = p.items.get(p.sel).cloned() else {
                     return true;
                 };
+                if p.kind == Kind::Run {
+                    self.run_item(&it);
+                    return true;
+                }
                 self.record_jump();
                 if p.kind == Kind::Buffers {
                     if it.buf < self.bufs.len() && it.buf != self.cur {
@@ -483,7 +502,8 @@ impl App {
         let def = self.definition_tick();
         let comp = self.completion_tick();
         let replace = self.replace_tick();
-        disk || found || def || comp || replace
+        let output = self.output_tick();
+        disk || found || def || comp || replace || output
     }
 
     pub(super) fn draw_picker(&mut self, f: &mut Frame) {
@@ -509,6 +529,7 @@ impl App {
             Kind::Project => "project symbols> ".into(),
             Kind::Definitions => "definitions> ".into(),
             Kind::References => format!("refs {}> ", p.word),
+            Kind::Run => "run> ".into(),
         };
         let q = format!("{title}{}", p.query);
         let note = if p.indexing() { "  indexing…" } else { "" };
@@ -519,7 +540,8 @@ impl App {
         ])];
         let rows = (r.height as usize).saturating_sub(1);
         let start = p.sel.saturating_sub(rows.saturating_sub(1));
-        let lw = if wide { r.width * 2 / 5 } else { r.width };
+        let preview = wide && p.kind != Kind::Run;
+        let lw = if preview { r.width * 2 / 5 } else { r.width };
         for (i, it) in p.items.iter().enumerate().skip(start).take(rows) {
             let t = clip(&it.label, (lw as usize).saturating_sub(3));
             let style = if i == p.sel { st.bold } else { st.fg };
@@ -530,7 +552,7 @@ impl App {
         }
         f.render_widget(Paragraph::new(lines), r);
         f.set_cursor_position(Position::new(r.x + qw.min(r.width.saturating_sub(1)), r.y));
-        let Some(it) = p.items.get(p.sel).filter(|_| wide && rows > 0) else {
+        let Some(it) = p.items.get(p.sel).filter(|_| preview && rows > 0) else {
             return;
         };
         let pr = Rect::new(r.x + lw, r.y + 1, r.width - lw, r.height - 1);

@@ -24,6 +24,8 @@ pub(crate) struct Hit {
     pub editor: Rect,
     /// Buffer tab line.
     pub tabs: Rect,
+    /// Output pane (`run.rs`).
+    pub output: Rect,
     /// First column after the gutter.
     pub text_x: u16,
 }
@@ -203,6 +205,12 @@ impl App {
             None => {}
         }
         let at = Position::new(m.column, m.row);
+        if self.hit.output.contains(at) {
+            return self.output_mouse(down, m.row, WHEEL);
+        }
+        if down.is_none() {
+            self.output_focus(false);
+        }
         if self.hit.tabs.contains(at) {
             if down.is_none() {
                 self.click_tab(m.column - self.hit.tabs.x);

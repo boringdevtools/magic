@@ -619,6 +619,9 @@ impl App {
     /// Run one `:` command line (without the colon).
     pub fn exec_command(&mut self, line: &str) {
         let line = line.trim();
+        if let Some(cmd) = line.strip_prefix('!') {
+            return self.run_shell(cmd);
+        }
         let (name, arg) = line
             .split_once(char::is_whitespace)
             .map_or((line, ""), |(a, b)| (a, b.trim()));
