@@ -506,7 +506,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | sha2 | 0.11.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
 | cargo | sha3 | 0.10.9 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
 | cargo | shlex | 2.0.1 | MIT OR Apache-2.0 | no | no | https://github.com/comex/rust-shlex |
-| cargo | signal-hook | 0.3.18 | Apache-2.0/MIT | no | no | https://github.com/vorner/signal-hook |
+| cargo | signal-hook | 0.3.18 | Apache-2.0/MIT | yes | no | https://github.com/vorner/signal-hook |
 | cargo | signal-hook-mio | 0.2.5 | MIT OR Apache-2.0 | no | no | https://github.com/vorner/signal-hook |
 | cargo | signal-hook-registry | 1.4.8 | MIT OR Apache-2.0 | no | no | https://github.com/vorner/signal-hook |
 | cargo | simd-adler32 | 0.3.10 | MIT | no | no | https://github.com/mcountryman/simd-adler32 |
