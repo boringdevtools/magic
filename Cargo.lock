@@ -2862,7 +2862,7 @@ dependencies = [
 
 [[package]]
 name = "magic"
-version = "0.1.27"
+version = "0.1.28"
 dependencies = [
  "age",
  "anyhow",
@@ -2897,7 +2897,7 @@ dependencies = [
 
 [[package]]
 name = "magic-palette"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "anyrender",
@@ -3560,7 +3560,7 @@ dependencies = [
 
 [[package]]
 name = "palette-edit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "unicode-segmentation",
  "unicode-width",
@@ -6013,7 +6013,7 @@ dependencies = [
 
 [[package]]
 name = "vv"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "anyhow",
  "cascivo-tui",

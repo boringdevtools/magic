@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.28](https://github.com/boringdevtools/magic/compare/v0.1.27...v0.1.28) - 2026-12-23
+
+### Other
+
+- super-minimal IDE with git integration and comprehensive vim modes ([#78](https://github.com/boringdevtools/magic/pull/78))
+- drop-receive-files-from-an-iPhone-over-HTTPS ([#79](https://github.com/boringdevtools/magic/pull/79))
+
 ## [0.1.27](https://github.com/boringdevtools/magic/compare/v0.1.26...v0.1.27) - 2026-12-21
 
 ### Added
