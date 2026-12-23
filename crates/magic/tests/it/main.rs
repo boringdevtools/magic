@@ -3,6 +3,7 @@
 mod common;
 mod drive;
 mod drive_real;
+mod drop_setup;
 mod e2e;
 mod edit;
 mod eee;

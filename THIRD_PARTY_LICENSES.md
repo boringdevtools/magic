@@ -16,7 +16,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | Apache-2.0 OR BSL-1.0 | 1 |
 | Apache-2.0 OR GPL-2.0-only | 1 |
 | Apache-2.0 OR ISC OR MIT | 1 |
-| Apache-2.0 OR MIT | 72 |
+| Apache-2.0 OR MIT | 73 |
 | Apache-2.0 WITH LLVM-exception | 1 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 8 |
 | Apache-2.0/MIT | 2 |
@@ -28,16 +28,16 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | BSD-3-Clause/MIT | 1 |
 | CDLA-Permissive-2.0 | 1 |
 | ISC | 6 |
-| MIT | 282 |
+| MIT | 284 |
 | MIT AND Unicode-DFS-2016 | 1 |
-| MIT OR Apache-2.0 | 296 |
+| MIT OR Apache-2.0 | 304 |
 | MIT OR Apache-2.0 OR BSD-1-Clause | 1 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |
 | MIT OR Apache-2.0 OR MPL-2.0 | 1 |
 | MIT OR Apache-2.0 OR Zlib | 6 |
 | MIT OR MPL-2.0 | 1 |
 | MIT OR Zlib OR Apache-2.0 | 2 |
-| MIT/Apache-2.0 | 26 |
+| MIT/Apache-2.0 | 28 |
 | MPL-2.0 | 27 |
 | Unicode-3.0 | 22 |
 | Unlicense OR MIT | 10 |
@@ -80,6 +80,9 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | arrayvec | 0.7.9 | MIT OR Apache-2.0 | no | no | https://github.com/bluss/arrayvec |
 | cargo | as-raw-xcb-connection | 1.0.1 | MIT OR Apache-2.0 | no | no | https://github.com/psychon/as-raw-xcb-connection |
 | cargo | ashpd | 0.14.3 | MIT | yes | no | https://github.com/bilelmoussaoui/ashpd |
+| cargo | asn1-rs | 0.7.2 | MIT OR Apache-2.0 | no | no | https://github.com/rusticata/asn1-rs.git |
+| cargo | asn1-rs-derive | 0.6.0 | MIT OR Apache-2.0 | no | no | https://github.com/rusticata/asn1-rs.git |
+| cargo | asn1-rs-impl | 0.2.0 | MIT/Apache-2.0 | no | no | https://github.com/rusticata/asn1-rs.git |
 | cargo | async-trait | 0.1.92 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/async-trait |
 | cargo | atomic-waker | 1.1.2 | Apache-2.0 OR MIT | no | no | https://github.com/smol-rs/atomic-waker |
 | cargo | atomic_refcell | 0.1.14 | Apache-2.0 OR MIT | no | no | https://github.com/mozilla/atomic_refcell |
@@ -91,6 +94,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | bech32 | 0.11.1 | MIT | no | no | https://github.com/rust-bitcoin/rust-bech32 |
 | cargo | bit-set | 0.5.3 | MIT/Apache-2.0 | no | no | https://github.com/contain-rs/bit-set |
 | cargo | bit-vec | 0.6.3 | MIT/Apache-2.0 | no | no | https://github.com/contain-rs/bit-vec |
+| cargo | bit-vec | 0.9.1 | Apache-2.0 OR MIT | no | no | https://github.com/contain-rs/bit-vec |
 | cargo | bitflags | 1.3.2 | MIT/Apache-2.0 | no | no | https://github.com/bitflags/bitflags |
 | cargo | bitflags | 2.13.2 | MIT OR Apache-2.0 | no | no | https://github.com/bitflags/bitflags |
 | cargo | blitz-dom | 0.3.0-beta.6 | MIT OR Apache-2.0 | yes | no | https://github.com/dioxuslabs/blitz |
@@ -171,10 +175,12 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | darling_core | 0.24.1 | MIT | no | no | https://github.com/TedDriggs/darling |
 | cargo | darling_macro | 0.20.11 | MIT | no | no | https://github.com/TedDriggs/darling |
 | cargo | darling_macro | 0.24.1 | MIT | no | no | https://github.com/TedDriggs/darling |
+| cargo | data-encoding | 2.11.1 | MIT | no | no | https://github.com/ia0/data-encoding |
 | cargo | data-url | 0.3.2 | MIT OR Apache-2.0 | no | no | https://github.com/servo/rust-url |
 | cargo | debug_timer | 0.1.3 | MIT OR Apache-2.0 | no | no | https://github.com/dioxuslabs/blitz |
 | cargo | deltae | 0.3.2 | MIT | no | no | https://gitlab.com/ryanobeirne/deltae.git |
 | cargo | der | 0.7.10 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/formats/tree/master/der |
+| cargo | der-parser | 10.0.0 | MIT OR Apache-2.0 | no | no | https://github.com/rusticata/der-parser.git |
 | cargo | deranged | 0.5.9 | MIT OR Apache-2.0 | no | no | https://github.com/jhpratt/deranged |
 | cargo | derive_more | 2.1.1 | MIT | no | no | https://github.com/JelteF/derive_more |
 | cargo | derive_more-impl | 2.1.1 | MIT | no | no | https://github.com/JelteF/derive_more |
@@ -259,7 +265,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | html-escape | 0.2.15 | MIT | no | no | https://github.com/magiclen/html-escape |
 | cargo | html5ever | 0.40.1 | MIT OR Apache-2.0 | no | no | https://github.com/servo/html5ever |
 | cargo | http | 1.5.0 | MIT OR Apache-2.0 | no | no | https://github.com/hyperium/http |
-| cargo | httparse | 1.10.1 | MIT OR Apache-2.0 | no | no | https://github.com/seanmonstar/httparse |
+| cargo | httparse | 1.10.1 | MIT OR Apache-2.0 | yes | no | https://github.com/seanmonstar/httparse |
 | cargo | hybrid-array | 0.2.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hybrid-array |
 | cargo | hybrid-array | 0.4.15 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hybrid-array |
 | cargo | i18n-config | 0.4.8 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-config |
@@ -382,6 +388,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | objc2-quartz-core | 0.3.2 | Zlib OR Apache-2.0 OR MIT | no | no | https://github.com/madsmtm/objc2 |
 | cargo | objc2-ui-kit | 0.3.2 | Zlib OR Apache-2.0 OR MIT | no | no | https://github.com/madsmtm/objc2 |
 | cargo | object | 0.39.1 | Apache-2.0 OR MIT | no | no | https://github.com/gimli-rs/object |
+| cargo | oid-registry | 0.8.1 | MIT OR Apache-2.0 | no | no | https://github.com/rusticata/oid-registry.git |
 | cargo | once_cell | 1.21.4 | MIT OR Apache-2.0 | no | no | https://github.com/matklad/once_cell |
 | cargo | once_cell_polyfill | 1.70.2 | MIT OR Apache-2.0 | no | no | https://github.com/polyfill-rs/once_cell_polyfill |
 | cargo | opaque-debug | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
@@ -401,6 +408,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | parley_emoji | 0.13.0 | MIT | no | no | https://github.com/linebender/parley |
 | cargo | parley_engine | 0.13.0 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/parley |
 | cargo | pbkdf2 | 0.12.2 | MIT OR Apache-2.0 | yes | no | https://github.com/RustCrypto/password-hashes/tree/master/pbkdf2 |
+| cargo | pem | 4.0.1 | MIT | no | no | https://github.com/jcreekmore/pem-rs.git |
 | cargo | peniko | 0.6.1 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/peniko |
 | cargo | percent-encoding | 2.3.2 | MIT OR Apache-2.0 | no | no | https://github.com/servo/rust-url/ |
 | cargo | pest | 2.9.7 | MIT OR Apache-2.0 | no | no | https://github.com/pest-parser/pest |
@@ -460,6 +468,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | raw-window-handle | 0.6.2 | MIT OR Apache-2.0 OR Zlib | no | no | https://github.com/rust-windowing/raw-window-handle |
 | cargo | rayon | 1.12.0 | MIT OR Apache-2.0 | no | no | https://github.com/rayon-rs/rayon |
 | cargo | rayon-core | 1.13.0 | MIT OR Apache-2.0 | no | no | https://github.com/rayon-rs/rayon |
+| cargo | rcgen | 0.14.12 | MIT OR Apache-2.0 | yes | no | https://github.com/rustls/rcgen |
 | cargo | read-fonts | 0.46.0 | MIT OR Apache-2.0 | no | no | https://github.com/googlefonts/fontations |
 | cargo | redox_event | 0.4.8 | MIT | no | no | https://gitlab.redox-os.org/redox-os/event |
 | cargo | redox_syscall | 0.5.18 | MIT | no | no | https://gitlab.redox-os.org/redox-os/syscall |
@@ -474,10 +483,11 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | rust-embed-utils | 8.14.0 | MIT | no | no | https://pyrossh.dev/repos/rust-embed |
 | cargo | rustc-hash | 2.1.4 | Apache-2.0 OR MIT | no | no | https://github.com/rust-lang/rustc-hash |
 | cargo | rustc_version | 0.4.1 | MIT OR Apache-2.0 | no | no | https://github.com/djc/rustc-version-rs |
+| cargo | rusticata-macros | 4.1.0 | MIT/Apache-2.0 | no | no | https://github.com/rusticata/rusticata-macros.git |
 | cargo | rustix | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/bytecodealliance/rustix |
 | cargo | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/bytecodealliance/rustix |
-| cargo | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | no | no | https://github.com/rustls/rustls |
-| cargo | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | no | no | https://github.com/rustls/pki-types |
+| cargo | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | yes | no | https://github.com/rustls/rustls |
+| cargo | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | yes | no | https://github.com/rustls/pki-types |
 | cargo | rustls-webpki | 0.103.17 | ISC | no | no | https://github.com/rustls/webpki |
 | cargo | rustversion | 1.0.23 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/rustversion |
 | cargo | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | no | no | https://github.com/dtolnay/ryu |
@@ -565,6 +575,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | thread_local | 1.1.10 | MIT OR Apache-2.0 | no | no | https://github.com/Amanieu/thread_local-rs |
 | cargo | time | 0.3.55 | MIT OR Apache-2.0 | no | no | https://github.com/time-rs/time |
 | cargo | time-core | 0.1.9 | MIT OR Apache-2.0 | no | no | https://github.com/time-rs/time |
+| cargo | time-macros | 0.2.32 | MIT OR Apache-2.0 | no | no | https://github.com/time-rs/time |
 | cargo | tiny-skia | 0.12.0 | BSD-3-Clause | no | no | https://github.com/linebender/tiny-skia |
 | cargo | tiny-skia-path | 0.12.0 | BSD-3-Clause | no | no | https://github.com/linebender/tiny-skia/tree/master/path |
 | cargo | tiny-xlib | 0.2.5 | MIT OR Apache-2.0 OR Zlib | no | no | https://github.com/rust-windowing/tiny-xlib |
@@ -692,6 +703,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | x11rb-protocol | 0.13.2 | MIT OR Apache-2.0 | no | no | https://github.com/psychon/x11rb |
 | cargo | x11rb-protocol | 0.14.0 | MIT OR Apache-2.0 | no | no | https://github.com/psychon/x11rb |
 | cargo | x25519-dalek | 2.0.1 | BSD-3-Clause | no | no | https://github.com/dalek-cryptography/curve25519-dalek/tree/main/x25519-dalek |
+| cargo | x509-parser | 0.18.1 | MIT OR Apache-2.0 | no | no | https://github.com/rusticata/x509-parser.git |
 | cargo | xattr | 1.7.0 | MIT OR Apache-2.0 | no | no | https://github.com/Stebalien/xattr |
 | cargo | xcursor | 0.3.12 | MIT | no | no | https://github.com/esposm03/xcursor-rs |
 | cargo | xkbcommon | 0.8.0 | MIT | no | no | https://github.com/rust-x-bindings/xkbcommon-rs |
@@ -700,6 +712,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | xml5ever | 0.40.0 | MIT OR Apache-2.0 | no | no | https://github.com/servo/html5ever |
 | cargo | xmlwriter | 0.1.0 | MIT | no | no | https://github.com/RazrFalcon/xmlwriter |
 | cargo | yaml-rust2 | 0.13.2 | MIT OR Apache-2.0 | yes | no | https://github.com/Ethiraric/yaml-rust2 |
+| cargo | yasna | 0.6.0 | MIT OR Apache-2.0 | no | no | https://github.com/qnighy/yasna.rs |
 | cargo | yeslogic-fontconfig-sys | 6.0.2 | MIT | no | no | https://github.com/yeslogic/fontconfig-rs |
 | cargo | yoke | 0.8.4 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |
 | cargo | yoke-derive | 0.8.4 | Unicode-3.0 | no | no | https://github.com/unicode-org/icu4x |

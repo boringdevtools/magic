@@ -30,6 +30,7 @@ Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (default `kaihuman`, pl
 `magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity, `look` (`flat`/`card`).
 Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, knowledge, business invoices):
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
+Files from an iPhone: `magic drop` receives what a Share Sheet Shortcut sends over HTTPS on your network ([Docs › drop](https://magic.boringdevtools.com/docs/#drop)).
 Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).
 
 ## Palette screenshots

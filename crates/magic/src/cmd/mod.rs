@@ -4,6 +4,7 @@ pub mod changes;
 pub mod common;
 pub mod doctor;
 pub mod drive;
+pub mod drop;
 pub mod env;
 pub mod init;
 pub mod palette;
