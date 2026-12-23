@@ -2,7 +2,7 @@
 
 use std::io::{self, BufReader, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -18,12 +18,20 @@ use super::store::{self, Batch};
 use super::throttle::{self, Throttle};
 use crate::cmd::common;
 
-/// Free space is checked again after this many bytes.
-const SPACE_STEP: u64 = 16 << 20;
 /// Most raw bytes dropped before the close, after a right key.
 const DRAIN_MAX: usize = 256 * 1024;
 const ACCEPT_FAILS_MAX: u32 = 50;
 const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
+
+/// Notifications shown at the same time; more are skipped.
+const NOTES_MAX: usize = 4;
+
+/// `eprintln!` panics when stderr is a closed pipe; this does not.
+macro_rules! log {
+    ($($arg:tt)*) => {{
+        let _ = writeln!(io::stderr(), $($arg)*);
+    }};
+}
 
 /// Everything the receiver needs; `run` builds it from config and state.
 #[derive(Debug, Clone)]
@@ -51,6 +59,9 @@ struct Limits {
     linger: Duration,
     keep_free: u64,
     max_files: usize,
+    /// Free space is checked again after this many bytes.
+    space_step: u64,
+    free: fn(&Path) -> io::Result<u64>,
 }
 
 impl Default for Limits {
@@ -63,6 +74,8 @@ impl Default for Limits {
             linger: Duration::from_millis(500),
             keep_free: 256 << 20,
             max_files: 100,
+            space_step: 16 << 20,
+            free: store::free_bytes,
         }
     }
 }
@@ -74,6 +87,7 @@ struct Shared {
     throttle: Mutex<Throttle>,
     conns: Arc<AtomicUsize>,
     uploads: Arc<AtomicUsize>,
+    notes: Arc<AtomicUsize>,
 }
 
 impl Shared {
@@ -85,6 +99,7 @@ impl Shared {
             throttle: Mutex::default(),
             conns: Arc::default(),
             uploads: Arc::default(),
+            notes: Arc::default(),
         }
     }
 
@@ -227,12 +242,16 @@ fn admit(shared: &Arc<Shared>, tcp: TcpStream, peer: SocketAddr) {
     let spawned = thread::Builder::new().spawn(move || {
         let saved = connection(&shared, tcp, throttle::norm(peer.ip()));
         drop(slot);
-        if shared.ctx.notify && !saved.is_empty() {
+        if !shared.ctx.notify || saved.is_empty() {
+            return;
+        }
+        // A hung notification daemon must not pile up threads.
+        if let Some(_note) = Slot::take(&shared.notes, NOTES_MAX) {
             common::notify("drop", &notify_text(&saved));
         }
     });
     if let Err(e) = spawned {
-        eprintln!("drop: cannot start a thread: {e}");
+        log!("drop: cannot start a thread: {e}");
     }
 }
 
@@ -309,7 +328,7 @@ fn connection(shared: &Shared, tcp: TcpStream, ip: std::net::IpAddr) -> Vec<Stri
             (200, "application/x-x509-ca-cert", vec![], der, Vec::new())
         }
         Answer::Saved { names, bytes } => {
-            eprintln!(
+            log!(
                 "drop: {ip} saved {} file(s), {bytes} bytes: {names:?}",
                 names.len()
             );
@@ -317,7 +336,7 @@ fn connection(shared: &Shared, tcp: TcpStream, ip: std::net::IpAddr) -> Vec<Stri
             (200, "application/json", vec![], body.into_bytes(), names)
         }
         Answer::Refused(r) => {
-            eprintln!("drop: {ip} refused: {} {}", r.status, r.msg);
+            log!("drop: {ip} refused: {} {}", r.status, r.msg);
             let extra = r.retry.map(|s| ("Retry-After", s.to_string()));
             let body = serde_json::json!({ "error": r.msg }).to_string();
             let extra = extra.into_iter().collect();
@@ -396,7 +415,7 @@ fn request(
         Ok((names, bytes)) => Some((Answer::Saved { names, bytes }, Rest::Nothing)),
         Err(Some(r)) => Some((Answer::Refused(r), Rest::Drain)),
         Err(None) => {
-            eprintln!("drop: {ip} upload cut, nothing saved");
+            log!("drop: {ip} upload cut, nothing saved");
             None
         }
     }
@@ -420,7 +439,7 @@ fn check_key(shared: &Shared, ip: std::net::IpAddr, key: Option<&str>) -> Result
     let want = text.trim();
     let hex = |b: u8| b.is_ascii_digit() || (b'a'..=b'f').contains(&b);
     if want.len() != 64 || !want.bytes().all(hex) {
-        eprintln!("drop: auth file is missing or bad, run `magic drop key`");
+        log!("drop: auth file is missing or bad, run `magic drop key`");
         return Err(refusal(500, "server is not set up"));
     }
 
@@ -449,7 +468,7 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 
 /// Refuses if the disk would have less than `keep_free` after `more` bytes.
 fn check_space(shared: &Shared, more: u64) -> io::Result<()> {
-    let free = store::free_bytes(&shared.ctx.dir)?;
+    let free = (shared.limits.free)(&shared.ctx.dir)?;
     if more.saturating_add(shared.limits.keep_free) > free {
         return Err(io::ErrorKind::StorageFull.into());
     }
@@ -461,7 +480,7 @@ fn disk_error(e: &io::Error) -> Refusal {
     match e.kind() {
         StorageFull | QuotaExceeded => refusal(507, "not enough disk space"),
         _ => {
-            eprintln!("drop: cannot save: {e}");
+            log!("drop: cannot save: {e}");
             refusal(500, "cannot save the file")
         }
     }
@@ -488,7 +507,7 @@ impl Sink for Upload<'_> {
         let len = data.len() as u64;
         self.bytes += len;
         self.unchecked += len;
-        if self.unchecked >= SPACE_STEP {
+        if self.unchecked >= self.shared.limits.space_step {
             check_space(self.shared, 0)?;
             self.unchecked = 0;
         }

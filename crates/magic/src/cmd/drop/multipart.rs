@@ -229,6 +229,10 @@ impl<R: Read> Reader<R> {
                         Some([b' ' | b'\t', _]) => {
                             return Err(Error::Bad("space after boundary"));
                         }
+                        // A client with bare line feeds: two files would become one.
+                        Some([b'\n', _]) => {
+                            return Err(Error::Bad("bare line feed after boundary"));
+                        }
                         Some(_) => {}
                     }
                 }
@@ -617,5 +621,17 @@ mod tests {
         ] {
             assert_eq!(boundary(bad), None, "{bad:?}");
         }
+    }
+
+    /// Two files must not become one, nor the first one get lost.
+    #[test]
+    fn bare_line_feed_after_the_boundary_is_an_error() {
+        let two = String::from_utf8(close([file(b"AAA"), file(b"BBB")].concat())).unwrap();
+        let (first, second) = two.split_at(two.rfind("--bound\r\nC").unwrap());
+        bad(run(
+            format!("{first}{}", second.replacen('\r', "", 1)).as_bytes(),
+            100,
+        ));
+        bad(run(two.replacen('\r', "", 1).as_bytes(), 100));
     }
 }

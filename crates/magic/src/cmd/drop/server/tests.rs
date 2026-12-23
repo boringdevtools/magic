@@ -33,6 +33,8 @@ fn limits() -> Limits {
         linger: Duration::from_millis(300),
         keep_free: 0,
         max_files: 5,
+        space_step: 1024,
+        free: |_| Ok(u64::MAX),
     }
 }
 
@@ -572,11 +574,54 @@ fn busy_is_503() {
 
 #[test]
 fn full_disk_is_507() {
-    let s = start(|l, _| l.keep_free = u64::MAX);
+    let s = start(|l, _| {
+        l.keep_free = u64::MAX;
+        l.free = store::free_bytes;
+    });
     assert_eq!(s.send(&upload(KEY, &[("a", b"1")])).status, 507);
     let a = s.send(&chunked(KEY, &multipart(&[("a", b"1")]), 100));
     assert_eq!(a.status, 507);
     assert!(s.files().is_empty());
+}
+
+/// The disk fills up while the second part is written.
+#[test]
+fn disk_full_in_the_middle_leaves_nothing() {
+    static CHECKS: AtomicUsize = AtomicUsize::new(0);
+    let s = start(|l, _| {
+        l.keep_free = 1;
+        l.free = |_| match CHECKS.fetch_add(1, Ordering::SeqCst) {
+            0..5 => Ok(u64::MAX),
+            _ => Ok(0),
+        };
+    });
+    let big = vec![7u8; 200_000];
+    let body = multipart(&[("a", b"1"), ("b", &big)]);
+    let a = s.send(&chunked(KEY, &body, 1000));
+    assert_eq!(a.status, 507);
+    assert!(CHECKS.load(Ordering::SeqCst) > 5);
+    assert!(s.files().is_empty());
+}
+
+#[test]
+fn body_sent_with_a_wrong_key_is_not_saved() {
+    let s = start(|_, _| {});
+    assert_eq!(s.send(&upload("nope", &[("a", b"1")])).status, 401);
+    assert!(s.files().is_empty());
+}
+
+#[test]
+fn parallel_wrong_keys_count_one_by_one() {
+    let s = start(|_, _| {});
+    let request = head("nope", "Content-Length: 0\r\n");
+    let codes: Vec<u16> = thread::scope(|t| {
+        let all: Vec<_> = (0..12)
+            .map(|_| t.spawn(|| s.send(&request).status))
+            .collect();
+        all.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert_eq!(codes.iter().filter(|&&c| c == 401).count(), 4, "{codes:?}");
+    assert_eq!(codes.iter().filter(|&&c| c == 429).count(), 8, "{codes:?}");
 }
 
 #[test]
