@@ -210,6 +210,77 @@ A mirror can be plain (`encrypt = false` in its table, e.g. Dropbox); `encrypt =
 
 Limits: bisync is not a backup (deleted files go to a dated trash, pruned after `trash_days`, not forever); a drive with more than `max_delete` percent deletions is held, not synced; both sides edited leaves two files and a desktop notification. `run` syncs on start, after a change (debounced, at most one pass per `min_gap`) and every `interval`; it needs `inotifywait` for change events and prunes the trash once a day. Mirrors are one-way copies (`rclone sync`, same key) run after a good sync every `mirror_interval`; a failed mirror exits 1 and leaves the drive status alone. For mirrors `max_delete` is rclone's file count.
 
+<a id="drop"></a>
+
+## drop: files from an iPhone
+
+`magic drop` receives files that an iPhone sends through a Shortcut ("Send to Linux" in the Share Sheet). Each file lands in `~/Downloads`. It is an HTTPS receiver on your own network: no iOS app, no account, no device list.
+
+```cv
+structured-list Command,Action | magic drop [run],receive files (the default) | magic drop setup [--host NAME or IP]... [--force],create the CA, the certificate and a key; print the iPhone steps | magic drop key,new key; the old one stops working at once | magic drop install [--force],systemd user unit `magic-drop.service`; --force overwrites an edited unit | magic drop uninstall,stop, disable and remove the unit | magic drop status,names, port, folder, certificate expiry and unit state | magic drop config,show the effective config
+```
+
+Setup on Linux:
+
+1. `magic drop setup`. The certificate names are `<hostname>.local` plus every `--host` (a DNS name or an IP address). The command prints the address of the certificate, its SHA-256 fingerprint, the key and the Shortcut steps. The key is shown only once. A QR code is printed too when `qrencode` is installed.
+2. `magic drop install`. It enables the unit now. Without lingering the receiver stops at logout, so run `sudo loginctl enable-linger $USER` once.
+3. `magic drop status`, then `magic doctor`.
+
+A valid certificate is kept by `setup`, and its key too. `setup --force` makes a new CA and a new key: the phone must install the new profile. If the kept certificate lacks a name you ask for, `setup` says so and keeps it; `--force` adds the name.
+
+Install the CA on the iPhone, on the same network:
+
+1. On the iPhone, on the same network, open this address in Safari and continue past the
+   certificate warning:
+
+   `https://<name>.local:53318/ca.crt`
+
+2. Install the downloaded profile: Settings > General > VPN & Device Management.
+3. BEFORE you enable full trust, check that the SHA-256 fingerprint shown in the profile
+   details is exactly this one. If it differs, remove the profile.
+
+   `<fingerprint, as printed by setup>`
+
+4. Then enable full trust: Settings > General > About > Certificate Trust Settings.
+
+Shortcut "Send to Linux" (in the Shortcuts app, with Show in Share Sheet on):
+
+5. In the Shortcuts app, create a shortcut named "Send to Linux" and turn on
+   Show in Share Sheet:
+   a. Receive any input from Share Sheet
+   b. Repeat with Each (item in Shortcut Input), and inside the loop:
+   c. Get Contents of URL
+   URL: `https://<name>.local:53318/drop`
+   Method: POST
+   Header: X-Drop-Key = `<key, as printed by setup or key>`
+   Request Body: Form, with one field of type File named `file` = Repeat Item
+   d. After the loop: Show Notification
+
+Config `$XDG_CONFIG_HOME/magic/drop.toml` (default `~/.config/magic/drop.toml`). A bad value is one stderr line and the default is kept:
+
+```toml
+dir = "~/Downloads" # absolute or ~/ path
+port = 53318 # 1024 to 65535
+max_mb = 4096 # per request, 1 to 1048576
+notify = true # one notification per request
+```
+
+The receiver accepts only loopback, private (RFC 1918), link-local, unique-local IPv6 and Tailscale (100.64/10) addresses; other peers get no answer. It takes up to 4 uploads at once, at most 100 files per request, and keeps 256 MiB free on the disk. After 5 wrong keys from one address it waits, starting at 1 s and doubling up to 5 min. A request is all or nothing: an upload cut short leaves no partial file in the folder.
+
+State lives in `$XDG_STATE_HOME/magic/drop/` (default `~/.local/state/magic/drop/`, 0700; every file 0600): `ca.der` (the public CA, served at `/ca.crt`), `cert.pem` (leaf and CA), `key.pem` (the leaf key) and `auth` (SHA-256 of the drop key; the key itself is not stored). The CA private key is never written to disk.
+
+Changing `dir`, or other settings the unit needs, takes two steps: `magic drop install --force`, then `systemctl --user restart magic-drop`. Set the values in `drop.toml`: `XDG_*` variables set only in your shell do not reach the unit. `setup` restarts a running unit, so it picks up a new certificate.
+
+Network notes:
+
+- Port 53318 (or your `port`) must be open from your phone's network. `magic doctor` prints a hint for firewalld and ufw.
+- The Shortcut uses `<hostname>.local`, which needs `avahi-daemon` running on the Linux machine.
+- `qrencode` is optional; it only adds the QR codes.
+
+`magic doctor` has a `drop` section: certificate expiry (a warning under 30 days), avahi, the port, and `qrencode`.
+
+Limits: the phone and Linux see the plaintext. At rest only disk encryption and file modes protect the received files. It works on the same network only, and it has no plain HTTP, not even as a fallback. Alternatives: LocalSend and Taildrop (each needs an extra app; Taildrop also needs an account).
+
 <a id="teach"></a>
 
 ## teach: tool pages for agents
