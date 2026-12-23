@@ -131,7 +131,9 @@ Code, all in `crates/magic`:
 <- {"n":3,"seconds":11.2}   or   {"n":3,"error":"…"}
 ```
 
-Worker core, as tested: `AutoModel.from_pretrained(dir, trust_remote_code=True, dtype=torch.float32)`, `embed_speaker(wav, sr)` once per sample, then `generate(text, speaker_embedding=emb, seed=seed, speaker_cfg_scale=guidance, language=lang)`. `speed` maps to `condition_values={"speaking_rate": 15.0 * speed}` and is left out at 1.0 (**not tested**).
+Worker core, as tested: `AutoModel.from_pretrained(dir, trust_remote_code=True, dtype=torch.float32)`, `embed_speaker(wav, sr)` once per sample, then `generate(text, speaker_embedding=emb, seed=seed, speaker_cfg_scale=guidance, language=lang)`. `speed` maps to `condition_values={"speaking_rate": 15.0 * speed}` and is left out at 1.0 (tried once at 1.3: 3.2 s instead of 5.9 s, all words present).
+
+**The end of a take is decided without guidance.** Guidance also boosts the end-of-audio token, so takes stopped before the last words. Measured on two paragraphs, 3 seeds each: the end was missing in 4 of 6 takes at 3.0 and 1 of 6 at 2.0; a short last sentence was dropped whole, which the characters-per-second check cannot see. `worker.py` replaces the end token's probability with the value of the conditional branch (it patches `_sample_row` of the pinned model code): 0 of 6 missing. Speech codes are still guided.
 
 **Pipeline of `say`:** strip Markdown markers (`#`, `*`, backticks, link targets, code blocks) for `.md` files; split at blank lines, then sentences; pack sentences to <= 220 characters; split a longer sentence at `;`, `:`, `,`, then at a space. No split after `z.B.`, `d.h.`, `Dr.`, `e.g.`, `i.e.`, `Mr.`, single letters or digits followed by a dot. Per chunk: cache or worker, bring the RMS of the voiced 20 ms frames to -20 dBFS, then trim silence at both ends (< -50 dBFS) to 50 ms, add the pause, join. Last: `ffmpeg loudnorm` in two passes (`I=<lufs>:TP=-1.5:LRA=11`), 48 kHz mono s16.
 A chunk outside 7-30 characters per second is suspicious: retry once with the next seed, then keep it with a warning that names `--redo <n>`. The spike measured 14-20.
@@ -161,11 +163,11 @@ No model, network or microphone in CI. `tests/it/voice.rs` follows `tests/it/tra
 
 Each task: write the named tests, see them fail, implement, `cargo test -p magic voice`, `cargo clippy -p magic`, commit.
 
-- [ ] **1. Text and config.** `voice/{text,config}.rs`, `cmd/mod.rs`. Tests: `packs_sentences_to_220`, `keeps_abbreviations` (`z.B.`, `Dr.`, `3.5`), `splits_long_sentence_at_comma_then_space`, `paragraph_end_marked`, `markdown_stripped`, `empty_text_is_no_chunks`, `unicode_never_split_inside_char`, `guesses_en_de_and_tie`, `bad_config_values_keep_defaults`.
-- [ ] **2. Audio and cache.** `voice/{audio,cache}.rs`. Tests: `wav_round_trip`, `rejects_non_pcm16`, `check_clipped`, `check_short_and_silent`, `check_noise_warns`, `levels_two_chunks_to_same_rms`, `silence_is_not_amplified`, `join_inserts_pauses`, `key_changes_with_every_input`, `take_changes_only_that_chunk`, `prune_oldest_first`.
-- [ ] **3. Voices.** `voice.rs` (`add`, `list`, `rm`, `config`), `main.rs` (subcommand, alias `vo`), `update.rs` `ALIASES` (16 -> 17, and the list in its test). Reuse the recorder choice of `transcribe/state.rs`. Tests in `tests/it/voice.rs`: import, second language keeps the first, permission text without `--yes` and no tty = exit 2, clipped file = exit 4, no overwrite, modes 0600/0700, name `../x` = exit 2, interrupted recording leaves no voice.
-- [ ] **4. Setup and worker.** `voice/{setup,worker}.rs`, `worker.py`, the three requirements files. Setup: `uv venv --python 3.12`, `uv pip sync --torch-backend cpu --require-hashes`, then the pinned model through `huggingface_hub.snapshot_download`; build beside the old environment and swap at the end; check 6 GB free first. Requirements come from `torch==2.9.1 transformers==5.27.1 zyphra-textnorm==0.4.3 soundfile==0.14.0` with `uv pip compile --torch-backend cpu --python-version 3.12 --python-platform <x86_64-manylinux_2_28|aarch64-manylinux_2_28|aarch64-apple-darwin> --generate-hashes` (all three resolve). Tests: exact `uv` arguments, failed sync leaves the old environment, worker error line, worker crash shows its last stderr lines, Intel Mac = clear "not supported".
-- [ ] **5. `say` and doctor.** `voice.rs`, `doctor.rs`, `README.md`, `site/pages/docs.md`, `docs/agents/project.md`. Tests: second run spawns no worker, `--redo 2` renders one chunk, German text picks the German sample, missing sample warns and uses the other, one failed chunk = exit 1 and the finished chunks stay cached, `--json` shape, stdin, `-o` into a missing directory fails before rendering, offline variables set, `voice_lines` rows.
+- [x] **1. Text and config.** `voice/{text,config}.rs`, `cmd/mod.rs`. Tests: `packs_sentences_to_220`, `keeps_abbreviations` (`z.B.`, `Dr.`, `3.5`), `splits_long_sentence_at_comma_then_space`, `paragraph_end_marked`, `markdown_stripped`, `empty_text_is_no_chunks`, `unicode_never_split_inside_char`, `guesses_en_de_and_tie`, `bad_config_values_keep_defaults`.
+- [x] **2. Audio and cache.** `voice/{audio,cache}.rs`. Tests: `wav_round_trip`, `rejects_non_pcm16`, `check_clipped`, `check_short_and_silent`, `check_noise_warns`, `levels_two_chunks_to_same_rms`, `silence_is_not_amplified`, `join_inserts_pauses`, `key_changes_with_every_input`, `take_changes_only_that_chunk`, `prune_oldest_first`.
+- [x] **3. Voices.** `voice.rs` (`add`, `list`, `rm`, `config`), `main.rs` (subcommand, alias `vo`), `update.rs` `ALIASES` (16 -> 17, and the list in its test). Reuse the recorder choice of `transcribe/state.rs`. Tests in `tests/it/voice.rs`: import, second language keeps the first, permission text without `--yes` and no tty = exit 2, clipped file = exit 4, no overwrite, modes 0600/0700, name `../x` = exit 2, interrupted recording leaves no voice.
+- [x] **4. Setup and worker.** `voice/{setup,worker}.rs`, `worker.py`, the three requirements files. Setup: `uv venv --python 3.12`, `uv pip sync --torch-backend cpu --require-hashes`, then the pinned model through `huggingface_hub.snapshot_download`; build beside the old environment and swap at the end; check 6 GB free first. Requirements come from `torch==2.9.1 transformers==5.27.1 zyphra-textnorm==0.4.3 soundfile==0.14.0` with `uv pip compile --torch-backend cpu --python-version 3.12 --python-platform <x86_64-manylinux_2_28|aarch64-manylinux_2_28|aarch64-apple-darwin> --generate-hashes` (all three resolve). Tests: exact `uv` arguments, failed sync leaves the old environment, worker error line, worker crash shows its last stderr lines, Intel Mac = clear "not supported".
+- [x] **5. `say` and doctor.** `voice.rs`, `doctor.rs`, `README.md`, `site/pages/docs.md`, `docs/agents/project.md`. Tests: second run spawns no worker, `--redo 2` renders one chunk, German text picks the German sample, missing sample warns and uses the other, one failed chunk = exit 1 and the finished chunks stay cached, `--json` shape, stdin, `-o` into a missing directory fails before rendering, offline variables set, `voice_lines` rows.
 - [ ] **6. Manual check with the owner** (not CI): `setup` on the real machine, a 30 s sample per language, a 2-minute script in each, listen, compare with VoxCPM2 only if it disappoints. Record numbers here.
 
 Later, only if wanted: palette mode, subtitles from chunk times, llama.cpp runtime.
@@ -182,11 +184,34 @@ Later, only if wanted: palette mode, subtitles from chunk times, llama.cpp runti
 
 - `add --force` does not keep a rejected sample when that language already has one: the old sample stays (exit 4). Run `magic voice rm <name> --lang <lang>` first to force-keep a rejected one.
 
+## Real run (2026-12-23, built binary, temporary HOME)
+
+Same machine as the spike. One LibriTTS speaker (en) and one MLS speaker (de), 31 s samples, default config (guidance 3.0). Scripts: 179 English and 159 German words with paragraphs (7 chunks each).
+
+| What                                 | Result                                                                                     |
+| ------------------------------------ | ------------------------------------------------------------------------------------------ |
+| `setup`                              | 44 packages (944 MB) and the model (2.3 GB); a second run with everything cached takes 2 s |
+| 4 s text                             | 13-29 s wall, model load included                                                          |
+| English script (69.7 s audio)        | 101 s wall (RTF 1.45), peak 6.5 GB                                                         |
+| German script (80.8 s audio)         | 120 s wall (RTF 1.49), peak 6.7 GB                                                         |
+| Same command again                   | 3 s, no worker, identical file                                                             |
+| `--redo` of one chunk                | 26-33 s, the other chunks from the cache                                                   |
+| Loudness, ebur128                    | -16.0 (en) and -16.7 (de) LUFS, true peak -1.4 to -1.5 dBFS, no full-scale sample          |
+| Words, whisper large-v3-turbo        | 0.0 % wrong (German), 0.0-0.6 % (English)                                                  |
+| Likeness (ECAPA), guidance 3.0 / 2.0 | en 0.79 / 0.80, de 0.88 / 0.88; real held-out clips 0.70 and 0.87, another speaker 0.2     |
+
+Guidance 3.0 is as good as 2.0 on the 1-minute scripts, not better; the default stays 3.0 until the owner has listened. These likeness numbers use other held-out clips than the spike, so compare them only with each other.
+
+Found by this run and fixed: the early end of takes (above); the silence trim cut a soft last syllable of a quiet take, so a chunk is now levelled before it is trimmed.
+
+Whisper repeats or skips a sentence now and then on the joined file (with `condition_on_previous_text` on); the audio itself was checked for those places.
+
 ## Risks and unverified points
 
 - No listening test yet; accent, naturalness at guidance 3.0, intonation and pronunciation of names are unknown. Only en and de were measured, with audiobook readers.
-- Not run: macOS, ARM, GPU, real microphone, AMD CPUs, guidance 3.0 on long text or with a 30 s sample, scripts longer than 77 s of audio.
+- Not run: macOS, ARM, GPU, real microphone, AMD CPUs, scripts longer than 81 s of audio, `--redo` or `add` from a real tty.
+- On this machine a `say` needs about 1.5 s per second of audio (the spike's RTF 1.0 was at guidance 2.0 with the model already loaded).
 - `trust_remote_code` runs Python from the model repository. The revision is pinned, and a search of its two Python files found no network, process or `eval` use. Both files (configuration_zonos3.py, modeling_zonos3.py, 1760 lines) were read completely at e39d30df: imports are torch, transformers, stdlib, safetensors and optional zyphra_textnorm; no network, process, eval or environment access; files are read only through from_pretrained/cached_file of the model repo. Transformers has a native port that is not in a PyPI release yet (checked 5.27.1); switch when it is.
 - The model is six weeks old. Pinning protects against changes, not against a deleted repository; `setup` keeps the download.
-- Memory peak of 6.5 GB in float32: on machines with less than 8 GB `setup` warns.
+- Memory peak of 6.7 GB in float32: on machines with less than 8 GB `setup` warns.
 - The spike ran torch 2.9.1 from the CPU index; security updates need new requirements files and a worker hash change, which also empties the cache.
