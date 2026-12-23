@@ -391,9 +391,9 @@ fn rm_one_language_then_the_voice() {
     assert_eq!(w.list(), serde_json::json!([]));
 }
 
-fn recording(w: &W) -> std::process::Child {
+fn recording(w: &W, more: &[&str]) -> std::process::Child {
     let child = w
-        .cmd(&["add", "me", "--lang", "de", "--yes"])
+        .cmd(&[&["add", "me", "--lang", "de", "--yes"], more].concat())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -414,7 +414,7 @@ fn wait_for(mut done: impl FnMut() -> bool) {
 #[test]
 fn records_until_enter() {
     let w = W::new();
-    let mut child = recording(&w);
+    let mut child = recording(&w, &[]);
     child.stdin.take().unwrap().write_all(b"\n").unwrap();
     let o = child.wait_with_output().unwrap();
     ok(&o);
@@ -434,9 +434,49 @@ fn records_until_enter() {
 }
 
 #[test]
+fn missing_tools_are_named_before_the_recording() {
+    let w = W::new();
+    for (tool, why) in [
+        ("ffmpeg", "ffmpeg"),
+        ("parecord", "magic voice add me <file>"),
+    ] {
+        fs::rename(w.p("bin").join(tool), w.p(tool)).unwrap();
+        let o = w
+            .cmd(&["add", "me", "--lang", "en", "--yes"])
+            .env("PATH", w.p("bin"))
+            .output()
+            .unwrap();
+        assert_eq!(code(&o), 1, "{}", err(&o));
+        assert!(err(&o).contains(why), "{}", err(&o));
+        assert!(!err(&o).contains("Recording"), "{}", err(&o));
+        fs::rename(w.p(tool), w.p("bin").join(tool)).unwrap();
+    }
+}
+
+#[test]
+fn rejected_recording_asks_for_a_new_one() {
+    let w = W::new();
+    ok(&w.add("me", "good.wav", "de"));
+    w.file("mic.wav", &wav(5, 8000));
+    fs::remove_dir_all(w.voice("me/de")).unwrap();
+    for old in [false, true] {
+        let mut child = recording(&w, if old { &["--force"] } else { &[] });
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let o = child.wait_with_output().unwrap();
+        assert_eq!(code(&o), 4, "{}", err(&o));
+        assert!(err(&o).contains("record again"), "{}", err(&o));
+        assert!(!err(&o).contains("voice rm"), "{}", err(&o));
+        fs::remove_file(w.p("rec.pid")).unwrap();
+        if !old {
+            ok(&w.add("me", "good.wav", "de"));
+        }
+    }
+}
+
+#[test]
 fn interrupted_recording_leaves_no_voice() {
     let w = W::new();
-    let mut child = recording(&w);
+    let mut child = recording(&w, &[]);
     let stdin = child.stdin.take();
     let kill = |sig: &str, pid: &str| {
         Command::new("kill")
@@ -619,8 +659,8 @@ fn setup_puts_back_an_environment_lost_in_a_swap() {
 }
 
 /// Two paragraphs, two chunks.
-const TEXT: &str =
-    "This is the first part of the talk.\n\nAnd that is the second one, a bit longer.";
+const TEXT: &str = "This is the first part of the talk, and it is long enough.\n\n\
+     And that is the second one, which is just a bit longer.";
 
 /// A voice `me` with one sample per language in `langs`, and a worker that logs its
 /// environment and requests. It speaks 15 bytes of text per second, except: `FAIL` is an error,
@@ -729,7 +769,7 @@ fn second_run_spawns_no_worker() {
     ok(&o);
     assert_eq!(out(&o), "talk.wav\n");
     assert!(
-        err(&o).contains("[1/2] 2.3s  This is the first part of the talk."),
+        err(&o).contains("[1/2] 3.9s  This is the first part of the talk, and…"),
         "{}",
         err(&o)
     );
@@ -835,7 +875,9 @@ fn missing_language_sample_warns_and_uses_the_other() {
 #[test]
 fn failed_chunk_is_1_and_the_others_stay_cached() {
     let w = speaking(&["en"]);
-    let text = "This is the first part.\n\nThis one will FAIL for sure.\n\nThis is the last part.";
+    let text = "This is the first part, and it is a long enough one.\n\n\
+                This is the second part, and it will FAIL for sure.\n\n\
+                This is the last part, and the others have to stay.";
     let o = w.say(&[text, "-o", "talk.wav"]);
     assert_eq!(code(&o), 1, "{}", err(&o));
     assert!(err(&o).contains("boom") && err(&o).contains("chunk 2 failed"));
@@ -877,6 +919,34 @@ fn odd_pace_is_retried_once_and_remembered() {
 }
 
 #[test]
+fn a_worse_second_take_is_not_kept() {
+    let w = speaking(&["en"]);
+    let old = fs::read_to_string(w.p("worker")).unwrap();
+    // The second take says nothing.
+    script(
+        &w.p("worker"),
+        &old.replace("*FAIL*)", "*'\"seed\":2,'*) bytes=0;; *FAIL*)"),
+    );
+    let text = "This is an ODD part of the talk.";
+    for _ in 0..2 {
+        let v = w.json(&[text]);
+        assert!(v["seconds"].as_f64().unwrap() > 0.0, "{v}");
+        assert!(v["chunks"][0]["warning"].is_string(), "{v}");
+    }
+    assert_eq!(w.rendered(), [(1, 1), (1, 2)]);
+}
+
+#[test]
+fn killed_worker_hints_at_memory_and_unclear_language_is_said() {
+    let w = speaking(&["en", "de"]);
+    script(&w.p("worker"), "read -r l\nkill -9 $$");
+    let o = w.say(&["Hallo zusammen!"]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("memory"), "{}", err(&o));
+    assert!(err(&o).contains("--lang de"), "{}", err(&o));
+}
+
+#[test]
 fn json_shape_and_default_names() {
     let w = speaking(&["en"]);
     let v = w.json(&[TEXT]);
@@ -891,7 +961,10 @@ fn json_shape_and_default_names() {
     let sum = c[0]["seconds"].as_f64().unwrap() + c[1]["seconds"].as_f64().unwrap() + 0.7;
     assert!((v["seconds"].as_f64().unwrap() - sum).abs() < 0.03, "{v}");
     assert_eq!(c[1]["n"], 2);
-    assert_eq!(c[1]["text"], "And that is the second one, a bit longer.");
+    assert_eq!(
+        c[1]["text"],
+        "And that is the second one, which is just a bit longer."
+    );
     assert_eq!(c[1]["cached"], false);
     assert!(c[1].as_object().unwrap().contains_key("warning"));
     // Never overwritten.
@@ -926,7 +999,7 @@ fn text_from_stdin_and_markdown_files() {
     w.file(
         "talk.md",
         "\u{feff}# The *title* of this talk\n\n```sh\nrm -rf x\n```\n\n🎉 🎊\n\n---\n\n\
-         See the [docs\u{e000} of it](https://example.com/x), they are here.\u{e001}\n"
+         See the [docs\u{e000} of it](https://example.com/x), they are all here for you to read.\u{e001}\n"
             .as_bytes(),
     );
     let v = w.json(&["-f", "talk.md"]);
@@ -938,10 +1011,7 @@ fn text_from_stdin_and_markdown_files() {
         .collect();
     assert_eq!(
         texts,
-        [
-            "The title of this talk",
-            "See the docs of it, they are here."
-        ]
+        ["The title of this talk. See the docs of it, they are all here for you to read."]
     );
 }
 
@@ -955,6 +1025,8 @@ fn say_fails_before_rendering() {
         (&[TEXT, "-f", "good.wav"], 2, ""),
         (&["-f", "missing.txt"], 1, "missing.txt"),
         (&["🎉 ..."], 2, "nothing to say"),
+        (&["good.wav"], 2, "-f"),
+        (&[TEXT, "-o", "talk.mp3"], 2, ".wav"),
         (&[TEXT, "--speed", "3"], 2, "0.5 to 2"),
         (&[TEXT, "--voice", "you"], 3, "magic voice add"),
         (&[TEXT, "--voice", "../me"], 2, ""),
@@ -970,10 +1042,10 @@ fn say_fails_before_rendering() {
     // The input is not overwritten, also not through a link.
     w.file("in.txt", TEXT.as_bytes());
     std::os::unix::fs::symlink("in.txt", w.p("link.wav")).unwrap();
-    for out_file in ["in.txt", "./in.txt", "link.wav"] {
+    for (out_file, why) in [("in.txt", ".wav"), ("link.wav", "input file")] {
         let o = w.say(&["-f", "in.txt", "-o", out_file]);
         assert_eq!(code(&o), 2, "{out_file}: {}", err(&o));
-        assert!(err(&o).contains("input file"), "{}", err(&o));
+        assert!(err(&o).contains(why), "{}", err(&o));
     }
     assert_eq!(w.read("in.txt"), TEXT);
     assert_eq!(w.starts(), 0);
@@ -986,7 +1058,8 @@ fn say_fails_before_rendering() {
 fn interrupted_say_stops_the_worker_and_keeps_finished_chunks() {
     let w = speaking(&["en"]);
     w.file("slow", b"");
-    let text = "This is the first part.\n\nThis is the SLOW part.";
+    let text = "This is the first part, and it is a long enough one.\n\n\
+                This is the SLOW part, and it is stopped by a signal.";
     let mut child = w
         .say_cmd(&[text, "-o", "talk.wav"])
         .stdout(Stdio::piped())

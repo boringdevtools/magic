@@ -4,6 +4,9 @@ use std::cmp::Ordering;
 
 /// Longest chunk, in characters.
 const MAX: usize = 220;
+/// The model babbles for seconds when it gets less text than this (measured: often below 45
+/// characters, in both languages and with any guidance).
+pub const MIN: usize = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum End {
@@ -17,8 +20,13 @@ pub struct Chunk {
     pub end: End,
 }
 
-/// Words that end in a dot without ending the sentence (lowercase, without that dot).
-const ABBREVIATIONS: [&str; 6] = ["z.b", "d.h", "dr", "e.g", "i.e", "mr"];
+/// Words that end in a dot without ending the sentence (lowercase, without that dot). Those of
+/// single letters (z.B., e.g.) are found by their form.
+const ABBREVIATIONS: [&str; 37] = [
+    "abb", "abs", "approx", "art", "bspw", "bzw", "ca", "dr", "etc", "evtl", "fig", "ggf", "hr",
+    "inkl", "jr", "kap", "max", "min", "mind", "mio", "mr", "mrd", "mrs", "ms", "nr", "prof",
+    "sog", "sr", "st", "str", "tel", "usw", "vgl", "vol", "vs", "zzgl", "exkl",
+];
 /// Frequent words of one language that are not words of the other (so no "die", "was", "in").
 const EN_WORDS: [&str; 24] = [
     "the", "and", "of", "to", "is", "are", "that", "with", "for", "this", "you", "it", "we", "not",
@@ -30,9 +38,7 @@ const DE_WORDS: [&str; 30] = [
     "aber", "noch", "bei", "damit", "im",
 ];
 /// What may follow the punctuation that ends a sentence.
-const CLOSERS: [char; 13] = [
-    '"', '\'', ')', ']', '”', '“', '’', '‘', '»', '«', '」', '』', '）',
-];
+const CLOSERS: [char; 10] = ['"', '\'', ')', ']', '”', '“', '’', '‘', '»', '«'];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -56,6 +62,91 @@ pub fn guess_lang(text: &str) -> Option<Lang> {
     }
 }
 
+/// Without what the model would read out by name or reject: emoji ("party popper emoji"), its two
+/// control characters, and the byte order mark, which also hides a first heading.
+pub fn clean(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\u{e000}' | '\u{e001}' | '\u{feff}' => {}
+            // Joiners, variation selectors, keycaps, clocks, symbols and pictographs.
+            '\u{200d}'
+            | '\u{fe0f}'
+            | '\u{20e3}'
+            | '\u{231a}'
+            | '\u{231b}'
+            | '\u{23e9}'..='\u{23fa}'
+            | '\u{2600}'..='\u{27bf}'
+            | '\u{2b00}'..='\u{2bff}'
+            | '\u{1f000}'..='\u{1faff}' => {
+                let next = chars.peek().copied();
+                if out.ends_with(' ') {
+                    out.pop();
+                } else if out.ends_with(char::is_alphanumeric)
+                    && next.is_some_and(char::is_alphanumeric)
+                {
+                    out.push(' ');
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+/// Without `<!-- … -->`, also over several lines.
+fn without_comments(mut text: &str) -> String {
+    let mut out = String::new();
+    while let Some((before, rest)) = text.split_once("<!--")
+        && let Some((_, after)) = rest.split_once("-->")
+    {
+        out.push_str(before);
+        text = after;
+    }
+    out + text
+}
+
+/// A line of only `-`, `=`, `*` or `_`: a rule, or the underline of a heading.
+fn is_rule(line: &str) -> bool {
+    let t = line.trim();
+    t.len() >= 3
+        && ['-', '=', '*', '_']
+            .iter()
+            .any(|&m| t.chars().all(|c| c == m))
+}
+
+/// The number and text of a `1. ` or `1) ` list item.
+fn numbered(line: &str) -> Option<(usize, &str)> {
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let n = line[..line.len() - rest.len()].parse().ok()?;
+    Some((n, rest.strip_prefix(['.', ')'])?.strip_prefix(' ')?))
+}
+
+/// A list item or heading without a mark at its end becomes a sentence, else it runs into the
+/// text after it.
+fn end_item(out: &mut String) {
+    let end = out.trim_end().len();
+    let last = out[..end].trim_end_matches(CLOSERS).chars().next_back();
+    if last.is_some_and(|c| !matches!(c, '.' | '!' | '?' | '…' | ':' | ';' | ',')) {
+        out.insert(end, '.');
+    }
+}
+
+/// The row of a table as a sentence; empty for the line below its head.
+fn table_row(line: &str) -> Option<String> {
+    let cells = line.trim_end().strip_prefix('|')?.trim_end_matches('|');
+    if cells.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+        return Some(String::new());
+    }
+    let cells: Vec<&str> = cells
+        .split('|')
+        .map(str::trim)
+        .filter(|c| !c.is_empty())
+        .collect();
+    Some(format!("{}.", cells.join(", ")))
+}
+
 /// Drop Markdown markers that must not be read aloud; for `.md` input, before [`chunks`].
 pub fn strip_markdown(md: &str) -> String {
     // Code blocks first, so that nothing inside one counts as a link definition.
@@ -63,14 +154,19 @@ pub fn strip_markdown(md: &str) -> String {
     let mut fence: Option<(char, usize)> = None;
     let mut quoted = false;
     for line in without_front_matter(md).lines() {
-        // Inside a code block `>` is code, unless the block itself is quoted.
+        // Inside a code block `>` is code, unless the block itself is quoted; then it ends with
+        // the quote.
         let line = match unquote(line) {
             Some(rest) if fence.is_none() || quoted => {
                 quoted = true;
                 rest
             }
-            _ => {
-                quoted &= fence.is_none();
+            Some(_) => line,
+            None => {
+                if quoted {
+                    fence = None;
+                }
+                quoted = false;
                 line
             }
         };
@@ -88,16 +184,42 @@ pub fn strip_markdown(md: &str) -> String {
             lines.push(line);
         }
     }
+    let text = without_comments(&lines.join("\n"));
+    let lines: Vec<&str> = text.lines().collect();
     let labels: Vec<String> = lines
         .iter()
         .filter_map(|l| definition_label(l.trim_start()))
         .collect();
 
     let mut out = String::new();
-    for line in lines {
+    // In a list item, and the number of the last numbered one.
+    let mut item = false;
+    let mut last = 0;
+    for (i, &line) in lines.iter().enumerate() {
         let t = line.trim_start();
-        if definition_label(t).is_some() {
+        let bulleted = bullet(t);
+        // "1. Mai" alone is a date.
+        let number = numbered(t).filter(|&(n, _)| {
+            n == last + 1
+                && (n > 1
+                    || lines[i + 1..]
+                        .iter()
+                        .any(|l| numbered(l.trim_start()).is_some_and(|x| x.0 == 2)))
+        });
+        let blank = t.is_empty() || is_rule(t) || definition_label(t).is_some();
+        if item && (blank || bulleted.is_some() || number.is_some() || t.starts_with('#')) {
+            end_item(&mut out);
+            item = false;
+        }
+        if blank {
             out.push('\n');
+            continue;
+        }
+        if let Some(row) = table_row(t) {
+            if !row.is_empty() {
+                out.push_str(&inline(&row, &labels));
+                out.push('\n');
+            }
             continue;
         }
         let hashes = t.len() - t.trim_start_matches('#').len();
@@ -112,10 +234,19 @@ pub fn strip_markdown(md: &str) -> String {
             out.push('\n');
             out.push_str(&inline(title, &labels));
             out.push_str("\n\n");
+            last = 0;
+        } else if let Some((n, rest)) = number {
+            // "1." would be read as "first".
+            out.push_str(&format!("{n}: {}\n", inline(rest, &labels)));
+            (item, last) = (true, n);
         } else {
-            out.push_str(&inline(bullet(t).unwrap_or(line), &labels));
+            out.push_str(&inline(bulleted.unwrap_or(line), &labels));
             out.push('\n');
+            item |= bulleted.is_some();
         }
+    }
+    if item {
+        end_item(&mut out);
     }
     out
 }
@@ -156,13 +287,10 @@ fn bullet(line: &str) -> Option<&str> {
 
 /// The mark and length of a code fence opening on this line, also as a list item.
 fn fence_opener(line: &str) -> Option<(char, usize)> {
-    let numbered = || {
-        let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
-        (rest.len() < line.len())
-            .then(|| rest.strip_prefix(['.', ')'])?.strip_prefix(' '))
-            .flatten()
-    };
-    let t = bullet(line).or_else(numbered).unwrap_or(line).trim_start();
+    let t = bullet(line)
+        .or_else(|| numbered(line).map(|n| n.1))
+        .unwrap_or(line)
+        .trim_start();
     let mark = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let info = t.trim_start_matches(mark);
     let len = t.len() - info.len();
@@ -324,14 +452,54 @@ fn closing(c: &[char], from: usize, open: char, close: char) -> Option<usize> {
     None
 }
 
-/// Paragraphs, then sentences, packed to at most [`MAX`] characters.
+/// What the model gets, one by one: about [`MIN`] to [`MAX`] characters each. Only a whole text
+/// that is shorter stays below, and only a joined short piece goes above.
 pub fn chunks(text: &str) -> Vec<Chunk> {
+    let short = |c: &Chunk| c.text.chars().count() < MIN;
+    let mut out: Vec<Chunk> = Vec::new();
+    // A short one, like a heading, that waits for the text after it.
+    let mut waiting: Option<Chunk> = None;
+    for mut chunk in split(text) {
+        if let Some(before) = waiting.take() {
+            chunk = joined(before, chunk);
+        }
+        if !short(&chunk) {
+            out.push(chunk);
+        } else if let Some(last) = out.pop_if(|l| l.end == End::Sentence) {
+            // The rest of a paragraph.
+            out.push(joined(last, chunk));
+        } else {
+            waiting = Some(chunk);
+        }
+    }
+    if let Some(rest) = waiting {
+        let rest = match out.pop() {
+            Some(last) => joined(last, rest),
+            None => rest,
+        };
+        out.push(rest);
+    }
+    out
+}
+
+fn joined(mut a: Chunk, b: Chunk) -> Chunk {
+    if a.end == End::Paragraph {
+        end_item(&mut a.text);
+    }
+    Chunk {
+        text: format!("{} {}", a.text, b.text),
+        end: b.end,
+    }
+}
+
+/// Paragraphs, then sentences, packed to at most [`MAX`] characters.
+fn split(text: &str) -> Vec<Chunk> {
     let mut out = Vec::new();
     let mut words: Vec<&str> = Vec::new();
     // The extra empty line closes the last paragraph.
     for line in text.lines().chain([""]) {
         if !line.trim().is_empty() {
-            words.extend(line.split_whitespace().flat_map(split_cjk));
+            words.extend(line.split_whitespace());
             continue;
         }
         let units = split_after(&words, ends_sentence)
@@ -341,7 +509,8 @@ pub fn chunks(text: &str) -> Vec<Chunk> {
         let packed = pack(units);
         let last = packed.len().saturating_sub(1);
         out.extend(packed.into_iter().enumerate().map(|(i, text)| Chunk {
-            text,
+            // Else spelled out: "h t t p s doppelpunkt slash slash".
+            text: text.replace("https://", "").replace("http://", ""),
             end: if i == last {
                 End::Paragraph
             } else {
@@ -350,22 +519,6 @@ pub fn chunks(text: &str) -> Vec<Chunk> {
         }));
         words.clear();
     }
-    out
-}
-
-/// Cut a word after `。！？` (and closing quotes): these end a sentence without a space.
-fn split_cjk(word: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let (mut start, mut ended) = (0, false);
-    for (i, c) in word.char_indices() {
-        if matches!(c, '。' | '！' | '？') {
-            ended = true;
-        } else if ended && !CLOSERS.contains(&c) {
-            out.push(&word[start..i]);
-            (start, ended) = (i, false);
-        }
-    }
-    out.push(&word[start..]);
     out
 }
 
@@ -384,18 +537,24 @@ fn split_after(words: &[&str], ends: fn(&str) -> bool) -> Vec<String> {
 
 fn ends_sentence(word: &str) -> bool {
     let w = word.trim_end_matches(CLOSERS);
-    if w.ends_with(['!', '?', '…', '。', '！', '？', '؟', '।']) {
+    if w.ends_with(['!', '?', '…']) {
         return true;
     }
     let Some(stem) = w.strip_suffix('.') else {
         return false;
     };
     let stem = stem.trim_start_matches(|c: char| !c.is_alphanumeric());
-    let mut chars = stem.chars();
-    let single_letter = chars.next().is_some_and(char::is_alphabetic) && chars.next().is_none();
-    // An ordinal like "3. Mai"; a year or amount ends its sentence.
-    let number = (1..=2).contains(&stem.len()) && stem.chars().all(|c| c.is_ascii_digit());
-    !(single_letter || number || ABBREVIATIONS.contains(&stem.to_lowercase().as_str()))
+    let mut parts = stem.split('.');
+    // "J.", "z.B.", "a.m."
+    let letters = parts.all(|p| {
+        let mut c = p.chars();
+        c.next().is_some_and(char::is_alphabetic) && c.next().is_none()
+    });
+    // An ordinal or date like "3. Mai" or "24.12."; a year or amount ends its sentence.
+    let day = |p: &str| (1..=2).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+    let date = |(d, m): (&str, &str)| day(d) && day(m) && m.len() == 2;
+    let ordinal = day(stem) || stem.split_once('.').is_some_and(date);
+    !(letters || ordinal || ABBREVIATIONS.contains(&stem.to_lowercase().as_str()))
 }
 
 fn ends_clause(word: &str) -> bool {
@@ -449,7 +608,7 @@ mod tests {
     use super::*;
 
     fn texts(s: &str) -> Vec<String> {
-        chunks(s).into_iter().map(|c| c.text).collect()
+        split(s).into_iter().map(|c| c.text).collect()
     }
 
     /// A sentence of exactly `n` characters.
@@ -467,6 +626,36 @@ mod tests {
     }
 
     #[test]
+    fn short_pieces_join_their_neighbor() {
+        let got = |s: &str| -> Vec<(String, End)> {
+            chunks(s).into_iter().map(|c| (c.text, c.end)).collect()
+        };
+        let (long, p) = (sentence(200), End::Paragraph);
+        // Headings go with the text below them, also two in a row.
+        assert_eq!(
+            got(&format!("Title\n\nPart one:\n\n{long}\n\n{long}")),
+            [(format!("Title. Part one: {long}"), p), (long.clone(), p)]
+        );
+        // The rest of a paragraph, and the end of the text, go with what is before them.
+        assert_eq!(
+            got(&format!("{long} It is a rest.\n\n{long}\n\nBye!")),
+            [
+                (format!("{long} It is a rest."), p),
+                (format!("{long} Bye!"), p)
+            ]
+        );
+        assert_eq!(
+            got(&format!("{long} {} {long}", sentence(30))),
+            [
+                (format!("{long} {}", sentence(30)), End::Sentence),
+                (long.clone(), p)
+            ]
+        );
+        assert_eq!(got("Hi\n\nyou"), [("Hi. you".into(), p)]);
+        assert_eq!(got(&sentence(MIN)).len(), 1);
+    }
+
+    #[test]
     fn keeps_abbreviations() {
         // Each first part fills the chunk so far that a wrong split shows up as a chunk end.
         let pad = "x".repeat(200);
@@ -481,6 +670,13 @@ mod tests {
             "J. Doe",
             "am 3. Mai",
             "version 3.5 now",
+            "ca. 5",
+            "bzw. morgen",
+            "Nr. 5",
+            "u.a. hier",
+            "24.12. ist",
+            "Mrs. Smith",
+            "vs. them",
         ] {
             let head = s.split(' ').next().unwrap();
             let got = texts(&format!("{pad} {s} and more words to overflow."));
@@ -518,7 +714,7 @@ mod tests {
 
     #[test]
     fn paragraph_end_marked() {
-        let c = chunks("One.\nStill one.\n  \n\nTwo. 🎉\r\n\r\n***\n\nThree.");
+        let c = split("One.\nStill one.\n  \n\nTwo. 🎉\r\n\r\n***\n\nThree.");
         let got: Vec<_> = c.iter().map(|c| (c.text.as_str(), c.end)).collect();
         assert_eq!(
             got,
@@ -528,7 +724,7 @@ mod tests {
                 ("Three.", End::Paragraph),
             ]
         );
-        let c = chunks(&format!("{} {}", sentence(150), sentence(150)));
+        let c = split(&format!("{} {}", sentence(150), sentence(150)));
         assert_eq!((c[0].end, c[1].end), (End::Sentence, End::Paragraph));
     }
 
@@ -544,7 +740,7 @@ mod tests {
                 "Title",
                 "Some bold and it with code in C#.",
                 "See the docs and a cat, ref.",
-                "item [1] is 2*3",
+                "item [1] is 2*3.",
             ]
         );
         assert_eq!(strip_markdown("[![a](b.png)](https://c)").trim(), "a");
@@ -604,7 +800,7 @@ mod tests {
         // Bullets and underscore emphasis around whole words.
         assert_eq!(
             spoken("- one\n+ two\n  * three\n-5 degrees"),
-            "one\ntwo\nthree\n-5 degrees"
+            "one.\ntwo.\nthree\n-5 degrees."
         );
         assert_eq!(
             spoken("_it_, __very bold__ (_x y_) snake_case_name _private a_b"),
@@ -622,7 +818,7 @@ mod tests {
         assert_eq!(spoken("---\na: 1\n...\nBody."), "Body.");
         // A rule, or an opener that is never closed, is not front matter.
         assert_eq!(texts(&strip_markdown("---\n\nOne.\n\n---\n")), ["One."]);
-        assert_eq!(spoken("---\nOne."), "---\nOne.");
+        assert_eq!(spoken("---\nOne."), "One.");
         assert_eq!(spoken("a > b"), "a > b");
         // Code in a quote is code; a `>` inside a code block does not end it.
         assert_eq!(spoken("> ```\n> code\n> ```\nAfter."), "After.");
@@ -630,26 +826,71 @@ mod tests {
     }
 
     #[test]
-    fn other_scripts_and_numbers_end_sentences() {
+    fn numbers_end_sentences_but_ordinals_do_not() {
         let ends = |s: &str| {
-            let mut words = Vec::new();
-            s.split_whitespace()
-                .for_each(|w| words.extend(split_cjk(w)));
+            let words: Vec<_> = s.split_whitespace().collect();
             split_after(&words, ends_sentence)
         };
-        assert_eq!(
-            ends("今天好。明天！「好？」走"),
-            ["今天好。", "明天！", "「好？」", "走"]
-        );
-        assert_eq!(ends("هل؟ نعم। हाँ"), ["هل؟", "نعم।", "हाँ"]);
         assert_eq!(
             ends("Born in 2024. Then 100. Yes"),
             ["Born in 2024.", "Then 100.", "Yes"]
         );
-        assert_eq!(ends("Am 3. Mai, am 21. Juni"), ["Am 3. Mai, am 21. Juni"]);
-        let long = "好".repeat(150) + "。" + &"好".repeat(150) + "。";
-        assert_eq!(texts(&long).len(), 2);
-        assert!(texts(&long)[0].ends_with('。'));
+        for one in ["Am 3. Mai, am 21. Juni", "Am 24.12. ist Pause"] {
+            assert_eq!(ends(one), [one]);
+        }
+    }
+
+    #[test]
+    fn lists_are_sentences() {
+        assert_eq!(
+            texts(&strip_markdown(
+                "We need:\n- Setup\n- a build\n  that works\n* \"Go!\"\n- Why?\n\nDone"
+            )),
+            ["We need: Setup. a build that works. \"Go!\" Why?", "Done"]
+        );
+        // "1." would be read as "erste".
+        for md in ["1. Bauen\n2. Testen", "1) Bauen\n\n2) Testen."] {
+            assert_eq!(texts(&strip_markdown(md)).join(" "), "1: Bauen. 2: Testen.");
+        }
+        for date in ["1. Mai ist frei.", "Wir starten am\n3. Mai."] {
+            assert_eq!(spoken(date), date);
+        }
+    }
+
+    #[test]
+    fn notes_rules_and_tables() {
+        assert_eq!(
+            texts(&strip_markdown(
+                "<!-- show\n\nthe demo -->\nHi <!-- x -->there."
+            )),
+            ["Hi there."]
+        );
+        assert_eq!(spoken("a <!-- b"), "a <!-- b");
+        assert_eq!(
+            texts(&strip_markdown("Intro\n===\nHello.\n\nMore\n---\nText.")),
+            ["Intro", "Hello.", "More", "Text."]
+        );
+        assert_eq!(
+            texts(&strip_markdown(
+                "| Plan | Price |\n|:---|---:|\n| Pro | 5 € |"
+            )),
+            ["Plan, Price. Pro, 5 €."]
+        );
+        // The quote ends, and with it the code block in it.
+        assert_eq!(spoken("> ```\n> ls\n\nStill here."), "Still here.");
+    }
+
+    #[test]
+    fn emoji_and_url_schemes_are_not_read_out() {
+        assert_eq!(
+            clean("\u{feff}# 🎉 Hi ❤️ you 👩‍💻! 1️⃣ Go✅now\u{e000} ⏰"),
+            "# Hi you! 1 Go now"
+        );
+        assert_eq!(clean("Kaffee & Kuchen → 5 °C™"), "Kaffee & Kuchen → 5 °C™");
+        assert_eq!(
+            texts("See (https://a.b/c) or http://d.e now."),
+            ["See (a.b/c) or d.e now."]
+        );
     }
 
     #[test]
@@ -672,12 +913,12 @@ mod tests {
     }
 
     #[test]
-    fn empty_text_is_no_chunks() {
+    fn empty_text_is_no_split() {
         for s in ["", "  \n\n ", "🎉 🎊!", "... --- ???", "\n\n—\n\n"] {
-            assert_eq!(chunks(s), [], "{s:?}");
+            assert_eq!(split(s), [], "{s:?}");
         }
-        assert_eq!(chunks(&strip_markdown("```\ncode\n```")), []);
-        assert_eq!(chunks(&"🎉".repeat(500)), []);
+        assert_eq!(split(&strip_markdown("```\ncode\n```")), []);
+        assert_eq!(split(&"🎉".repeat(500)), []);
     }
 
     #[test]
@@ -694,6 +935,9 @@ mod tests {
         );
         let got = texts(&url);
         assert!(got.iter().all(|c| c.chars().count() <= MAX), "{got:?}");
-        assert_eq!(got.concat().replace(' ', ""), url.replace(' ', ""));
+        assert_eq!(
+            got.concat().replace(' ', ""),
+            url.replace(' ', "").replace("https://", "")
+        );
     }
 }

@@ -469,7 +469,7 @@ pub fn voice_lines(
             e.clone(),
             pkg_fix(
                 pm,
-                ["pulseaudio-utils", "pulseaudio-utils", "libpulse", ""],
+                ["pulseaudio-utils", "pulseaudio-utils", "libpulse", "ffmpeg"],
                 "parecord",
             ),
         ),
@@ -1722,7 +1722,7 @@ mod tests {
         use super::super::voice::Facts;
         let good = Facts {
             installed: true,
-            recorder: Ok("parecord"),
+            recorder: Ok("parecord".into()),
             voices: 2,
             default: "me".into(),
             default_ok: true,

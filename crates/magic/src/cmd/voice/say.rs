@@ -63,6 +63,12 @@ pub fn run(paths: &Paths, args: Args) -> Result<()> {
     if chunks.is_empty() {
         bail!(Fail(USAGE, "nothing to say: the text has no words".into()));
     }
+    if chunks[0].text.chars().count() < text::MIN {
+        eprintln!(
+            "warning: a text of less than {} characters often comes out garbled: say more at once",
+            text::MIN
+        );
+    }
     let redo: BTreeSet<usize> = args.redo.iter().copied().collect();
     if let Some(n) = redo.iter().find(|n| !(1..=chunks.len()).contains(*n)) {
         bail!(Fail(
@@ -72,6 +78,15 @@ pub fn run(paths: &Paths, args: Args) -> Result<()> {
     }
     match &args.out {
         Some(out) => {
+            if out
+                .extension()
+                .is_some_and(|e| !e.eq_ignore_ascii_case("wav"))
+            {
+                bail!(Fail(
+                    USAGE,
+                    format!("{}: the output is a .wav file", out.display())
+                ));
+            }
             check_out(out)?;
             if args.file.as_deref().is_some_and(|f| same_file(f, out)) {
                 bail!(Fail(
@@ -107,7 +122,18 @@ pub fn run(paths: &Paths, args: Args) -> Result<()> {
     let lang = args
         .lang
         .or_else(|| text::guess_lang(&script))
-        .unwrap_or(first.lang);
+        .unwrap_or_else(|| {
+            let other = match first.lang {
+                Lang::En => Lang::De,
+                Lang::De => Lang::En,
+            };
+            eprintln!(
+                "note: the language is not clear, using {} (--lang {} for the other)",
+                code(first.lang),
+                code(other)
+            );
+            first.lang
+        });
     let sample = voice.sample(lang).unwrap_or_else(|| {
         let language = match lang {
             Lang::En => "English",
@@ -224,7 +250,15 @@ fn round(seconds: f64) -> f64 {
 fn script(args: &Args) -> Result<String> {
     let mut markdown = false;
     let raw = match (&args.text, &args.file) {
-        (Some(t), _) if t != "-" => t.clone(),
+        (Some(t), _) if t != "-" => {
+            if Path::new(t).is_file() {
+                bail!(Fail(
+                    USAGE,
+                    format!("{t} is a file: use -f to read the text from it")
+                ));
+            }
+            t.clone()
+        }
         (_, Some(f)) if f.as_os_str() != "-" => {
             let ext = f.extension().and_then(|e| e.to_str()).unwrap_or("");
             markdown = ["md", "markdown"].contains(&ext.to_ascii_lowercase().as_str());
@@ -239,8 +273,7 @@ fn script(args: &Args) -> Result<String> {
             s
         }
     };
-    // The model rejects its two control characters; a byte order mark hides a first heading.
-    let clean = raw.replace(['\u{e000}', '\u{e001}', '\u{feff}'], "");
+    let clean = text::clean(&raw);
     Ok(if markdown {
         text::strip_markdown(&clean)
     } else {
@@ -310,6 +343,11 @@ struct Spoken {
 fn odd_rate(text: &str, samples: &[i16], speed: f64) -> Option<f64> {
     let rate = text.chars().count() as f64 / seconds(samples) / speed;
     (!NORMAL.contains(&rate)).then_some(rate)
+}
+
+/// How far the pace is from normal speech; infinite for silence.
+fn oddity(text: &str, samples: &[i16], speed: f64) -> f64 {
+    odd_rate(text, samples, speed).map_or(0.0, |rate| (rate / 15.0).ln().abs())
 }
 
 /// All chunks in order. A failed one is reported at the end, after the others are cached.
@@ -413,6 +451,7 @@ impl Speaker<'_> {
             && odd_rate(text, &samples, self.speed).is_some()
             // If this one fails, the first is still better than nothing.
             && let Ok(second) = self.render(n, text, take + 1)?
+            && oddity(text, &second, self.speed) < oddity(text, &samples, self.speed)
         {
             take += 1;
             new_take = true;

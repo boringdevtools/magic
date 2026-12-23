@@ -56,8 +56,6 @@ pub struct Report {
     /// Any entry rejects the sample (exit 4, unless `--force`).
     pub rejects: Vec<Reject>,
     pub warnings: Vec<Warning>,
-    /// Over 60 s: the caller keeps the first 60 s.
-    pub too_long: bool,
 }
 
 /// Read a 16-bit mono PCM WAV file; other chunks before `data` are skipped.
@@ -152,7 +150,6 @@ pub fn check(samples: &[i16], rate: u32) -> Report {
         seconds,
         rejects,
         warnings,
-        too_long: seconds > 60.0,
     }
 }
 
@@ -314,9 +311,7 @@ mod tests {
         let r = check(&speech(&floor, 10), RATE);
         assert_eq!((r.rejects, r.warnings), (vec![], vec![Warning::Short]));
         let r = check(&speech(&floor, 25), RATE);
-        assert_eq!((r.warnings, r.too_long), (vec![], false));
-        assert!(!check(&speech(&floor, 60), RATE).too_long);
-        assert!(check(&speech(&floor, 61), RATE).too_long);
+        assert_eq!(r.warnings, []);
         for quiet in [tone(-46.0, 30.0), vec![0; 30 * RATE as usize]] {
             assert_eq!(check(&quiet, RATE).rejects, [Reject::TooQuiet]);
         }
