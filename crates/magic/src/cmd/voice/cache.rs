@@ -105,10 +105,10 @@ pub fn takes(cache: &Path) -> io::Result<BTreeMap<String, u32>> {
     }
 }
 
-/// Start a new take and remember it; returns its number.
-pub fn redo(cache: &Path, take_key: &str) -> io::Result<u32> {
+/// Remember `take`, which was rendered; never goes back to an earlier one.
+pub fn remember(cache: &Path, take_key: &str, take: u32) -> io::Result<()> {
     private_dir(cache)?;
-    // Held until the file is dropped, so that no concurrent `--redo` gets lost.
+    // Held until the file is dropped, so that no concurrent run's take gets lost.
     let lock = File::options()
         .create(true)
         .append(true)
@@ -116,12 +116,10 @@ pub fn redo(cache: &Path, take_key: &str) -> io::Result<u32> {
         .open(cache.join("takes.lock"))?;
     lock.lock()?;
     let mut all = takes(cache)?;
-    let take = all.entry(take_key.to_string()).or_insert(0);
-    *take += 1;
-    let take = *take;
+    let known = all.entry(take_key.to_string()).or_insert(0);
+    *known = (*known).max(take);
     let json = serde_json::to_vec(&all)?;
-    write_atomic(&cache.join(TAKES), &json, Some(0o600)).map_err(io::Error::other)?;
-    Ok(take)
+    write_atomic(&cache.join(TAKES), &json, Some(0o600)).map_err(io::Error::other)
 }
 
 /// Create the cache and its chunk directory, both 0700.
@@ -160,6 +158,26 @@ pub fn hit(chunk: &Path) -> io::Result<bool> {
     };
     file.set_modified(SystemTime::now())?;
     Ok(true)
+}
+
+/// Remove `.say-*` work directories older than a day, left behind by a killed run.
+pub fn sweep(cache: &Path, now: SystemTime) -> io::Result<()> {
+    for entry in fs::read_dir(cache)? {
+        let entry = entry?;
+        if !entry.file_name().as_encoded_bytes().starts_with(b".say-") {
+            continue;
+        }
+        let Some(meta) = present(entry.metadata())? else {
+            continue;
+        };
+        let old = now
+            .duration_since(meta.modified()?)
+            .is_ok_and(|age| age > DAY);
+        if meta.is_dir() && old {
+            present(fs::remove_dir_all(entry.path()))?;
+        }
+    }
+    Ok(())
 }
 
 /// Remove the oldest chunks until at most `limit` bytes remain, and `.part` files older than a
@@ -285,8 +303,11 @@ mod tests {
         };
         let (a, b) = (take_key(&INPUT), take_key(&other));
         assert!(takes(&cache).unwrap().is_empty());
-        assert_eq!(redo(&cache, &a).unwrap(), 1);
-        assert_eq!(redo(&cache, &a).unwrap(), 2);
+        remember(&cache, &a, 1).unwrap();
+        remember(&cache, &a, 2).unwrap();
+        // A second run that rendered the same or an earlier take does not move it.
+        remember(&cache, &a, 2).unwrap();
+        remember(&cache, &a, 1).unwrap();
         let t = takes(&cache).unwrap();
         assert_eq!((t.get(&a), t.get(&b)), (Some(&2), None));
         assert_eq!(mode(&cache), 0o700);
@@ -294,7 +315,7 @@ mod tests {
         // A broken file is reported, not overwritten.
         fs::write(cache.join("takes.json"), "{").unwrap();
         assert!(takes(&cache).is_err());
-        assert!(redo(&cache, &a).is_err());
+        assert!(remember(&cache, &a, 3).is_err());
         assert_eq!(fs::read_to_string(cache.join("takes.json")).unwrap(), "{");
     }
 
@@ -324,6 +345,26 @@ mod tests {
         assert_eq!(fs::read(&chunk).unwrap(), b"b");
         assert_eq!(mode(&chunk), 0o600);
         assert!(!a.exists() && !b.exists());
+    }
+
+    #[test]
+    fn old_work_directories_are_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let now = SystemTime::now();
+        for name in [".say-old", ".say-new", "chunks"] {
+            fs::create_dir(dir.path().join(name)).unwrap();
+            fs::write(dir.path().join(name).join("x"), "x").unwrap();
+        }
+        for name in [".say-old", "chunks"] {
+            File::open(dir.path().join(name))
+                .unwrap()
+                .set_modified(now - DAY * 2)
+                .unwrap();
+        }
+        sweep(dir.path(), now).unwrap();
+        assert!(!dir.path().join(".say-old").exists());
+        assert!(dir.path().join(".say-new").exists());
+        assert!(dir.path().join("chunks/x").exists());
     }
 
     #[test]

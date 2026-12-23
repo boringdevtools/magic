@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::io::{ErrorKind, IsTerminal, Read, Write};
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::SystemTime;
@@ -70,8 +70,18 @@ pub fn run(paths: &Paths, args: Args) -> Result<()> {
             format!("--redo {n}: the text has chunks 1 to {}", chunks.len())
         ));
     }
-    if let Some(out) = &args.out {
-        check_out(out)?;
+    match &args.out {
+        Some(out) => {
+            check_out(out)?;
+            if args.file.as_deref().is_some_and(|f| same_file(f, out)) {
+                bail!(Fail(
+                    USAGE,
+                    format!("{}: this is the input file", out.display())
+                ));
+            }
+        }
+        // Where `save` will put the file.
+        None => writable(Path::new("."))?,
     }
     if !crate::cmd::common::have("ffmpeg") {
         bail!("ffmpeg is not installed (see magic doctor)");
@@ -128,32 +138,33 @@ pub fn run(paths: &Paths, args: Args) -> Result<()> {
         },
         speed: args.speed,
         dir: cache::chunks_dir(&paths.cache).context("chunk cache")?,
-        takes: BTreeMap::new(),
+        takes: cache::takes(&paths.cache)?,
+        redo: BTreeSet::new(),
         worker: None,
     };
-    if !redo.is_empty() {
-        // Remembers no new take when nothing can be rendered.
-        model(paths)?;
-        // The same sentence twice is one chunk in the cache: one new take for both.
-        let again: BTreeSet<String> = redo
-            .iter()
-            .map(|n| cache::take_key(&speaker.input(&chunks[n - 1].text)))
-            .collect();
-        for key in &again {
-            cache::redo(&paths.cache, key)?;
-        }
-    }
-    speaker.takes = cache::takes(&paths.cache)?;
+    // The same sentence twice is one chunk in the cache: one new take for both.
+    speaker.redo = redo
+        .iter()
+        .map(|n| cache::take_key(&speaker.input(&chunks[n - 1].text)))
+        .collect();
 
     let spoken = speak(&mut speaker, &chunks);
     // Stops the worker.
     drop(speaker);
     if session.interrupted() {
-        bail!("interrupted: finished chunks are kept, run it again without --redo to go on");
+        let hint = if redo.is_empty() {
+            ""
+        } else {
+            " (with --redo only for chunks not yet spoken again)"
+        };
+        bail!("interrupted: finished chunks are kept, run it again to go on{hint}");
     }
     let dir = paths.cache.join("chunks");
     if let Err(e) = cache::prune(&dir, cache::LIMIT, SystemTime::now()) {
         eprintln!("warning: chunk cache: {e}");
+    }
+    if let Err(e) = cache::sweep(&paths.cache, SystemTime::now()) {
+        eprintln!("warning: voice cache: {e}");
     }
     let spoken = spoken?;
 
@@ -254,8 +265,22 @@ fn check_out(out: &Path) -> Result<()> {
     if !dir.is_dir() {
         bail!("{}: no such directory", dir.display());
     }
-    nix::unistd::access(dir, nix::unistd::AccessFlags::W_OK)
+    writable(dir)
+}
+
+/// Creating a file tells more than the mode bits (read-only mounts).
+fn writable(dir: &Path) -> Result<()> {
+    tempfile::Builder::new()
+        .prefix(".magic-voice-")
+        .tempfile_in(dir)
+        .map(drop)
         .with_context(|| dir.display().to_string())
+}
+
+/// Whether both exist and are one file, also through links.
+fn same_file(a: &Path, b: &Path) -> bool {
+    let id = |p: &Path| fs::metadata(p).map(|m| (m.dev(), m.ino())).ok();
+    a.as_os_str() != "-" && id(a).is_some() && id(a) == id(b)
 }
 
 /// `MAGIC_VOICE_WORKER`: a program that replaces the Python worker (tests).
@@ -345,6 +370,8 @@ struct Speaker<'a> {
     /// Of the cached chunks.
     dir: PathBuf,
     takes: BTreeMap<String, u32>,
+    /// Take keys that still need a new take (`--redo`).
+    redo: BTreeSet<String>,
     /// Started by the first chunk that is not cached.
     worker: Option<Worker>,
 }
@@ -369,7 +396,10 @@ impl Speaker<'_> {
     /// The inner error fails this chunk only.
     fn chunk(&mut self, n: usize, text: &str) -> Result<Result<Spoken, String>> {
         let take_key = cache::take_key(&self.input(text));
-        let take = self.takes.get(&take_key).copied().unwrap_or(0);
+        let again = self.redo.contains(&take_key);
+        // Remembered only once it is rendered, so that a failure keeps the previous take.
+        let mut take = self.takes.get(&take_key).copied().unwrap_or(0) + u32::from(again);
+        let mut new_take = again;
         let hit = cached(&self.path(text, take));
         let cached = hit.is_some();
         let mut samples = match hit {
@@ -384,10 +414,15 @@ impl Speaker<'_> {
             // If this one fails, the first is still better than nothing.
             && let Ok(second) = self.render(n, text, take + 1)?
         {
-            // Remembered, so that the next run finds this one.
-            cache::redo(&self.paths.cache, &take_key)?;
-            self.takes.insert(take_key, take + 1);
+            take += 1;
+            new_take = true;
             samples = second;
+        }
+        if new_take {
+            // So that the next run finds this one.
+            cache::remember(&self.paths.cache, &take_key, take)?;
+            self.redo.remove(&take_key);
+            self.takes.insert(take_key, take);
         }
         let warning = odd_rate(text, &samples, self.speed).map(|rate| {
             let what = if samples.is_empty() {

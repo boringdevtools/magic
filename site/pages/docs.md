@@ -307,9 +307,9 @@ For a good sample:
 - One voice only, no music.
 - Record one sample per language. A voice with only an English sample can speak German too, but it sounds less like you, so `say` prints a warning.
 
-`say` takes the text as an argument, from a file (`-f`) or from a pipe. In `.md` files it leaves out the Markdown marks and code blocks. Without `-o` the file is named after the first words and never overwrites another file. It guesses the language from the whole text; `--lang en` or `--lang de` sets it. `--speed` goes from 0.5 to 2. `--voice` picks a voice other than the default.
+`say` takes the text as an argument, from a file (`-f`) or from a pipe. In `.md` files it leaves out the Markdown marks, code blocks and front matter. Without `-o` the file is named after the first words and never overwrites another file. It guesses the language from the whole text; `--lang en` or `--lang de` sets it. `--speed` goes from 0.5 to 2. `--voice` picks a voice other than the default.
 
-The text is spoken in chunks of up to 220 characters, and each chunk is cached. If you change one sentence, only that chunk is spoken again. If chunk 3 sounds wrong, run the same command with `--redo 3`; the new version is remembered. Ctrl+C keeps the finished chunks. The path of the file is printed on stdout, progress goes to stderr, and `--json` prints the path, the length and every chunk.
+The text is spoken in chunks of up to 220 characters, and each chunk is cached. If you change one sentence, the other chunks usually come from the cache; a change of length can split the rest of that paragraph anew, which speaks those chunks again and shifts their `--redo` numbers. If chunk 3 sounds wrong, run the same command with `--redo 3`; the new version is remembered. Ctrl+C keeps the finished chunks. The path of the file is printed on stdout, progress goes to stderr, and `--json` prints the path, the length and every chunk.
 
 Config `$XDG_CONFIG_HOME/magic/voice.toml` (default `~/.config/magic/voice.toml`). A bad value is one stderr line and the default is kept:
 

@@ -61,7 +61,19 @@ pub fn strip_markdown(md: &str) -> String {
     // Code blocks first, so that nothing inside one counts as a link definition.
     let mut lines = Vec::new();
     let mut fence: Option<(char, usize)> = None;
-    for line in md.lines() {
+    let mut quoted = false;
+    for line in without_front_matter(md).lines() {
+        // Inside a code block `>` is code, unless the block itself is quoted.
+        let line = match unquote(line) {
+            Some(rest) if fence.is_none() || quoted => {
+                quoted = true;
+                rest
+            }
+            _ => {
+                quoted &= fence.is_none();
+                line
+            }
+        };
         let t = line.trim_start();
         if let Some((mark, len)) = fence {
             let rest = t.trim_start_matches(mark);
@@ -106,6 +118,35 @@ pub fn strip_markdown(md: &str) -> String {
         }
     }
     out
+}
+
+/// Without a YAML block between `---` lines at the start. A blank line after the first `---`
+/// makes it a rule instead.
+fn without_front_matter(md: &str) -> &str {
+    let mut lines = md.split_inclusive('\n');
+    let Some(first) = lines.next().filter(|l| l.trim_end() == "---") else {
+        return md;
+    };
+    let mut end = first.len();
+    for (i, line) in lines.enumerate() {
+        end += line.len();
+        if i == 0 && line.trim().is_empty() {
+            break;
+        }
+        if matches!(line.trim_end(), "---" | "...") {
+            return &md[end..];
+        }
+    }
+    md
+}
+
+/// The line without its `>` quote markers; `None` when it has none.
+fn unquote(line: &str) -> Option<&str> {
+    let mut rest = line.trim_start().strip_prefix('>')?.trim_start();
+    while let Some(deeper) = rest.strip_prefix('>') {
+        rest = deeper.trim_start();
+    }
+    Some(rest)
 }
 
 /// The text after a `- `, `+ ` or `* ` list marker.
@@ -569,6 +610,23 @@ mod tests {
             spoken("_it_, __very bold__ (_x y_) snake_case_name _private a_b"),
             "it, very bold (x y) snake_case_name _private a_b"
         );
+    }
+
+    #[test]
+    fn markdown_front_matter_and_quotes() {
+        let md = "---\ntitle: A talk\ntags: [a]\n---\nHello.\n\n> Quoted *text*\n> goes on.\n>\n>> - Deeper.";
+        assert_eq!(
+            texts(&strip_markdown(md)),
+            ["Hello.", "Quoted text goes on.", "Deeper."]
+        );
+        assert_eq!(spoken("---\na: 1\n...\nBody."), "Body.");
+        // A rule, or an opener that is never closed, is not front matter.
+        assert_eq!(texts(&strip_markdown("---\n\nOne.\n\n---\n")), ["One."]);
+        assert_eq!(spoken("---\nOne."), "---\nOne.");
+        assert_eq!(spoken("a > b"), "a > b");
+        // Code in a quote is code; a `>` inside a code block does not end it.
+        assert_eq!(spoken("> ```\n> code\n> ```\nAfter."), "After.");
+        assert_eq!(spoken("```\n> ```\ncode\n```\nAfter."), "After.");
     }
 
     #[test]

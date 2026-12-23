@@ -661,6 +661,7 @@ fn speaking(langs: &[&str]) -> W {
                case \"$l\" in\n\
                  *FAIL*) echo \"{{\\\"n\\\":$n,\\\"error\\\":\\\"boom\\\"}}\"; continue;;\n\
                  *ODD*'\"seed\":1,'*) bytes=5880;;\n\
+                 *'\"seed\":2,'*) if [ -f {broken} ]; then echo \"{{\\\"n\\\":$n,\\\"error\\\":\\\"broken\\\"}}\"; continue; fi;;\n\
                  *SLOW*) if [ -f {slow} ]; then echo x > \"$out\"; echo $$ > {pid}; exec sleep 30; fi;;\n\
                esac\n\
                {{ cat {header}; head -c $bytes {tone}; }} > \"$out\"\n\
@@ -670,6 +671,7 @@ fn speaking(langs: &[&str]) -> W {
             begin = at("begin.log"),
             log = at("work.log"),
             slow = at("slow"),
+            broken = at("broken"),
             pid = at("worker.pid"),
             header = at("header"),
             tone = at("tone"),
@@ -788,6 +790,16 @@ fn redo_renders_one_chunk_and_is_remembered() {
     assert_eq!(code(&w.run(&["say", TEXT, "--redo", "1"])), 3);
     ok(&w.say(&[TEXT]));
     assert_eq!(w.rendered().len(), 3);
+}
+
+#[test]
+fn failed_redo_keeps_the_previous_take() {
+    let w = speaking(&["en"]);
+    ok(&w.say(&[TEXT, "-o", "talk.wav"]));
+    w.file("broken", b"");
+    assert_eq!(code(&w.say(&[TEXT, "--redo", "2"])), 1);
+    ok(&w.say(&[TEXT, "-o", "talk.wav"]));
+    assert_eq!(w.rendered(), [(1, 1), (2, 1), (2, 2)]);
 }
 
 #[test]
@@ -952,6 +964,18 @@ fn say_fails_before_rendering() {
         assert!(err(&o).contains(why), "{args:?}: {}", err(&o));
         assert_eq!(out(&o), "");
     }
+    // The current directory, when the file is named after the text.
+    let o = w.say_cmd(&[TEXT]).current_dir("/proc").output().unwrap();
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    // The input is not overwritten, also not through a link.
+    w.file("in.txt", TEXT.as_bytes());
+    std::os::unix::fs::symlink("in.txt", w.p("link.wav")).unwrap();
+    for out_file in ["in.txt", "./in.txt", "link.wav"] {
+        let o = w.say(&["-f", "in.txt", "-o", out_file]);
+        assert_eq!(code(&o), 2, "{out_file}: {}", err(&o));
+        assert!(err(&o).contains("input file"), "{}", err(&o));
+    }
+    assert_eq!(w.read("in.txt"), TEXT);
     assert_eq!(w.starts(), 0);
     let o = w.run(&["say", TEXT]);
     assert_eq!(code(&o), 3, "{}", err(&o));
