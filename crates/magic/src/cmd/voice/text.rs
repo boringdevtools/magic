@@ -17,26 +17,40 @@ pub struct Chunk {
 
 /// Words that end in a dot without ending the sentence (lowercase, without that dot).
 const ABBREVIATIONS: [&str; 6] = ["z.b", "d.h", "dr", "e.g", "i.e", "mr"];
+/// What may follow the punctuation that ends a sentence.
+const CLOSERS: [char; 13] = [
+    '"', '\'', ')', ']', '”', '“', '’', '‘', '»', '«', '」', '』', '）',
+];
 
 /// Drop Markdown markers that must not be read aloud; for `.md` input, before [`chunks`].
 pub fn strip_markdown(md: &str) -> String {
-    let mut out = String::new();
-    let mut fence: Option<&str> = None;
+    // Code blocks first, so that nothing inside one counts as a link definition.
+    let mut lines = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
     for line in md.lines() {
         let t = line.trim_start();
-        if let Some(f) = fence {
-            if t.starts_with(f) {
+        if let Some((mark, len)) = fence {
+            let rest = t.trim_start_matches(mark);
+            if t.len() - rest.len() >= len && rest.trim().is_empty() {
                 fence = None;
             }
-            continue;
-        }
-        if let Some(f) = ["```", "~~~"].into_iter().find(|f| t.starts_with(f)) {
-            fence = Some(f);
+        } else if let Some(open) = fence_opener(t) {
+            fence = Some(open);
             // A code block separates paragraphs.
-            out.push('\n');
-            continue;
+            lines.push("");
+        } else {
+            lines.push(line);
         }
-        if is_link_definition(t) {
+    }
+    let labels: Vec<String> = lines
+        .iter()
+        .filter_map(|l| definition_label(l.trim_start()))
+        .collect();
+
+    let mut out = String::new();
+    for line in lines {
+        let t = line.trim_start();
+        if definition_label(t).is_some() {
             out.push('\n');
             continue;
         }
@@ -50,54 +64,165 @@ pub fn strip_markdown(md: &str) -> String {
                 title = open.trim_end();
             }
             out.push('\n');
-            out.push_str(&inline(title));
+            out.push_str(&inline(title, &labels));
             out.push_str("\n\n");
         } else {
-            out.push_str(&inline(line));
+            out.push_str(&inline(bullet(t).unwrap_or(line), &labels));
             out.push('\n');
         }
     }
     out
 }
 
-/// `[ref]: target`, optionally with a quoted title; other text after the colon is narration.
-fn is_link_definition(line: &str) -> bool {
-    let Some((_, rest)) = line.strip_prefix('[').and_then(|l| l.split_once("]:")) else {
-        return false;
-    };
-    let mut words = rest.split_whitespace();
-    words.next().is_some() && words.next().is_none_or(|w| w.starts_with(['"', '\'', '(']))
+/// The text after a `- `, `+ ` or `* ` list marker.
+fn bullet(line: &str) -> Option<&str> {
+    line.strip_prefix(['-', '+', '*'])?.strip_prefix(' ')
 }
 
-/// Backticks, `*` (not between digits) and link targets.
-fn inline(line: &str) -> String {
-    let c: Vec<char> = links(&line.chars().collect::<Vec<_>>()).chars().collect();
-    let digit = |i: Option<usize>| i.and_then(|i| c.get(i)).is_some_and(char::is_ascii_digit);
+/// The mark and length of a code fence opening on this line, also as a list item.
+fn fence_opener(line: &str) -> Option<(char, usize)> {
+    let numbered = || {
+        let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+        (rest.len() < line.len())
+            .then(|| rest.strip_prefix(['.', ')'])?.strip_prefix(' '))
+            .flatten()
+    };
+    let t = bullet(line).or_else(numbered).unwrap_or(line).trim_start();
+    let mark = t.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let info = t.trim_start_matches(mark);
+    let len = t.len() - info.len();
+    // ```` ```ls``` ```` is inline code.
+    (len >= 3 && !(mark == '`' && info.contains('`'))).then_some((mark, len))
+}
+
+/// The lowercased label of `[label]: target`, optionally with a quoted title. The target must
+/// look like a URL or a path; `[Alice]: Yes.` is narration.
+fn definition_label(line: &str) -> Option<String> {
+    let (label, rest) = line.strip_prefix('[')?.split_once("]:")?;
+    let mut words = rest.split_whitespace();
+    let target = words.next()?;
+    let extension = target.rsplit_once('.').is_some_and(|(name, ext)| {
+        !name.is_empty() && !ext.is_empty() && ext.chars().all(|c| c.is_ascii_alphanumeric())
+    });
+    let url = target.starts_with(['<', '#']) || target.starts_with("mailto:");
+    let titled = words.next().is_none_or(|w| w.starts_with(['"', '\'', '(']));
+    ((url || extension || target.contains('/')) && titled).then(|| label.to_lowercase())
+}
+
+/// Links become their text; backticks and emphasis marks go, code span contents stay as is.
+fn inline(line: &str, labels: &[String]) -> String {
+    let c: Vec<char> = links(&line.chars().collect::<Vec<_>>(), labels)
+        .chars()
+        .collect();
+    let mut out = String::new();
+    let mut text = 0;
+    let mut i = 0;
+    while i < c.len() {
+        match code_span(&c, i) {
+            Some((content, end)) => {
+                out.push_str(&emphasis(&c[text..i]));
+                out.extend(&c[content]);
+                i = end;
+                text = end;
+            }
+            None => i += run(&c, i),
+        }
+    }
+    out.push_str(&emphasis(&c[text..]));
+    out
+}
+
+/// Number of characters equal to `c[i]` from `i` on.
+fn run(c: &[char], i: usize) -> usize {
+    c[i..].iter().take_while(|&&x| x == c[i]).count()
+}
+
+/// The content range and end of a code span opening at `i`.
+fn code_span(c: &[char], i: usize) -> Option<(std::ops::Range<usize>, usize)> {
+    if c[i] != '`' {
+        return None;
+    }
+    let n = run(c, i);
+    let mut j = i + n;
+    while j < c.len() {
+        let m = run(c, j);
+        if c[j] == '`' && m == n {
+            return Some((i + n..j, j + m));
+        }
+        j += m;
+    }
+    None
+}
+
+/// Remove stray backticks, emphasis `*` and `_` pairs around whole words.
+fn emphasis(c: &[char]) -> String {
+    let before = |i: usize| i.checked_sub(1).map(|i| c[i]);
+    let after = |i: usize| c.get(i).copied();
+    let space = |x: Option<char>| x.is_some_and(char::is_whitespace);
+    let word = |x: Option<char>| x.is_some_and(char::is_alphanumeric);
+    let digit = |x: Option<char>| x.is_some_and(|x| x.is_ascii_digit());
+    let mut keep: Vec<bool> = c.iter().map(|&x| x != '`').collect();
+    // Unmatched `_` openers: start and length.
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        let n = run(c, i);
+        let (prev, next) = (before(i), after(i + n));
+        if c[i] == '*' {
+            let times = (space(prev) && space(next)) || (digit(prev) && digit(next));
+            let glob = n == 1
+                && prev.is_none_or(|p| p.is_whitespace() || p == '(' || p == '/')
+                && next == Some('.')
+                && word(after(i + 2));
+            if !times && !glob {
+                keep[i..i + n].fill(false);
+            }
+        } else if c[i] == '_' {
+            let closes = !word(next) && prev.is_some() && !space(prev);
+            match open.iter().rposition(|&(_, len)| len == n) {
+                Some(at) if closes => {
+                    keep[open[at].0..open[at].0 + n].fill(false);
+                    keep[i..i + n].fill(false);
+                    open.truncate(at);
+                }
+                _ if !word(prev) && next.is_some() && !space(next) => open.push((i, n)),
+                _ => {}
+            }
+        }
+        i += n;
+    }
     c.iter()
-        .enumerate()
-        .filter(|&(i, &ch)| {
-            ch != '`' && (ch != '*' || (digit(i.checked_sub(1)) && digit(Some(i + 1))))
-        })
-        .map(|(_, &ch)| ch)
+        .zip(keep)
+        .filter_map(|(&x, k)| k.then_some(x))
         .collect()
 }
 
-/// `[text](url)`, `![alt](url)` and `[text][ref]` become their text.
-fn links(c: &[char]) -> String {
+/// `[text](url)`, `![alt](url)`, `[text][]` and `[text][label]` with a defined label become
+/// their text. Code spans are left alone.
+fn links(c: &[char], labels: &[String]) -> String {
     let mut out = String::new();
     let mut i = 0;
     while i < c.len() {
+        if c[i] == '`' {
+            let end = code_span(c, i).map_or(i + run(c, i), |(_, end)| end);
+            out.extend(&c[i..end]);
+            i = end;
+            continue;
+        }
         let open = if c[i] == '!' { i + 1 } else { i };
         if c.get(open) == Some(&'[')
             && let Some(close) = closing(c, open, '[', ']')
         {
             let target = match c.get(close + 1) {
                 Some('(') => closing(c, close + 1, '(', ')'),
-                Some('[') => closing(c, close + 1, '[', ']'),
+                Some('[') => closing(c, close + 1, '[', ']').filter(|&end| {
+                    let label: String = c[close + 2..end].iter().collect();
+                    label.is_empty() || labels.contains(&label.to_lowercase())
+                }),
                 _ => None,
             };
             if let Some(end) = target {
-                out.push_str(&links(&c[open + 1..close]));
+                out.push_str(&links(&c[open + 1..close], labels));
                 i = end + 1;
                 continue;
             }
@@ -131,7 +256,7 @@ pub fn chunks(text: &str) -> Vec<Chunk> {
     // The extra empty line closes the last paragraph.
     for line in text.lines().chain([""]) {
         if !line.trim().is_empty() {
-            words.extend(line.split_whitespace());
+            words.extend(line.split_whitespace().flat_map(split_cjk));
             continue;
         }
         let units = split_after(&words, ends_sentence)
@@ -153,6 +278,22 @@ pub fn chunks(text: &str) -> Vec<Chunk> {
     out
 }
 
+/// Cut a word after `。！？` (and closing quotes): these end a sentence without a space.
+fn split_cjk(word: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut ended) = (0, false);
+    for (i, c) in word.char_indices() {
+        if matches!(c, '。' | '！' | '？') {
+            ended = true;
+        } else if ended && !CLOSERS.contains(&c) {
+            out.push(&word[start..i]);
+            (start, ended) = (i, false);
+        }
+    }
+    out.push(&word[start..]);
+    out
+}
+
 /// Whether there is anything to say (not only punctuation or emoji).
 fn speakable(s: &str) -> bool {
     s.chars().any(char::is_alphanumeric)
@@ -167,8 +308,8 @@ fn split_after(words: &[&str], ends: fn(&str) -> bool) -> Vec<String> {
 }
 
 fn ends_sentence(word: &str) -> bool {
-    let w = word.trim_end_matches(['"', '\'', ')', ']', '”', '“', '’', '‘', '»', '«']);
-    if w.ends_with(['!', '?', '…']) {
+    let w = word.trim_end_matches(CLOSERS);
+    if w.ends_with(['!', '?', '…', '。', '！', '？', '؟', '।']) {
         return true;
     }
     let Some(stem) = w.strip_suffix('.') else {
@@ -177,7 +318,8 @@ fn ends_sentence(word: &str) -> bool {
     let stem = stem.trim_start_matches(|c: char| !c.is_alphanumeric());
     let mut chars = stem.chars();
     let single_letter = chars.next().is_some_and(char::is_alphabetic) && chars.next().is_none();
-    let number = !stem.is_empty() && stem.chars().all(|c| c.is_ascii_digit());
+    // An ordinal like "3. Mai"; a year or amount ends its sentence.
+    let number = (1..=2).contains(&stem.len()) && stem.chars().all(|c| c.is_ascii_digit());
     !(single_letter || number || ABBREVIATIONS.contains(&stem.to_lowercase().as_str()))
 }
 
@@ -337,6 +479,85 @@ mod tests {
             "[Note]: keep this"
         );
         assert_eq!(strip_markdown("[a]: <b> \"A title\"").trim(), "");
+    }
+
+    fn spoken(md: &str) -> String {
+        strip_markdown(md).trim().to_string()
+    }
+
+    #[test]
+    fn markdown_edge_cases() {
+        // A backtick in the info string: inline code, not a fence.
+        assert_eq!(
+            texts(&strip_markdown("```ls``` lists files.\n\nThe rest.")),
+            ["ls lists files.", "The rest."]
+        );
+        // Fences after a list marker; the closer is as long as the opener, without info string.
+        for md in [
+            "- ```\ncode\n  ```\nAfter.",
+            "1. ~~~sh\ncode\n~~~\nAfter.",
+            "````\n```\ncode\n```rust\n`````\nAfter.",
+        ] {
+            assert_eq!(spoken(md), "After.", "{md:?}");
+        }
+        // Definitions only with a URL or path as target.
+        for keep in ["[Alice]: Yes.", "[Bob]: No", "[Note]: keep this"] {
+            assert_eq!(spoken(keep), keep);
+        }
+        for drop in [
+            "[a]: https://x.y",
+            "[a]: ./img.png",
+            "[a]: cat.png 'Cat'",
+            "[a]: #top",
+        ] {
+            assert_eq!(spoken(drop), "", "{drop:?}");
+        }
+        // Reference links only for an empty or defined label, never inside code.
+        assert_eq!(
+            spoken("matrix[i][j] and [a][] [b][Ref]\n\n[ref]: /x"),
+            "matrix[i][j] and a b"
+        );
+        assert_eq!(
+            spoken("Run `m[i][] *p [x](y) _a_` now."),
+            "Run m[i][] *p [x](y) _a_ now."
+        );
+        // Stars that are not emphasis.
+        for keep in ["2 * 3 = 6", "2 ** 8", "All *.rs files in src/*.rs (*.md)."] {
+            assert_eq!(spoken(keep), keep);
+        }
+        assert_eq!(spoken("**bold**. *it*."), "bold. it.");
+        // Bullets and underscore emphasis around whole words.
+        assert_eq!(
+            spoken("- one\n+ two\n  * three\n-5 degrees"),
+            "one\ntwo\nthree\n-5 degrees"
+        );
+        assert_eq!(
+            spoken("_it_, __very bold__ (_x y_) snake_case_name _private a_b"),
+            "it, very bold (x y) snake_case_name _private a_b"
+        );
+    }
+
+    #[test]
+    fn other_scripts_and_numbers_end_sentences() {
+        let ends = |s: &str| {
+            let mut words = Vec::new();
+            s.split_whitespace()
+                .for_each(|w| words.extend(split_cjk(w)));
+            split_after(&words, ends_sentence)
+        };
+        assert_eq!(
+            ends("今天好。明天！「好？」走"),
+            ["今天好。", "明天！", "「好？」", "走"]
+        );
+        assert_eq!(ends("هل؟ نعم। हाँ"), ["هل؟", "نعم।", "हाँ"]);
+        assert_eq!(
+            ends("Born in 2024. Then 100. Yes"),
+            ["Born in 2024.", "Then 100.", "Yes"]
+        );
+        assert_eq!(ends("Am 3. Mai, am 21. Juni"), ["Am 3. Mai, am 21. Juni"]);
+        let long = "好".repeat(150) + "。" + &"好".repeat(150) + "。";
+        assert_eq!(texts(&long).len(), 2);
+        assert!(texts(&long)[0].ends_with('。'));
     }
 
     #[test]
