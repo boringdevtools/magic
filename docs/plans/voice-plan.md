@@ -2,6 +2,7 @@
 
 > For agentic workers: implement task by task with superpowers:subagent-driven-development or superpowers:executing-plans.
 
+**Languages:** English and German (confirmed by the owner). Likeness to the speaker decides; speed and size come second.
 **Goal:** `magic voice say script.md -o talk.wav` turns a text into a narration in the owner's own voice, fully local.
 **Architecture:** a Rust subcommand does samples, chunking, cache, joining and loudness. A small embedded Python worker, run in a pinned `uv` environment, only turns one chunk of text into one WAV.
 **Model:** ZONOS3-Mini (Zyphra, Apache-2.0 weights, 43 languages, 44.1 kHz), Hugging Face repo `Zyphra/ZONOS3-Mini-hf` at `e39d30df560125d9c434acd5cb0e83e4c2d64e0d`.
@@ -11,17 +12,19 @@
 Machine: 4 vCPU Xeon 2.3 GHz with AMX, 15 GB RAM, no GPU. References: 12-14 s from two LibriTTS (en) and two MLS (de) speakers.
 Similarity = ECAPA cosine against the mean of 12 held-out clips of the same speaker. Real held-out clips score 0.84-0.92 on this scale, different speakers -0.02 to 0.28. WER = whisper large-v3-turbo. Mean over 4 speakers, one 55-word paragraph each; RTF = seconds of work per second of audio.
 
-| Model and runtime                       | Similarity                              | WER     | RTF (CPU) | Peak RAM | Download | Rate     |
-| --------------------------------------- | --------------------------------------- | ------- | --------- | -------- | -------- | -------- |
-| **ZONOS3-Mini, Python, guidance 2.0**   | **0.83** (0.78-0.85)                    | 0-1.8 % | **1.0**   | 3.3 GB   | 2.4 GB   | 44.1 kHz |
-| ZONOS3-Mini, llama.cpp Q8 (no guidance) | 0.78 (0.70-0.83)                        | 0-1.8 % | 1.4       | 2.7 GB   | 2.0 GB   | 44.1 kHz |
-| Qwen3-TTS 0.6B, Python                  | 0.84                                    | 0 %     | 3.9       | 4.1 GB   | 2.5 GB   | 24 kHz   |
-| Qwen3-TTS 1.7B, Python                  | 0.81                                    | 0 %     | 5.3       | 6.0 GB   | 4.5 GB   | 24 kHz   |
-| Chatterbox Multilingual V3, Python      | 0.83                                    | 0-1.8 % | 4.1       | 6.9 GB   | 3.2 GB   | 24 kHz   |
-| VoxCPM2, Python                         | 0.77 (0.86 with transcript, 2 speakers) | 0 %     | 3.2 (4.2) | 11.3 GB  | 5.0 GB   | 48 kHz   |
-| VoxCPM2, llama.cpp Q8                   | -                                       | -       | about 55  | 5.8 GB   | 3.6 GB   | 48 kHz   |
+| Model and runtime                       | Similarity           | WER     | RTF (CPU)         | Peak RAM | Download | Rate     |
+| --------------------------------------- | -------------------- | ------- | ----------------- | -------- | -------- | -------- |
+| **ZONOS3-Mini, Python, guidance 3.0**   | **0.84** (0.83-0.85) | 0 %     | **1.1** (one run) | 3.0 GB   | 2.4 GB   | 44.1 kHz |
+| ZONOS3-Mini, Python, guidance 2.0       | 0.83 (0.78-0.85)     | 0-1.8 % | **1.0**           | 3.3 GB   | 2.4 GB   | 44.1 kHz |
+| ZONOS3-Mini, llama.cpp Q8 (no guidance) | 0.78 (0.70-0.83)     | 0-1.8 % | 1.4               | 2.7 GB   | 2.0 GB   | 44.1 kHz |
+| Qwen3-TTS 0.6B, Python                  | 0.84                 | 0 %     | 3.9               | 4.1 GB   | 2.5 GB   | 24 kHz   |
+| Qwen3-TTS 1.7B, Python                  | 0.81                 | 0 %     | 5.3               | 6.0 GB   | 4.5 GB   | 24 kHz   |
+| Chatterbox Multilingual V3, Python      | 0.83                 | 0-1.8 % | 4.1               | 6.9 GB   | 3.2 GB   | 24 kHz   |
+| VoxCPM2, Python, with transcript        | 0.83 (0.78-0.86)     | 0-3.6 % | 4.4               | 11.3 GB  | 5.0 GB   | 48 kHz   |
+| VoxCPM2, Python, sample only            | 0.77 (0.68-0.82)     | 0 %     | 3.2               | 11.3 GB  | 5.0 GB   | 48 kHz   |
+| VoxCPM2, llama.cpp Q8                   | -                    | -       | about 55          | 5.8 GB   | 3.6 GB   | 48 kHz   |
 
-Long text (190 words, about 1 minute):
+Long text (190 words, about 1 minute; ZONOS3-Mini Python with guidance 2.0):
 
 | Run                                             | Similarity en / de   | WER en / de | RTF  |
 | ----------------------------------------------- | -------------------- | ----------- | ---- |
@@ -44,24 +47,33 @@ Reference recording (ZONOS3-Mini, one English and one German speaker):
 | --------- | ----------- | ----------- | ----------- | ----------- | ----------- | ------------------ | ----------- | ----------- |
 | en / de   | 0.71 / 0.72 | 0.76 / 0.80 | 0.78 / 0.83 | 0.79 / 0.85 | 0.78 / 0.86 | 0.73 / 0.79        | 0.62 / 0.84 | 0.79 / 0.84 |
 
+Cross-language (ZONOS3-Mini, guidance 2.0, 13 s reference; the paragraph in the other language):
+
+| Speaker (reference -> text)       | en7729 en -> de | en3570 en -> de | de278 de -> en | de8223 de -> en |
+| --------------------------------- | --------------- | --------------- | -------------- | --------------- |
+| Similarity, own language -> other | 0.78 -> 0.54    | 0.83 -> 0.67    | 0.84 -> 0.73   | 0.85 -> 0.85    |
+| WER in the other language         | 0 %             | 0 %             | 0 %            | 17.5 %          |
+
+It speaks the other language, but likeness falls from 0.83 to 0.70 on average, and for one speaker whisper got 17.5 % of the words wrong. So `add` keeps **one reference per language**. Part of the drop may come from the metric itself, which is also sensitive to language.
+
 These metrics do not measure how natural the speech sounds, and nobody has listened to the samples yet. The owner's ear decides (task 6).
 
 ## Decision
 
-**ZONOS3-Mini in a Python worker, installed by `uv`, CPU only.** It is as close to the speaker as the much larger models, 3 to 5 times faster, close to real time without a GPU, needs no transcript of the sample, and its license allows commercial video. The install is one tool (`uv`), a 1.0 GB environment and a 2.4 GB model. CPU only keeps the install the same everywhere; at this speed a GPU is not worth a 3 GB CUDA install.
+**ZONOS3-Mini in a Python worker, installed by `uv`, CPU only.** On likeness it ties with the best models tested (0.84; Qwen3-TTS 0.6B 0.84, Chatterbox 0.83, VoxCPM2 with transcript 0.83), so there is no stronger model to offer as a quality option. The differences are smaller than the spread between speakers (one seed each). It is also 3 to 5 times faster, close to real time without a GPU, needs no transcript of the sample, and its license allows commercial video. The install is one tool (`uv`), a 1.0 GB environment and a 2.4 GB model. CPU only keeps the install the same everywhere; at this speed a GPU is not worth a 3 GB CUDA install.
 
 **Fallback: VoxCPM2** (`openbmb/VoxCPM2`, Apache-2.0, 48 kHz) if the owner does not like the sound of ZONOS3-Mini. It needs a GPU (vendor: about 8 GB VRAM) and the transcript of the sample. It would replace the worker; there is no plugin system.
 
 Rejected:
 
-- llama.cpp for ZONOS3-Mini: no Python and packaged everywhere, but it rejects `cfg_scale` for this model (0.78 instead of 0.83) and encodes the voice again on every request (about 10 s). Best future runtime once guidance works.
+- llama.cpp for ZONOS3-Mini: no Python and packaged everywhere, but it rejects `cfg_scale` for this model (0.78 instead of 0.84) and encodes the voice again on every request (about 10 s). Best future runtime once guidance works.
 - audio.cpp: lists GGUFs for most of these models; **not tested**, its GitHub repository was not accessible from this session.
 - Qwen3-TTS, Chatterbox: 4 to 5 times slower, 24 kHz; Chatterbox also puts a watermark in every output.
 - OmniVoice: weights are CC-BY-NC (code Apache-2.0), so no commercial video. The missing license tag hid this.
-- Ming-3.0-tts 0.5B: MIT, but only 7 languages and install from a Git checkout; not tested.
+- Ming-3.0-tts 0.5B: MIT, en and de, but installs from a Git checkout; not tested.
 - Caramel-2: English only. Maya 2: Indian languages and English.
 - Fish Audio, Higgs, Breeze, Gradium Phonon multilingual, VoxTream: non-free or non-commercial licenses.
-- Fine-tuning (on paper): VoxCPM2 documents LoRA from 5-10 minutes of audio, with a GPU. Zero-shot already reaches 0.78-0.86 where real speech reaches 0.84-0.92, so it is not worth the effort now.
+- Fine-tuning (on paper): VoxCPM2 documents LoRA from 5-10 minutes of audio, with a GPU. Zero-shot already reaches 0.83-0.85 where real speech reaches 0.84-0.92, so it is not worth the effort now.
 
 ## CLI contract
 
@@ -69,17 +81,17 @@ Rejected:
 
 ```
 magic voice setup [--force]                     install environment + model (asks y/N with sizes; --yes)
-magic voice add <name> [<audio>] [--lang en] [--force] [--yes]   record from the mic, or import a file
-magic voice list [--json]                       name, language, length, default
-magic voice rm <name> [--yes]
+magic voice add <name> [<audio>] --lang en|de [--force] [--yes]   record from the mic, or import a file
+magic voice list [--json]                       name, languages, length, default
+magic voice rm <name> [--lang en|de] [--yes]
 magic voice say [<text>|-f <file>|-] [-o out.wav] [--voice N] [--lang L] [--speed 1.0] [--redo 3,5] [--json]
 magic voice config [--init]
 ```
 
-- `add`: name `[a-z0-9_-]{1,32}`. First line: `Only add your own voice, or a voice you have permission to use.` then `y/N` or `--yes`. Without a file it shows a 35 s text (en, de; other languages: "read any text for 35 seconds") and records until Enter. It never overwrites without `--force`. The first voice becomes the default.
+- `add`: name `[a-z0-9_-]{1,32}`. First line: `Only add your own voice, or a voice you have permission to use.` then `y/N` or `--yes`. Without a file it shows a 35 s text in that language and records until Enter. A voice holds one sample per language; `add me --lang de` after `add me --lang en` adds the second one, and `add` suggests it. It never overwrites the sample of that language without `--force`. The first voice becomes the default.
 - `say`: text from the argument, `-f`, or stdin (`-`, or no argument and stdin is not a tty). Default output `./<first words>.wav`, never overwritten (`-2`, ...); an explicit `-o` is overwritten. Chunks and progress go to stderr as `[3/12] 11.2s  The first version was...` (`cached` when reused); stdout has only the path, or with `--json` `{"path","seconds","voice","lang","chunks":[{"n","text","seconds","cached","warning"}]}`.
 - `--redo 3,5`: new take for these chunk numbers of the same text; everything else comes from the cache. The new take is remembered.
-- `--lang`: ISO code; default: the voice's language. `en` maps to the worker's `en_us`, others pass through.
+- `--lang`: `en` or `de` (anything else = exit 2); `en` maps to the worker's `en_us`. Default: `guess_lang` on the whole script (counts common en/de words and umlauts; a tie = the voice's first language). The sample of that language is used; if the voice has only the other one, it is used with a warning: `no German sample for "me": likeness will be lower, run magic voice add me --lang de`.
 - Exit codes: 0 ok, 1 error, 2 usage, 3 not set up or no such voice (message names the command to run), 4 sample rejected by the checks.
 
 ## Files and paths
@@ -87,33 +99,33 @@ magic voice config [--init]
 | Path                                                          | Content                                                                                                             |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `$XDG_CONFIG_HOME/magic/voice.toml`                           | config                                                                                                              |
-| `$XDG_DATA_HOME/magic/voice/voices/<name>/`                   | `sample.wav` (44.1 kHz mono s16), `voice.json` `{v,lang,seconds,created}`, `embedding.json` (written by the worker) |
+| `$XDG_DATA_HOME/magic/voice/voices/<name>/<en\|de>/`          | `sample.wav` (44.1 kHz mono s16), `voice.json` `{v,lang,seconds,created}`, `embedding.json` (written by the worker) |
 | `$XDG_DATA_HOME/magic/voice/venv`, `.../hf`, `.../setup.json` | Python 3.12 environment, model (`HF_HOME`), installed worker + model revision                                       |
 | `$XDG_CACHE_HOME/magic/voice/chunks/<key>.wav`, `takes.json`  | chunk cache (pruned to 1 GB, oldest first) and takes                                                                |
 
 Directories 0700, files 0600. `say` sets `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1`: only `setup` uses the network, and no sample is ever sent.
 
 Config `voice.toml` (parsed key by key like `transcribe.toml`; bad value = one stderr line, default kept):
-`voice = ""` (default voice), `lufs = -16.0` (-30 to -9), `guidance = 2.0` (1 to 4), `pause = 0.3` and `paragraph_pause = 0.7` (0 to 5 s), `threads` (default: the machine's), `recorder = "auto"`.
+`voice = ""` (default voice), `lufs = -16.0` (-30 to -9), `guidance = 3.0` (1 to 4), `pause = 0.3` and `paragraph_pause = 0.7` (0 to 5 s), `threads` (default: the machine's), `recorder = "auto"`.
 
 Code, all in `crates/magic`:
 
-| File                                                                              | Responsibility                                                                                                    |
-| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| `src/cmd/voice.rs`                                                                | argument parsing, subcommands, `facts()` for doctor                                                               |
-| `src/cmd/voice/config.rs`                                                         | `parse(&str) -> (Config, Vec<String>)`, `TEMPLATE`, paths                                                         |
-| `src/cmd/voice/text.rs`                                                           | pure: `chunks(&str) -> Vec<Chunk>`, `struct Chunk { text: String, end: End }`, `enum End { Sentence, Paragraph }` |
-| `src/cmd/voice/audio.rs`                                                          | pure: 16-bit WAV read/write, `check(&[i16], rate) -> Report`, `level(&[i16]) -> gain`, `join(...)`; no new crate  |
-| `src/cmd/voice/cache.rs`                                                          | `key(...) -> String` (sha256), takes, prune                                                                       |
-| `src/cmd/voice/worker.rs`                                                         | spawn the worker, JSON lines protocol                                                                             |
-| `src/cmd/voice/setup.rs`                                                          | uv, environment, model download                                                                                   |
-| `src/cmd/voice/worker.py`, `requirements-{linux-x64,linux-arm64,macos-arm64}.txt` | embedded with `include_str!`                                                                                      |
-| `tests/it/voice.rs`                                                               | integration with fakes                                                                                            |
+| File                                                                              | Responsibility                                                                                                                                        |
+| --------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/cmd/voice.rs`                                                                | argument parsing, subcommands, `facts()` for doctor                                                                                                   |
+| `src/cmd/voice/config.rs`                                                         | `parse(&str) -> (Config, Vec<String>)`, `TEMPLATE`, paths                                                                                             |
+| `src/cmd/voice/text.rs`                                                           | pure: `guess_lang(&str) -> Option<Lang>`, `chunks(&str) -> Vec<Chunk>`, `struct Chunk { text: String, end: End }`, `enum End { Sentence, Paragraph }` |
+| `src/cmd/voice/audio.rs`                                                          | pure: 16-bit WAV read/write, `check(&[i16], rate) -> Report`, `level(&[i16]) -> gain`, `join(...)`; no new crate                                      |
+| `src/cmd/voice/cache.rs`                                                          | `key(...) -> String` (sha256), takes, prune                                                                                                           |
+| `src/cmd/voice/worker.rs`                                                         | spawn the worker, JSON lines protocol                                                                                                                 |
+| `src/cmd/voice/setup.rs`                                                          | uv, environment, model download                                                                                                                       |
+| `src/cmd/voice/worker.py`, `requirements-{linux-x64,linux-arm64,macos-arm64}.txt` | embedded with `include_str!`                                                                                                                          |
+| `tests/it/voice.rs`                                                               | integration with fakes                                                                                                                                |
 
 **Worker protocol** (`<venv>/bin/python -I worker.py`, one process per `say`, stdin/stdout JSON lines, logs on stderr):
 
 ```
--> {"model":"<dir>","sample":"…/sample.wav","embedding":"…/embedding.json","threads":4,"guidance":2.0}
+-> {"model":"<dir>","sample":"…/sample.wav","embedding":"…/embedding.json","threads":4,"guidance":3.0}
 <- {"ready":true}
 -> {"n":3,"text":"…","lang":"en_us","seed":1,"speed":1.0,"out":"…/<key>.wav.part"}
 <- {"n":3,"seconds":11.2}   or   {"n":3,"error":"…"}
@@ -137,7 +149,7 @@ A chunk outside 7-30 characters per second is suspicious: retry once with the ne
 
 `--force` keeps a rejected sample.
 
-**Advice printed by `add` and in the docs:** record 30 s (more gains almost nothing, 6 s is clearly worse). Read in the tone you want in the video. Quiet room, microphone 15-20 cm away; light echo is less harmful than noise. Keep peaks below full scale: clipping was the worst fault. One voice only, no music. Sample in the language you will generate.
+**Advice printed by `add` and in the docs:** record 30 s (more gains almost nothing, 6 s is clearly worse). Read in the tone you want in the video. Quiet room, microphone 15-20 cm away; light echo is less harmful than noise. Keep peaks below full scale: clipping was the worst fault. One voice only, no music. Record one sample in English and one in German.
 
 **`magic doctor` section `vo (voice)`**, shown when the voice data directory or `voice.toml` exists; pure `voice_lines(&Facts, have, pm)`: `uv` (fix: package or `curl` installer page), `ffmpeg`, recorder (parecord/pw-record), environment + model match this version (fix: `magic voice setup`), number of voices + default (fix: `magic voice add <name>`).
 
@@ -149,12 +161,12 @@ No model, network or microphone in CI. `tests/it/voice.rs` follows `tests/it/tra
 
 Each task: write the named tests, see them fail, implement, `cargo test -p magic voice`, `cargo clippy -p magic`, commit.
 
-- [ ] **1. Text and config.** `voice/{text,config}.rs`, `cmd/mod.rs`. Tests: `packs_sentences_to_220`, `keeps_abbreviations` (`z.B.`, `Dr.`, `3.5`), `splits_long_sentence_at_comma_then_space`, `paragraph_end_marked`, `markdown_stripped`, `empty_text_is_no_chunks`, `unicode_never_split_inside_char`, `bad_config_values_keep_defaults`.
+- [ ] **1. Text and config.** `voice/{text,config}.rs`, `cmd/mod.rs`. Tests: `packs_sentences_to_220`, `keeps_abbreviations` (`z.B.`, `Dr.`, `3.5`), `splits_long_sentence_at_comma_then_space`, `paragraph_end_marked`, `markdown_stripped`, `empty_text_is_no_chunks`, `unicode_never_split_inside_char`, `guesses_en_de_and_tie`, `bad_config_values_keep_defaults`.
 - [ ] **2. Audio and cache.** `voice/{audio,cache}.rs`. Tests: `wav_round_trip`, `rejects_non_pcm16`, `check_clipped`, `check_short_and_silent`, `check_noise_warns`, `levels_two_chunks_to_same_rms`, `silence_is_not_amplified`, `join_inserts_pauses`, `key_changes_with_every_input`, `take_changes_only_that_chunk`, `prune_oldest_first`.
-- [ ] **3. Voices.** `voice.rs` (`add`, `list`, `rm`, `config`), `main.rs` (subcommand, alias `vo`), `update.rs` `ALIASES` (16 -> 17, and the list in its test). Reuse the recorder choice of `transcribe/state.rs`. Tests in `tests/it/voice.rs`: import, permission text without `--yes` and no tty = exit 2, clipped file = exit 4, no overwrite, modes 0600/0700, name `../x` = exit 2, interrupted recording leaves no voice.
+- [ ] **3. Voices.** `voice.rs` (`add`, `list`, `rm`, `config`), `main.rs` (subcommand, alias `vo`), `update.rs` `ALIASES` (16 -> 17, and the list in its test). Reuse the recorder choice of `transcribe/state.rs`. Tests in `tests/it/voice.rs`: import, second language keeps the first, permission text without `--yes` and no tty = exit 2, clipped file = exit 4, no overwrite, modes 0600/0700, name `../x` = exit 2, interrupted recording leaves no voice.
 - [ ] **4. Setup and worker.** `voice/{setup,worker}.rs`, `worker.py`, the three requirements files. Setup: `uv venv --python 3.12`, `uv pip sync --torch-backend cpu --require-hashes`, then the pinned model through `huggingface_hub.snapshot_download`; build beside the old environment and swap at the end; check 6 GB free first. Requirements come from `torch==2.9.1 transformers==5.27.1 zyphra-textnorm==0.4.3 soundfile==0.14.0` with `uv pip compile --torch-backend cpu --python-version 3.12 --python-platform <x86_64-manylinux_2_28|aarch64-manylinux_2_28|aarch64-apple-darwin> --generate-hashes` (all three resolve). Tests: exact `uv` arguments, failed sync leaves the old environment, worker error line, worker crash shows its last stderr lines, Intel Mac = clear "not supported".
-- [ ] **5. `say` and doctor.** `voice.rs`, `doctor.rs`, `README.md`, `site/pages/docs.md`, `docs/agents/project.md`. Tests: second run spawns no worker, `--redo 2` renders one chunk, one failed chunk = exit 1 and the finished chunks stay cached, `--json` shape, stdin, `-o` into a missing directory fails before rendering, offline variables set, `voice_lines` rows.
-- [ ] **6. Manual check with the owner** (not CI): `setup` on the real machine, a 30 s sample, a 2-minute script in the languages they use, listen, compare with VoxCPM2 only if it disappoints. Record numbers here.
+- [ ] **5. `say` and doctor.** `voice.rs`, `doctor.rs`, `README.md`, `site/pages/docs.md`, `docs/agents/project.md`. Tests: second run spawns no worker, `--redo 2` renders one chunk, German text picks the German sample, missing sample warns and uses the other, one failed chunk = exit 1 and the finished chunks stay cached, `--json` shape, stdin, `-o` into a missing directory fails before rendering, offline variables set, `voice_lines` rows.
+- [ ] **6. Manual check with the owner** (not CI): `setup` on the real machine, a 30 s sample per language, a 2-minute script in each, listen, compare with VoxCPM2 only if it disappoints. Record numbers here.
 
 Later, only if wanted: palette mode, subtitles from chunk times, llama.cpp runtime.
 
@@ -164,12 +176,12 @@ Later, only if wanted: palette mode, subtitles from chunk times, llama.cpp runti
 2. Ctrl+C during a long run: the worker stops, no `.part` file is used later, finished chunks are reused (task 5).
 3. A voice re-added under the same name: old embedding and cached chunks are not used (sample hash, task 2).
 4. Two `say` runs at once: unique `.part` names and atomic rename (task 2).
-5. Text in another language than the sample: allowed, one note about a possible accent (task 5).
+5. A German script with many English terms, or the reverse: `guess_lang` runs on the whole script, never per chunk, and `--lang` wins (task 1).
 
 ## Risks and unverified points
 
-- No listening test yet; accent, intonation and pronunciation of names are unknown. Only en and de were measured, with audiobook readers.
-- Not run: macOS, ARM, GPU, real microphone, AMD CPUs, cross-language cloning, scripts longer than 77 s of audio.
+- No listening test yet; accent, naturalness at guidance 3.0, intonation and pronunciation of names are unknown. Only en and de were measured, with audiobook readers.
+- Not run: macOS, ARM, GPU, real microphone, AMD CPUs, guidance 3.0 on long text or with a 30 s sample, scripts longer than 77 s of audio.
 - `trust_remote_code` runs Python from the model repository. The revision is pinned, and a search of its two Python files found no network, process or `eval` use; review them fully in task 4. Transformers has a native port that is not in a PyPI release yet (checked 5.27.1); switch when it is.
 - The model is six weeks old. Pinning protects against changes, not against a deleted repository; `setup` keeps the download.
 - Memory peak of 6.5 GB in float32: on machines with less than 8 GB `setup` warns.
