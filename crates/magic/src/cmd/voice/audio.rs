@@ -185,14 +185,15 @@ pub fn level(samples: &[i16], rate: u32) -> f64 {
     FULL_SCALE * 10f64.powf(TARGET_DB / 20.0) / rms
 }
 
-/// A chunk ready to be joined: trimmed and levelled, its peaks soft-limited.
+/// A chunk ready to be joined: levelled, its peaks soft-limited, then trimmed. Level first: takes
+/// differ by up to 17 LU, and on a quiet one the fixed threshold would cut the soft end of a word.
 pub fn prepare(samples: &[i16], rate: u32) -> Vec<i16> {
-    let voiced = trim(samples, rate);
-    let gain = level(voiced, rate);
-    voiced
+    let gain = level(samples, rate);
+    let levelled: Vec<i16> = samples
         .iter()
         .map(|&s| soft_limit(f64::from(s) * gain).round() as i16)
-        .collect()
+        .collect();
+    trim(&levelled, rate).to_vec()
 }
 
 /// Concatenate the chunks with a pause (in seconds) between them, chosen by how the earlier one
@@ -375,6 +376,13 @@ mod tests {
         // Quiet parts do not count towards the level of the voiced ones.
         let s = [tone(-20.0, 1.0), tone(-55.0, 3.0)].concat();
         assert!((level(&s, RATE) - 1.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn quiet_take_keeps_its_soft_ending() {
+        // 20 dB below the voice, but under -50 dBFS as recorded.
+        let s = [tone(-38.0, 1.0), tone(-55.0, 0.5)].concat();
+        assert!(prepare(&s, RATE).len() >= s.len() - frame(RATE));
     }
 
     #[test]
