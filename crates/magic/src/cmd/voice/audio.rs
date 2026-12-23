@@ -7,6 +7,17 @@ const FULL_SCALE: f64 = 32768.0;
 /// Frames below this level are silence.
 const SILENCE_DB: f64 = -50.0;
 const TARGET_DB: f64 = -20.0;
+/// Peaks above this are squeezed into what is left below full scale.
+const KNEE: f64 = 0.8 * 32767.0;
+
+/// Identity up to the knee, then a smooth approach to full scale.
+fn soft_limit(x: f64) -> f64 {
+    let room = f64::from(i16::MAX) - KNEE;
+    match x.abs() {
+        a if a <= KNEE => x,
+        a => (KNEE + room * ((a - KNEE) / room).tanh()).copysign(x),
+    }
+}
 
 /// Samples in 20 ms.
 fn frame(rate: u32) -> usize {
@@ -160,8 +171,7 @@ pub fn trim(samples: &[i16], rate: u32) -> &[i16] {
     &samples[start..end]
 }
 
-/// The gain that brings the voiced frames to -20 dBFS RMS, as far as the peaks allow; 1 when
-/// nothing is voiced.
+/// The gain that brings the voiced frames to -20 dBFS RMS; 1 when nothing is voiced.
 pub fn level(samples: &[i16], rate: u32) -> f64 {
     let (mut sum, mut count) = (0.0, 0);
     for f in samples.chunks(frame(rate)).filter(|f| db(f) >= SILENCE_DB) {
@@ -172,35 +182,38 @@ pub fn level(samples: &[i16], rate: u32) -> f64 {
         return 1.0;
     }
     let rms = (sum / count as f64).sqrt();
-    let gain = FULL_SCALE * 10f64.powf(TARGET_DB / 20.0) / rms;
-    let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap_or(0);
-    gain.min(f64::from(i16::MAX) / f64::from(peak.max(1)))
+    FULL_SCALE * 10f64.powf(TARGET_DB / 20.0) / rms
 }
 
-/// A chunk ready to be joined: trimmed and levelled.
+/// A chunk ready to be joined: trimmed and levelled, its peaks soft-limited.
 pub fn prepare(samples: &[i16], rate: u32) -> Vec<i16> {
     let voiced = trim(samples, rate);
     let gain = level(voiced, rate);
     voiced
         .iter()
-        // `as` saturates.
-        .map(|&s| (f64::from(s) * gain).round() as i16)
+        .map(|&s| soft_limit(f64::from(s) * gain).round() as i16)
         .collect()
 }
 
 /// Concatenate the chunks with a pause (in seconds) between them, chosen by how the earlier one
-/// ends. Empty chunks add nothing.
+/// ends. An empty chunk adds no samples and only ever lengthens the pause.
 pub fn join(parts: &[(&[i16], End)], rate: u32, pause: f64, paragraph_pause: f64) -> Vec<i16> {
     let mut out = Vec::new();
     let mut silence = 0;
-    for &(samples, end) in parts.iter().filter(|(s, _)| !s.is_empty()) {
-        out.resize(out.len() + silence, 0);
-        out.extend_from_slice(samples);
+    for &(samples, end) in parts {
         let seconds = match end {
             End::Sentence => pause,
             End::Paragraph => paragraph_pause,
         };
-        silence = (seconds * f64::from(rate)).round() as usize;
+        let after = (seconds * f64::from(rate)).round() as usize;
+        if !samples.is_empty() {
+            out.resize(out.len() + silence, 0);
+            out.extend_from_slice(samples);
+            silence = after;
+        } else if !out.is_empty() {
+            // The longer pause wins, so a silent paragraph end keeps its pause.
+            silence = silence.max(after);
+        }
     }
     out
 }
@@ -337,11 +350,16 @@ mod tests {
             let voiced = rms_db(&out[edge..out.len() - edge]);
             assert!((voiced + 20.0).abs() < 0.1, "{db}: {voiced}");
         }
-        // The gain never pushes a peak into clipping.
-        let mut peaky = tone(-30.0, 1.0);
-        peaky[100] = 20_000;
-        let gain = level(&peaky, RATE);
-        assert!((gain - 32767.0 / 20_000.0).abs() < 1e-9, "{gain}");
+        // One full-scale click does not hold a quiet chunk down; the click is limited.
+        for click in [i16::MAX, i16::MIN] {
+            let mut peaky = tone(-34.0, 3.0);
+            peaky[100] = click;
+            let out = prepare(&peaky, RATE);
+            let rest = rms_db(&out[200..]);
+            assert!((rest + 20.0).abs() < 0.5, "{rest}");
+            assert!(out[100].unsigned_abs() > 30_000);
+            assert_eq!(out[100].signum(), click.signum());
+        }
         // Short silence at the ends is kept as it is.
         let tight = tone(-20.0, 1.0);
         assert_eq!(trim(&tight, RATE), tight);
@@ -377,5 +395,14 @@ mod tests {
         ];
         assert_eq!(join(&parts, 10, 0.2, 0.5), [1, 1, 1, 0, 0, 3]);
         assert!(join(&[], 10, 0.2, 0.5).is_empty());
+        // A silent chunk ending a paragraph keeps the paragraph pause; none at either end.
+        let parts = [
+            (&[][..], End::Paragraph),
+            (&a[..], End::Sentence),
+            (&[][..], End::Paragraph),
+            (&c[..], End::Sentence),
+            (&[][..], End::Paragraph),
+        ];
+        assert_eq!(join(&parts, 10, 0.2, 0.5), [1, 1, 1, 0, 0, 0, 0, 0, 3]);
     }
 }

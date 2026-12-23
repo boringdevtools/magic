@@ -1,5 +1,7 @@
 //! Pure text handling for `say`: Markdown stripping and chunking.
 
+use std::cmp::Ordering;
+
 /// Longest chunk, in characters.
 const MAX: usize = 220;
 
@@ -17,10 +19,42 @@ pub struct Chunk {
 
 /// Words that end in a dot without ending the sentence (lowercase, without that dot).
 const ABBREVIATIONS: [&str; 6] = ["z.b", "d.h", "dr", "e.g", "i.e", "mr"];
+/// Frequent words of one language that are not words of the other (so no "die", "was", "in").
+const EN_WORDS: [&str; 24] = [
+    "the", "and", "of", "to", "is", "are", "that", "with", "for", "this", "you", "it", "we", "not",
+    "have", "be", "as", "on", "but", "they", "can", "from", "what", "or",
+];
+const DE_WORDS: [&str; 30] = [
+    "der", "und", "ist", "das", "nicht", "ich", "wir", "mit", "für", "ein", "eine", "auf", "zu",
+    "den", "dem", "sie", "auch", "werden", "wird", "haben", "sind", "es", "oder", "von", "wie",
+    "aber", "noch", "bei", "damit", "im",
+];
 /// What may follow the punctuation that ends a sentence.
 const CLOSERS: [char; 13] = [
     '"', '\'', ')', ']', '”', '“', '’', '‘', '»', '«', '」', '』', '）',
 ];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Lang {
+    En,
+    De,
+}
+
+/// English or German, by counting common words and words with umlauts; `None` on a tie or
+/// without evidence. For the whole script, never per chunk.
+pub fn guess_lang(text: &str) -> Option<Lang> {
+    let (mut en, mut de) = (0usize, 0usize);
+    for word in text.split(|c: char| !c.is_alphabetic()) {
+        let word = word.to_lowercase();
+        en += usize::from(EN_WORDS.contains(&word.as_str()));
+        de += usize::from(DE_WORDS.contains(&word.as_str()) || word.contains(['ä', 'ö', 'ü', 'ß']));
+    }
+    match en.cmp(&de) {
+        Ordering::Greater => Some(Lang::En),
+        Ordering::Less => Some(Lang::De),
+        Ordering::Equal => None,
+    }
+}
 
 /// Drop Markdown markers that must not be read aloud; for `.md` input, before [`chunks`].
 pub fn strip_markdown(md: &str) -> String {
@@ -558,6 +592,25 @@ mod tests {
         let long = "好".repeat(150) + "。" + &"好".repeat(150) + "。";
         assert_eq!(texts(&long).len(), 2);
         assert!(texts(&long)[0].ends_with('。'));
+    }
+
+    #[test]
+    fn guesses_en_de_and_tie() {
+        assert_eq!(guess_lang("The cat is on the table."), Some(Lang::En));
+        assert_eq!(
+            guess_lang("Die Katze ist nicht auf dem Tisch."),
+            Some(Lang::De)
+        );
+        assert_eq!(guess_lang("Schöne Grüße"), Some(Lang::De));
+        let de = "Wir deployen das Feature mit dem neuen Build Tool und der Cloud Pipeline, \
+                  damit das Team Code Review, Pull Request und Release nicht manuell macht.";
+        assert_eq!(guess_lang(de), Some(Lang::De));
+        let en = "We ship the Zeitgeist of the Autobahn with a Kindergarten and Müller \
+                  from Köln, and it is not a Doppelgänger.";
+        assert_eq!(guess_lang(en), Some(Lang::En));
+        for none in ["", "Berlin 2024!", "the und", "die was in an"] {
+            assert_eq!(guess_lang(none), None, "{none:?}");
+        }
     }
 
     #[test]

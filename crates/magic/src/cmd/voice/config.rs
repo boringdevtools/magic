@@ -29,7 +29,7 @@ impl Default for Config {
         Config {
             voice: String::new(),
             lufs: -16.0,
-            guidance: 2.0,
+            guidance: 3.0,
             pause: 0.3,
             paragraph_pause: 0.7,
             threads: None,
@@ -132,7 +132,7 @@ voice = ""
 lufs = -16.0
 
 # How closely to follow the voice sample (1 to 4).
-guidance = 2.0
+guidance = 3.0
 
 # Silence between sentences and between paragraphs in seconds (0 to 5).
 pause = 0.3
@@ -154,12 +154,13 @@ mod tests {
         let (c, bad) = parse(TEMPLATE);
         assert!(bad.is_empty(), "{bad:?}");
         assert_eq!(c, Config::default());
+        assert_eq!(c.guidance, 3.0);
     }
 
     #[test]
     fn values() {
         let (c, bad) = parse(
-            "voice=\"me_1\"\nlufs=-20\nguidance=3\npause=0\nparagraph_pause=1.5\nthreads=4\nrecorder=\"pw-record\"",
+            "voice=\"me_1\"\nlufs=-20\nguidance=2.5\npause=0\nparagraph_pause=1.5\nthreads=4\nrecorder=\"pw-record\"",
         );
         assert!(bad.is_empty(), "{bad:?}");
         assert_eq!(
@@ -167,7 +168,7 @@ mod tests {
             Config {
                 voice: "me_1".into(),
                 lufs: -20.0,
-                guidance: 3.0,
+                guidance: 2.5,
                 pause: 0.0,
                 paragraph_pause: 1.5,
                 threads: Some(4),

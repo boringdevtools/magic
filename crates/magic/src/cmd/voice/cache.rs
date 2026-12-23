@@ -23,6 +23,8 @@ pub const LIMIT: u64 = 1_000_000_000;
 
 const TAKES: &str = "takes.json";
 const DAY: Duration = Duration::from_secs(24 * 3600);
+/// Chunks used this recently may belong to a running `say`.
+const HOUR: Duration = Duration::from_secs(3600);
 
 /// Everything besides the seed that decides how a chunk sounds.
 #[derive(Debug, Clone, Copy)]
@@ -146,11 +148,22 @@ pub fn part_path(chunk: &Path) -> PathBuf {
 /// Make `part` private and rename it into place.
 pub fn publish(part: &Path, chunk: &Path) -> io::Result<()> {
     fs::set_permissions(part, fs::Permissions::from_mode(0o600))?;
+    // Else a crash could leave an empty file under the final name.
+    File::open(part)?.sync_all()?;
     fs::rename(part, chunk)
 }
 
+/// Whether `chunk` is cached; marks it as used, so that no [`prune`] removes it under a run.
+pub fn hit(chunk: &Path) -> io::Result<bool> {
+    let Some(file) = present(File::options().write(true).open(chunk))? else {
+        return Ok(false);
+    };
+    file.set_modified(SystemTime::now())?;
+    Ok(true)
+}
+
 /// Remove the oldest chunks until at most `limit` bytes remain, and `.part` files older than a
-/// day. May remove chunks of the current run: call it after joining.
+/// day. Chunks used in the last hour stay, even above the limit.
 pub fn prune(chunks: &Path, limit: u64, now: SystemTime) -> io::Result<()> {
     let mut chunks_by_age = Vec::new();
     let mut total = 0;
@@ -174,8 +187,10 @@ pub fn prune(chunks: &Path, limit: u64, now: SystemTime) -> io::Result<()> {
         }
     }
     chunks_by_age.sort();
-    for (_, path, len) in chunks_by_age {
-        if total <= limit {
+    for (modified, path, len) in chunks_by_age {
+        // Sorted by age, so all that follow are recent too.
+        let recent = now.duration_since(modified).map_or(true, |age| age < HOUR);
+        if total <= limit || recent {
             break;
         }
         present(fs::remove_file(&path))?;
@@ -326,7 +341,12 @@ mod tests {
                 .set_modified(now - hour * age)
                 .unwrap();
         };
-        add("new.wav", 1);
+        add("new.wav", 2);
+        // Used within the last hour (perhaps by another run): kept.
+        add("used.wav", 200);
+        assert!(hit(&dir.path().join("used.wav")).unwrap());
+        assert!(!hit(&dir.path().join("gone.wav")).unwrap());
+        assert!(!dir.path().join("gone.wav").exists());
         add("old.wav", 100);
         add("mid.wav", 50);
         add("stale.wav.1.0.part", 25);
@@ -339,14 +359,24 @@ mod tests {
             n.sort();
             n
         };
+        let now = SystemTime::now();
+        prune(dir.path(), 40, now).unwrap();
+        assert_eq!(
+            names(),
+            [
+                "live.wav.2.0.part",
+                "mid.wav",
+                "new.wav",
+                "old.wav",
+                "used.wav"
+            ]
+        );
         prune(dir.path(), 30, now).unwrap();
         assert_eq!(
             names(),
-            ["live.wav.2.0.part", "mid.wav", "new.wav", "old.wav"]
+            ["live.wav.2.0.part", "mid.wav", "new.wav", "used.wav"]
         );
-        prune(dir.path(), 25, now).unwrap();
-        assert_eq!(names(), ["live.wav.2.0.part", "mid.wav", "new.wav"]);
         prune(dir.path(), 0, now).unwrap();
-        assert_eq!(names(), ["live.wav.2.0.part"]);
+        assert_eq!(names(), ["live.wav.2.0.part", "used.wav"]);
     }
 }
