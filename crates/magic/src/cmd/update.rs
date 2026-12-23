@@ -8,9 +8,9 @@ use std::io::{IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-pub const ALIASES: [&str; 16] = [
+pub const ALIASES: [&str; 17] = [
     "ee", "eee", "rr", "bt", "pp", "ap", "bk", "sy", "slk", "tch", "pal", "dr", "shot", "cg", "tx",
-    "vv",
+    "vv", "vo",
 ];
 const REPO: &str = "boringdevtools/magic";
 const DAY: u64 = 24 * 3600;
@@ -570,7 +570,7 @@ mod tests {
             made,
             vec![
                 "eee", "rr", "bt", "pp", "ap", "bk", "sy", "slk", "tch", "pal", "dr", "shot", "cg",
-                "tx", "vv"
+                "tx", "vv", "vo"
             ]
         );
         assert_eq!(std::fs::read(d.path().join("ee")).unwrap(), b"real file");

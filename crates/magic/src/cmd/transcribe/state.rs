@@ -27,20 +27,26 @@ impl Recorder {
         }
     }
 
+    /// Whisper wants 16 kHz.
     pub fn args(self, wav: &Path) -> Vec<String> {
-        let w = wav.display().to_string();
-        match self {
-            Recorder::Parecord => ["--channels=1", "--rate=16000", "--format=s16le"]
-                .iter()
-                .map(|s| s.to_string())
-                .chain([w])
-                .collect(),
-            Recorder::PwRecord => ["--rate", "16000", "--channels", "1", "--format", "s16"]
-                .iter()
-                .map(|s| s.to_string())
-                .chain([w])
-                .collect(),
-        }
+        self.args_at(16_000, wav)
+    }
+
+    /// Record mono s16 at `rate` Hz into `wav`.
+    pub fn args_at(self, rate: u32, wav: &Path) -> Vec<String> {
+        let rate = rate.to_string();
+        let mut args: Vec<String> = match self {
+            Recorder::Parecord => vec![
+                "--channels=1".into(),
+                format!("--rate={rate}"),
+                "--format=s16le".into(),
+            ],
+            Recorder::PwRecord => ["--rate", &rate, "--channels", "1", "--format", "s16"]
+                .map(String::from)
+                .to_vec(),
+        };
+        args.push(wav.display().to_string());
+        args
     }
 }
 
