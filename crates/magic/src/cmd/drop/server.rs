@@ -119,11 +119,15 @@ struct Slot(Arc<AtomicUsize>);
 
 impl Slot {
     fn take(used: &Arc<AtomicUsize>, max: usize) -> Option<Slot> {
-        used.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-            (n < max).then(|| n + 1)
-        })
-        .ok()
-        .map(|_| Slot(used.clone()))
+        // Not `fetch_update`: newer Rust deprecates it, older Rust lacks `try_update`.
+        let mut n = used.load(Ordering::SeqCst);
+        while n < max {
+            match used.compare_exchange(n, n + 1, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => return Some(Slot(used.clone())),
+                Err(now) => n = now,
+            }
+        }
+        None
     }
 }
 
