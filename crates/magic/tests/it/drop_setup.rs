@@ -345,3 +345,73 @@ fn certificate_from_setup_verifies_only_its_names() {
     assert!(handshake(&w, "other.example").is_err());
     assert!(handshake(&w, "192.0.2.8").is_err());
 }
+
+#[test]
+fn install_writes_the_unit_and_uninstall_removes_it() {
+    let w = W::new();
+    let o = w.magic(&["install"]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("magic drop setup"), "{}", err(&o));
+
+    w.config("dir = \"~/In box 100%\"\n");
+    let key = key_in(&w.ok(&["setup"]));
+    fs::remove_file(w.p("argv.log")).unwrap();
+    let o = w.magic(&["install"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let unit = w.p("config/systemd/user/magic-drop.service");
+    let text = fs::read_to_string(&unit).unwrap();
+    let exe = env!("CARGO_BIN_EXE_magic");
+    assert!(
+        text.contains(&format!("ExecStart=:\"{exe}\" drop run\n")),
+        "{text}"
+    );
+    let dir = w.p("home/In box 100%");
+    assert!(dir.is_dir());
+    assert!(text.contains(&format!(
+        "ReadWritePaths=\"{}\" \"{}\"\n",
+        dir.display().to_string().replace('%', "%%"),
+        w.p("state/magic/drop").display()
+    )));
+    let argv = w.read("argv.log");
+    let reload = argv.find("systemctl --user daemon-reload").unwrap();
+    let enable = argv
+        .find("systemctl --user enable --now magic-drop.service")
+        .unwrap();
+    assert!(reload < enable);
+    assert!(!err(&o).contains("lingering"));
+    assert!(!argv.contains(&key) && !text.contains(&key));
+
+    // Same text again is fine; a changed unit needs --force.
+    w.ok(&["install"]);
+    fs::write(&unit, "mine\n").unwrap();
+    let o = w.magic(&["install"]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("--force"), "{}", err(&o));
+    assert_eq!(fs::read_to_string(&unit).unwrap(), "mine\n");
+    w.ok(&["install", "--force"]);
+    assert_eq!(fs::read_to_string(&unit).unwrap(), text);
+
+    fs::remove_file(w.p("argv.log")).unwrap();
+    w.ok(&["uninstall"]);
+    assert!(!unit.exists());
+    let argv = w.read("argv.log");
+    let disable = argv
+        .find("systemctl --user disable --now magic-drop.service")
+        .unwrap();
+    assert!(disable < argv.find("systemctl --user daemon-reload").unwrap());
+    w.ok(&["uninstall"]);
+}
+
+#[test]
+fn install_warns_without_linger_and_needs_systemctl() {
+    let w = W::new();
+    w.ok(&["setup"]);
+    w.fake("loginctl", "echo Linger=no");
+    let o = w.magic(&["install"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(err(&o).contains("enable-linger tester"), "{}", err(&o));
+    fs::remove_file(w.p("bin/systemctl")).unwrap();
+    let o = w.magic(&["install"]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("systemctl not found"), "{}", err(&o));
+}

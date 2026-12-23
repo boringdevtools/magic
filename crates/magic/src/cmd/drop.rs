@@ -6,6 +6,7 @@ pub mod config;
 pub mod server;
 mod setup;
 pub mod tls;
+mod unit;
 
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
 use std::path::PathBuf;
@@ -24,6 +25,8 @@ const USAGE: &str = "usage: magic drop [command]
                       [--host NAME|IP]...  more names for the certificate
                       [--force]            new certificate and key
   key                 new key; the old one stops working at once
+  install [--force]   systemd user unit magic-drop.service; --force overwrites it
+  uninstall           stop, disable and remove the unit
   status              names, port, folder, certificate and unit state
   config              show the effective config
 
@@ -163,6 +166,79 @@ fn cmd_setup(env: &Env, args: &[String]) -> Result<()> {
     setup::setup(&env.paths, env.config().port, &wanted, force)
 }
 
+fn cmd_install(env: &Env, args: &[String]) -> Result<()> {
+    if let Some(other) = args.iter().find(|a| *a != "--force") {
+        return Err(usage(format!("unknown argument {other:?}")));
+    }
+    let force = !args.is_empty();
+    let config = env.config();
+    env.set_up()?;
+    need_systemctl()?;
+    let user = std::env::var("USER").unwrap_or_default();
+    let linger = Command::new("loginctl")
+        .args(["show-user", &user, "-p", "Linger"])
+        .output()
+        .is_ok_and(|o| common::linger_enabled(&String::from_utf8_lossy(&o.stdout)));
+    if !linger {
+        eprintln!(
+            "warning: lingering is off, so drop stops when you log out. Enable: sudo loginctl enable-linger {user}"
+        );
+    }
+    let exe = std::env::current_exe()?;
+    let dir = env.drop_dir(&config);
+    let text = unit::unit_text(&exe, &dir, &env.paths.state)?;
+    let path = common::unit_dir().join(UNIT);
+    // `ReadWritePaths` must exist when the unit starts.
+    for dir in [&dir, &env.paths.state] {
+        std::fs::create_dir_all(dir).with_context(|| format!("cannot create {}", dir.display()))?;
+    }
+    match std::fs::read_to_string(&path) {
+        Ok(old) if old == text => {}
+        Ok(_) if !force => bail!(
+            "{} exists and differs; use --force to overwrite",
+            path.display()
+        ),
+        _ => {
+            std::fs::create_dir_all(common::unit_dir())?;
+            std::fs::write(&path, &text)
+                .with_context(|| format!("cannot write {}", path.display()))?;
+            eprintln!("wrote {}", path.display());
+        }
+    }
+    systemctl(&["daemon-reload"])?;
+    systemctl(&["enable", "--now", UNIT])?;
+    eprintln!("enabled {UNIT}; logs: journalctl --user -u {UNIT} -f");
+    Ok(())
+}
+
+fn need_systemctl() -> Result<()> {
+    if !common::have("systemctl") {
+        bail!("systemctl not found: systemd user units are unavailable here");
+    }
+    Ok(())
+}
+
+fn systemctl(args: &[&str]) -> Result<()> {
+    if !common::systemctl(args)? {
+        bail!("systemctl --user {} failed", args.join(" "));
+    }
+    Ok(())
+}
+
+fn cmd_uninstall() -> Result<()> {
+    need_systemctl()?;
+    let path = common::unit_dir().join(UNIT);
+    if !path.exists() {
+        eprintln!("{UNIT} is not installed");
+        return Ok(());
+    }
+    systemctl(&["disable", "--now", UNIT])?;
+    std::fs::remove_file(&path).with_context(|| format!("cannot remove {}", path.display()))?;
+    systemctl(&["daemon-reload"])?;
+    eprintln!("removed {}", path.display());
+    Ok(())
+}
+
 fn unit_state() -> String {
     if !common::unit_dir().join(UNIT).exists() {
         return "not installed".into();
@@ -229,6 +305,11 @@ fn dispatch(args: &[String]) -> Result<()> {
             let env = bare()?;
             env.set_up()?;
             setup::key(&env.paths)
+        }
+        "install" => cmd_install(&Env::new()?, rest),
+        "uninstall" => {
+            bare()?;
+            cmd_uninstall()
         }
         "status" => cmd_status(&bare()?),
         "config" => cmd_config(&bare()?),
