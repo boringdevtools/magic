@@ -266,6 +266,27 @@ fn config_and_status() {
     assert!((817..=819).contains(&days), "{days}");
 }
 
+#[test]
+fn a_missing_or_foreign_private_key_is_not_healthy() {
+    let w = W::new();
+    w.ok(&["setup"]);
+    let file = w.state("key.pem");
+    let old = fs::read(&file).unwrap();
+    w.ok(&["setup", "--force"]);
+    for broken in [Some(old), None] {
+        match broken {
+            Some(other) => fs::write(&file, other).unwrap(),
+            None => fs::remove_file(&file).unwrap(),
+        }
+        let text = w.ok(&["status"]);
+        assert!(text.contains("certificate: broken"), "{text}");
+        assert!(!text.contains("expires in"), "{text}");
+        let o = w.magic(&["install"]);
+        assert_eq!(code(&o), 1);
+        assert!(err(&o).contains("magic drop setup"), "{}", err(&o));
+    }
+}
+
 /// The receiver is lane A: only the steps before `serve` are checked.
 #[test]
 fn run_creates_the_dir_and_reports_a_taken_port() {
@@ -390,6 +411,13 @@ fn install_writes_the_unit_and_uninstall_removes_it() {
     assert_eq!(fs::read_to_string(&unit).unwrap(), "mine\n");
     w.ok(&["install", "--force"]);
     assert_eq!(fs::read_to_string(&unit).unwrap(), text);
+
+    // A running unit is restarted, so a changed folder takes effect.
+    let argv = w.read("argv.log");
+    assert!(
+        argv.rfind("systemctl --user try-restart magic-drop.service")
+            > argv.rfind("systemctl --user enable --now magic-drop.service")
+    );
 
     fs::remove_file(w.p("argv.log")).unwrap();
     w.ok(&["uninstall"]);

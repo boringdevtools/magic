@@ -105,7 +105,10 @@ impl Env {
     /// The certificate names; an error with a hint when `setup` has not run.
     fn set_up(&self) -> Result<Vec<String>> {
         let names = tls::names(&self.paths);
-        let complete = self.paths.auth().is_file() && self.paths.ca().is_file();
+        // `server_config` fails when the private key is missing or not the certificate's.
+        let complete = self.paths.auth().is_file()
+            && self.paths.ca().is_file()
+            && tls::server_config(&self.paths).is_ok();
         match names {
             Ok(names) if complete => Ok(names),
             _ => bail!("not set up: run `magic drop setup`"),
@@ -207,6 +210,8 @@ fn cmd_install(env: &Env, args: &[String]) -> Result<()> {
     }
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", "--now", UNIT])?;
+    // `enable --now` leaves a running unit alone, with its old folder.
+    systemctl(&["try-restart", UNIT])?;
     eprintln!("enabled {UNIT}; logs: journalctl --user -u {UNIT} -f");
     Ok(())
 }
@@ -252,7 +257,7 @@ fn unit_state() -> String {
 
 fn cmd_status(env: &Env) -> Result<()> {
     let config = env.config();
-    let names = env.set_up().ok();
+    let names = tls::names(&env.paths).ok();
     match &names {
         Some(names) => println!("names: {}", names.join(", ")),
         None => println!("names: none (run `magic drop setup`)"),
@@ -264,9 +269,19 @@ fn cmd_status(env: &Env) -> Result<()> {
             let now = SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs());
+            let works = || {
+                env.set_up()
+                    .is_ok_and(|names| tls::valid(&env.paths, &names))
+            };
             match end.checked_sub(now) {
-                Some(left) => println!("certificate: expires in {} days", left / 86_400),
                 None => println!("certificate: expired (run `magic drop setup`)"),
+                Some(left) if works() => {
+                    println!("certificate: expires in {} days", left / 86_400);
+                }
+                Some(_) => println!(
+                    "certificate: broken, a state file is missing or does not match \
+                     (run `magic drop setup`)"
+                ),
             }
         }
         Err(_) => println!("certificate: none"),

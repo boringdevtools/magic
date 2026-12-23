@@ -228,7 +228,7 @@ Setup on Linux:
 
 A valid certificate is kept by `setup`, and its key too. `setup --force` makes a new CA and a new key: the phone must install the new profile. If the kept certificate lacks a name you ask for, `setup` says so and keeps it; `--force` adds the name.
 
-Install the CA on the iPhone, on the same network:
+Then set up the iPhone:
 
 1. On the iPhone, on the same network, open this address in Safari and continue past the
    certificate warning:
@@ -242,19 +242,16 @@ Install the CA on the iPhone, on the same network:
    `<fingerprint, as printed by setup>`
 
 4. Then enable full trust: Settings > General > About > Certificate Trust Settings.
-
-Shortcut "Send to Linux" (in the Shortcuts app, with Show in Share Sheet on):
-
 5. In the Shortcuts app, create a shortcut named "Send to Linux" and turn on
    Show in Share Sheet:
-   a. Receive any input from Share Sheet
-   b. Repeat with Each (item in Shortcut Input), and inside the loop:
-   c. Get Contents of URL
-   URL: `https://<name>.local:53318/drop`
-   Method: POST
-   Header: X-Drop-Key = `<key, as printed by setup or key>`
-   Request Body: Form, with one field of type File named `file` = Repeat Item
-   d. After the loop: Show Notification
+   1. Receive any input from Share Sheet
+   2. Repeat with Each (item in Shortcut Input), and inside the loop:
+   3. Get Contents of URL
+      - URL: `https://<name>.local:53318/drop`
+      - Method: POST
+      - Header: X-Drop-Key = `<key, as printed by setup or key>`
+      - Request Body: Form, with one field of type File named `file` = Repeat Item
+   4. After the loop: Show Notification
 
 Config `$XDG_CONFIG_HOME/magic/drop.toml` (default `~/.config/magic/drop.toml`). A bad value is one stderr line and the default is kept:
 
@@ -269,7 +266,7 @@ The receiver accepts only loopback, private (RFC 1918), link-local, unique-local
 
 State lives in `$XDG_STATE_HOME/magic/drop/` (default `~/.local/state/magic/drop/`, 0700; every file 0600): `ca.der` (the public CA, served at `/ca.crt`), `cert.pem` (leaf and CA), `key.pem` (the leaf key) and `auth` (SHA-256 of the drop key; the key itself is not stored). The CA private key is never written to disk.
 
-Changing `dir`, or other settings the unit needs, takes two steps: `magic drop install --force`, then `systemctl --user restart magic-drop`. Set the values in `drop.toml`: `XDG_*` variables set only in your shell do not reach the unit. `setup` restarts a running unit, so it picks up a new certificate.
+After changing `dir`, or other settings the unit needs, run `magic drop install --force`: it rewrites the unit and restarts it. Set the values in `drop.toml`: `XDG_*` variables set only in your shell do not reach the unit. `setup` also restarts a running unit, so it picks up a new certificate.
 
 Network notes:
 

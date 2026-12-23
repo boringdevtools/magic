@@ -20,6 +20,8 @@ pub struct Outcome {
     /// Requested names a kept certificate does not have.
     pub missing: Vec<String>,
     pub new_cert: bool,
+    /// The replaced certificate could not be read, so its names were not carried over.
+    pub names_lost: bool,
     /// Set only when a key was created; it is not stored anywhere.
     pub key: Option<String>,
 }
@@ -85,6 +87,7 @@ pub fn apply(paths: &Paths, wanted: &[String], force: bool) -> Result<Outcome> {
             .filter(|have| tls::valid(paths, have))
     };
     let new_cert = kept.is_none();
+    let mut names_lost = false;
     let (names, missing) = match kept {
         Some(have) => {
             let missing = wanted.iter().filter(|n| !have.contains(n)).cloned();
@@ -92,8 +95,23 @@ pub fn apply(paths: &Paths, wanted: &[String], force: bool) -> Result<Outcome> {
             (have, missing)
         }
         None => {
-            tls::create(paths, wanted)?;
-            (wanted.to_vec(), Vec::new())
+            let mut names = wanted.to_vec();
+            // A rebuild that was not asked for must not drop earlier `--host` names.
+            if !force {
+                match tls::names(paths) {
+                    Ok(old) => {
+                        for name in old {
+                            let usable = name.parse::<IpAddr>().is_ok() || is_dns_name(&name);
+                            if usable && !names.contains(&name) {
+                                names.push(name);
+                            }
+                        }
+                    }
+                    Err(_) => names_lost = paths.cert().exists() || paths.ca().exists(),
+                }
+            }
+            tls::create(paths, &names)?;
+            (names, Vec::new())
         }
     };
     let key = if force || !has_key(paths) {
@@ -105,6 +123,7 @@ pub fn apply(paths: &Paths, wanted: &[String], force: bool) -> Result<Outcome> {
         names,
         missing,
         new_cert,
+        names_lost,
         key,
     })
 }
@@ -181,6 +200,11 @@ pub fn guide(out: &Outcome, port: u16, ca_fingerprint: &str) -> String {
              key.\n\n",
             out.missing.join(", ")
         );
+    }
+    if out.names_lost {
+        g += "The old certificate could not be read, so it is not known which names it had.\n\
+              If you added names with --host before, run `magic drop setup --force` and pass --host \
+              again.\n\n";
     }
     g += if out.new_cert {
         "New certificate created. If the phone has an older \"magic drop CA\" profile, remove it.\n\n"
@@ -399,11 +423,37 @@ mod tests {
     }
 
     #[test]
+    fn a_rebuilt_certificate_keeps_the_earlier_names() {
+        let (_t, p) = state();
+        let first = apply(&p, &s(&["box.local", "nas.example", "192.0.2.7"]), false).unwrap();
+        assert!(!first.names_lost);
+        // Without its private key the certificate no longer works, but its names are readable.
+        std::fs::remove_file(p.key()).unwrap();
+        let fixed = apply(&p, &s(&["box.local", "new.example"]), false).unwrap();
+        assert!(fixed.new_cert && !fixed.names_lost);
+        assert_eq!(
+            fixed.names,
+            s(&["box.local", "new.example", "nas.example", "192.0.2.7"])
+        );
+
+        std::fs::write(p.cert(), "junk").unwrap();
+        let lost = apply(&p, &s(&["box.local"]), false).unwrap();
+        assert!(lost.new_cert && lost.names_lost);
+        assert_eq!(lost.names, s(&["box.local"]));
+        let g = guide(&lost, 5000, "AB");
+        assert!(
+            g.contains("--host") && g.contains("could not be read"),
+            "{g}"
+        );
+    }
+
+    #[test]
     fn guide_names_the_urls_fingerprint_and_steps() {
         let out = Outcome {
             names: s(&["box.local", "192.0.2.7", "2001:db8::1"]),
             missing: vec![],
             new_cert: true,
+            names_lost: false,
             key: Some("thekey".into()),
         };
         let g = guide(&out, 5000, "AB:CD");

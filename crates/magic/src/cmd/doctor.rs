@@ -436,7 +436,7 @@ pub fn transcribe_lines(
 pub struct DropFacts {
     /// Any state file of `magic drop setup` exists.
     pub set_up: bool,
-    /// The CA and the key hash exist too (`drop run` needs both).
+    /// Everything `drop run` needs is there and fits together.
     pub complete: bool,
     /// The certificate's notAfter in Unix seconds; `None` = unreadable.
     pub expires: Option<u64>,
@@ -513,6 +513,11 @@ fn ufw_enabled(conf: &str) -> bool {
     conf.lines().any(|l| l.trim() == "ENABLED=yes")
 }
 
+/// The CA, the key hash and a private key that belongs to the certificate.
+fn drop_complete(paths: &super::drop::config::Paths) -> bool {
+    paths.ca().is_file() && paths.auth().is_file() && super::drop::tls::server_config(paths).is_ok()
+}
+
 /// `None` without an absolute `HOME`.
 fn drop_facts(have: &dyn Fn(&str) -> bool) -> Option<DropFacts> {
     use super::drop::{config, tls};
@@ -543,7 +548,7 @@ fn drop_facts(have: &dyn Fn(&str) -> bool) -> Option<DropFacts> {
     };
     Some(DropFacts {
         set_up,
-        complete: paths.ca().is_file() && paths.auth().is_file(),
+        complete: drop_complete(&paths),
         expires: tls::expires(&paths).ok(),
         now: std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1640,6 +1645,26 @@ mod tests {
             ufw: false,
             qrencode: true,
         }
+    }
+
+    #[test]
+    fn drop_complete_needs_a_matching_private_key() {
+        use super::super::drop::{config::Paths, tls};
+        let t = tempfile::tempdir().unwrap();
+        let make = |dir: &str| {
+            let p = Paths {
+                state: t.path().join(dir),
+            };
+            tls::create(&p, &["box.local".to_string()]).unwrap();
+            std::fs::write(p.auth(), "x\n").unwrap();
+            p
+        };
+        let (p, other) = (make("a"), make("b"));
+        assert!(drop_complete(&p));
+        std::fs::copy(other.key(), p.key()).unwrap();
+        assert!(!drop_complete(&p));
+        std::fs::remove_file(p.key()).unwrap();
+        assert!(!drop_complete(&p));
     }
 
     #[test]
