@@ -464,7 +464,7 @@ fn interrupted_recording_leaves_no_voice() {
 fn config_init_never_overwrites_and_alias_works() {
     let w = W::new();
     ok(&w.run(&["config", "--init"]));
-    assert!(w.read("config/magic/voice.toml").contains("guidance = 3.0"));
+    assert!(w.read("config/magic/voice.toml").contains("guidance = 2.0"));
     assert_eq!(code(&w.run(&["config", "--init"])), 1);
     let o = w.run(&["config"]);
     ok(&o);

@@ -316,7 +316,7 @@ Config `$XDG_CONFIG_HOME/magic/voice.toml` (default `~/.config/magic/voice.toml`
 ```toml
 voice = "" # default voice, set by the first `add`
 lufs = -16.0 # loudness of the file, -30 to -9
-guidance = 3.0 # how closely to follow the sample, 1 to 4
+guidance = 2.0 # how closely to follow the sample, 1 to 4
 pause = 0.3 # seconds between chunks
 paragraph_pause = 0.7 # seconds between paragraphs
 # threads = 4 # default: all of them

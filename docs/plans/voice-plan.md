@@ -106,7 +106,7 @@ magic voice config [--init]
 Directories 0700, files 0600. `say` sets `HF_HUB_OFFLINE=1` and `HF_HUB_DISABLE_TELEMETRY=1`: only `setup` uses the network, and no sample is ever sent.
 
 Config `voice.toml` (parsed key by key like `transcribe.toml`; bad value = one stderr line, default kept):
-`voice = ""` (default voice), `lufs = -16.0` (-30 to -9), `guidance = 3.0` (1 to 4), `pause = 0.3` and `paragraph_pause = 0.7` (0 to 5 s), `threads` (default: the machine's), `recorder = "auto"`.
+`voice = ""` (default voice), `lufs = -16.0` (-30 to -9), `guidance = 2.0` (1 to 4), `pause = 0.3` and `paragraph_pause = 0.7` (0 to 5 s), `threads` (default: the machine's), `recorder = "auto"`.
 
 Code, all in `crates/magic`:
 
@@ -125,7 +125,7 @@ Code, all in `crates/magic`:
 **Worker protocol** (`<venv>/bin/python -I worker.py`, one process per `say`, stdin/stdout JSON lines, logs on stderr):
 
 ```
--> {"model":"<dir>","sample":"…/sample.wav","embedding":"…/embedding.json","threads":4,"guidance":3.0}
+-> {"model":"<dir>","sample":"…/sample.wav","embedding":"…/embedding.json","threads":4,"guidance":2.0}
 <- {"ready":true}
 -> {"n":3,"text":"…","lang":"en_us","seed":1,"speed":1.0,"out":"…/<key>.wav.part"}
 <- {"n":3,"seconds":11.2}   or   {"n":3,"error":"…"}
@@ -200,7 +200,11 @@ Same machine as the spike. One LibriTTS speaker (en) and one MLS speaker (de), 3
 | Words, whisper large-v3-turbo        | 0.0 % wrong (German), 0.0-0.6 % (English)                                                  |
 | Likeness (ECAPA), guidance 3.0 / 2.0 | en 0.79 / 0.80, de 0.88 / 0.88; real held-out clips 0.70 and 0.87, another speaker 0.2     |
 
-Guidance 3.0 is as good as 2.0 on the 1-minute scripts, not better; the default stays 3.0 until the owner has listened. These likeness numbers use other held-out clips than the spike, so compare them only with each other.
+Guidance 3.0 is as good as 2.0 on the 1-minute scripts, not better. **The default is 2.0**: the owner listened to the spike clips at 2.0 and approved the sound. The patched worker at 2.0, every chunk of both scripts with 5 seeds (70 takes): no take lost its last words; whisper word errors 0.00 % (en, 895 words) and 0.13 % (de, 795 words).
+
+A take that still ends early is mostly not caught by the pace check: the cut takes ran at about 14 characters per second, inside the normal 8.8-15.3 of these 70 takes, so no limit can tell them apart. The check only catches gross failures; listen, and use `--redo`.
+
+The measurements above and in the table were made at 3.0. These likeness numbers use other held-out clips than the spike, so compare them only with each other.
 
 Found by this run and fixed: the early end of takes (above); the silence trim cut a soft last syllable of a quiet take, so a chunk is now levelled before it is trimmed.
 
@@ -208,7 +212,7 @@ Whisper repeats or skips a sentence now and then on the joined file (with `condi
 
 ## Risks and unverified points
 
-- No listening test yet; accent, naturalness at guidance 3.0, intonation and pronunciation of names are unknown. Only en and de were measured, with audiobook readers.
+- No listening test with the owner's own voice yet (the spike clips at guidance 2.0 were approved); accent, intonation and pronunciation of names are unknown. Only en and de were measured, with audiobook readers.
 - Not run: macOS, ARM, GPU, real microphone, AMD CPUs, scripts longer than 81 s of audio, `--redo` or `add` from a real tty.
 - On this machine a `say` needs about 1.5 s per second of audio (the spike's RTF 1.0 was at guidance 2.0 with the model already loaded).
 - `trust_remote_code` runs Python from the model repository. The revision is pinned, and a search of its two Python files found no network, process or `eval` use. Both files (configuration_zonos3.py, modeling_zonos3.py, 1760 lines) were read completely at e39d30df: imports are torch, transformers, stdlib, safetensors and optional zyphra_textnorm; no network, process, eval or environment access; files are read only through from_pretrained/cached_file of the model repo. Transformers has a native port that is not in a PyPI release yet (checked 5.27.1); switch when it is.
