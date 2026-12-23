@@ -157,28 +157,14 @@ fn publish_one(dir: &Path, part: &Path, name: &str) -> io::Result<String> {
     ))
 }
 
-#[cfg(all(target_os = "linux", target_env = "gnu"))]
+/// `renameat2`/`renamex_np` without replacing (also on musl and exFAT), else `link` + `unlink`.
+/// Fails if `to` exists, also as a dangling symlink; `from` then stays.
 fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    use nix::errno::Errno;
-    use nix::fcntl::{AT_FDCWD, RenameFlags, renameat2};
-    match renameat2(AT_FDCWD, from, AT_FDCWD, to, RenameFlags::RENAME_NOREPLACE) {
-        Ok(()) => Ok(()),
-        // Old kernel, or a file system without the flag.
-        Err(Errno::EINVAL | Errno::ENOSYS) => link_no_replace(from, to),
-        Err(e) => Err(e.into()),
-    }
-}
-
-#[cfg(not(all(target_os = "linux", target_env = "gnu")))]
-fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    link_no_replace(from, to)
-}
-
-/// `hard_link` fails if `to` exists, also as a dangling symlink.
-fn link_no_replace(from: &Path, to: &Path) -> io::Result<()> {
-    fs::hard_link(from, to)?;
-    fs::remove_file(from).inspect_err(|_| {
-        let _ = fs::remove_file(to);
+    let from = tempfile::TempPath::try_from_path(from)?;
+    from.persist_noclobber(to).map_err(|e| {
+        // Dropping the path would delete the part, but the next name may work.
+        let _ = e.path.keep();
+        e.error
     })
 }
 
@@ -423,10 +409,10 @@ mod tests {
         let (from, to) = (dir.path().join("from"), dir.path().join("to"));
         fs::write(&from, b"new").unwrap();
         symlink("nothing", &to).unwrap();
-        let err = link_no_replace(&from, &to).unwrap_err();
+        let err = rename_no_replace(&from, &to).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
         fs::remove_file(&to).unwrap();
-        link_no_replace(&from, &to).unwrap();
+        rename_no_replace(&from, &to).unwrap();
         assert_eq!(list(dir.path()), ["to"]);
     }
 

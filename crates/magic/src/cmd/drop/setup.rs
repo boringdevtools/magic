@@ -30,13 +30,15 @@ pub struct Outcome {
 pub fn names(hostname: &str, hosts: &[String]) -> Result<Vec<String>> {
     let label = hostname.trim().split('.').next().unwrap_or_default();
     let own = format!("{}.local", label.to_ascii_lowercase());
-    if !is_dns_name(&own) {
+    let mut names = Vec::new();
+    if is_dns_name(&own) {
+        names.push(own);
+    } else if hosts.is_empty() {
         bail!(
-            "cannot make a .local name from the host name {:?}",
+            "cannot make a .local name from the host name {:?}, pass --host",
             hostname.trim()
         );
     }
-    let mut names = vec![own];
     for host in hosts {
         let name = match host.parse::<IpAddr>() {
             Ok(IpAddr::V6(_)) => bail!("--host: the receiver is IPv4 only: {host:?}"),
@@ -212,6 +214,8 @@ pub fn guide(out: &Outcome, port: u16, ca_fingerprint: &str) -> String {
     } else {
         "The existing certificate is still valid and was kept.\n\n"
     };
+    g += "Start the receiver now, the phone needs it from step 1 on: `magic drop install` (runs in \
+          the\nbackground) or `magic drop` (in a second terminal).\n\n";
     g += &format!(
         "1. On the iPhone, on the same network, open this address in Safari and continue past \
          the\n   certificate warning:\n\n   {}\n",
@@ -245,7 +249,8 @@ pub fn guide(out: &Outcome, port: u16, ca_fingerprint: &str) -> String {
          Method: POST\n        \
          Header: X-Drop-Key = {key}\n        \
          Request Body: Form, with one field of type File named `file` = Repeat Item\n   \
-         d. After the loop: Show Notification\n",
+         d. Show Notification: Contents of URL (still inside the loop; \"saved\" = the file \
+         arrived,\n      \"error\" = it did not)\n",
         url(first, port, "/drop")
     );
     g
@@ -286,18 +291,28 @@ pub fn setup(paths: &Paths, port: u16, wanted: &[String], force: bool) -> Result
     Ok(())
 }
 
-/// A running receiver still has the old certificate.
+/// The installed receiver still has the old certificate, or gave up without one.
 fn restart_unit() {
-    if !common::have("systemctl") {
+    const UNIT: &str = "magic-drop.service";
+    if !common::unit_dir().join(UNIT).exists() || !common::have("systemctl") {
         return;
     }
-    // Quiet: before `magic drop install` there is no unit to restart.
-    let done = Command::new("systemctl")
-        .args(["--user", "try-restart", "magic-drop.service"])
-        .output()
-        .is_ok_and(|o| o.status.success());
-    if !done && common::unit_dir().join("magic-drop.service").exists() {
-        eprintln!("magic drop: could not restart magic-drop.service; restart it if it is running");
+    let systemctl = |args: &[&str]| {
+        Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .output()
+            .is_ok_and(|o| o.status.success())
+    };
+    systemctl(&["reset-failed", UNIT]);
+    // `try-restart` would leave a failed unit down.
+    let verb = if systemctl(&["is-enabled", UNIT]) {
+        "restart"
+    } else {
+        "try-restart"
+    };
+    if !systemctl(&[verb, UNIT]) {
+        eprintln!("magic drop: could not restart {UNIT}; see: systemctl --user status {UNIT}");
     }
 }
 
@@ -357,6 +372,11 @@ mod tests {
             assert!(names("box", &s(&[bad])).is_err(), "{bad:?}");
         }
         assert!(names("", &[]).is_err());
+        assert!(names("my_pc", &[]).is_err());
+        assert_eq!(
+            names("my_pc", &s(&["192.0.2.7"])).unwrap(),
+            s(&["192.0.2.7"])
+        );
     }
 
     #[test]

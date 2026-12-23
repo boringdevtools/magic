@@ -27,13 +27,19 @@ pub fn unit_text(exe: &Path, dir: &Path, state: &Path) -> Result<String> {
     if exe.contains(['"', '\'', '\\']) {
         bail!("systemd cannot run a program from this path, move magic: {exe:?}");
     }
+    // A private /tmp would hide a drop folder in there.
+    let private_tmp = if dir.starts_with("/tmp") || dir.starts_with("/var/tmp") {
+        "no"
+    } else {
+        "yes"
+    };
     // `:` turns off `$` expansion: `$$` would stay as two characters in the program path.
     Ok(format!(
         "[Unit]\nDescription=magic drop: receive files from an iPhone\n\
          After=network-online.target\n\n\
-         [Service]\nExecStart=:{} drop run\nRestart=on-failure\n\
+         [Service]\nExecStart=:{} drop run\nRestart=on-failure\nRestartSec=30\n\
          NoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=read-only\n\
-         ReadWritePaths={} {}\nPrivateTmp=yes\n\
+         ReadWritePaths={} {}\nPrivateTmp={private_tmp}\n\
          RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nUMask=0077\n\n\
          [Install]\nWantedBy=default.target\n",
         quoted(exe),
@@ -56,11 +62,25 @@ mod tests {
             text("/usr/bin/magic", "/home/a/Downloads").unwrap(),
             "[Unit]\nDescription=magic drop: receive files from an iPhone\n\
              After=network-online.target\n\n\
-             [Service]\nExecStart=:\"/usr/bin/magic\" drop run\nRestart=on-failure\n\
+             [Service]\nExecStart=:\"/usr/bin/magic\" drop run\nRestart=on-failure\nRestartSec=30\n\
              NoNewPrivileges=yes\nProtectSystem=strict\nProtectHome=read-only\n\
              ReadWritePaths=\"/home/a/Downloads\" \"/s/magic/drop\"\nPrivateTmp=yes\n\
              RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX\nUMask=0077\n\n\
              [Install]\nWantedBy=default.target\n"
+        );
+    }
+
+    #[test]
+    fn a_folder_in_tmp_stays_visible() {
+        assert!(
+            text("/x/magic", "/tmp/in")
+                .unwrap()
+                .contains("PrivateTmp=no\n")
+        );
+        assert!(
+            text("/x/magic", "/tmpfoo")
+                .unwrap()
+                .contains("PrivateTmp=yes\n")
         );
     }
 

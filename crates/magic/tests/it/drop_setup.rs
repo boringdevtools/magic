@@ -155,10 +155,7 @@ fn setup_writes_state_and_prints_the_guide() {
         w.read("qr.in"),
         format!("https://{host}:{port}/ca.crt{key}")
     );
-    assert!(
-        w.read("argv.log")
-            .contains("systemctl --user try-restart magic-drop.service")
-    );
+    assert!(!w.read("argv.log").contains("systemctl"), "no unit yet");
 }
 
 #[test]
@@ -507,6 +504,14 @@ fn install_writes_the_unit_and_uninstall_removes_it() {
         argv.rfind("systemctl --user try-restart magic-drop.service")
             > argv.rfind("systemctl --user enable --now magic-drop.service")
     );
+
+    // `setup` also brings a failed unit back.
+    fs::remove_file(w.p("argv.log")).unwrap();
+    w.ok(&["setup"]);
+    let argv = w.read("argv.log");
+    let reset = argv.find("systemctl --user reset-failed magic-drop.service");
+    assert!(reset.is_some());
+    assert!(reset < argv.find("systemctl --user restart magic-drop.service"));
 
     fs::remove_file(w.p("argv.log")).unwrap();
     w.ok(&["uninstall"]);

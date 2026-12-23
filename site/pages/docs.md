@@ -251,7 +251,7 @@ Then set up the iPhone:
       - Method: POST
       - Header: X-Drop-Key = `<key, as printed by setup or key>`
       - Request Body: Form, with one field of type File named `file` = Repeat Item
-   4. After the loop: Show Notification
+   4. Show Notification: Contents of URL (still inside the loop; "saved" = the file arrived, "error" = it did not)
 
 Config `$XDG_CONFIG_HOME/magic/drop.toml` (default `~/.config/magic/drop.toml`). A bad value is one stderr line and the default is kept:
 

@@ -28,7 +28,7 @@ Limit to state in the docs: phone and Linux see the plaintext; at rest only disk
 - D8 Order: headers (≤ 16 KiB, ≤ 64 headers, 10 s in total incl. handshake) -> peer check -> throttle -> key -> body. No body byte is read before the key is right. Both `Content-Length` and `chunked`; both at once, or two lengths = 400. `Expect: 100-continue` answered after the key.
 - D9 Peers: loopback, RFC 1918, link-local, ULA, 100.64/10 (Tailscale), v4-mapped forms of these; listener IPv4 only (a phone with a public IPv6 address would connect, be refused and not fall back), so `--host` takes no IPv6; others are closed without an answer.
 - D10 Limits: 32 connections (8 per address), 4 uploads (then 503 + `Retry-After`), 30 s idle read, `max_mb` per request (413), 256 MiB kept free on the disk (507), ≤ 100 files per request. Wrong key: per IP, from the 5th failure 429, 1 s doubling to 5 min, table ≤ 1024 IPs; a right key resets it.
-- D11 Files: stream to `.magic-drop-<random>.part` in the target dir (0600, `create_new`), complete only when the part's closing boundary arrived and the request ended well; fsync, publish with no-replace (`renameat2 NOREPLACE`, else `link` + `unlink`), then fsync the dir. A request is all or nothing: publish after the final boundary; on any error every part is removed. Left `.part` files go at every start.
+- D11 Files: stream to `.magic-drop-<random>.part` in the target dir (0600, `create_new`), complete only when the part's closing boundary arrived and the request ended well; fsync, publish with no-replace (`tempfile` `persist_noclobber`: `renameat2 NOREPLACE`, else `link` + `unlink`), then fsync the dir. A request is all or nothing: publish after the final boundary; on any error every part is removed. Left `.part` files go at every start.
 - D12 Names: last component after `/` and `\`; drop control and bidi-override characters; trim dots/spaces at both ends (no dotfiles); ≤ 200 bytes on a char boundary keeping the extension; empty = `drop-<unix secs>`; taken = `name-2.ext`. `filename*=UTF-8''` wins over `filename`.
 - D13 Answer: JSON `{"saved":["a.jpg"]}` / `{"error":"…"}`; no paths. Log to stderr: time-less line with peer IP, count, bytes; file names escaped; never the key. Notification "N files from iPhone" (names escaped for markup).
 - D14 Unit `magic-drop.service`: `Restart=on-failure`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths=<drop dir> <state dir>`, `PrivateTmp`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, `UMask=0077`.
@@ -57,7 +57,7 @@ Contracts are in `src/cmd/drop.rs` and `src/cmd/drop/`. A lane edits only its fi
 ### Lane B: setup (`drop/{tls,setup,unit}.rs`, `drop.rs`, `doctor.rs`, `main.rs`, docs, `tests/it/drop_setup.rs`)
 
 - [x] B1 `tls.rs`: `create(paths, names)`, `server_config(paths)`, `fingerprint(der)` (upper hex with colons), `expires`; tests: chain verifies for the name with rustls-webpki through a rustls client, another name and an IP fail, no CA key in the state dir, modes.
-- [x] B2 `setup.rs`: names (hostname + `.local`, validated `--host`), key create/rotate/hash, the printed guide (URL + QR through `qrencode -t ANSIUTF8` on stdin when present, never argv; fingerprint; exact Shortcut steps: Receive any input from Share Sheet -> Repeat with Each -> Get Contents of URL, POST, header `X-Drop-Key`, Request Body Form, field `file` = Repeat Item -> Show Notification). Setup restarts a running unit (`try-restart`).
+- [x] B2 `setup.rs`: names (hostname + `.local`, validated `--host`), key create/rotate/hash, the printed guide (URL + QR through `qrencode -t ANSIUTF8` on stdin when present, never argv; fingerprint; exact Shortcut steps: Receive any input from Share Sheet -> Repeat with Each -> Get Contents of URL, POST, header `X-Drop-Key`, Request Body Form, field `file` = Repeat Item -> Show Notification with the answer, inside the loop: Shortcuts does not fail on 4xx). Setup restarts an enabled unit, also a failed one.
 - [x] B3 `drop.rs` dispatch (D1), listener on `0.0.0.0` (D9); missing setup = exit 1 with the hint `magic drop setup`; `status` (names, port, dir, days to expiry, unit state).
 - [x] B4 `unit.rs` + `install`/`uninstall` (D14; same overwrite and linger rules as `sync`); paths with spaces/`%` escaped.
 - [x] B5 `magic doctor` section `drop`: certificate expiry (< 30 days = warn), avahi running (needed for `.local`), port open hint for firewalld/ufw, qrencode optional.
@@ -66,5 +66,7 @@ Contracts are in `src/cmd/drop.rs` and `src/cmd/drop/`. A lane edits only its fi
 ### Integration (parent session)
 
 Merge both lanes, remove the `dead_code` allowance, end-to-end `setup` -> `run` -> upload test, whole-branch security review, `pnpm run ci`, one PR.
+
+**Known limit:** one LAN host with 4 addresses can hold all 32 connections (denial of service only).
 
 **Unverified here (needs the owner's iPhone):** Shortcuts accepts the installed CA, its multipart form (length or chunked), large videos, `.local` lookup, where iOS shows the fingerprint, the sandbox options in a real user manager.
