@@ -123,6 +123,9 @@ pub fn run(paths: &Paths, force: bool, yes: bool) -> Result<()> {
              (`brew install uv`, `sudo dnf install uv`, ...), then run magic voice setup again"
         );
     }
+    if !crate::cmd::common::have("ffmpeg") {
+        eprintln!("warning: ffmpeg is not installed; add and say need it");
+    }
     private_dir(&paths.data)?;
     let disk = nix::sys::statvfs::statvfs(&paths.data).context("free disk space")?;
     #[allow(clippy::unnecessary_cast)] // the field types differ between platforms

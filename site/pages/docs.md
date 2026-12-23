@@ -288,7 +288,7 @@ Limits: the phone and Linux see the plaintext. At rest only disk encryption and 
 structured-list Command,Action | magic voice setup,install the Python environment (1 GB) and the model (2.4 GB); needs uv | magic voice add <name> --lang <en or de> [file],record a sample or import an audio file | magic voice list [--json],show your voices and the default | magic voice rm <name> [--lang <en or de>],remove a voice or one language of it | magic voice say [text],speak a text into a WAV file | magic voice config [--init],show the effective config or write a commented one
 ```
 
-Quick start (you also need `ffmpeg`):
+Quick start (you also need `ffmpeg`, and on Linux `parecord` or `pw-record` for the microphone; `magic doctor` names the packages). On a Mac, ffmpeg records and macOS asks once for access to the microphone. You can also import a recording: `magic voice add me voice.m4a --lang en`.
 
 ```bash
 magic voice setup
@@ -307,9 +307,9 @@ For a good sample:
 - One voice only, no music.
 - Record one sample per language. A voice with only an English sample can speak German too, but it sounds less like you, so `say` prints a warning.
 
-`say` takes the text as an argument, from a file (`-f`) or from a pipe. In `.md` files it leaves out the Markdown marks, code blocks and front matter. Without `-o` the file is named after the first words and never overwrites another file. It guesses the language from the whole text; `--lang en` or `--lang de` sets it. `--speed` goes from 0.5 to 2. `--voice` picks a voice other than the default.
+`say` takes the text as an argument, from a file (`-f`) or from a pipe. In `.md` files it leaves out the Markdown marks, code blocks, front matter and `<!-- comments -->` (good for notes). Emoji are never read. The output is always a `.wav` file. Without `-o` it is named after the first words and never overwrites another file. It guesses the language from the whole text; `--lang en` or `--lang de` sets it. `--speed` goes from 0.5 to 2. `--voice` picks a voice other than the default.
 
-The text is spoken in chunks of up to 220 characters, and each chunk is cached. If you change one sentence, the other chunks usually come from the cache; a change of length can split the rest of that paragraph anew, which speaks those chunks again and shifts their `--redo` numbers. If chunk 3 sounds wrong, run the same command with `--redo 3`; the new version is remembered. Ctrl+C keeps the finished chunks. The path of the file is printed on stdout, progress goes to stderr, and `--json` prints the path, the length and every chunk.
+The text is spoken in chunks of about 50 to 220 characters, and each chunk is cached. A heading or another short piece is spoken together with the text next to it, because the model adds invented sounds to very short texts; so try it with a full sentence or two, not with one word. Always listen to the result once. If you change one sentence, the other chunks usually come from the cache; a change of length can split the rest of that paragraph anew, which speaks those chunks again and shifts their `--redo` numbers. If chunk 3 sounds wrong, run the same command with `--redo 3`; the new version is remembered. Ctrl+C keeps the finished chunks. The path of the file is printed on stdout, progress goes to stderr, and `--json` prints the path, the length and every chunk.
 
 Config `$XDG_CONFIG_HOME/magic/voice.toml` (default `~/.config/magic/voice.toml`). A bad value is one stderr line and the default is kept:
 
@@ -320,7 +320,7 @@ guidance = 2.0 # how closely to follow the sample, 1 to 4
 pause = 0.3 # seconds between chunks
 paragraph_pause = 0.7 # seconds between paragraphs
 # threads = 4 # default: all of them
-recorder = "auto" # auto, parecord or pw-record
+recorder = "auto" # auto, parecord or pw-record (auto on a Mac: ffmpeg)
 ```
 
 Voices, environment and model live in `~/.local/share/magic/voice/`, the chunk cache (up to 1 GB) in `~/.cache/magic/voice/`. Exit codes: 0 ok, 1 error, 2 usage, 3 not set up or no such voice, 4 sample rejected. `magic doctor` has a `vo` section.

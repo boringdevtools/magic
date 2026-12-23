@@ -20,8 +20,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
-use crate::cmd::transcribe::config::RecorderPref as Pref;
-use crate::cmd::transcribe::state::{Recorder, choose_recorder};
+use crate::cmd::common::have;
+use crate::cmd::transcribe::state::choose_recorder;
 use audio::{Reject, Warning};
 use config::{Config, RecorderPref};
 use store::{Paths, code};
@@ -218,9 +218,29 @@ fn add(
             code(lang)
         );
     }
-    confirm("Continue?", yes)?;
+    // Everything that can fail does so before the owner reads for half a minute.
+    if !have("ffmpeg") {
+        bail!("ffmpeg is not installed (see magic doctor)");
+    }
     let config = store::load_config(paths);
-    eprintln!("\n{ADVICE}\n");
+    let microphone = input.is_none();
+    if microphone {
+        recorder(&config, Path::new("")).map_err(|e| {
+            anyhow::anyhow!(
+                "{e}: install one, or import a recording with \
+                 `magic voice add {name} <file> --lang {}`",
+                code(lang)
+            )
+        })?;
+        let text = match lang {
+            Lang::En => TEXT_EN,
+            Lang::De => TEXT_DE,
+        };
+        eprintln!("\n{ADVICE}\n\nRead this aloud:\n\n{text}\n");
+        confirm("Start the recording?", yes)?;
+    } else {
+        confirm("Continue?", yes)?;
+    }
 
     let session = record::Session::start()?;
     store::private_dir(&paths.data)?;
@@ -231,7 +251,7 @@ fn add(
         .tempdir_in(&paths.data)?;
     let input = match input {
         Some(i) => i,
-        None => record_sample(&session, &config, lang, work.path())?,
+        None => record_sample(&session, &config, work.path())?,
     };
     let converted = work.path().join("converted.wav");
     convert(&session, &input, &converted)?;
@@ -247,6 +267,7 @@ fn add(
         &audio::check(samples, wav.rate),
         force,
         existing.then_some((name, lang)),
+        microphone,
     )?;
 
     let new = work.path().join("new");
@@ -285,20 +306,36 @@ fn add(
     Ok(())
 }
 
-fn recorder(config: &Config) -> Result<Recorder, String> {
-    let pref = match config.recorder {
-        RecorderPref::Auto => Pref::Auto,
-        RecorderPref::Parecord => Pref::Parecord,
-        RecorderPref::PwRecord => Pref::PwRecord,
+/// The command that records into `wav`.
+fn recorder(config: &Config, wav: &Path) -> Result<Vec<String>, String> {
+    recorder_on(std::env::consts::OS, config.recorder, &have, wav)
+}
+
+fn recorder_on(
+    os: &str,
+    pref: RecorderPref,
+    have: &dyn Fn(&str) -> bool,
+    wav: &Path,
+) -> Result<Vec<String>, String> {
+    let (bin, args) = match choose_recorder(pref, have) {
+        Ok(r) => (r.bin(), r.args_at(RATE, wav)),
+        // A Mac has neither recorder, but `add` needs ffmpeg anyway.
+        Err(_) if os == "macos" && pref == RecorderPref::Auto && have("ffmpeg") => {
+            let args = "-nostdin -loglevel error -f avfoundation -i :default -ac 1 -ar";
+            let mut args: Vec<String> = args.split(' ').map(String::from).collect();
+            args.extend([RATE.to_string(), wav.display().to_string()]);
+            ("ffmpeg", args)
+        }
+        Err(e) => return Err(e),
     };
-    choose_recorder(pref, &crate::cmd::common::have)
+    Ok(std::iter::once(bin.to_string()).chain(args).collect())
 }
 
 /// What `magic doctor` needs.
 pub(crate) struct Facts {
     /// Environment and model are there and match this version.
     pub installed: bool,
-    pub recorder: Result<&'static str, String>,
+    pub recorder: Result<String, String>,
     pub voices: usize,
     /// From the config; empty = none.
     pub default: String,
@@ -314,31 +351,20 @@ pub(crate) fn facts() -> Option<Facts> {
     let config = store::load_config(&paths);
     Some(Facts {
         installed: setup::installed(&paths).is_some(),
-        recorder: recorder(&config).map(Recorder::bin),
+        recorder: recorder(&config, Path::new("")).map(|mut argv| argv.swap_remove(0)),
         voices: store::list(&paths).map_or(0, |v| v.len()),
         default_ok: store::find(&paths, &config.voice).is_some(),
         default: config.voice,
     })
 }
 
-fn record_sample(
-    session: &record::Session,
-    config: &Config,
-    lang: Lang,
-    work: &Path,
-) -> Result<PathBuf> {
-    let recorder = recorder(config).map_err(anyhow::Error::msg)?;
+fn record_sample(session: &record::Session, config: &Config, work: &Path) -> Result<PathBuf> {
     let raw = work.join("raw.wav");
-    let text = match lang {
-        Lang::En => TEXT_EN,
-        Lang::De => TEXT_DE,
-    };
-    eprintln!("Read this aloud:\n\n{text}\n\nRecording... press Enter when you are done.");
-    let mut argv = vec![recorder.bin().to_string()];
-    argv.extend(recorder.args_at(RATE, &raw));
+    let argv = recorder(config, &raw).map_err(anyhow::Error::msg)?;
+    eprintln!("Recording... press Enter when you are done.");
     session.record(&argv)?;
     if !raw.is_file() {
-        bail!("{} wrote no audio file", recorder.bin());
+        bail!("{} wrote no audio file", argv[0]);
     }
     Ok(raw)
 }
@@ -374,8 +400,13 @@ fn convert(session: &record::Session, input: &Path, out: &Path) -> Result<()> {
 }
 
 /// Print the findings; the length in seconds when the sample is kept. A rejected sample never
-/// replaces an `existing` one, forced or not.
-fn judge(report: &audio::Report, force: bool, existing: Option<(&str, Lang)>) -> Result<f64> {
+/// replaces an `existing` one, forced or not. A rejected `recording` is gone, unlike a file.
+fn judge(
+    report: &audio::Report,
+    force: bool,
+    existing: Option<(&str, Lang)>,
+    recording: bool,
+) -> Result<f64> {
     for w in &report.warnings {
         eprintln!(
             "warning: {}",
@@ -390,27 +421,25 @@ fn judge(report: &audio::Report, force: bool, existing: Option<(&str, Lang)>) ->
         .iter()
         .map(|r| match r {
             Reject::TooShort => "shorter than 10 s",
-            Reject::TooQuiet => "too quiet (below -45 dBFS)",
+            Reject::TooQuiet => "too quiet (below -45 dBFS): check the microphone and its level",
             Reject::Clipped => "clipped: lower the input level",
         })
         .collect();
     if !rejects.is_empty() {
         let why = rejects.join("; ");
-        if let Some((name, lang)) = existing {
-            let lang = code(lang);
-            bail!(Fail(
-                REJECTED,
-                format!(
-                    "sample rejected: {why}; the old sample is kept. To force-keep a rejected \
-                     one, run `magic voice rm {name} --lang {lang}` first"
-                )
-            ));
-        }
-        if !force {
-            bail!(Fail(
-                REJECTED,
-                format!("sample rejected: {why} (--force keeps it)")
-            ));
+        let advice = match existing {
+            Some(_) if recording => "; the old sample is kept, record again".into(),
+            Some((name, lang)) => format!(
+                "; the old sample is kept. To force-keep a rejected one, run \
+                 `magic voice rm {name} --lang {}` first",
+                code(lang)
+            ),
+            None if force => String::new(),
+            None if recording => "; record again (--force keeps any recording)".into(),
+            None => " (--force keeps it)".into(),
+        };
+        if !advice.is_empty() {
+            bail!(Fail(REJECTED, format!("sample rejected: {why}{advice}")));
         }
         eprintln!("warning: {why} (kept: --force)");
     }
@@ -533,6 +562,22 @@ fn show_config(paths: &Paths, init: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mac_records_with_ffmpeg() {
+        let pick = |os: &str, pref, bins: &[&str]| {
+            recorder_on(os, pref, &|b| bins.contains(&b), Path::new("/x/raw.wav"))
+        };
+        let argv = pick("macos", RecorderPref::Auto, &["ffmpeg"]).unwrap();
+        assert_eq!(
+            argv.join(" "),
+            "ffmpeg -nostdin -loglevel error -f avfoundation -i :default -ac 1 -ar 44100 /x/raw.wav"
+        );
+        let argv = pick("macos", RecorderPref::Auto, &["ffmpeg", "parecord"]).unwrap();
+        assert_eq!(argv[0], "parecord");
+        assert!(pick("macos", RecorderPref::PwRecord, &["ffmpeg"]).is_err());
+        assert!(pick("linux", RecorderPref::Auto, &["ffmpeg"]).is_err());
+    }
 
     #[test]
     fn reading_texts_take_about_35_s() {

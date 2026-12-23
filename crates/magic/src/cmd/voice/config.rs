@@ -3,12 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RecorderPref {
-    Auto,
-    Parecord,
-    PwRecord,
-}
+pub use crate::cmd::transcribe::config::RecorderPref;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -141,7 +136,7 @@ paragraph_pause = 0.7
 # CPU threads (default: the machine's).
 # threads = 4
 
-# Recorder: auto (parecord, else pw-record), parecord or pw-record.
+# Recorder: auto (parecord, else pw-record, on a Mac else ffmpeg), parecord or pw-record.
 recorder = "auto"
 "##;
 

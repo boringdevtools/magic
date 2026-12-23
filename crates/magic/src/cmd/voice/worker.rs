@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -170,19 +171,38 @@ impl Worker {
 
     /// The error for a worker that closed its pipes, with what it said last.
     fn stopped(&mut self) -> anyhow::Error {
-        let status = {
-            let mut child = lock(&self.child);
-            let _ = child.kill();
-            match child.wait() {
-                Ok(s) => s.to_string(),
-                Err(e) => e.to_string(),
+        let mut child = lock(&self.child);
+        // Its own end first: a kill would hide why it stopped.
+        for _ in 0..20 {
+            if !matches!(child.try_wait(), Ok(None)) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let mut hint = "";
+        let status = match child.try_wait() {
+            Ok(Some(s)) => {
+                if s.signal() == Some(9) {
+                    hint = "\nProbably not enough memory: it needs up to 7 GB.";
+                }
+                s.to_string()
+            }
+            _ => {
+                let _ = child.kill();
+                child
+                    .wait()
+                    .map_or_else(|e| e.to_string(), |s| s.to_string())
             }
         };
+        drop(child);
         // A process it started may keep stderr open: do not wait for that one.
         let _ = self.drained.recv_timeout(Duration::from_secs(1));
         let tail = self.tail.lock().unwrap_or_else(PoisonError::into_inner);
         let lines: Vec<&str> = tail.iter().map(String::as_str).collect();
-        anyhow!("the voice worker stopped ({status}):\n{}", lines.join("\n"))
+        anyhow!(
+            "the voice worker stopped ({status}):\n{}{hint}",
+            lines.join("\n")
+        )
     }
 }
 

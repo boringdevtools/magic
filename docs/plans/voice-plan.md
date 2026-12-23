@@ -183,6 +183,11 @@ Later, only if wanted: palette mode, subtitles from chunk times, llama.cpp runti
 ## Deviations
 
 - `add --force` does not keep a rejected sample when that language already has one: the old sample stays (exit 4). Run `magic voice rm <name> --lang <lang>` first to force-keep a rejected one.
+- A chunk has at least 50 characters: a heading joins the text after it (so there is no paragraph pause between them), a short rest joins the text before it, and a chunk can then exceed 220. A whole text below 50 characters prints a warning. Reason: see "Review run".
+- `add` from the microphone shows the advice and the text before it asks `Start the recording?`, and checks ffmpeg and the recorder first. On a Mac without parecord or pw-record, ffmpeg records (`avfoundation`).
+- `-o` accepts only `.wav`; a text argument that is the name of a file is an error that names `-f`. If the language is not clear, a note says which one is used.
+- Emoji and `http(s)://` are removed (the model reads "Emoji Konfettibombe" and "h t t p s doppelpunkt"). In `.md` files, list items end with a period, `1.` becomes `1:` (else "erste"), table rows become sentences, and HTML comments and rules are dropped.
+- The second take of a chunk with an odd pace is kept only if its pace is closer to normal speech.
 
 ## Real run (2026-12-23, built binary, temporary HOME)
 
@@ -209,6 +214,21 @@ The measurements above and in the table were made at 3.0. These likeness numbers
 Found by this run and fixed: the early end of takes (above); the silence trim cut a soft last syllable of a quiet take, so a chunk is now levelled before it is trimmed.
 
 Whisper repeats or skips a sentence now and then on the joined file (with `condition_on_previous_text` on); the audio itself was checked for those places.
+
+## Review run (2026-12-23, real model, guidance 3.0)
+
+Raw length in seconds of the same short text with seeds 1, 2, 3 (one LibriSpeech and one MLS speaker). Above about 1 s per 12 characters the model added invented words.
+
+| Characters | German           | English        |
+| ---------- | ---------------- | -------------- |
+| 12-14      | 13.3, 10.9, 12.2 | 6.5, 3.3, 10.9 |
+| 20-22      | 7.6, 11.4, 13.8  | 6.9, 1.7, 5.8  |
+| 27-29      | 10.0, 8.1, 6.9   | 6.5, 5.4, 3.1  |
+| 31-35      | 9.4, 9.9, 9.7    | 7.8, 3.4, 2.7  |
+| 41-46      | 4.3, 4.3, 4.4    | 3.7, 2.6, 2.9  |
+| 54-57      | 6.7, 4.8, 5.2    | 3.8, 3.9, 3.6  |
+
+The one-word chunk "Einleitung." took 7-14 s with guidance 2.0 and 3.0, with and without the `_sample_row` patch, and 4-7 s without guidance: it is the model, not the worker. After the 50-character rule, whisper found the headings, dates, amounts and lists of a German and an English test script; very short sentences in a row (`No cloud. Fully local.`) still got a stray word in about 1 of 4 takes, which the pace check does not see: listen, then `--redo`.
 
 ## Risks and unverified points
 
