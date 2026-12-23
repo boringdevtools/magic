@@ -71,6 +71,9 @@ enum Cmd {
     /// cg   git changes TUI: files, diff, discard, commit + push, sync
     #[command(disable_help_flag = true, visible_alias = "cg")]
     Changes(Raw),
+    /// drop receive files from an iPhone over HTTPS
+    #[command(disable_help_flag = true)]
+    Drop(Raw),
     /// update magic to the latest release
     #[command(disable_help_flag = true)]
     Update(Raw),
@@ -158,6 +161,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Shot(r) => cmd::shot::run(r.args),
         Cmd::Transcribe(r) => cmd::transcribe::run(r.args),
         Cmd::Changes(r) => cmd::changes::run(r.args),
+        Cmd::Drop(r) => cmd::drop::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),
         Cmd::Init { shell } => cmd::init::run(vec![shell]),
