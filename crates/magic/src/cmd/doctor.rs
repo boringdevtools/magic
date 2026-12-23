@@ -432,6 +432,131 @@ pub fn transcribe_lines(
     v
 }
 
+/// What the `drop` checks read. The drop key is never read.
+pub struct DropFacts {
+    /// Any state file of `magic drop setup` exists.
+    pub set_up: bool,
+    /// The CA and the key hash exist too (`drop run` needs both).
+    pub complete: bool,
+    /// The certificate's notAfter in Unix seconds; `None` = unreadable.
+    pub expires: Option<u64>,
+    pub now: u64,
+    pub port: u16,
+    /// Whether avahi-daemon runs; `None` where `.local` needs no daemon (macOS).
+    pub avahi: Option<bool>,
+    pub firewalld: bool,
+    pub ufw: bool,
+    pub qrencode: bool,
+}
+
+/// Rows (status, message, fix) for the `drop` checks.
+pub fn drop_lines(f: &DropFacts, pm: Pm) -> Vec<(Status, String, String)> {
+    let ok = |msg: String| (Status::Ok, msg, String::new());
+    let warn = |msg: String, fix: String| (Status::Warn, msg, fix);
+    if !f.set_up {
+        return vec![ok("not set up (to receive files: magic drop setup)".into())];
+    }
+    // `setup` replaces a certificate that does not verify, and keeps the key.
+    let redo =
+        "magic drop setup (with the same --host options), then install the new CA on the phone";
+    let mut v = Vec::new();
+    v.push(match f.expires.map(|end| end.saturating_sub(f.now)) {
+        None => warn("certificate unreadable".into(), redo.into()),
+        Some(0) => warn("certificate expired".into(), redo.into()),
+        Some(left) if left < 30 * 86_400 => warn(
+            format!("certificate expires in {} days", left / 86_400),
+            "magic drop setup --force (with the same --host options): new CA to install on the phone, and a new key".into(),
+        ),
+        Some(left) => ok(format!("certificate expires in {} days", left / 86_400)),
+    });
+    if !f.complete {
+        v.push(warn("setup incomplete".into(), "magic drop setup".into()));
+    }
+    match f.avahi {
+        Some(true) => v.push(ok("avahi-daemon running (.local name)".into())),
+        Some(false) => {
+            let pkgs = ["avahi", "avahi-daemon", "avahi", ""];
+            v.push(warn(
+                "avahi-daemon not running, the phone cannot find the .local name".into(),
+                format!(
+                    "sudo systemctl enable --now avahi-daemon (not installed: {})",
+                    pkg_fix(pm, pkgs, "avahi-daemon")
+                ),
+            ));
+        }
+        None => {}
+    }
+    let port = f.port;
+    if f.firewalld {
+        v.push(ok(format!(
+            "firewalld is active; if the phone cannot connect: sudo firewall-cmd --add-port={port}/tcp --permanent && sudo firewall-cmd --reload"
+        )));
+    }
+    if f.ufw {
+        v.push(ok(format!(
+            "ufw is active; if the phone cannot connect: sudo ufw allow {port}/tcp"
+        )));
+    }
+    v.push(if f.qrencode {
+        ok("qrencode (QR code in setup)".into())
+    } else {
+        warn(
+            "qrencode not found (optional: QR code in setup)".into(),
+            pkg_fix(pm, ["qrencode"; 4], "qrencode"),
+        )
+    });
+    v
+}
+
+/// `ENABLED=yes` in `/etc/ufw/ufw.conf` (the unit is active even when ufw is off).
+fn ufw_enabled(conf: &str) -> bool {
+    conf.lines().any(|l| l.trim() == "ENABLED=yes")
+}
+
+/// `None` without an absolute `HOME`.
+fn drop_facts(have: &dyn Fn(&str) -> bool) -> Option<DropFacts> {
+    use super::drop::{config, tls};
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())?;
+    // The same fallbacks as `cmd/drop.rs`: relative XDG values are ignored.
+    let xdg = |var: &str, fallback: &str| {
+        std::env::var_os(var)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| home.join(fallback))
+    };
+    let paths = config::Paths {
+        state: xdg("XDG_STATE_HOME", ".local/state").join("magic/drop"),
+    };
+    let toml = xdg("XDG_CONFIG_HOME", ".config").join("magic/drop.toml");
+    let port = config::parse(&std::fs::read_to_string(toml).unwrap_or_default())
+        .0
+        .port;
+    let set_up = [paths.ca(), paths.cert(), paths.auth()]
+        .iter()
+        .any(|p| p.exists());
+    // Nothing to probe before `setup`.
+    let linux = set_up && cfg!(target_os = "linux");
+    let active = |unit: &str| {
+        linux && have("systemctl") && probe("systemctl", &["is-active", unit]).is_some()
+    };
+    Some(DropFacts {
+        set_up,
+        complete: paths.ca().is_file() && paths.auth().is_file(),
+        expires: tls::expires(&paths).ok(),
+        now: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs()),
+        port,
+        // The pid file covers systems without systemd.
+        avahi: linux.then(|| active("avahi-daemon") || Path::new("/run/avahi-daemon/pid").exists()),
+        firewalld: active("firewalld"),
+        ufw: linux && std::fs::read_to_string("/etc/ufw/ufw.conf").is_ok_and(|t| ufw_enabled(&t)),
+        qrencode: have("qrencode"),
+    })
+}
+
 /// Lines (status, message, fix) for the `share --control` checks on Hyprland/sway.
 pub fn share_control_lines(
     wm: Wm,
@@ -1049,6 +1174,22 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    {
+        let have = |b: &str| which(b).is_some();
+        if let Some(f) = drop_facts(&have) {
+            o.head("drop (files from an iPhone)");
+            for (st, msg, fix) in drop_lines(&f, pm) {
+                match st {
+                    Status::Ok => o.ok(&msg),
+                    Status::Warn => {
+                        o.optional_missing += 1;
+                        o.warn(&msg, &fix);
+                    }
+                }
+            }
+        }
+    }
+
     if cfg!(target_os = "linux")
         && let Some(f) = super::transcribe::facts()
     {
@@ -1485,6 +1626,114 @@ mod tests {
         assert!(l[0].1.contains("/w/whisper-cli"));
         assert!(l[2].2.contains("sudo dnf install pulseaudio-utils"));
         assert!(l[3].2.contains("wl-clipboard"));
+    }
+
+    fn facts() -> DropFacts {
+        DropFacts {
+            set_up: true,
+            complete: true,
+            expires: Some(1000 + 800 * 86_400),
+            now: 1000,
+            port: 53318,
+            avahi: Some(true),
+            firewalld: false,
+            ufw: false,
+            qrencode: true,
+        }
+    }
+
+    #[test]
+    fn drop_not_set_up_is_one_line_without_warnings() {
+        let f = DropFacts {
+            set_up: false,
+            complete: false,
+            expires: None,
+            avahi: Some(false),
+            firewalld: true,
+            qrencode: false,
+            ..facts()
+        };
+        let l = drop_lines(&f, Pm::Dnf);
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].0, Status::Ok);
+        assert!(l[0].1.contains("magic drop setup"));
+    }
+
+    #[test]
+    fn drop_all_good() {
+        let l = drop_lines(&facts(), Pm::Dnf);
+        assert!(l.iter().all(|r| r.0 == Status::Ok), "{l:?}");
+        assert!(l[0].1.contains("800 days"));
+        // macOS: no avahi row.
+        let mac = DropFacts {
+            avahi: None,
+            ..facts()
+        };
+        assert_eq!(drop_lines(&mac, Pm::Brew).len(), l.len() - 1);
+    }
+
+    #[test]
+    fn drop_certificate_rows() {
+        let row = |expires| {
+            let f = DropFacts { expires, ..facts() };
+            drop_lines(&f, Pm::Dnf).remove(0)
+        };
+        assert_eq!(row(Some(1000 + 30 * 86_400)).0, Status::Ok);
+        // Still valid, so plain `setup` would keep it.
+        let soon = row(Some(1000 + 29 * 86_400));
+        assert_eq!(soon.0, Status::Warn);
+        assert!(soon.1.contains("29 days"));
+        assert!(soon.2.contains("magic drop setup --force"));
+        // `setup` replaces these by itself and keeps the key.
+        for (r, word) in [(row(Some(1000)), "expired"), (row(None), "unreadable")] {
+            assert_eq!(r.0, Status::Warn);
+            assert!(r.1.contains(word), "{r:?}");
+            assert!(r.2.contains("magic drop setup") && !r.2.contains("--force"));
+        }
+        let f = DropFacts {
+            complete: false,
+            ..facts()
+        };
+        let l = drop_lines(&f, Pm::Dnf);
+        assert!(
+            l.iter()
+                .any(|r| r.0 == Status::Warn && r.1.contains("incomplete"))
+        );
+    }
+
+    #[test]
+    fn drop_avahi_firewall_qrencode() {
+        let f = DropFacts {
+            avahi: Some(false),
+            firewalld: true,
+            ufw: true,
+            port: 9000,
+            qrencode: false,
+            ..facts()
+        };
+        let l = drop_lines(&f, Pm::Apt);
+        let find = |w: &str| l.iter().find(|r| r.1.contains(w)).unwrap();
+        let avahi = find("avahi");
+        assert_eq!(avahi.0, Status::Warn);
+        assert!(avahi.2.contains("sudo systemctl enable --now avahi-daemon"));
+        assert!(avahi.2.contains("sudo apt install avahi-daemon"));
+        // Hints: whether the port is open cannot be read without root.
+        let fw = find("firewalld");
+        assert_eq!(fw.0, Status::Ok);
+        assert!(fw.1.contains(
+            "sudo firewall-cmd --add-port=9000/tcp --permanent && sudo firewall-cmd --reload"
+        ));
+        assert!(find("ufw is").1.contains("sudo ufw allow 9000/tcp"));
+        let qr = find("qrencode");
+        assert_eq!(qr.0, Status::Warn);
+        assert!(qr.2.contains("sudo apt install qrencode"));
+    }
+
+    #[test]
+    fn ufw_enabled_flag() {
+        assert!(ufw_enabled("# c\nENABLED=yes\nLOGLEVEL=low\n"));
+        assert!(!ufw_enabled("ENABLED=no\n"));
+        assert!(!ufw_enabled(""));
     }
 
     #[test]
