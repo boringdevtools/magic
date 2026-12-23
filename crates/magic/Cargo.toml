@@ -36,6 +36,10 @@ sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 toml = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
 palette-core = { path = "../palette-core" }
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem", "zeroize"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+httparse = "1"
+rustls-pki-types = "1"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal", "fs", "resource", "process", "user"] }
