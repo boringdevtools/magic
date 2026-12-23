@@ -186,7 +186,7 @@ Later, only if wanted: palette mode, subtitles from chunk times, llama.cpp runti
 
 - No listening test yet; accent, naturalness at guidance 3.0, intonation and pronunciation of names are unknown. Only en and de were measured, with audiobook readers.
 - Not run: macOS, ARM, GPU, real microphone, AMD CPUs, guidance 3.0 on long text or with a 30 s sample, scripts longer than 77 s of audio.
-- `trust_remote_code` runs Python from the model repository. The revision is pinned, and a search of its two Python files found no network, process or `eval` use; review them fully in task 4. Transformers has a native port that is not in a PyPI release yet (checked 5.27.1); switch when it is.
+- `trust_remote_code` runs Python from the model repository. The revision is pinned, and a search of its two Python files found no network, process or `eval` use. Both files (configuration_zonos3.py, modeling_zonos3.py, 1760 lines) were read completely at e39d30df: imports are torch, transformers, stdlib, safetensors and optional zyphra_textnorm; no network, process, eval or environment access; files are read only through from_pretrained/cached_file of the model repo. Transformers has a native port that is not in a PyPI release yet (checked 5.27.1); switch when it is.
 - The model is six weeks old. Pinning protects against changes, not against a deleted repository; `setup` keeps the download.
 - Memory peak of 6.5 GB in float32: on machines with less than 8 GB `setup` warns.
 - The spike ran torch 2.9.1 from the CPU index; security updates need new requirements files and a worker hash change, which also empties the cache.

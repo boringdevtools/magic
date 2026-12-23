@@ -1,14 +1,16 @@
 //! `magic voice` (`vo`): speech in your own voice. See `docs/plans/voice-plan.md`.
 
-// `say` and `setup` (voice plan tasks 4 and 5) use the rest.
+// `say` (voice plan task 5) uses the rest.
 #![allow(dead_code)]
 
 pub mod audio;
 pub mod cache;
 pub mod config;
 mod record;
+pub mod setup;
 pub mod store;
 pub mod text;
+pub mod worker;
 
 use std::fmt;
 use std::fs;
@@ -80,6 +82,15 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Sub {
+    /// Install the Python environment and the model (needs uv)
+    Setup {
+        /// Install again even when up to date
+        #[arg(long)]
+        force: bool,
+        /// Do not ask for confirmation
+        #[arg(short, long)]
+        yes: bool,
+    },
     /// Record a voice sample, or import one from an audio file
     Add {
         /// [a-z0-9_-], up to 32
@@ -149,6 +160,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
     };
     let paths = Paths::from_env()?;
     let done = match cli.cmd {
+        Sub::Setup { force, yes } => setup::run(&paths, force, yes),
         Sub::Add {
             name,
             audio,

@@ -475,3 +475,142 @@ fn config_init_never_overwrites_and_alias_works() {
     ok(&o);
     assert_eq!(out(&o), "[]\n");
 }
+
+const REVISION: &str = "e39d30df560125d9c434acd5cb0e83e4c2d64e0d";
+
+/// Fake `uv`: `venv` makes a `bin/python` that logs and "downloads" the model; `pip sync`
+/// fails while `fail-sync` exists.
+fn fake_uv(w: &W) {
+    let at = |n: &str| w.p(n).display().to_string();
+    w.file(
+        "python",
+        format!(
+            "#!/bin/sh\necho \"$@\" >> {}\n\
+             echo \"$HF_HOME $HF_HUB_CACHE $HF_HUB_DISABLE_TELEMETRY ${{HF_HUB_OFFLINE-unset}}\" >> {}\n\
+             [ -f {} ] && exit 1\n\
+             for rev; do :; done\n\
+             d=\"$HF_HUB_CACHE/models--Zyphra--ZONOS3-Mini-hf/snapshots/$rev\"\n\
+             mkdir -p \"$d\" && echo '{{}}' > \"$d/config.json\"\n",
+            at("py.log"),
+            at("env.log"),
+            at("fail-download"),
+        )
+        .as_bytes(),
+    );
+    script(
+        &w.p("bin/uv"),
+        &format!(
+            "echo \"$@\" >> {}\n\
+             for last; do :; done\n\
+             if [ \"$1\" = venv ]; then mkdir -p \"$last/bin\" && cp {} \"$last/bin/python\" && chmod 755 \"$last/bin/python\"\n\
+             elif [ -f {} ]; then echo 'hash mismatch' >&2; exit 1; fi",
+            at("uv.log"),
+            at("python"),
+            at("fail-sync"),
+        ),
+    );
+}
+
+#[test]
+fn setup_runs_uv_with_exact_arguments() {
+    let w = W::new();
+    fake_uv(&w);
+    let o = w
+        .cmd(&["setup", "--yes"])
+        .env("HF_HUB_OFFLINE", "1")
+        .output()
+        .unwrap();
+    ok(&o);
+    let data = w.p("data/magic/voice").display().to_string();
+    assert_eq!(
+        w.read("uv.log"),
+        format!(
+            "venv --python 3.12 --relocatable {data}/venv.new\n\
+             pip sync --python {data}/venv.new/bin/python --torch-backend cpu \
+             --require-hashes {data}/venv.new/requirements.txt\n"
+        )
+    );
+    let download = w.read("py.log");
+    assert!(download.starts_with("-I -c "), "{download}");
+    assert!(download.contains(&format!("Zyphra/ZONOS3-Mini-hf {REVISION}")));
+    assert_eq!(
+        w.read("env.log"),
+        format!("{data}/hf {data}/hf/hub 1 unset\n")
+    );
+    let state: serde_json::Value =
+        serde_json::from_str(&w.read("data/magic/voice/setup.json")).unwrap();
+    assert_eq!(state["revision"], REVISION);
+    assert_eq!(state["worker"].as_str().unwrap().len(), 64);
+    let venv = w.p("data/magic/voice/venv");
+    assert!(
+        fs::read_to_string(venv.join("worker.py"))
+            .unwrap()
+            .contains("trust_remote_code")
+    );
+    assert!(
+        fs::read_to_string(venv.join("requirements.txt"))
+            .unwrap()
+            .contains("--hash=sha256:")
+    );
+    assert!(!w.p("data/magic/voice/venv.new").exists());
+    assert_eq!(mode(&w.p("data/magic/voice")), 0o700);
+    assert_eq!(mode(&w.p("data/magic/voice/setup.json")), 0o600);
+
+    // Up to date: nothing runs again without --force.
+    let o = w.run(&["setup", "--yes"]);
+    ok(&o);
+    assert!(err(&o).contains("--force"), "{}", err(&o));
+    assert_eq!(w.read("uv.log").lines().count(), 2);
+    ok(&w.run(&["setup", "--yes", "--force"]));
+    assert_eq!(w.read("uv.log").lines().count(), 4);
+    assert!(venv.join("worker.py").exists());
+    assert!(!w.p("data/magic/voice/venv.old").exists());
+}
+
+#[test]
+fn setup_asks_with_sizes() {
+    let w = W::new();
+    fake_uv(&w);
+    let o = w.run(&["setup"]);
+    assert_eq!(code(&o), 2, "{}", err(&o));
+    assert!(
+        err(&o).contains("1 GB") && err(&o).contains("2.4 GB"),
+        "{}",
+        err(&o)
+    );
+    assert_eq!(w.read("uv.log"), "");
+}
+
+#[test]
+fn failed_setup_keeps_the_old_environment() {
+    let w = W::new();
+    fake_uv(&w);
+    ok(&w.run(&["setup", "--yes"]));
+    let marker = w.file("data/magic/voice/venv/marker", b"old");
+    let state = w.read("data/magic/voice/setup.json");
+    for fail in ["fail-sync", "fail-download"] {
+        let flag = w.file(fail, b"");
+        let o = w.run(&["setup", "--yes", "--force"]);
+        assert_eq!(code(&o), 1, "{}", err(&o));
+        assert!(marker.exists(), "{fail}");
+        assert_eq!(w.read("data/magic/voice/setup.json"), state);
+        assert!(!w.p("data/magic/voice/venv.new").exists(), "{fail}");
+        fs::remove_file(flag).unwrap();
+    }
+}
+
+#[test]
+fn setup_without_uv_says_how_to_install_it() {
+    let w = W::new();
+    let o = w
+        .cmd(&["setup", "--yes"])
+        .env("PATH", w.p("empty"))
+        .output()
+        .unwrap();
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(
+        err(&o).contains("https://docs.astral.sh/uv/"),
+        "{}",
+        err(&o)
+    );
+}
