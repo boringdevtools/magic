@@ -1,14 +1,17 @@
 //! `magic drop`: receive files from an iPhone (iOS Shortcut) over HTTPS.
 //! Design and decisions (D1..): `docs/plans/drop-plan.md`.
-#![allow(dead_code)] // removed when the lanes are merged
 
 pub mod config;
+mod http;
+mod multipart;
 pub mod server;
 mod setup;
+mod store;
+mod throttle;
 pub mod tls;
 mod unit;
 
-use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
+use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -22,7 +25,7 @@ const USAGE: &str = "usage: magic drop [command]
 
   run                 receive files (the default)
   setup               create certificate and key, print the iPhone steps
-                      [--host NAME|IP]...  more names for the certificate
+                      [--host NAME|IPv4]...  more names for the certificate
                       [--force]            new certificate and key
   key                 new key; the old one stops working at once
   install [--force]   systemd user unit magic-drop.service; --force overwrites it
@@ -116,14 +119,9 @@ impl Env {
     }
 }
 
-/// `[::]` (dual stack), else `0.0.0.0`.
+/// IPv4 only: a phone with a public IPv6 address would fail the peer check (D9) after the
+/// connect, too late to try IPv4. A refused IPv6 connect makes it fall back at once.
 fn listen(port: u16) -> Result<TcpListener> {
-    // std cannot clear IPV6_V6ONLY, so the system default decides.
-    let v6_only =
-        std::fs::read_to_string("/proc/sys/net/ipv6/bindv6only").is_ok_and(|s| s.trim() == "1");
-    if !v6_only && let Ok(listener) = TcpListener::bind((Ipv6Addr::UNSPECIFIED, port)) {
-        return Ok(listener);
-    }
     TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))
         .with_context(|| format!("cannot listen on port {port}"))
 }

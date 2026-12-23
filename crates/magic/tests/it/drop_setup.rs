@@ -1,16 +1,20 @@
 //! `magic drop setup|key|run|status|config` against a fake HOME, systemctl and qrencode.
 
 use std::fs;
-use std::io::{Cursor, Write};
-use std::net::TcpListener;
+use std::io::{Cursor, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::Arc;
+use std::thread::sleep;
+use std::time::{Duration, Instant};
 
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use rustls::{ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection};
+use rustls::{
+    ClientConfig, ClientConnection, RootCertStore, ServerConfig, ServerConnection, StreamOwned,
+};
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
@@ -68,17 +72,20 @@ impl W {
     }
 
     fn magic(&self, args: &[&str]) -> Output {
-        Command::new(env!("CARGO_BIN_EXE_magic"))
-            .arg("drop")
+        self.command(args).output().unwrap()
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_magic"));
+        c.arg("drop")
             .args(args)
             .env_clear()
             .env("HOME", self.p("home"))
             .env("XDG_CONFIG_HOME", self.p("config"))
             .env("XDG_STATE_HOME", self.p("state"))
             .env("PATH", self.p("bin"))
-            .env("USER", "tester")
-            .output()
-            .unwrap()
+            .env("USER", "tester");
+        c
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -287,13 +294,10 @@ fn a_missing_or_foreign_private_key_is_not_healthy() {
     }
 }
 
-/// The receiver is lane A: only the steps before `serve` are checked.
 #[test]
 fn run_creates_the_dir_and_reports_a_taken_port() {
     let w = W::new();
-    let taken = TcpListener::bind("[::]:0")
-        .or_else(|_| TcpListener::bind("0.0.0.0:0"))
-        .unwrap();
+    let taken = TcpListener::bind("0.0.0.0:0").unwrap();
     let port = taken.local_addr().unwrap().port();
     w.config(&format!("port = {port}\ndir = \"~/in/sub\"\n"));
     w.ok(&["setup"]);
@@ -305,6 +309,91 @@ fn run_creates_the_dir_and_reports_a_taken_port() {
         err(&o)
     );
     assert!(w.p("home/in/sub").is_dir());
+}
+
+/// Kills the receiver when a test ends or panics.
+struct Running(Child);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// One request to the receiver as the phone sends it: trust only `ca.der`, check the name.
+fn send(w: &W, host: &str, port: u16, request: &str) -> String {
+    let mut roots = RootCertStore::empty();
+    roots
+        .add(CertificateDer::from(fs::read(w.state("ca.der")).unwrap()))
+        .unwrap();
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let start = Instant::now();
+    let tcp = loop {
+        match TcpStream::connect(("127.0.0.1", port)) {
+            Ok(tcp) => break tcp,
+            Err(e) if start.elapsed().as_secs() > 10 => panic!("no receiver: {e}"),
+            Err(_) => sleep(Duration::from_millis(20)),
+        }
+    };
+    tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    let name = ServerName::try_from(host.to_string()).unwrap();
+    let conn = ClientConnection::new(Arc::new(config), name).unwrap();
+    let mut tls = StreamOwned::new(conn, tcp);
+    tls.write_all(request.as_bytes()).unwrap();
+    let mut answer = Vec::new();
+    let _ = tls.read_to_end(&mut answer);
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
+fn upload(host: &str, key: &str) -> String {
+    let body = "--B\r\nContent-Disposition: form-data; name=\"file\"; filename=\"IMG_1.txt\"\r\n\r\nhello\r\n--B--\r\n";
+    format!(
+        "POST /drop HTTP/1.1\r\nHost: {host}\r\nX-Drop-Key: {key}\r\nContent-Type: multipart/form-data; boundary=B\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// The way of a real phone: `setup`, `run`, upload, wrong key, new key.
+#[test]
+fn setup_run_upload_end_to_end() {
+    let w = W::new();
+    let free = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    w.config(&format!("port = {port}\ndir = \"~/in\"\nnotify = false\n"));
+    let guide = w.ok(&["setup"]);
+    let (host, _) = ca_url(&guide);
+    let key = key_in(&guide);
+
+    // Left by a killed run.
+    let dir = w.p("home/in");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(dir.join(".magic-drop-0.part"), b"x").unwrap();
+
+    let mut run = w.command(&["run"]);
+    let _running = Running(run.stderr(Stdio::null()).spawn().unwrap());
+
+    let post = |key: &str| send(&w, &host, port, &upload(&host, key));
+    assert!(post(&key).starts_with("HTTP/1.1 200"));
+    assert!(post("wrong").starts_with("HTTP/1.1 401"));
+    let new = key_in(&w.ok(&["key"]));
+    assert!(post(&key).starts_with("HTTP/1.1 401"));
+    assert!(post(&new).contains("IMG_1-2.txt"));
+
+    let mut files: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    files.sort();
+    assert_eq!(files, ["IMG_1-2.txt", "IMG_1.txt"]);
+    assert_eq!(fs::read(dir.join("IMG_1.txt")).unwrap(), b"hello");
+    assert_eq!(mode(&dir.join("IMG_1.txt")), 0o600);
 }
 
 /// In-memory handshake; the client trusts only `ca.der` and asks for `name`.

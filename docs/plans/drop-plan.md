@@ -26,9 +26,9 @@ Limit to state in the docs: phone and Linux see the plaintext; at rest only disk
 - D6 Key: 128 random bits, base32 lowercase, only the hash is stored; sent as header `X-Drop-Key`; compared in constant time; `auth` is read per request, so rotation needs no restart.
 - D7 Routes: `GET /ca.crt` (no key; public; `application/x-x509-ca-cert`; opened once in Safari past the warning, then the SHA-256 fingerprint is compared by eye), `POST /drop` (key; `multipart/form-data`, any field name, one or more files). Anything else 404. No version banner.
 - D8 Order: headers (≤ 16 KiB, ≤ 64 headers, 10 s in total incl. handshake) -> peer check -> throttle -> key -> body. No body byte is read before the key is right. Both `Content-Length` and `chunked`; both at once, or two lengths = 400. `Expect: 100-continue` answered after the key.
-- D9 Peers: loopback, RFC 1918, link-local, ULA, 100.64/10 (Tailscale), v4-mapped forms of these; others are closed without an answer.
-- D10 Limits: 32 connections, 4 uploads (then 503 + `Retry-After`), 30 s idle read, `max_mb` per request (413), 256 MiB kept free on the disk (507), ≤ 100 files per request. Wrong key: per IP, from the 5th failure 429, 1 s doubling to 5 min, table ≤ 1024 IPs; a right key resets it.
-- D11 Files: stream to `.magic-drop-<random>.part` in the target dir (0600, `create_new`), complete only when the part's closing boundary arrived and the request ended well; fsync, publish with no-replace (`renameat2 NOREPLACE`, else `link` + `unlink`), then fsync the dir. A request is all or nothing: publish after the final boundary; on any error every part is removed. Stale `.part` files older than 1 day go at start.
+- D9 Peers: loopback, RFC 1918, link-local, ULA, 100.64/10 (Tailscale), v4-mapped forms of these; listener IPv4 only (a phone with a public IPv6 address would connect, be refused and not fall back), so `--host` takes no IPv6; others are closed without an answer.
+- D10 Limits: 32 connections (8 per address), 4 uploads (then 503 + `Retry-After`), 30 s idle read, `max_mb` per request (413), 256 MiB kept free on the disk (507), ≤ 100 files per request. Wrong key: per IP, from the 5th failure 429, 1 s doubling to 5 min, table ≤ 1024 IPs; a right key resets it.
+- D11 Files: stream to `.magic-drop-<random>.part` in the target dir (0600, `create_new`), complete only when the part's closing boundary arrived and the request ended well; fsync, publish with no-replace (`renameat2 NOREPLACE`, else `link` + `unlink`), then fsync the dir. A request is all or nothing: publish after the final boundary; on any error every part is removed. Left `.part` files go at every start.
 - D12 Names: last component after `/` and `\`; drop control and bidi-override characters; trim dots/spaces at both ends (no dotfiles); ≤ 200 bytes on a char boundary keeping the extension; empty = `drop-<unix secs>`; taken = `name-2.ext`. `filename*=UTF-8''` wins over `filename`.
 - D13 Answer: JSON `{"saved":["a.jpg"]}` / `{"error":"…"}`; no paths. Log to stderr: time-less line with peer IP, count, bytes; file names escaped; never the key. Notification "N files from iPhone" (names escaped for markup).
 - D14 Unit `magic-drop.service`: `Restart=on-failure`, `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome=read-only`, `ReadWritePaths=<drop dir> <state dir>`, `PrivateTmp`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`, `UMask=0077`.
@@ -48,20 +48,20 @@ Contracts are in `src/cmd/drop.rs` and `src/cmd/drop/`. A lane edits only its fi
 
 ### Lane A: receiver (`drop/{http,multipart,store,throttle,server}.rs`, `tests/it/drop_server.rs`)
 
-- [ ] A1 `store.rs`: `clean_name(&str, now: u64) -> String` (D12); `Batch::new(dir)`, `Batch::file(&mut self, name) -> Result<&mut File>`, `Batch::publish(self) -> Result<Vec<String>>`, `Drop` removes parts (D11); `sweep(dir)`; `free_bytes(dir)`.
-- [ ] A2 `multipart.rs`: streaming parser over `impl Read`, memory ≤ 64 KiB, D11/D12 names; property-style test: every split position of a body gives the same bytes.
-- [ ] A3 `http.rs`: head parsing with `httparse`, body reader (length, chunked, limit), D8 rejections.
-- [ ] A4 `throttle.rs`: pure, clock passed in (D10); `peer_ok(IpAddr) -> bool` (D9).
-- [ ] A5 `server.rs`: `serve(listener, tls, ctx)`; threads, limits, deadlines, answers. Integration tests over real TLS with a test certificate: every Review focus line, wrong key reads no body, plain HTTP gets nothing, key rotation while running, 413/429/503/507.
+- [x] A1 `store.rs`: `clean_name(&str, now: u64) -> String` (D12); `Batch::new(dir)`, `Batch::file(&mut self, name) -> Result<&mut File>`, `Batch::publish(self) -> Result<Vec<String>>`, `Drop` removes parts (D11); `sweep(dir)`; `free_bytes(dir)`.
+- [x] A2 `multipart.rs`: streaming parser over `impl Read`, memory ≤ 64 KiB, D11/D12 names; property-style test: every split position of a body gives the same bytes.
+- [x] A3 `http.rs`: head parsing with `httparse`, body reader (length, chunked, limit), D8 rejections.
+- [x] A4 `throttle.rs`: pure, clock passed in (D10); `peer_ok(IpAddr) -> bool` (D9).
+- [x] A5 `server.rs`: `serve(listener, tls, ctx)`; threads, limits, deadlines, answers. Integration tests over real TLS with a test certificate: every Review focus line, wrong key reads no body, plain HTTP gets nothing, key rotation while running, 413/429/503/507.
 
 ### Lane B: setup (`drop/{tls,setup,unit}.rs`, `drop.rs`, `doctor.rs`, `main.rs`, docs, `tests/it/drop_setup.rs`)
 
-- [ ] B1 `tls.rs`: `create(paths, names)`, `server_config(paths)`, `fingerprint(der)` (upper hex with colons), `expires`; tests: chain verifies for the name with rustls-webpki through a rustls client, another name and an IP fail, no CA key in the state dir, modes.
-- [ ] B2 `setup.rs`: names (hostname + `.local`, validated `--host`), key create/rotate/hash, the printed guide (URL + QR through `qrencode -t ANSIUTF8` on stdin when present, never argv; fingerprint; exact Shortcut steps: Receive any input from Share Sheet -> Repeat with Each -> Get Contents of URL, POST, header `X-Drop-Key`, Request Body Form, field `file` = Repeat Item -> Show Notification). Setup restarts a running unit (`try-restart`).
-- [ ] B3 `drop.rs` dispatch (D1), listener on `[::]` dual stack, else `0.0.0.0`; missing setup = exit 1 with the hint `magic drop setup`; `status` (names, port, dir, days to expiry, unit state).
-- [ ] B4 `unit.rs` + `install`/`uninstall` (D14; same overwrite and linger rules as `sync`); paths with spaces/`%` escaped.
-- [ ] B5 `magic doctor` section `drop`: certificate expiry (< 30 days = warn), avahi running (needed for `.local`), port open hint for firewalld/ufw, qrencode optional.
-- [ ] B6 Docs: `site/pages/docs.md`, README line, `docs/agents/project.md` entry (decisions + Unverified). Name LocalSend and Taildrop as alternatives.
+- [x] B1 `tls.rs`: `create(paths, names)`, `server_config(paths)`, `fingerprint(der)` (upper hex with colons), `expires`; tests: chain verifies for the name with rustls-webpki through a rustls client, another name and an IP fail, no CA key in the state dir, modes.
+- [x] B2 `setup.rs`: names (hostname + `.local`, validated `--host`), key create/rotate/hash, the printed guide (URL + QR through `qrencode -t ANSIUTF8` on stdin when present, never argv; fingerprint; exact Shortcut steps: Receive any input from Share Sheet -> Repeat with Each -> Get Contents of URL, POST, header `X-Drop-Key`, Request Body Form, field `file` = Repeat Item -> Show Notification). Setup restarts a running unit (`try-restart`).
+- [x] B3 `drop.rs` dispatch (D1), listener on `0.0.0.0` (D9); missing setup = exit 1 with the hint `magic drop setup`; `status` (names, port, dir, days to expiry, unit state).
+- [x] B4 `unit.rs` + `install`/`uninstall` (D14; same overwrite and linger rules as `sync`); paths with spaces/`%` escaped.
+- [x] B5 `magic doctor` section `drop`: certificate expiry (< 30 days = warn), avahi running (needed for `.local`), port open hint for firewalld/ufw, qrencode optional.
+- [x] B6 Docs: `site/pages/docs.md`, README line, `docs/agents/project.md` entry (decisions + Unverified). Name LocalSend and Taildrop as alternatives.
 
 ### Integration (parent session)
 

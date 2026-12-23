@@ -217,12 +217,12 @@ Limits: bisync is not a backup (deleted files go to a dated trash, pruned after 
 `magic drop` receives files that an iPhone sends through a Shortcut ("Send to Linux" in the Share Sheet). Each file lands in `~/Downloads`. It is an HTTPS receiver on your own network: no iOS app, no account, no device list.
 
 ```cv
-structured-list Command,Action | magic drop [run],receive files (the default) | magic drop setup [--host NAME or IP]... [--force],create the CA, the certificate and a key; print the iPhone steps | magic drop key,new key; the old one stops working at once | magic drop install [--force],systemd user unit `magic-drop.service`; --force overwrites an edited unit | magic drop uninstall,stop, disable and remove the unit | magic drop status,names, port, folder, certificate expiry and unit state | magic drop config,show the effective config
+structured-list Command,Action | magic drop [run],receive files (the default) | magic drop setup [--host NAME or IPv4]... [--force],create the CA, the certificate and a key; print the iPhone steps | magic drop key,new key; the old one stops working at once | magic drop install [--force],systemd user unit `magic-drop.service`; --force overwrites an edited unit | magic drop uninstall,stop, disable and remove the unit | magic drop status,names, port, folder, certificate expiry and unit state | magic drop config,show the effective config
 ```
 
 Setup on Linux:
 
-1. `magic drop setup`. The certificate names are `<hostname>.local` plus every `--host` (a DNS name or an IP address). The command prints the address of the certificate, its SHA-256 fingerprint, the key and the Shortcut steps. The key is shown only once. A QR code is printed too when `qrencode` is installed.
+1. `magic drop setup`. The certificate names are `<hostname>.local` plus every `--host` (a DNS name or an IPv4 address). The command prints the address of the certificate, its SHA-256 fingerprint, the key and the Shortcut steps. The key is shown only once. A QR code is printed too when `qrencode` is installed.
 2. `magic drop install`. It enables the unit now. Without lingering the receiver stops at logout, so run `sudo loginctl enable-linger $USER` once.
 3. `magic drop status`, then `magic doctor`.
 
@@ -262,7 +262,7 @@ max_mb = 4096 # per request, 1 to 1048576
 notify = true # one notification per request
 ```
 
-The receiver accepts only loopback, private (RFC 1918), link-local, unique-local IPv6 and Tailscale (100.64/10) addresses; other peers get no answer. It takes up to 4 uploads at once, at most 100 files per request, and keeps 256 MiB free on the disk. After 5 wrong keys from one address it waits, starting at 1 s and doubling up to 5 min. A request is all or nothing: an upload cut short leaves no partial file in the folder.
+The receiver listens on IPv4 only and accepts loopback, private (RFC 1918), link-local and Tailscale (100.64/10) addresses; other peers get no answer. It takes up to 4 uploads at once and 8 connections per address, at most 100 files per request, and keeps 256 MiB free on the disk. After 5 wrong keys from one address it waits, starting at 1 s and doubling up to 5 min. A request is all or nothing: an upload cut short leaves no partial file in the folder.
 
 State lives in `$XDG_STATE_HOME/magic/drop/` (default `~/.local/state/magic/drop/`, 0700; every file 0600): `ca.der` (the public CA, served at `/ca.crt`), `cert.pem` (leaf and CA), `key.pem` (the leaf key) and `auth` (SHA-256 of the drop key; the key itself is not stored). The CA private key is never written to disk.
 

@@ -39,6 +39,7 @@ pub fn names(hostname: &str, hosts: &[String]) -> Result<Vec<String>> {
     let mut names = vec![own];
     for host in hosts {
         let name = match host.parse::<IpAddr>() {
+            Ok(IpAddr::V6(_)) => bail!("--host: the receiver is IPv4 only: {host:?}"),
             Ok(ip) => ip.to_string(),
             Err(_) if is_dns_name(host) => host.to_ascii_lowercase(),
             Err(_) => bail!("--host: not a host name or IP address: {host:?}"),
@@ -336,15 +337,8 @@ mod tests {
 
     #[test]
     fn names_are_validated_and_deduplicated() {
-        let got = names(
-            "Box.lan\n",
-            &s(&["NAS.example", "192.0.2.7", "2001:DB8::1", "box.local"]),
-        )
-        .unwrap();
-        assert_eq!(
-            got,
-            s(&["box.local", "nas.example", "192.0.2.7", "2001:db8::1"])
-        );
+        let got = names("Box.lan\n", &s(&["NAS.example", "192.0.2.7", "box.local"])).unwrap();
+        assert_eq!(got, s(&["box.local", "nas.example", "192.0.2.7"]));
         for bad in [
             "",
             "a b",
@@ -356,6 +350,7 @@ mod tests {
             "999.1.1.1",
             "host:80",
             "[::1]",
+            "2001:db8::1",
             "a_b",
             &"a".repeat(64),
         ] {
