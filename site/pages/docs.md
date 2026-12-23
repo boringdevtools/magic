@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -471,6 +471,20 @@ structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, instal
 ```
 
 <a id="palette"></a>
+
+## vv: terminal editor
+
+`vv [path]` (or `magic vv`) opens a folder or file: tree on the left, code on the right, vim keys, no config and no plugins. `Space` shows what you can press next, `F1` lists every key.
+
+```cv
+structured-list Key,What it does | Space f,find a file (recent ones first; with preview) | Space /,search text in the project | Space s / Space S,symbols of the file / of the project | gd / gr,go to definition / list references | Ctrl-o / Ctrl-i,jump back / forward | Space R,replace in the project (preview; pick the hits; apply) | Space r,run a task (package.json; Cargo; make; just) and jump from its output | Space g,git panel: stage; commit; push; sync (same as cg) | Space c,changed files | ]c / [c,next / previous change | Space h / Space u / Space B,preview change / revert it / blame the line | H / L / Space x,previous / next / close file | Ctrl-n (typing),complete the word | :w :q :s/a/b/g :!cmd,the usual commands
+```
+
+Editing follows vim: counts, operators with motions and text objects (`ciw`, `d2w`, `yi(`), `.` to repeat, `v` and `V`, `gcc` to comment. Yanked text also goes to the system clipboard. Files changed on disk reload by themselves; if you have unsaved edits, `vv` warns and only `:w!` overwrites. Cursor positions and recent files live in `~/.local/state/magic/vv/`. Definitions and completion come from a fast text index, not from a language server.
+
+## cg: git changes
+
+`cg` (or `magic changes`) shows the changed files and their diff. `Space` stages a file, `c` commits (the staged files, or everything when nothing is staged) and pushes, `d` discards after a question, `s` pulls and rebases, `l` shows the log, `e` opens the file, `?` lists the keys. When a sync conflicts, take your side, the remote one or edit by hand, then continue.
 
 ## palette: command palette
 

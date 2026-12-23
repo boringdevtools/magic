@@ -4,6 +4,6 @@ mod fuzzy;
 mod grep;
 mod walk;
 
-pub use fuzzy::files;
+pub use fuzzy::{files, positions};
 pub use grep::{GrepOpts, Hit, grep};
 pub use walk::{WalkOpts, walk};

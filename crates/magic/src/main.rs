@@ -18,7 +18,7 @@ struct Cli {
 }
 
 const OVERVIEW: &str = "First time? Run `magic doctor` to check your setup and see what to install.
-Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, pal, dr, ss, tx).
+Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, pal, dr, ss, cg, tx, vv).
 Per-tool help: `magic <tool> --help`. Update: `magic update`.";
 
 #[derive(Subcommand)]
@@ -71,6 +71,9 @@ enum Cmd {
     /// cg   git changes TUI: files, diff, discard, commit + push, sync
     #[command(disable_help_flag = true, visible_alias = "cg")]
     Changes(Raw),
+    /// vv   terminal editor: files, search, highlighting, git
+    #[command(disable_help_flag = true)]
+    Vv(Raw),
     /// drop receive files from an iPhone over HTTPS
     #[command(disable_help_flag = true)]
     Drop(Raw),
@@ -110,6 +113,7 @@ fn alias(name: &str) -> Option<Handler> {
         "shot" => Some(cmd::shot::run),
         "cg" => Some(cmd::changes::run),
         "tx" => Some(cmd::transcribe::run),
+        "vv" => Some(cmd::vv::run),
         _ => None,
     }
 }
@@ -161,6 +165,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Shot(r) => cmd::shot::run(r.args),
         Cmd::Transcribe(r) => cmd::transcribe::run(r.args),
         Cmd::Changes(r) => cmd::changes::run(r.args),
+        Cmd::Vv(r) => cmd::vv::run(r.args),
         Cmd::Drop(r) => cmd::drop::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),

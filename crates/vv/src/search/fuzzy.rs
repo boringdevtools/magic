@@ -18,6 +18,44 @@ pub fn files(paths: &[PathBuf], query: &str) -> Vec<(i32, usize)> {
     out
 }
 
+/// Char indices of `text` that [`files`] would match for `query`; empty without a match.
+pub fn positions(text: &str, query: &str) -> Vec<usize> {
+    let q: Vec<char> = query
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .flat_map(char::to_lowercase)
+        .collect();
+    let lower: Vec<char> = text
+        .chars()
+        .map(|c| c.to_lowercase().next().unwrap_or(c))
+        .collect();
+    locate(&lower, &q).unwrap_or_default()
+}
+
+/// Greedy forward match, then walk back to tighten the span.
+fn locate(lower: &[char], q: &[char]) -> Option<Vec<usize>> {
+    let (mut qi, mut end) = (0, 0);
+    for (i, &c) in lower.iter().enumerate() {
+        if q.get(qi) == Some(&c) {
+            qi += 1;
+            end = i;
+        }
+    }
+    if q.is_empty() || qi < q.len() {
+        return None;
+    }
+    let mut pos = vec![0; q.len()];
+    let mut ti = end + 1;
+    for k in (0..q.len()).rev() {
+        ti -= 1;
+        while lower[ti] != q[k] {
+            ti -= 1;
+        }
+        pos[k] = ti;
+    }
+    Some(pos)
+}
+
 fn score(path: &str, q: &[char]) -> Option<i32> {
     if q.is_empty() {
         return Some(0);
@@ -31,29 +69,8 @@ fn score(path: &str, q: &[char]) -> Option<i32> {
         .iter()
         .map(|c| c.to_lowercase().next().unwrap_or(*c))
         .collect();
-    // Greedy forward match, then walk back to tighten the span.
-    let (mut qi, mut end) = (0, 0);
-    for (i, &c) in lower.iter().enumerate() {
-        if c == q[qi] {
-            qi += 1;
-            if qi == q.len() {
-                end = i;
-                break;
-            }
-        }
-    }
-    if qi < q.len() {
-        return None;
-    }
-    let mut pos = vec![0; q.len()];
-    let mut ti = end as isize;
-    for k in (0..q.len()).rev() {
-        while lower[ti as usize] != q[k] {
-            ti -= 1;
-        }
-        pos[k] = ti as usize;
-        ti -= 1;
-    }
+    let pos = locate(&lower, q)?;
+    let end = pos[q.len() - 1];
     let mut s = 0i32;
     for (k, &p) in pos.iter().enumerate() {
         s += 10;

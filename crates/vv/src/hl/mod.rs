@@ -40,6 +40,17 @@ pub fn line(lang: Lang, state: &mut State, text: &str) -> Vec<Span> {
     out
 }
 
+/// Longest line (bytes) that previews and diffs still highlight.
+pub const LONG_LINE: usize = 2000;
+
+/// [`line()`], skipping lines too long to lex on every frame.
+pub fn line_capped(lang: Lang, state: &mut State, text: &str) -> Vec<Span> {
+    if text.len() > LONG_LINE {
+        return Vec::new();
+    }
+    line(lang, state, text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -14,6 +14,17 @@ fn kind_of(xy: &str) -> Kind {
     }
 }
 
+/// Record what porcelain's `XY` says about the index for `path`.
+fn index_state(st: &mut Status, xy: &str, path: &str) {
+    let mut c = xy.chars();
+    if c.next().is_some_and(|x| x != '.') {
+        st.staged.push(path.to_string());
+        if c.next().is_some_and(|y| y != '.') {
+            st.partial.push(path.to_string());
+        }
+    }
+}
+
 /// `op` is not part of porcelain output: it stays `None`.
 pub fn parse_status(raw: &[u8]) -> Status {
     let text = String::from_utf8_lossy(raw);
@@ -21,7 +32,9 @@ pub fn parse_status(raw: &[u8]) -> Status {
     let mut fields = text.split('\0');
     while let Some(f) = fields.next() {
         if let Some(h) = f.strip_prefix("# ") {
-            if let Some(b) = h.strip_prefix("branch.head ") {
+            if let Some(o) = h.strip_prefix("branch.oid ") {
+                st.oid = (o != "(initial)").then(|| o.to_string());
+            } else if let Some(b) = h.strip_prefix("branch.head ") {
                 st.branch = (b != "(detached)").then(|| b.to_string());
             } else if let Some(u) = h.strip_prefix("branch.upstream ") {
                 st.upstream = Some(u.to_string());
@@ -43,6 +56,7 @@ pub fn parse_status(raw: &[u8]) -> Status {
             let mut it = r.splitn(8, ' ');
             let xy = it.next().unwrap_or("");
             if let Some(path) = it.nth(6) {
+                index_state(&mut st, xy, path);
                 st.changes.push(Change {
                     path: path.to_string(),
                     kind: kind_of(xy),
@@ -51,10 +65,19 @@ pub fn parse_status(raw: &[u8]) -> Status {
         } else if let Some(r) = f.strip_prefix("2 ") {
             let from = fields.next().unwrap_or("").to_string();
             let mut it = r.splitn(9, ' ');
-            if let Some(path) = it.nth(8) {
+            let xy = it.next().unwrap_or("");
+            let score = it.nth(6).unwrap_or("");
+            if let Some(path) = it.next() {
+                index_state(&mut st, xy, path);
+                // A copy leaves its source alone: for us the path is just new.
+                let kind = if score.starts_with('C') {
+                    Kind::Added
+                } else {
+                    Kind::Renamed { from }
+                };
                 st.changes.push(Change {
                     path: path.to_string(),
-                    kind: Kind::Renamed { from },
+                    kind,
                 });
             }
         } else if let Some(r) = f.strip_prefix("u ") {
@@ -133,6 +156,25 @@ u UU N... 100644 100644 100644 100644 a b c conflict.rs\0\
                 ch("dir/untracked file.txt", Kind::Untracked),
             ]
         );
+    }
+
+    #[test]
+    fn oid_staged_partial() {
+        assert_eq!(parse_status(b"# branch.oid (initial)\0").oid, None);
+        assert_eq!(
+            parse_status(b"# branch.oid abc\0").oid.as_deref(),
+            Some("abc")
+        );
+        let s = parse_status(
+            b"1 .M N... 1 1 1 a b unstaged\0\
+1 M. N... 1 1 1 a b staged\0\
+1 MM N... 1 1 1 a b both\0\
+2 R. N... 1 1 1 a b R100 new\0old\0\
+u UU N... 1 1 1 1 a b c conflict\0\
+? u\0",
+        );
+        assert_eq!(s.staged, ["staged", "both", "new"]);
+        assert_eq!(s.partial, ["both"]);
     }
 
     #[test]

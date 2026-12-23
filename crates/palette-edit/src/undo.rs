@@ -36,11 +36,50 @@ pub struct Undo {
     pub undo: Vec<Group>,
     pub redo: Vec<Group>,
     bytes: usize,
+    /// Open [`Undo::begin_group`] calls.
+    depth: usize,
+    /// Selection when the outermost group opened.
+    group_before: Sel,
+    /// The open group has its entry on `undo`.
+    grouped: bool,
 }
 
 impl Undo {
+    /// Until the matching [`Undo::end_group`] all edits join one group. Nests.
+    pub(crate) fn begin_group(&mut self, before: Sel) {
+        if self.depth == 0 {
+            self.group_before = before;
+            self.grouped = false;
+        }
+        self.depth += 1;
+    }
+
+    /// Close one level; the outermost one ends the group with the caret at `after`.
+    pub(crate) fn end_group(&mut self, after: Sel) {
+        let Some(depth) = self.depth.checked_sub(1) else {
+            return;
+        };
+        self.depth = depth;
+        if depth == 0 && std::mem::take(&mut self.grouped) {
+            if let Some(g) = self.undo.last_mut() {
+                g.after = after;
+            }
+            self.seal();
+        }
+    }
+
+    pub(crate) fn in_group(&self) -> bool {
+        self.depth > 0
+    }
+
     /// Start recording an edit: continue the last group when it coalesces, else open a new one.
-    pub fn begin(&mut self, kind: Kind, before: Sel, now: u64) {
+    pub fn begin(&mut self, mut kind: Kind, mut before: Sel, now: u64) {
+        if self.depth > 0 {
+            if self.grouped {
+                return;
+            }
+            (kind, before) = (Kind::Other, self.group_before);
+        }
         let cont = match (self.undo.last(), kind) {
             (Some(g), _) if before.is_empty() && g.after == before => {
                 now.saturating_sub(g.last_ms) <= COALESCE_MS
@@ -52,6 +91,7 @@ impl Undo {
             }
             _ => false,
         };
+        self.grouped = self.depth > 0;
         if !cont {
             self.undo.push(Group {
                 edits: Vec::new(),
@@ -81,6 +121,7 @@ impl Undo {
     pub fn end(&mut self, after: Sel, now: u64) {
         if self.undo.last().is_some_and(|g| g.edits.is_empty()) {
             self.undo.pop();
+            self.grouped = false;
         } else if let Some(g) = self.undo.last_mut() {
             g.after = after;
             g.last_ms = now;

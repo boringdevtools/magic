@@ -136,7 +136,7 @@ fn quit_buffer_resets_mode() {
     let (d, mut a) = app(&[("a.txt", "abc\n"), ("b.txt", "bee\n")], "a.txt");
     a.open_file(&d.path().join("b.txt"));
     typ(&mut a, "V");
-    assert_eq!(a.mode(), Mode::Visual);
+    assert_eq!(a.mode(), Mode::VisualLine);
     a.exec_command("q!");
     assert_eq!(a.bufs.len(), 1);
     assert_eq!(a.mode(), Mode::Normal);

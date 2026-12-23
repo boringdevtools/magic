@@ -9,10 +9,16 @@ description = "vv: tiny terminal file viewer/editor (tree, file ops, search, hig
 workspace = true
 
 [dependencies]
+anyhow = "1"
 cascivo-tui = "0.2"
 palette-edit = { path = "../palette-edit" }
 ratatui = "0.30"
-regex = "1.13.2"
+# Trimmed for size: no onepass/backtrack engines, no script, segment and age tables.
+regex = { version = "1.13.2", default-features = false, features = ["std", "perf-cache", "perf-dfa", "perf-literal", "unicode-case", "unicode-gencat", "unicode-perl"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+signal-hook = "0.3"
 
 [dev-dependencies]
 tempfile = "3"
