@@ -200,7 +200,7 @@ Same machine as the spike. One LibriTTS speaker (en) and one MLS speaker (de), 3
 | Words, whisper large-v3-turbo        | 0.0 % wrong (German), 0.0-0.6 % (English)                                                  |
 | Likeness (ECAPA), guidance 3.0 / 2.0 | en 0.79 / 0.80, de 0.88 / 0.88; real held-out clips 0.70 and 0.87, another speaker 0.2     |
 
-Guidance 3.0 is as good as 2.0 on the 1-minute scripts, not better. **The default is 2.0**: the owner listened to the spike clips at 2.0 and approved the sound. The patched worker at 2.0, every chunk of both scripts with 5 seeds (70 takes): no take lost its last words; whisper word errors 0.00 % (en, 895 words) and 0.13 % (de, 795 words).
+Guidance 3.0 is as good as 2.0 on the 1-minute scripts, not better. **The default is 2.0**: the owner listened to the spike clips at 2.0 and approved the sound. The patched worker at 2.0, every chunk of both scripts with 5 seeds (70 takes): no take lost its last words; whisper word errors 0.00 % (en, 895 words) and 0.13 % (de, 795 words). None ran far too long either (slowest 8.8 characters per second); the shortest chunk in these scripts is 33 characters, so very short takes are not covered.
 
 A take that still ends early is mostly not caught by the pace check: the cut takes ran at about 14 characters per second, inside the normal 8.8-15.3 of these 70 takes, so no limit can tell them apart. The check only catches gross failures; listen, and use `--redo`.
 
