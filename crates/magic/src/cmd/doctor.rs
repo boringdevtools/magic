@@ -432,6 +432,76 @@ pub fn transcribe_lines(
     v
 }
 
+/// Rows (status, message, fix) for the `vo` (voice) checks.
+pub fn voice_lines(
+    f: &super::voice::Facts,
+    have: &dyn Fn(&str) -> bool,
+    pm: Pm,
+) -> Vec<(Status, String, String)> {
+    let mut v = Vec::new();
+    let mut row = |ok: bool, good: String, bad: String, fix: String| {
+        v.push(if ok {
+            (Status::Ok, good, String::new())
+        } else {
+            (Status::Warn, bad, fix)
+        });
+    };
+    row(
+        have("uv"),
+        "uv".into(),
+        "uv not found".into(),
+        // Not packaged for apt.
+        install_cmd(pm, &["uv", "", "uv", "uv"]).unwrap_or_else(|| {
+            "see https://docs.astral.sh/uv/getting-started/installation/".into()
+        }),
+    );
+    row(
+        have("ffmpeg"),
+        "ffmpeg".into(),
+        "ffmpeg not found".into(),
+        pkg_fix(pm, ["ffmpeg", "ffmpeg", "ffmpeg", "ffmpeg"], "ffmpeg"),
+    );
+    match &f.recorder {
+        Ok(r) => row(true, format!("recorder {r}"), String::new(), String::new()),
+        Err(e) => row(
+            false,
+            String::new(),
+            e.clone(),
+            pkg_fix(
+                pm,
+                ["pulseaudio-utils", "pulseaudio-utils", "libpulse", ""],
+                "parecord",
+            ),
+        ),
+    }
+    row(
+        f.installed,
+        "environment and model".into(),
+        "environment and model missing or from another version".into(),
+        "magic voice setup".into(),
+    );
+    let (n, name) = (f.voices, &f.default);
+    let (bad, fix) = if n == 0 {
+        ("no voices".into(), "magic voice add <name> --lang en")
+    } else {
+        let default = match name.as_str() {
+            "" => "none set".into(),
+            _ => format!("{name} does not exist"),
+        };
+        (
+            format!("voices: {n}, default: {default}"),
+            "set voice in voice.toml to a name from magic voice list",
+        )
+    };
+    row(
+        f.default_ok,
+        format!("voices: {n}, default: {name}"),
+        bad,
+        fix.into(),
+    );
+    v
+}
+
 /// What the `drop` checks read. The drop key is never read.
 pub struct DropFacts {
     /// Any state file of `magic drop setup` exists.
@@ -1213,6 +1283,20 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    if let Some(f) = super::voice::facts() {
+        o.head("vo (voice)");
+        let have = |b: &str| which(b).is_some();
+        for (st, msg, fix) in voice_lines(&f, &have, pm) {
+            match st {
+                Status::Ok => o.ok(&msg),
+                Status::Warn => {
+                    o.optional_missing += 1;
+                    o.warn(&msg, &fix);
+                }
+            }
+        }
+    }
+
     if let Some(wm) = Wm::detect() {
         o.head("share --control (Wayland)");
         let have = |b: &str| which(b).is_some();
@@ -1631,6 +1715,46 @@ mod tests {
         assert!(l[0].1.contains("/w/whisper-cli"));
         assert!(l[2].2.contains("sudo dnf install pulseaudio-utils"));
         assert!(l[3].2.contains("wl-clipboard"));
+    }
+
+    #[test]
+    fn voice_rows() {
+        use super::super::voice::Facts;
+        let good = Facts {
+            installed: true,
+            recorder: Ok("parecord"),
+            voices: 2,
+            default: "me".into(),
+            default_ok: true,
+        };
+        let l = voice_lines(&good, &|_| true, Pm::Dnf);
+        assert_eq!(l.len(), 5);
+        assert!(l.iter().all(|r| r.0 == Status::Ok));
+        assert_eq!(l[4].1, "voices: 2, default: me");
+        let bad = Facts {
+            installed: false,
+            recorder: Err("no recorder found".into()),
+            voices: 0,
+            default: String::new(),
+            default_ok: false,
+        };
+        let l = voice_lines(&bad, &|_| false, Pm::Dnf);
+        assert!(l.iter().all(|r| r.0 == Status::Warn));
+        assert!(l[0].2.contains("sudo dnf install uv"));
+        assert!(l[1].2.contains("ffmpeg"));
+        assert!(l[2].2.contains("pulseaudio-utils"));
+        assert_eq!(l[3].2, "magic voice setup");
+        assert!(l[4].2.starts_with("magic voice add <name>"));
+        let l = voice_lines(&bad, &|_| false, Pm::Apt);
+        assert!(l[0].2.contains("https://docs.astral.sh/uv/"));
+        // The default was removed by hand.
+        let gone = Facts {
+            default_ok: false,
+            ..good
+        };
+        let l = voice_lines(&gone, &|_| true, Pm::Dnf);
+        assert_eq!(l[4].0, Status::Warn);
+        assert!(l[4].1.contains("me does not exist") && l[4].2.contains("voice.toml"));
     }
 
     fn facts() -> DropFacts {

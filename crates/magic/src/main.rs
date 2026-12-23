@@ -74,7 +74,7 @@ enum Cmd {
     /// vv   terminal editor: files, search, highlighting, git
     #[command(disable_help_flag = true)]
     Vv(Raw),
-    /// vo   narrations in your own voice (setup, add, list, rm)
+    /// vo   narrations in your own voice (setup, add, say)
     #[command(disable_help_flag = true, visible_alias = "vo")]
     Voice(Raw),
     /// drop receive files from an iPhone over HTTPS

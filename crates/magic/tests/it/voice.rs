@@ -60,8 +60,11 @@ impl W {
         script(
             &w.p("bin/ffmpeg"),
             &format!(
-                "echo \"$@\" >> {}\nwhile [ $# -gt 1 ]; do [ \"$1\" = -i ] && in=\"$2\"; shift; done\ncp \"$in\" \"$1\"",
-                log("ffmpeg.log")
+                "echo \"$@\" >> {}\n\
+                 case \"$*\" in *'-f null'*) cat {} >&2; exit;; esac\n\
+                 while [ $# -gt 1 ]; do [ \"$1\" = -i ] && in=\"$2\"; shift; done\ncp \"$in\" \"$1\"",
+                log("ffmpeg.log"),
+                log("loudnorm.txt")
             ),
         );
         script(
@@ -486,7 +489,7 @@ fn fake_uv(w: &W) {
         "python",
         format!(
             "#!/bin/sh\necho \"$@\" >> {}\n\
-             echo \"$HF_HOME $HF_HUB_CACHE $HF_HUB_DISABLE_TELEMETRY ${{HF_HUB_OFFLINE-unset}}\" >> {}\n\
+             echo \"$HF_HOME $HF_HUB_CACHE $HF_HUB_DISABLE_TELEMETRY ${{HF_HUB_OFFLINE-unset}} $HF_HUB_DISABLE_IMPLICIT_TOKEN\" >> {}\n\
              [ -f {} ] && exit 1\n\
              for rev; do :; done\n\
              d=\"$HF_HUB_CACHE/models--Zyphra--ZONOS3-Mini-hf/snapshots/$rev\"\n\
@@ -535,7 +538,7 @@ fn setup_runs_uv_with_exact_arguments() {
     assert!(download.contains(&format!("Zyphra/ZONOS3-Mini-hf {REVISION}")));
     assert_eq!(
         w.read("env.log"),
-        format!("{data}/hf {data}/hf/hub 1 unset\n")
+        format!("{data}/hf {data}/hf/hub 1 unset 1\n")
     );
     let state: serde_json::Value =
         serde_json::from_str(&w.read("data/magic/voice/setup.json")).unwrap();
@@ -600,6 +603,411 @@ fn failed_setup_keeps_the_old_environment() {
 }
 
 #[test]
+fn setup_puts_back_an_environment_lost_in_a_swap() {
+    let w = W::new();
+    fake_uv(&w);
+    ok(&w.run(&["setup", "--yes"]));
+    assert!(w.read("env.log").ends_with(" 1\n"), "{}", w.read("env.log"));
+    let (venv, old) = (
+        w.p("data/magic/voice/venv"),
+        w.p("data/magic/voice/venv.old"),
+    );
+    fs::rename(&venv, &old).unwrap();
+    w.file("fail-sync", b"");
+    assert_eq!(code(&w.run(&["setup", "--yes"])), 1);
+    assert!(venv.join("worker.py").exists() && !old.exists());
+}
+
+/// Two paragraphs, two chunks.
+const TEXT: &str =
+    "This is the first part of the talk.\n\nAnd that is the second one, a bit longer.";
+
+/// A voice `me` with one sample per language in `langs`, and a worker that logs its
+/// environment and requests. It speaks 15 bytes of text per second, except: `FAIL` is an error,
+/// `ODD` is far too short with seed 1, and `SLOW` hangs while the file `slow` exists.
+fn speaking(langs: &[&str]) -> W {
+    let w = W::new();
+    for (i, l) in langs.iter().enumerate() {
+        w.file("good.wav", &wav(30 + i as u32, 8000));
+        ok(&w.add("me", "good.wav", l));
+    }
+    fs::remove_file(w.p("ffmpeg.log")).unwrap();
+    w.file(
+        "loudnorm.txt",
+        b"[Parsed_loudnorm_0 @ 0x1]\n{\n\"input_i\" : \"-20.50\",\n\"input_tp\" : \"-6.00\",\n\
+          \"input_lra\" : \"0.00\",\n\"input_thresh\" : \"-30.60\",\n\"target_offset\" : \"0.10\"\n}\n",
+    );
+    // The size of `data` is open, so that the script can append any number of samples.
+    let mut header = wav(0, 0);
+    header[24..28].copy_from_slice(&44_100u32.to_le_bytes());
+    header[40..44].copy_from_slice(&u32::MAX.to_le_bytes());
+    w.file("header", &header);
+    let tone: Vec<u8> = (0..44_100 * 20)
+        .flat_map(|i| if i % 2 == 0 { 8000i16 } else { -8000 }.to_le_bytes())
+        .collect();
+    w.file("tone", &tone);
+    let at = |n: &str| w.p(n).display().to_string();
+    script(
+        &w.p("worker"),
+        &format!(
+            "echo \"$HF_HUB_OFFLINE $HF_HUB_DISABLE_TELEMETRY\" >> {starts}\n\
+             read -r l; printf '%s\\n' \"$l\" >> {begin}; echo '{{\"ready\":true}}'\n\
+             while read -r l; do\n\
+               printf '%s\\n' \"$l\" >> {log}\n\
+               n=$(printf '%s' \"$l\" | sed 's/^{{\"n\":\\([0-9]*\\).*/\\1/')\n\
+               t=$(printf '%s' \"$l\" | sed 's/.*\"text\":\"\\(.*\\)\",\"lang\".*/\\1/')\n\
+               out=$(printf '%s' \"$l\" | sed 's/.*\"out\":\"\\(.*\\)\"}}$/\\1/')\n\
+               bytes=$(( ${{#t}} * 5880 ))\n\
+               case \"$l\" in\n\
+                 *FAIL*) echo \"{{\\\"n\\\":$n,\\\"error\\\":\\\"boom\\\"}}\"; continue;;\n\
+                 *ODD*'\"seed\":1,'*) bytes=5880;;\n\
+                 *SLOW*) if [ -f {slow} ]; then echo x > \"$out\"; echo $$ > {pid}; exec sleep 30; fi;;\n\
+               esac\n\
+               {{ cat {header}; head -c $bytes {tone}; }} > \"$out\"\n\
+               echo \"{{\\\"n\\\":$n,\\\"seconds\\\":1.0}}\"\n\
+             done",
+            starts = at("starts.log"),
+            begin = at("begin.log"),
+            log = at("work.log"),
+            slow = at("slow"),
+            pid = at("worker.pid"),
+            header = at("header"),
+            tone = at("tone"),
+        ),
+    );
+    w
+}
+
+impl W {
+    fn say_cmd(&self, args: &[&str]) -> Command {
+        let mut c = self.cmd(&[&["say"], args].concat());
+        c.env("MAGIC_VOICE_WORKER", self.p("worker"));
+        c
+    }
+
+    fn say(&self, args: &[&str]) -> Output {
+        self.say_cmd(args).output().unwrap()
+    }
+
+    fn json(&self, args: &[&str]) -> serde_json::Value {
+        let o = self.say(&[args, &["--json"]].concat());
+        ok(&o);
+        serde_json::from_str(&out(&o)).unwrap()
+    }
+
+    /// `(n, seed)` of every request so far.
+    fn rendered(&self) -> Vec<(u64, u64)> {
+        self.read("work.log")
+            .lines()
+            .map(|l| {
+                let v: serde_json::Value = serde_json::from_str(l).unwrap();
+                (v["n"].as_u64().unwrap(), v["seed"].as_u64().unwrap())
+            })
+            .collect()
+    }
+
+    fn starts(&self) -> usize {
+        self.read("starts.log").lines().count()
+    }
+
+    /// Names in the chunk cache.
+    fn chunk_files(&self) -> Vec<String> {
+        fs::read_dir(self.p("cache/magic/voice/chunks"))
+            .into_iter()
+            .flatten()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect()
+    }
+}
+
+#[test]
+fn second_run_spawns_no_worker() {
+    let w = speaking(&["en"]);
+    let o = w.say(&[TEXT, "-o", "talk.wav"]);
+    ok(&o);
+    assert_eq!(out(&o), "talk.wav\n");
+    assert!(
+        err(&o).contains("[1/2] 2.3s  This is the first part of the talk."),
+        "{}",
+        err(&o)
+    );
+    assert_eq!(w.rendered(), [(1, 1), (2, 1)]);
+    // Offline, one worker for all chunks, with the English sample.
+    assert_eq!(w.read("starts.log"), "1 1\n");
+    assert!(w.read("begin.log").contains("voices/me/en/sample.wav"));
+    assert!(w.read("work.log").contains("\"lang\":\"en_us\""));
+    let first = fs::read(w.p("talk.wav")).unwrap();
+    // Two passes; the second one gets the measured values.
+    let log = w.read("ffmpeg.log");
+    let passes: Vec<&str> = log.lines().collect();
+    assert_eq!(passes.len(), 2, "{log}");
+    assert!(passes[0].contains("loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json"));
+    assert!(passes[1].contains(
+        "loudnorm=I=-16:TP=-1.5:LRA=11:measured_I=-20.5:measured_TP=-6:measured_LRA=0.01:\
+         measured_thresh=-30.6:offset=0.1:linear=true,aresample=48000 -ar 48000 -ac 1 \
+         -c:a pcm_s16le"
+    ));
+
+    // Not even an installed worker is needed.
+    let o = w.run(&["say", TEXT, "-o", "talk.wav"]);
+    ok(&o);
+    assert!(err(&o).contains("[2/2] cached"), "{}", err(&o));
+    assert_eq!(w.starts(), 1);
+    assert_eq!(fs::read(w.p("talk.wav")).unwrap(), first);
+
+    // Private cache without leftovers.
+    let cache = w.p("cache/magic/voice");
+    assert_eq!(mode(&cache.join("chunks")), 0o700);
+    let files = w.chunk_files();
+    assert_eq!(files.len(), 2, "{files:?}");
+    for f in &files {
+        assert_eq!(mode(&cache.join("chunks").join(f)), 0o600);
+    }
+    assert_eq!(fs::read_dir(&cache).unwrap().count(), 1);
+
+    // An unreadable cached chunk is rendered again.
+    fs::write(cache.join("chunks").join(&files[0]), "broken").unwrap();
+    ok(&w.say(&[TEXT, "-o", "talk.wav"]));
+    assert_eq!(w.rendered().len(), 3);
+    assert_eq!(fs::read(w.p("talk.wav")).unwrap(), first);
+}
+
+#[test]
+fn redo_renders_one_chunk_and_is_remembered() {
+    let w = speaking(&["en"]);
+    ok(&w.say(&[TEXT]));
+    ok(&w.say(&[TEXT, "--redo", "2"]));
+    assert_eq!(w.rendered(), [(1, 1), (2, 1), (2, 2)]);
+    ok(&w.say(&[TEXT]));
+    assert_eq!(w.rendered().len(), 3);
+    for bad in ["0", "3", "1,3", "x"] {
+        let o = w.say(&[TEXT, "--redo", bad]);
+        assert_eq!(code(&o), 2, "{bad}: {}", err(&o));
+    }
+    // Without a worker no new take is remembered.
+    assert_eq!(code(&w.run(&["say", TEXT, "--redo", "1"])), 3);
+    ok(&w.say(&[TEXT]));
+    assert_eq!(w.rendered().len(), 3);
+}
+
+#[test]
+fn language_of_the_text_picks_the_sample() {
+    let w = speaking(&["en", "de"]);
+    let de = "Das ist der erste Teil, und ich habe ihn nicht geübt.";
+    let v = w.json(&[de]);
+    assert_eq!(v["lang"], "de");
+    assert!(w.read("begin.log").contains("voices/me/de/sample.wav"));
+    assert!(w.read("work.log").contains("\"lang\":\"de\""));
+    // --lang wins; no evidence = the first language of the voice.
+    assert_eq!(w.json(&[de, "--lang", "en"])["lang"], "en");
+    assert_eq!(w.json(&["Berlin 2024, Hamburg 2025."])["lang"], "en");
+    assert_eq!(code(&w.say(&[de, "--lang", "fr"])), 2);
+}
+
+#[test]
+fn missing_language_sample_warns_and_uses_the_other() {
+    let w = speaking(&["en"]);
+    let o = w.say(&["Das ist der erste Teil, und ich habe ihn nicht geübt."]);
+    ok(&o);
+    assert!(
+        err(&o).contains(
+            "no German sample for \"me\": likeness will be lower, run magic voice add me --lang de"
+        ),
+        "{}",
+        err(&o)
+    );
+    assert!(w.read("begin.log").contains("voices/me/en/sample.wav"));
+    assert!(w.read("work.log").contains("\"lang\":\"de\""));
+}
+
+#[test]
+fn failed_chunk_is_1_and_the_others_stay_cached() {
+    let w = speaking(&["en"]);
+    let text = "This is the first part.\n\nThis one will FAIL for sure.\n\nThis is the last part.";
+    let o = w.say(&[text, "-o", "talk.wav"]);
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("boom") && err(&o).contains("chunk 2 failed"));
+    assert_eq!(out(&o), "");
+    assert!(!w.p("talk.wav").exists());
+    assert_eq!(w.rendered(), [(1, 1), (2, 1), (3, 1)]);
+    assert_eq!(w.chunk_files().len(), 2, "{:?}", w.chunk_files());
+    assert_eq!(code(&w.say(&[text])), 1);
+    assert_eq!(w.rendered()[3..], [(2, 1)]);
+}
+
+#[test]
+fn odd_pace_is_retried_once_and_remembered() {
+    let w = speaking(&["en"]);
+    let text = "This is an ODD part of the talk.";
+    let v = w.json(&[text]);
+    assert_eq!(w.rendered(), [(1, 1), (1, 2)]);
+    assert!(v["chunks"][0]["warning"].is_null(), "{v}");
+    let v = w.json(&[text]);
+    assert_eq!(v["chunks"][0]["cached"], true);
+    assert_eq!(w.rendered().len(), 2);
+
+    // Still odd: kept, with a warning, also from the cache.
+    script(
+        &w.p("worker"),
+        &fs::read_to_string(w.p("worker"))
+            .unwrap()
+            .replace("*'\"seed\":1,'*", "*"),
+    );
+    let text = "This is another ODD part of the talk.";
+    for runs in 0..2 {
+        let o = w.say(&[text, "--json"]);
+        ok(&o);
+        assert!(err(&o).contains("--redo 1"), "{}", err(&o));
+        let v: serde_json::Value = serde_json::from_str(&out(&o)).unwrap();
+        assert!(v["chunks"][0]["warning"].is_string());
+        assert_eq!(w.rendered().len(), 4, "{runs}");
+    }
+}
+
+#[test]
+fn json_shape_and_default_names() {
+    let w = speaking(&["en"]);
+    let v = w.json(&[TEXT]);
+    assert_eq!(v["path"], "./this-is-the-first-part.wav");
+    assert_eq!(
+        (v["voice"].as_str(), v["lang"].as_str()),
+        (Some("me"), Some("en"))
+    );
+    // Both chunks and the paragraph pause; the odd byte count of the fake is cut.
+    let c = &v["chunks"];
+    assert_eq!(c.as_array().unwrap().len(), 2);
+    let sum = c[0]["seconds"].as_f64().unwrap() + c[1]["seconds"].as_f64().unwrap() + 0.7;
+    assert!((v["seconds"].as_f64().unwrap() - sum).abs() < 0.03, "{v}");
+    assert_eq!(c[1]["n"], 2);
+    assert_eq!(c[1]["text"], "And that is the second one, a bit longer.");
+    assert_eq!(c[1]["cached"], false);
+    assert!(c[1].as_object().unwrap().contains_key("warning"));
+    // Never overwritten.
+    let v = w.json(&[TEXT]);
+    assert_eq!(v["path"], "./this-is-the-first-part-2.wav");
+    assert_eq!(v["chunks"][0]["cached"], true);
+    assert!(w.p("this-is-the-first-part.wav").exists());
+}
+
+#[test]
+fn text_from_stdin_and_markdown_files() {
+    let w = speaking(&["en"]);
+    for args in [&["-o", "a.wav"][..], &["-", "-o", "a.wav"]] {
+        let mut child = w
+            .say_cmd(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(TEXT.as_bytes())
+            .unwrap();
+        ok(&child.wait_with_output().unwrap());
+    }
+    assert_eq!(w.rendered().len(), 2);
+
+    // Code, emoji and rules are skipped; the characters the model rejects are gone.
+    w.file(
+        "talk.md",
+        "\u{feff}# The *title* of this talk\n\n```sh\nrm -rf x\n```\n\n🎉 🎊\n\n---\n\n\
+         See the [docs\u{e000} of it](https://example.com/x), they are here.\u{e001}\n"
+            .as_bytes(),
+    );
+    let v = w.json(&["-f", "talk.md"]);
+    let texts: Vec<&str> = v["chunks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|c| c["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "The title of this talk",
+            "See the docs of it, they are here."
+        ]
+    );
+}
+
+#[test]
+fn say_fails_before_rendering() {
+    let w = speaking(&["en"]);
+    fs::create_dir(w.p("dir")).unwrap();
+    for (args, status, why) in [
+        (&[TEXT, "-o", "no/talk.wav"][..], 1, "no: no such directory"),
+        (&[TEXT, "-o", "dir"], 1, "not a regular file"),
+        (&[TEXT, "-f", "good.wav"], 2, ""),
+        (&["-f", "missing.txt"], 1, "missing.txt"),
+        (&["🎉 ..."], 2, "nothing to say"),
+        (&[TEXT, "--speed", "3"], 2, "0.5 to 2"),
+        (&[TEXT, "--voice", "you"], 3, "magic voice add"),
+        (&[TEXT, "--voice", "../me"], 2, ""),
+    ] {
+        let o = w.say(args);
+        assert_eq!(code(&o), status, "{args:?}: {}", err(&o));
+        assert!(err(&o).contains(why), "{args:?}: {}", err(&o));
+        assert_eq!(out(&o), "");
+    }
+    assert_eq!(w.starts(), 0);
+    let o = w.run(&["say", TEXT]);
+    assert_eq!(code(&o), 3, "{}", err(&o));
+    assert!(err(&o).contains("magic voice setup"), "{}", err(&o));
+}
+
+#[test]
+fn interrupted_say_stops_the_worker_and_keeps_finished_chunks() {
+    let w = speaking(&["en"]);
+    w.file("slow", b"");
+    let text = "This is the first part.\n\nThis is the SLOW part.";
+    let mut child = w
+        .say_cmd(&[text, "-o", "talk.wav"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    wait_for(|| w.read("worker.pid").ends_with('\n'));
+    assert!(w.chunk_files().iter().any(|f| f.ends_with(".part")));
+    let kill = |sig: &str, pid: &str| {
+        Command::new("kill")
+            .args([sig, pid])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(kill("-INT", &child.id().to_string()));
+    wait_for(|| child.try_wait().unwrap().is_some());
+    let o = child.wait_with_output().unwrap();
+    assert_eq!(code(&o), 1, "{}", err(&o));
+    assert!(err(&o).contains("interrupted"), "{}", err(&o));
+    assert!(!kill("-0", w.read("worker.pid").trim()));
+    assert!(!w.p("talk.wav").exists());
+    let files = w.chunk_files();
+    assert!(files.len() == 1 && files[0].ends_with(".wav"), "{files:?}");
+
+    fs::remove_file(w.p("slow")).unwrap();
+    ok(&w.say(&[text, "-o", "talk.wav"]));
+    assert_eq!(w.rendered(), [(1, 1), (2, 1), (2, 1)]);
+}
+
+#[test]
+fn re_added_voice_and_other_settings_miss_the_cache() {
+    let w = speaking(&["en"]);
+    ok(&w.say(&[TEXT]));
+    ok(&w.say(&[TEXT, "--speed", "1.2"]));
+    assert_eq!(w.rendered().len(), 4);
+    assert!(w.read("work.log").contains("\"speed\":1.2"));
+    w.file("new.wav", &wav(40, 6000));
+    ok(&w.run(&["add", "me", "new.wav", "--lang", "en", "--yes", "--force"]));
+    ok(&w.say(&[TEXT]));
+    assert_eq!(w.rendered().len(), 6);
+}
+
+#[test]
 fn setup_without_uv_says_how_to_install_it() {
     let w = W::new();
     let o = w
@@ -613,4 +1021,24 @@ fn setup_without_uv_says_how_to_install_it() {
         "{}",
         err(&o)
     );
+}
+
+#[test]
+fn doctor_shows_the_section_once_used() {
+    let w = W::new();
+    let doctor = || {
+        let mut c = w.cmd(&[]);
+        let envs: Vec<_> = c
+            .get_envs()
+            .filter_map(|(k, v)| Some((k.to_owned(), v?.to_owned())))
+            .collect();
+        c = Command::new(env!("CARGO_BIN_EXE_magic"));
+        out(&c.arg("doctor").env_clear().envs(envs).output().unwrap())
+    };
+    assert!(!doctor().contains("vo (voice)"));
+    ok(&w.add("me", "good.wav", "en"));
+    let shown = doctor();
+    assert!(shown.contains("vo (voice)"), "{shown}");
+    assert!(shown.contains("voices: 1, default: me"), "{shown}");
+    assert!(shown.contains("magic voice setup"), "{shown}");
 }

@@ -1,12 +1,10 @@
 //! `magic voice` (`vo`): speech in your own voice. See `docs/plans/voice-plan.md`.
 
-// `say` (voice plan task 5) uses the rest.
-#![allow(dead_code)]
-
 pub mod audio;
 pub mod cache;
 pub mod config;
 mod record;
+mod say;
 pub mod setup;
 pub mod store;
 pub mod text;
@@ -23,7 +21,7 @@ use anyhow::{Context, Result, bail};
 use clap::{Parser, Subcommand};
 
 use crate::cmd::transcribe::config::RecorderPref as Pref;
-use crate::cmd::transcribe::state::choose_recorder;
+use crate::cmd::transcribe::state::{Recorder, choose_recorder};
 use audio::{Reject, Warning};
 use config::{Config, RecorderPref};
 use store::{Paths, code};
@@ -73,7 +71,7 @@ const REJECTED: i32 = 4;
 #[command(
     name = "magic voice",
     about = "Speech in your own voice (alias: vo)",
-    after_help = "Config: $XDG_CONFIG_HOME/magic/voice.toml (`magic voice config --init`).\nExit: 0 ok, 1 error, 2 usage, 3 no such voice, 4 sample rejected."
+    after_help = "Config: $XDG_CONFIG_HOME/magic/voice.toml (`magic voice config --init`).\nExit: 0 ok, 1 error, 2 usage, 3 not set up or no such voice, 4 sample rejected."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -123,6 +121,8 @@ enum Sub {
         #[arg(short, long)]
         yes: bool,
     },
+    /// Speak a text into a WAV file
+    Say(say::Args),
     /// Show the effective config; --init writes a commented one
     Config {
         #[arg(long)]
@@ -170,6 +170,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         } => add(&paths, &name, audio.as_deref(), lang, force, yes),
         Sub::List { json } => list(&paths, json),
         Sub::Rm { name, lang, yes } => rm(&paths, &name, lang, yes),
+        Sub::Say(args) => say::run(&paths, args),
         Sub::Config { init } => show_config(&paths, init),
     };
     if let Err(e) = &done
@@ -284,18 +285,49 @@ fn add(
     Ok(())
 }
 
+fn recorder(config: &Config) -> Result<Recorder, String> {
+    let pref = match config.recorder {
+        RecorderPref::Auto => Pref::Auto,
+        RecorderPref::Parecord => Pref::Parecord,
+        RecorderPref::PwRecord => Pref::PwRecord,
+    };
+    choose_recorder(pref, &crate::cmd::common::have)
+}
+
+/// What `magic doctor` needs.
+pub(crate) struct Facts {
+    /// Environment and model are there and match this version.
+    pub installed: bool,
+    pub recorder: Result<&'static str, String>,
+    pub voices: usize,
+    /// From the config; empty = none.
+    pub default: String,
+    pub default_ok: bool,
+}
+
+/// `None` when `magic voice` was never used.
+pub(crate) fn facts() -> Option<Facts> {
+    let paths = Paths::from_env().ok()?;
+    if !paths.data.exists() && !paths.config.exists() {
+        return None;
+    }
+    let config = store::load_config(&paths);
+    Some(Facts {
+        installed: setup::installed(&paths).is_some(),
+        recorder: recorder(&config).map(Recorder::bin),
+        voices: store::list(&paths).map_or(0, |v| v.len()),
+        default_ok: store::find(&paths, &config.voice).is_some(),
+        default: config.voice,
+    })
+}
+
 fn record_sample(
     session: &record::Session,
     config: &Config,
     lang: Lang,
     work: &Path,
 ) -> Result<PathBuf> {
-    let pref = match config.recorder {
-        RecorderPref::Auto => Pref::Auto,
-        RecorderPref::Parecord => Pref::Parecord,
-        RecorderPref::PwRecord => Pref::PwRecord,
-    };
-    let recorder = choose_recorder(pref, &crate::cmd::common::have).map_err(anyhow::Error::msg)?;
+    let recorder = recorder(config).map_err(anyhow::Error::msg)?;
     let raw = work.join("raw.wav");
     let text = match lang {
         Lang::En => TEXT_EN,

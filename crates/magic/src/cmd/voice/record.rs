@@ -1,13 +1,15 @@
-//! The children of `add` (recorder, ffmpeg) and the signals while they run: INT, TERM and HUP
-//! are only noted, so that the caller can remove what it has written so far.
+//! The children of `add` (recorder, ffmpeg) and `say` (worker, ffmpeg) and the signals while
+//! they run: INT, TERM and HUP are only noted, so that the caller can remove what it has written
+//! so far.
 
 use std::ffi::CString;
-use std::io::BufRead;
+use std::io::{BufRead, Read};
 use std::os::fd::AsRawFd;
 use std::os::unix::ffi::OsStringExt;
-use std::sync::Arc;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -15,6 +17,8 @@ use nix::sys::signal::{SigSet, SigmaskHow, Signal, kill, pthread_sigmask};
 use nix::sys::termios::{FlushArg, tcflush};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
+
+use super::worker::{Shared, lock};
 
 const INTERRUPTED: &str = "interrupted, nothing saved";
 
@@ -28,6 +32,14 @@ pub struct Session {
     tx: Sender<Event>,
     rx: Receiver<Event>,
     hit: Arc<AtomicBool>,
+    /// Killed by a signal.
+    running: Arc<Mutex<Option<Shared>>>,
+}
+
+fn kill_running(running: &Mutex<Option<Shared>>) {
+    if let Some(child) = &*lock(running) {
+        let _ = lock(child).kill();
+    }
 }
 
 fn stop_signals() -> SigSet {
@@ -45,19 +57,63 @@ impl Session {
         pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&set), None).context("block signals")?;
         let (tx, rx) = channel();
         let hit = Arc::new(AtomicBool::new(false));
-        let (seen, send) = (hit.clone(), tx.clone());
+        let running = Arc::new(Mutex::new(None));
+        let (seen, send, victim) = (hit.clone(), tx.clone(), running.clone());
         std::thread::spawn(move || {
             while set.wait().is_ok() {
                 seen.store(true, Ordering::SeqCst);
+                kill_running(&victim);
                 let _ = send.send(Event::Signal);
             }
         });
-        Ok(Session { tx, rx, hit })
+        Ok(Session {
+            tx,
+            rx,
+            hit,
+            running,
+        })
+    }
+
+    pub fn interrupted(&self) -> bool {
+        self.hit.load(Ordering::SeqCst)
+    }
+
+    /// Kill `child` (instead of an earlier one) when a signal arrives, or did already.
+    pub fn guard(&self, child: &Shared) {
+        *lock(&self.running) = Some(child.clone());
+        if self.interrupted() {
+            kill_running(&self.running);
+        }
+    }
+
+    /// Run to the end, killed by a signal; what it wrote to stderr.
+    pub fn stderr_of(&self, command: &mut Command) -> Result<String> {
+        let program = command.get_program().to_string_lossy().into_owned();
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .with_context(|| format!("run {program} (is it installed?)"))?;
+        let pipe = child.stderr.take();
+        let child = Arc::new(Mutex::new(child));
+        self.guard(&child);
+        let mut text = Vec::new();
+        if let Some(mut pipe) = pipe {
+            pipe.read_to_end(&mut text)?;
+        }
+        let status = lock(&child).wait()?;
+        self.check()?;
+        let text = String::from_utf8_lossy(&text).into_owned();
+        if !status.success() {
+            bail!("{program} failed ({status}):\n{}", text.trim());
+        }
+        Ok(text)
     }
 
     /// An error once a signal arrived.
     pub fn check(&self) -> Result<()> {
-        if self.hit.load(Ordering::SeqCst) {
+        if self.interrupted() {
             bail!(INTERRUPTED);
         }
         Ok(())

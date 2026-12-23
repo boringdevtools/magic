@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -74,9 +74,17 @@ pub fn command(paths: &Paths, replacement: Option<OsString>) -> Command {
     c
 }
 
+/// Shared with the signal thread. `Child::kill` does nothing once the child is reaped, so no
+/// other process can be hit.
+pub type Shared = Arc<Mutex<Child>>;
+
+pub fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
+    shared.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// A loaded worker; killed when dropped.
 pub struct Worker {
-    child: Child,
+    child: Shared,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
     tail: Arc<Mutex<VecDeque<String>>>,
@@ -85,8 +93,13 @@ pub struct Worker {
 }
 
 impl Worker {
-    /// Start `command` and wait until the model is loaded.
-    pub fn spawn(mut command: Command, start: &Start) -> Result<Worker> {
+    /// Start `command` and wait until the model is loaded. `started` gets the process before
+    /// that, so that it can be killed while it loads.
+    pub fn spawn(
+        mut command: Command,
+        start: &Start,
+        started: impl FnOnce(&Shared),
+    ) -> Result<Worker> {
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -108,6 +121,8 @@ impl Worker {
             drain(stderr, &keep);
             drop(done);
         });
+        let child = Arc::new(Mutex::new(child));
+        started(&child);
         let mut worker = Worker {
             child,
             stdin,
@@ -155,10 +170,13 @@ impl Worker {
 
     /// The error for a worker that closed its pipes, with what it said last.
     fn stopped(&mut self) -> anyhow::Error {
-        let _ = self.child.kill();
-        let status = match self.child.wait() {
-            Ok(s) => s.to_string(),
-            Err(e) => e.to_string(),
+        let status = {
+            let mut child = lock(&self.child);
+            let _ = child.kill();
+            match child.wait() {
+                Ok(s) => s.to_string(),
+                Err(e) => e.to_string(),
+            }
         };
         // A process it started may keep stderr open: do not wait for that one.
         let _ = self.drained.recv_timeout(Duration::from_secs(1));
@@ -170,8 +188,9 @@ impl Worker {
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let mut child = lock(&self.child);
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -231,7 +250,7 @@ mod tests {
         let body = "read -r a; echo \"$a\" > log; echo '{\"ready\":true}'\n\
                     read -r b; echo \"$b\" >> log; echo '{\"n\":1,\"error\":\"boom\"}'\n\
                     read -r c; echo '{\"n\":2,\"seconds\":1.5}'";
-        let mut w = Worker::spawn(sh(tmp.path(), body), &start()).unwrap();
+        let mut w = Worker::spawn(sh(tmp.path(), body), &start(), |_| ()).unwrap();
         assert_eq!(w.render(&request(1)).unwrap(), Reply::Failed("boom".into()));
         assert_eq!(w.render(&request(2)).unwrap(), Reply::Seconds(1.5));
         let log = fs::read_to_string(tmp.path().join("log")).unwrap();
@@ -256,15 +275,19 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let body = "read -r a; echo '{\"ready\":true}'; read -r b\n\
                     i=0; while [ $i -lt 50 ]; do i=$((i+1)); echo \"line$i.\" >&2; done; exit 7";
-        let mut w = Worker::spawn(sh(tmp.path(), body), &start()).unwrap();
+        let mut w = Worker::spawn(sh(tmp.path(), body), &start(), |_| ()).unwrap();
         let e = format!("{:#}", w.render(&request(1)).unwrap_err());
         assert!(e.contains("exit status: 7") && e.contains("line50."), "{e}");
         assert!(e.contains("line31.") && !e.contains("line30."), "{e}");
 
         // Already while loading.
-        let e = Worker::spawn(sh(tmp.path(), "echo 'no torch' >&2; exit 1"), &start())
-            .err()
-            .unwrap();
+        let e = Worker::spawn(
+            sh(tmp.path(), "echo 'no torch' >&2; exit 1"),
+            &start(),
+            |_| (),
+        )
+        .err()
+        .unwrap();
         assert!(format!("{e:#}").contains("no torch"), "{e:#}");
     }
 
@@ -272,7 +295,7 @@ mod tests {
     fn drop_kills_the_worker() {
         let tmp = tempfile::tempdir().unwrap();
         let body = "read -r a; echo $$ > pid; echo '{\"ready\":true}'; exec sleep 30";
-        let w = Worker::spawn(sh(tmp.path(), body), &start()).unwrap();
+        let w = Worker::spawn(sh(tmp.path(), body), &start(), |_| ()).unwrap();
         let pid = fs::read_to_string(tmp.path().join("pid")).unwrap();
         drop(w);
         // Gone and reaped.

@@ -68,6 +68,17 @@ fn preflight(free: u64, ram: u64) -> Result<Option<String>, String> {
     }))
 }
 
+/// The `worker_hash` of the chunk cache key: the worker and the packages it runs with.
+pub fn code_hash() -> String {
+    let pins = platform(std::env::consts::OS, std::env::consts::ARCH).map_or("", requirements);
+    hash_of(WORKER, pins)
+}
+
+fn hash_of(worker: &str, requirements: &str) -> String {
+    let parts = [worker, requirements].map(|p| sha256_hex(p.as_bytes()));
+    sha256_hex(parts.concat().as_bytes())
+}
+
 /// What `setup.json` says for this version of magic.
 fn wanted(platform: Platform) -> serde_json::Value {
     serde_json::json!({
@@ -130,6 +141,11 @@ pub fn run(paths: &Paths, force: bool, yes: bool) -> Result<()> {
     let lock = fs::File::create(paths.data.join("setup.lock")).context("setup.lock")?;
     let _lock = Flock::lock(lock, FlockArg::LockExclusiveNonblock)
         .map_err(|(_, e)| anyhow::anyhow!("another magic voice setup is running ({e})"))?;
+    let (venv, old) = (paths.data.join("venv"), paths.data.join("venv.old"));
+    if !venv.exists() && old.exists() {
+        // An earlier run died in the middle of the swap.
+        fs::rename(&old, &venv).context("put the old environment back")?;
+    }
     let new = paths.data.join("venv.new");
     remove(&new)?;
     let built = build(paths, platform, &new).and_then(|()| swap(paths, &new));
@@ -142,6 +158,9 @@ pub fn run(paths: &Paths, force: bool, yes: bool) -> Result<()> {
         wanted(platform).to_string().as_bytes(),
         Some(0o600),
     )?;
+    if let Err(e) = remove(&old) {
+        eprintln!("warning: {e:#}");
+    }
     eprintln!("voice: ready. Next: magic voice add <name> --lang en");
     Ok(())
 }
@@ -177,6 +196,8 @@ fn build(paths: &Paths, platform: Platform, new: &Path) -> Result<()> {
             .env("HF_HUB_CACHE", hf.join("hub"))
             .env("HF_HOME", &hf)
             .env("HF_HUB_DISABLE_TELEMETRY", "1")
+            // The model is public: do not send the user's Hugging Face token.
+            .env("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
             .env_remove("HF_HUB_OFFLINE"),
         "model download",
     )?;
@@ -204,7 +225,7 @@ fn remove(dir: &Path) -> Result<()> {
     }
 }
 
-/// `venv.new` becomes `venv`; the old one is put back if that fails.
+/// `venv.new` becomes `venv` and the old one `venv.old`; it is put back if that fails.
 fn swap(paths: &Paths, new: &Path) -> Result<()> {
     let venv = paths.data.join("venv");
     let old = paths.data.join("venv.old");
@@ -218,9 +239,6 @@ fn swap(paths: &Paths, new: &Path) -> Result<()> {
             fs::rename(&old, &venv).context("put the old environment back")?;
         }
         return Err(e).context("move the new environment into place");
-    }
-    if let Err(e) = remove(&old) {
-        eprintln!("warning: {e:#}");
     }
     Ok(())
 }
@@ -258,6 +276,14 @@ mod tests {
             }
             assert!(text.contains("--hash=sha256:"));
         }
+    }
+
+    #[test]
+    fn cache_hash_covers_worker_and_requirements() {
+        let base = hash_of("w", "r");
+        assert_ne!(base, hash_of("w", "r2"));
+        assert_ne!(base, hash_of("w2", "r"));
+        assert_ne!(hash_of("ab", "c"), hash_of("a", "bc"));
     }
 
     #[test]
