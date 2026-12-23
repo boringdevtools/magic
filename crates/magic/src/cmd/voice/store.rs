@@ -7,6 +7,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
+use tempfile::TempDir;
 
 use super::config::{self, Config};
 use super::text::Lang;
@@ -134,26 +135,36 @@ pub fn private_dir(dir: &Path) -> Result<()> {
 }
 
 /// Move the finished sample directory `new` into place. Without `force` an existing sample makes
-/// the rename fail; with it the old directory (and its embedding) ends up in `trash`.
+/// the rename fail; with it the old directory (and its embedding) goes away with `work`, which
+/// is only kept when the old sample could not be put back.
 pub fn commit(
     paths: &Paths,
     name: &str,
     lang: Lang,
     new: &Path,
-    trash: &Path,
+    work: TempDir,
     force: bool,
 ) -> Result<()> {
     let voice = paths.voices().join(name);
     let target = voice.join(code(lang));
     private_dir(&paths.voices())?;
     private_dir(&voice)?;
+    let trash = work.path().join("old");
     let replaced = force && target.exists();
     if replaced {
-        fs::rename(&target, trash).context("move the old sample away")?;
+        fs::rename(&target, &trash).context("move the old sample away")?;
     }
     if let Err(e) = fs::rename(new, &target) {
-        if replaced {
-            let _ = fs::rename(trash, &target);
+        if replaced && let Err(back) = fs::rename(&trash, &target) {
+            let kept = work.keep().join("old");
+            return Err(e).with_context(|| {
+                format!(
+                    "{}: not replaced, and the old sample could not be put back ({back}); \
+                     it is in {}",
+                    target.display(),
+                    kept.display()
+                )
+            });
         }
         // Only removes an empty directory.
         let _ = fs::remove_dir(&voice);
@@ -173,8 +184,7 @@ fn with_voice(text: &str, name: &str) -> Option<String> {
     }) {
         return None;
     }
-    let line = format!("voice = \"{name}\"\n");
-    let mut lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let mut lines: Vec<String> = text.split_inclusive('\n').map(String::from).collect();
     let at = lines
         .iter()
         .take_while(|l| !l.trim_start().starts_with('['))
@@ -184,11 +194,22 @@ fn with_voice(text: &str, name: &str) -> Option<String> {
                 .is_some_and(|r| r.trim_start().starts_with('='))
         });
     match at {
-        Some(i) => lines[i] = &line,
-        None => lines.insert(0, &line),
+        Some(i) => lines[i] = replace_string(&lines[i], name)?,
+        None => {
+            let end = if text.contains("\r\n") { "\r\n" } else { "\n" };
+            lines.insert(0, format!("voice = \"{name}\"{end}"));
+        }
     }
     let new = lines.concat();
     (new.parse::<toml::Table>().ok()? == want).then_some(new)
+}
+
+/// `line` (`key = "old" # comment`) with only the string replaced.
+fn replace_string(line: &str, new: &str) -> Option<String> {
+    let start = line.find(['"', '\''])?;
+    let quote = line[start..].chars().next()?;
+    let end = start + 1 + line[start + 1..].find(quote)? + 1;
+    Some(format!("{}\"{new}\"{}", &line[..start], &line[end..]))
 }
 
 /// Write the default voice (empty = none) into `voice.toml`.
@@ -218,8 +239,37 @@ mod tests {
         );
         assert_eq!(
             with_voice("a = 1\n  voice=\"old\"\n[t]\nvoice = 1\n", "me").unwrap(),
-            "a = 1\nvoice = \"me\"\n[t]\nvoice = 1\n"
+            "a = 1\n  voice=\"me\"\n[t]\nvoice = 1\n"
         );
+    }
+
+    #[test]
+    fn default_voice_keeps_the_rest_of_the_line() {
+        assert_eq!(
+            with_voice("voice = '' # pick #1\r\nlufs = -18\r\n", "me").unwrap(),
+            "voice = \"me\" # pick #1\r\nlufs = -18\r\n"
+        );
+        assert_eq!(
+            with_voice("lufs = -18\r\n", "me").unwrap(),
+            "voice = \"me\"\r\nlufs = -18\r\n"
+        );
+    }
+
+    #[test]
+    fn failed_commit_keeps_the_old_sample() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            config: tmp.path().join("voice.toml"),
+            data: tmp.path().join("data"),
+            cache: tmp.path().join("cache"),
+        };
+        let old = paths.voices().join("me/en");
+        fs::create_dir_all(&old).unwrap();
+        fs::write(old.join("sample.wav"), "good").unwrap();
+        let work = tempfile::tempdir_in(tmp.path()).unwrap();
+        let new = work.path().join("new");
+        assert!(commit(&paths, "me", Lang::En, &new, work, true).is_err());
+        assert_eq!(fs::read_to_string(old.join("sample.wav")).unwrap(), "good");
     }
 
     #[test]

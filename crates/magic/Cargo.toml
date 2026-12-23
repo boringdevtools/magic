@@ -43,7 +43,7 @@ httparse = "1"
 rustls-pki-types = "1"
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.31", features = ["signal", "fs", "resource", "process", "user"] }
+nix = { version = "0.31", features = ["signal", "fs", "resource", "process", "user", "term"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop"], optional = true }

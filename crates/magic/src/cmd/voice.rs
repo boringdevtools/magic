@@ -90,7 +90,7 @@ enum Sub {
         /// Language of the sample: en or de
         #[arg(long, value_parser = parse_lang)]
         lang: Lang,
-        /// Replace the sample of this language; keep a rejected sample
+        /// Replace the sample of this language; keep a rejected first sample
         #[arg(long)]
         force: bool,
         /// Do not ask for confirmation
@@ -229,7 +229,12 @@ fn add(
         eprintln!("note: longer than {MAX_SECONDS} s, keeping the first {MAX_SECONDS} s");
     }
     let samples = &wav.samples[..wav.samples.len().min(max)];
-    let seconds = judge(&audio::check(samples, wav.rate), force)?;
+    let existing = store::find(paths, name).is_some_and(|v| v.sample(lang).is_some());
+    let seconds = judge(
+        &audio::check(samples, wav.rate),
+        force,
+        existing.then_some((name, lang)),
+    )?;
 
     let new = work.path().join("new");
     store::private_dir(&new)?;
@@ -245,7 +250,7 @@ fn add(
     write_private(&new.join("sample.wav"), &audio::write(samples, wav.rate))?;
     write_private(&new.join("voice.json"), meta.to_string().as_bytes())?;
     session.check()?;
-    store::commit(paths, name, lang, &new, &work.path().join("old"), force)?;
+    store::commit(paths, name, lang, &new, work, force)?;
 
     eprintln!("added {name} ({}, {seconds:.0} s)", code(lang));
     // The first voice, or the first after the default was removed by hand.
@@ -324,8 +329,9 @@ fn convert(session: &record::Session, input: &Path, out: &Path) -> Result<()> {
     session.run(&argv.map(String::from))
 }
 
-/// Print the findings; the length in seconds when the sample is kept.
-fn judge(report: &audio::Report, force: bool) -> Result<f64> {
+/// Print the findings; the length in seconds when the sample is kept. A rejected sample never
+/// replaces an `existing` one, forced or not.
+fn judge(report: &audio::Report, force: bool, existing: Option<(&str, Lang)>) -> Result<f64> {
     for w in &report.warnings {
         eprintln!(
             "warning: {}",
@@ -346,6 +352,16 @@ fn judge(report: &audio::Report, force: bool) -> Result<f64> {
         .collect();
     if !rejects.is_empty() {
         let why = rejects.join("; ");
+        if let Some((name, lang)) = existing {
+            let lang = code(lang);
+            bail!(Fail(
+                REJECTED,
+                format!(
+                    "sample rejected: {why}; the old sample is kept. To force-keep a rejected \
+                     one, run `magic voice rm {name} --lang {lang}` first"
+                )
+            ));
+        }
         if !force {
             bail!(Fail(
                 REJECTED,

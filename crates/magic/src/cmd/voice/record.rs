@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use nix::sys::signal::{SigSet, SigmaskHow, Signal, kill, pthread_sigmask};
+use nix::sys::termios::{FlushArg, tcflush};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
 
@@ -75,6 +76,9 @@ impl Session {
 
     /// Run the recorder until a line arrives on stdin, then stop it with SIGINT.
     pub fn record(&self, argv: &[String]) -> Result<()> {
+        // What was typed ahead (a second Enter after `y`) must not end the take. Fails, and
+        // does not matter, when stdin is no terminal.
+        let _ = tcflush(std::io::stdin(), FlushArg::TCIFLUSH);
         let pid = spawn(argv)?;
         let tx = self.tx.clone();
         std::thread::spawn(move || {

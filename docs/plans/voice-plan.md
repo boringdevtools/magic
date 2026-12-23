@@ -178,6 +178,10 @@ Later, only if wanted: palette mode, subtitles from chunk times, llama.cpp runti
 4. Two `say` runs at once: unique `.part` names and atomic rename (task 2).
 5. A German script with many English terms, or the reverse: `guess_lang` runs on the whole script, never per chunk, and `--lang` wins (task 1).
 
+## Deviations
+
+- `add --force` does not keep a rejected sample when that language already has one: the old sample stays (exit 4). Run `magic voice rm <name> --lang <lang>` first to force-keep a rejected one.
+
 ## Risks and unverified points
 
 - No listening test yet; accent, naturalness at guidance 3.0, intonation and pronunciation of names are unknown. Only en and de were measured, with audiobook readers.

@@ -199,7 +199,7 @@ fn second_language_keeps_first_and_list_shows_both() {
     assert_eq!(fs::read(w.voice("me/en/sample.wav")).unwrap(), first);
     assert_eq!(
         w.read("config/magic/voice.toml"),
-        "# mine\nlufs = -18.0\nvoice = \"me\"\n"
+        "# mine\nlufs = -18.0\nvoice = \"me\" # pick\n"
     );
     let l = w.list();
     assert_eq!(l[0]["name"], "me");
@@ -273,6 +273,62 @@ fn rejected_sample_is_4_unless_forced() {
         "{}",
         err(&o)
     );
+}
+
+#[test]
+fn rejected_re_record_keeps_the_good_sample_even_with_force() {
+    let w = W::new();
+    ok(&w.add("me", "good.wav", "en"));
+    let first = fs::read(w.voice("me/en/sample.wav")).unwrap();
+    fs::write(w.voice("me/en/embedding.json"), "{}").unwrap();
+    w.file("clipped.wav", &wav(30, i16::MAX));
+    let o = w.run(&[
+        "add",
+        "me",
+        "clipped.wav",
+        "--lang",
+        "en",
+        "--yes",
+        "--force",
+    ]);
+    assert_eq!(code(&o), 4, "{}", err(&o));
+    assert!(
+        err(&o).contains("magic voice rm me --lang en"),
+        "{}",
+        err(&o)
+    );
+    assert_eq!(fs::read(w.voice("me/en/sample.wav")).unwrap(), first);
+    assert!(w.voice("me/en/embedding.json").exists());
+}
+
+#[test]
+fn typed_ahead_enter_does_not_end_the_recording() {
+    let w = W::new();
+    // A real terminal, from util-linux `script`.
+    let line = format!("'{}' voice add me --lang en", env!("CARGO_BIN_EXE_magic"));
+    let mut command = Command::new("script");
+    command
+        .args(["-qec", &line, "/dev/null"])
+        .env_clear()
+        .envs([("SHELL", "/bin/sh")])
+        .envs([
+            ("HOME", w.p("home")),
+            ("XDG_CONFIG_HOME", w.p("config")),
+            ("XDG_DATA_HOME", w.p("data")),
+        ])
+        .envs([("PATH", format!("{}:/usr/bin:/bin", w.p("bin").display()))])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null());
+    let mut child = command.spawn().unwrap();
+    let mut keys = child.stdin.take().unwrap();
+    keys.write_all(b"y\n\n").unwrap();
+    wait_for(|| w.read("rec.pid").ends_with('\n'));
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(child.try_wait().unwrap().is_none(), "stopped by itself");
+    assert!(!w.voice("me").exists());
+    keys.write_all(b"\n").unwrap();
+    wait_for(|| child.try_wait().unwrap().is_some());
+    assert!(w.voice("me/en/sample.wav").exists());
 }
 
 #[test]
