@@ -8,6 +8,7 @@ Run as `python -I worker.py`. JSON lines on stdin and stdout, logs on stderr:
   <- {"n": 3, "seconds": 11.2}  or  {"n": 3, "error": "..."}
 """
 
+import collections
 import hashlib
 import json
 import os
@@ -43,6 +44,33 @@ def speaker(model, config):
         json.dump(dict(key, embedding=embedding.tolist()), f)
     os.replace(part, path)
     return embedding
+
+
+def end_from_conditional(model):
+    """Let only the conditional branch decide when a take ends.
+
+    Speaker guidance also scales the end-of-audio token, so takes stopped before the last
+    words. This patches a function of the model's code, whose revision is pinned.
+    """
+    import torch
+    import torch.nn.functional as F
+
+    mod = sys.modules[type(model).__module__]
+    # An AttributeError here ends the worker: better than cut takes.
+    orig = mod._sample_row
+    # `generate_rows` runs the lm for the conditional then the unconditional branch each step.
+    calls = collections.deque(maxlen=2)
+    model.lm.register_forward_hook(lambda m, i, o: calls.append(o[-1].float()))
+
+    def sample(logits, s, history, generated, **kw):
+        stop, size = kw["stop"], kw["codebook_size"]
+        cond = calls[0]
+        p = F.log_softmax(cond[:, : size + 1], -1)[:, stop].exp().clamp(max=0.999999)
+        logits = logits.clone()
+        logits[:, stop] = torch.logsumexp(logits[:, :size], -1) + torch.log(p / (1 - p))
+        return orig(logits, s, history, generated, **kw)
+
+    mod._sample_row = sample
 
 
 def render(model, embedding, guidance, request):
@@ -94,6 +122,8 @@ def main():
         local_files_only=True,
     )
     model.eval()
+    if config["guidance"] != 1:
+        end_from_conditional(model)
     embedding = speaker(model, config)
     send({"ready": True})
 
