@@ -795,8 +795,10 @@ mod tests {
             if linear {
                 // One gain for the whole file.
                 let gains: Vec<f64> = samples
-                    .chunks_exact(RATE as usize)
-                    .zip(wav.samples.chunks_exact(48_000))
+                    .as_chunks::<{ RATE as usize }>()
+                    .0
+                    .iter()
+                    .zip(wav.samples.as_chunks::<48_000>().0)
                     .map(|(a, b)| rms(b) / rms(a))
                     .collect();
                 let same = |g: &f64| (g / gains[0] - 1.0).abs() < 0.01;

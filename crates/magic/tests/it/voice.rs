@@ -341,8 +341,9 @@ fn long_sample_is_cut_to_60_s_before_the_checks() {
     let mut long = wav(70, 8000);
     let tail = long.len() - (5 * RATE * 2) as usize;
     long[tail..]
-        .chunks_exact_mut(2)
-        .for_each(|s| s.copy_from_slice(&i16::MAX.to_le_bytes()));
+        .as_chunks_mut::<2>()
+        .0
+        .fill(i16::MAX.to_le_bytes());
     w.file("long.wav", &long);
     let o = w.add("me", "long.wav", "en");
     ok(&o);
