@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -301,6 +301,53 @@ Network notes:
 `magic doctor` has a `drop` section: certificate expiry (a warning under 30 days), avahi, the port, and `qrencode`.
 
 Limits: the phone and Linux see the plaintext. At rest only disk encryption and file modes protect the received files. It works on the same network only, and it has no plain HTTP, not even as a fallback. Alternatives: LocalSend and Taildrop (each needs an extra app; Taildrop also needs an account).
+
+<a id="voice"></a>
+
+## voice: narrations in your own voice
+
+`magic voice` (`vo`) reads a text aloud in your own voice and writes a WAV file, for example for a video. It works in English and German. Everything runs on your computer, on the CPU; only `setup` uses the network, and your voice is never sent anywhere.
+
+```cv
+structured-list Command,Action | magic voice setup,install the Python environment (1 GB) and the model (2.4 GB); needs uv | magic voice add <name> --lang <en or de> [file],record a sample or import an audio file | magic voice list [--json],show your voices and the default | magic voice rm <name> [--lang <en or de>],remove a voice or one language of it | magic voice say [text],speak a text into a WAV file | magic voice config [--init],show the effective config or write a commented one
+```
+
+Quick start (you also need `ffmpeg`, and on Linux `parecord` or `pw-record` for the microphone; `magic doctor` names the packages). On a Mac, ffmpeg records and macOS asks once for access to the microphone. You can also import a recording: `magic voice add me voice.m4a --lang en`.
+
+```bash
+magic voice setup
+magic voice add me --lang en        # shows a text to read, records until you press Enter
+magic voice add me --lang de        # recommended if you also want German
+magic voice say -f script.md -o talk.wav
+```
+
+Only add your own voice, or a voice you have permission to use.
+
+For a good sample:
+
+- Record about 30 seconds, in the tone you want in the video. Longer does not help much; 6 seconds is clearly worse.
+- Use a quiet room, with the microphone 15-20 cm away. A light echo does less harm than noise.
+- Keep the level below the maximum. Clipping does the most harm.
+- One voice only, no music.
+- Record one sample per language. A voice with only an English sample can speak German too, but it sounds less like you, so `say` prints a warning.
+
+`say` takes the text as an argument, from a file (`-f`) or from a pipe. In `.md` files it leaves out the Markdown marks, code blocks, front matter and `<!-- comments -->` (good for notes). Emoji are never read. The output is always a `.wav` file. Without `-o` it is named after the first words and never overwrites another file. It guesses the language from the whole text; `--lang en` or `--lang de` sets it. `--speed` goes from 0.5 to 2. `--voice` picks a voice other than the default.
+
+The text is spoken in chunks of about 50 to 220 characters, and each chunk is cached. A heading or another short piece is spoken together with the text next to it, because the model adds invented sounds to very short texts; so try it with a full sentence or two, not with one word. Always listen to the result once. If you change one sentence, the other chunks usually come from the cache; a change of length can split the rest of that paragraph anew, which speaks those chunks again and shifts their `--redo` numbers. If chunk 3 sounds wrong, run the same command with `--redo 3`; the new version is remembered. Ctrl+C keeps the finished chunks. The path of the file is printed on stdout, progress goes to stderr, and `--json` prints the path, the length and every chunk.
+
+Config `$XDG_CONFIG_HOME/magic/voice.toml` (default `~/.config/magic/voice.toml`). A bad value is one stderr line and the default is kept:
+
+```toml
+voice = "" # default voice, set by the first `add`
+lufs = -16.0 # loudness of the file, -30 to -9
+guidance = 2.0 # how closely to follow the sample, 1 to 4
+pause = 0.3 # seconds between chunks
+paragraph_pause = 0.7 # seconds between paragraphs
+# threads = 4 # default: all of them
+recorder = "auto" # auto, parecord or pw-record (auto on a Mac: ffmpeg)
+```
+
+Voices, environment and model live in `~/.local/share/magic/voice/`, the chunk cache (up to 1 GB) in `~/.cache/magic/voice/`. Exit codes: 0 ok, 1 error, 2 usage, 3 not set up or no such voice, 4 sample rejected. `magic doctor` has a `vo` section.
 
 <a id="teach"></a>
 
@@ -858,7 +905,7 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"    #
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts + favorites,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml | palette,palette.toml (settings; marketplaces; enabled plugins),~/.config/magic/palette/ | palette,installed plugins + lock.toml,~/.local/share/magic/palette/ | palette,marketplace clones,~/.cache/magic/palette/src/ | palette,recents + Claude sessions + daemon.log,~/.local/state/magic/palette/ | palette; >u; >c,claude.toml (Claude profiles),~/.config/magic/ | palette; >pr,github.toml (PR watches),~/.config/magic/ | palette; >pr,github.json (PR cache),~/.cache/magic/palette/ | palette,socket,$XDG_RUNTIME_DIR/magic/palette.sock
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts + favorites,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml | voice,voices + environment + model,~/.local/share/magic/voice/ | voice,cached chunks,~/.cache/magic/voice/ | palette,palette.toml (settings; marketplaces; enabled plugins),~/.config/magic/palette/ | palette,installed plugins + lock.toml,~/.local/share/magic/palette/ | palette,marketplace clones,~/.cache/magic/palette/src/ | palette,recents + Claude sessions + daemon.log,~/.local/state/magic/palette/ | palette; >u; >c,claude.toml (Claude profiles),~/.config/magic/ | palette; >pr,github.toml (PR watches),~/.config/magic/ | palette; >pr,github.json (PR cache),~/.cache/magic/palette/ | palette,socket,$XDG_RUNTIME_DIR/magic/palette.sock
 ```
 
 Nothing is written outside these directories.

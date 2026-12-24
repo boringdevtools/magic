@@ -1,8 +1,8 @@
 //! `magic transcribe` (`tx`): toggle local whisper.cpp dictation. `start` records with
 //! parecord/pw-record, `stop` transcribes with whisper-cli, copies (wl-copy) and types (wtype).
 
-mod config;
-mod state;
+pub(crate) mod config;
+pub(crate) mod state;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Parser, Subcommand};

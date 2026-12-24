@@ -24,3 +24,4 @@ mod teach_market;
 mod teach_new;
 mod transcribe;
 mod update;
+mod voice;
