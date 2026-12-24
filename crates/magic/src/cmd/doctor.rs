@@ -371,6 +371,45 @@ pub fn drive_lines(
     v
 }
 
+/// Rows for `mon` and `au`. `wlr`: a Wayland desktop other than Hyprland.
+pub fn device_lines(
+    have: &dyn Fn(&str) -> bool,
+    installed: &dyn Fn(&str) -> bool,
+    wlr: bool,
+    pm: Pm,
+) -> Vec<(Status, String, String)> {
+    let mut v = Vec::new();
+    let mut tool = |bin: &str, what: &str, pkgs: [&str; 4]| {
+        v.push(if have(bin) {
+            (Status::Ok, format!("{bin} ({what})"), String::new())
+        } else {
+            let msg = format!("{bin} missing: {what}");
+            (Status::Warn, msg, pkg_fix(pm, pkgs, bin))
+        });
+    };
+    if wlr {
+        tool("wlr-randr", "mon on this desktop", ["wlr-randr"; 4]);
+    }
+    tool(
+        "pactl",
+        "au",
+        ["pulseaudio-utils", "pulseaudio-utils", "libpulse", ""],
+    );
+    for (name, what) in [("monitors", "mon"), ("audio", "au")] {
+        v.push(if installed(name) {
+            let msg = format!("magic-{name}.service (reacts to plugging)");
+            (Status::Ok, msg, String::new())
+        } else {
+            (
+                Status::Warn,
+                format!("{what} does not react to plugging yet"),
+                format!("{what} install"),
+            )
+        });
+    }
+    v
+}
+
 /// Rows (status, message, fix) for the `tx` (transcribe) checks.
 pub fn transcribe_lines(
     f: &super::transcribe::Facts,
@@ -1195,6 +1234,22 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    if cfg!(target_os = "linux") {
+        o.head("mon, au (monitors, sound)");
+        let set = |k| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+        let unit = |n: &str| super::common::watch_installed(n);
+        let wlr = set("WAYLAND_DISPLAY") && !set("HYPRLAND_INSTANCE_SIGNATURE");
+        for (st, msg, fix) in device_lines(&|b| which(b).is_some(), &unit, wlr, pm) {
+            match st {
+                Status::Ok => o.ok(&msg),
+                Status::Warn => {
+                    o.optional_missing += 1;
+                    o.warn(&msg, &fix);
+                }
+            }
+        }
+    }
+
     if cfg!(target_os = "linux")
         && let Some(f) = super::transcribe::facts()
     {
@@ -1794,6 +1849,16 @@ mod tests {
         );
         assert!(l.iter().all(|(s, _)| *s == Status::Ok), "{l:?}");
         assert!(!l.is_empty());
+    }
+
+    #[test]
+    fn device_rows() {
+        let v = device_lines(&|b| b == "pactl", &|n| n == "audio", true, Pm::Dnf);
+        let warn: Vec<_> = v.iter().filter(|r| r.0 == Status::Warn).collect();
+        assert_eq!(v.len(), 4);
+        assert!(warn[0].1.starts_with("wlr-randr missing") && warn[0].2.contains("dnf"));
+        assert_eq!(warn[1].2, "mon install");
+        assert_eq!(warn.len(), 2);
     }
 
     #[test]

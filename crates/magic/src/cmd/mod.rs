@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod audio;
 pub mod backup;
 pub mod changes;
 pub mod common;
@@ -7,6 +8,7 @@ pub mod drive;
 pub mod drop;
 pub mod env;
 pub mod init;
+pub mod monitors;
 pub mod palette;
 pub mod power;
 pub mod repo;

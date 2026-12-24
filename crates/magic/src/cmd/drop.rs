@@ -9,7 +9,7 @@ mod setup;
 mod store;
 mod throttle;
 pub mod tls;
-mod unit;
+pub(crate) mod unit;
 
 use std::net::{Ipv4Addr, TcpListener};
 use std::path::PathBuf;
