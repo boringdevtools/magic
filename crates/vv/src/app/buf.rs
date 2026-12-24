@@ -107,7 +107,6 @@ impl Buf {
         let lang_ok = !read_only || note == Some("not UTF-8");
         let lang = pick_lang(path, text.lines().next().unwrap_or(""), lang_ok);
         let opts = Options {
-            wrap: false,
             read_only,
             ..Options::default()
         };

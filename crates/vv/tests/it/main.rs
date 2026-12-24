@@ -12,6 +12,7 @@ mod picker;
 mod replace;
 mod review;
 mod run;
+mod select;
 mod session;
 #[cfg(target_os = "linux")]
 mod signal;

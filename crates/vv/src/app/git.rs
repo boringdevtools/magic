@@ -430,6 +430,8 @@ impl App {
         self.git.focused = on;
         if on {
             self.git.refresh();
+        } else {
+            self.drag_end();
         }
     }
 

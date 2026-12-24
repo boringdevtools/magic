@@ -29,7 +29,7 @@ exit): `cargo run -p magic-palette -- --mock` from a clone, or `magic palette de
 Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (default `kaihuman`, plus the cascivo themes: `magic palette theme list`,
 `magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity, `look` (`flat`/`card`).
 Terminal editor `vv [path]` (a tiny IDE: vim keys, tree, fuzzy find, project search and replace, go to definition,
-tasks, git) and git changes TUI `cg` are part of `magic`; `F1` in `vv` lists the keys.
+tasks, git; long lines wrap, `Space w` toggles; Shift+arrows or a mouse drag select, `Ctrl-c` copies) and git changes TUI `cg` are part of `magic`; `F1` in `vv` lists the keys.
 
 ![vv](docs/screenshots/vv/editor.png)
 

@@ -720,7 +720,8 @@ impl App {
         let comp = self.completion_tick();
         let replace = self.replace_tick() | self.apply_tick();
         let output = self.output_tick();
-        git || disk || found || def || comp || replace || output
+        let drag = self.drag_tick();
+        drag || git || disk || found || def || comp || replace || output
     }
 
     pub(super) fn draw_picker(&mut self, f: &mut Frame) {

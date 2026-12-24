@@ -3,7 +3,7 @@
 //! `vim/`: `parse` (pending keys -> command), `motion` (pure motions/objects), `normal`
 //! (commands, `.`), `ops` (operators, registers, paste), `visual`, `insert`, `cmdline`
 //! (`/`, `:`, `*`), `comment` (`gc`), `ex` (ranges, `:s`, `:set`), `scroll` (Ctrl-d.., `zz`,
-//! bracket match). The system clipboard is `app::clipboard`.
+//! bracket match), `select` (Shift+arrows, mouse drag, Ctrl-c, moves by screen row). The system clipboard is `app::clipboard`.
 //!
 //! API for other lanes: [`App::mode`], `App::exec_command` (the `:` parser), `Vim::bar`
 //! (bottom-bar input owned by the editor; independent of `Overlay`), `App::g_prefix`,
@@ -18,6 +18,7 @@ mod normal;
 mod ops;
 mod parse;
 mod scroll;
+mod select;
 mod visual;
 
 pub(super) use insert::Ins;
@@ -69,6 +70,7 @@ pub struct Vim {
     find: Option<motion::Find>,
     session: insert::Session,
     dot: Option<normal::Dot>,
+    drag: Option<select::Drag>,
     /// Buffer with an open undo group.
     group: Option<PathBuf>,
     last_search: String,
@@ -79,12 +81,25 @@ pub struct Vim {
 }
 
 impl Vim {
+    pub(super) fn new() -> Vim {
+        Vim {
+            wrap: true,
+            ..Vim::default()
+        }
+    }
+
+    /// A key was pressed: the mouse no longer drives the selection.
+    pub(super) fn drop_drag(&mut self) {
+        self.drag = None;
+    }
+
     /// Normal mode, nothing pending, no bar (registers, `.` and last search stay).
     pub fn reset(&mut self) {
         self.mode = Mode::Normal;
         self.pending.clear();
         self.bar = None;
         self.want = None;
+        self.drag = None;
         self.session = Default::default();
     }
 }
@@ -153,6 +168,7 @@ impl App {
         if i != self.cur {
             return;
         }
+        self.vim.drag = None;
         match self.vim.mode {
             Mode::Insert => {
                 self.vim.group = None;

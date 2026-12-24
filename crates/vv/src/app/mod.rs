@@ -138,7 +138,7 @@ impl App {
             overlay: None,
             styles: Styles::from_env(),
             leader: false,
-            vim: vim::Vim::default(),
+            vim: vim::Vim::new(),
             quit_armed: false,
             clipboard: Box::new(clipboard::Off),
             close_armed: None,
@@ -209,6 +209,7 @@ impl App {
     pub fn key(&mut self, k: KeyEvent) {
         let armed = std::mem::take(&mut self.quit_armed);
         self.msg.clear();
+        self.vim.drop_drag();
         self.git.on_input();
         if self.panel_shown() {
             return self.panel_key(k);
@@ -398,6 +399,11 @@ impl App {
                 if !self.tree_visible {
                     self.set_focus(Focus::Editor);
                 }
+            }
+            'w' => {
+                self.vim.wrap = !self.vim.wrap;
+                let on = if self.vim.wrap { "on" } else { "off" };
+                self.msg = format!("line wrap {on}");
             }
             'f' => self.open_picker(picker::Kind::Files),
             '/' => self.open_picker(picker::Kind::Grep),
