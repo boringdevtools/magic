@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vo,magic voice,narrations in your own voice | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -169,6 +169,30 @@ Run `magic share --help` for every flag.
 ## pp: power profiles
 
 `pp` switches between power profiles (power-saver, balanced, performance) from the prompt. New in this release; run `pp --help` for the options.
+
+<a id="mon"></a>
+
+## mon: monitors
+
+`mon` opens a picker: monitor left, right or above the laptop, only one of them, or the same on all. Every arrangement is remembered for exactly the monitors that are connected, by make, model and serial number, so it also comes back on another port or dock.
+
+```cv
+structured-list Command,Action | mon,picker | mon status [--json],show the monitors | mon extend [left or right or above or below],all on; the side is where the others stand seen from the laptop | mon laptop; mon external,only the laptop screen or everything else | mon mirror,the same on all (Hyprland only) | mon use <monitor>...,exactly these from left to right | mon on <monitor>; mon off <monitor>,turn one on or off (never the last one off) | mon scale <monitor> 1.5,set the scale; the neighbours move along | mon mode <monitor> [2560x1440@144],set the mode or list them; it goes back after 10 seconds without Enter | mon save; mon forget,remember what another tool arranged or forget it | mon auto,bring the remembered arrangement back | mon install; mon uninstall,do that whenever monitors come and go
+```
+
+A monitor is its connector (`DP-3`), `laptop` or a part of its name (`dell`). After `mon install` the arrangement returns on plugging, at login and after `hyprctl reload`, and the laptop screen comes back when the only other monitor is unplugged. Monitors you never arranged are left to your desktop. Hyprland is driven with `hyprctl`; cospace, river and sway need `wlr-randr`. A cospace session beside Hyprland needs `magic monitors watch` in its `autostart`.
+
+<a id="au"></a>
+
+## au: speakers and microphone
+
+`au` opens a picker for output, microphone, volume and mute. Picking a device also moves the sound that is playing.
+
+```cv
+structured-list Command,Action | au,picker | au status [--json],show the devices | au out <device>; au in <device>,use this one (a part of the name is enough) | au next,next output (for a key) | au vol 40 or +5 or -5 [--mic],volume | au mute [--mic],mute or unmute | au call [on or off],Bluetooth headset: its microphone or good sound | au install; au uninstall,react whenever devices come and go
+```
+
+After `au install`: a device you picked is used again when you plug it in, and the next best one takes over when it goes. New USB and Bluetooth headphones are used at once. The speakers of a monitor and new microphones wait until you pick them. A choice made with another tool counts too. Needs `pactl` (Fedora: `pulseaudio-utils`), which works with PipeWire.
 
 <a id="ap"></a>
 

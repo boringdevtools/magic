@@ -1,5 +1,6 @@
 //! The one integration-test binary of this crate: a module per topic.
 
+mod audio;
 mod common;
 mod drive;
 mod drive_real;
@@ -10,6 +11,7 @@ mod eee;
 mod exec;
 mod key;
 mod migrate;
+mod monitors;
 #[cfg(feature = "onepassword")]
 mod op;
 mod palette;

@@ -36,6 +36,8 @@ tasks, git) and git changes TUI `cg` are part of `magic`; `F1` in `vv` lists the
 Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, knowledge, business invoices):
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
 Files from an iPhone: `magic drop` receives what a Share Sheet Shortcut sends over HTTPS on your network ([Docs › drop](https://magic.boringdevtools.com/docs/#drop)).
+Monitors and sound: `mon` arranges monitors and `au` picks speakers and microphone; both remember your choice, and
+`mon install` / `au install` apply it on hotplug ([Docs › mon](https://magic.boringdevtools.com/docs/#mon)).
 Narrations in your own voice: `magic voice say -f script.md -o talk.wav`, English and German, fully local ([Docs › voice](https://magic.boringdevtools.com/docs/#voice)).
 Record about 30 s in a quiet room without clipping, best one sample per language: `magic voice setup`, then `magic voice add me --lang en`.
 Site source in `site/` (built with `cascivo-web`; `node site/og/render.mjs` redraws `og.png`).

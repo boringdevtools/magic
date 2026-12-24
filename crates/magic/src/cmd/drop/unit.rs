@@ -5,14 +5,14 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 
 /// An absolute UTF-8 path without control characters (a newline would add directives).
-fn plain(path: &Path) -> Result<&str> {
+pub(crate) fn plain(path: &Path) -> Result<&str> {
     path.to_str()
         .filter(|p| p.starts_with('/') && !p.chars().any(char::is_control))
         .with_context(|| format!("cannot put this path into a systemd unit: {path:?}"))
 }
 
 /// A quoted word: C-style escapes for the quotes, `%%` for the specifier character.
-fn quoted(path: &str) -> String {
+pub(crate) fn quoted(path: &str) -> String {
     let escaped = path
         .replace('\\', "\\\\")
         .replace('"', "\\\"")

@@ -78,6 +78,99 @@ pub(crate) fn unit_text(exe: &str, tool: &str) -> String {
     )
 }
 
+/// Unit for `magic <tool> watch`, started with `target` and stopped with it.
+pub(crate) fn watch_unit(exe: &std::path::Path, tool: &str, target: &str) -> Result<String> {
+    use super::drop::unit::{plain, quoted};
+    let exe = plain(exe)?;
+    if exe.contains(['"', '\'', '\\']) {
+        anyhow::bail!("systemd cannot run a program from this path, move magic: {exe:?}");
+    }
+    Ok(format!(
+        "[Unit]\nDescription=magic {tool}: react when devices come and go\nPartOf={target}\nAfter={target}\n\n[Service]\nExecStart=:{} {tool} watch\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy={target}\n",
+        quoted(exe)
+    ))
+}
+
+fn watch_unit_name(tool: &str) -> String {
+    format!("magic-{tool}.service")
+}
+
+pub(crate) fn watch_installed(tool: &str) -> bool {
+    unit_dir().join(watch_unit_name(tool)).exists()
+}
+
+/// Writes, enables and (re)starts `magic-<tool>.service`.
+pub(crate) fn install_watch(tool: &str, target: &str) -> Result<()> {
+    if !have("systemctl") {
+        anyhow::bail!("no systemd here: start `magic {tool} watch` with your desktop instead");
+    }
+    let (name, dir) = (watch_unit_name(tool), unit_dir());
+    let text = watch_unit(&std::env::current_exe()?, tool, target)?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(&name), text)?;
+    systemctl(&["daemon-reload"])?;
+    if !systemctl(&["enable", &name])? {
+        anyhow::bail!("systemctl --user enable {name} failed");
+    }
+    if !systemctl(&["is-active", "--quiet", target])? {
+        println!(
+            "installed {name}, but {target} is not running in this session.\nStart `magic {tool} watch` with your desktop instead (autostart)."
+        );
+        return Ok(());
+    }
+    if !systemctl(&["restart", &name])? {
+        anyhow::bail!("{name} did not start: journalctl --user -u {name}");
+    }
+    println!("{name} is running and starts at login");
+    Ok(())
+}
+
+pub(crate) fn uninstall_watch(tool: &str) -> Result<()> {
+    let (name, dir) = (watch_unit_name(tool), unit_dir());
+    let file = dir.join(&name);
+    if !file.exists() {
+        println!("{name} is not installed");
+        return Ok(());
+    }
+    systemctl(&["disable", "--now", &name])?;
+    std::fs::remove_file(file)?;
+    systemctl(&["daemon-reload"])?;
+    println!("removed {name}");
+    Ok(())
+}
+
+/// `$XDG_STATE_HOME/magic/<file>`.
+pub(crate) fn state_file(file: &str) -> PathBuf {
+    let base = match std::env::var("XDG_STATE_HOME") {
+        Ok(x) if !x.is_empty() => PathBuf::from(x),
+        _ => PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state"),
+    };
+    base.join("magic").join(file)
+}
+
+/// A JSON state file; the default if it is missing, an error if it is broken.
+pub(crate) fn read_state<T: serde::de::DeserializeOwned + Default>(file: &str) -> Result<T> {
+    use anyhow::Context;
+    let p = state_file(file);
+    match std::fs::read_to_string(&p) {
+        Ok(t) => serde_json::from_str(&t)
+            .with_context(|| format!("{} is damaged (delete it to start over)", p.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e).with_context(|| p.display().to_string()),
+    }
+}
+
+pub(crate) fn write_state<T: serde::Serialize>(file: &str, v: &T) -> Result<()> {
+    let text = serde_json::to_string_pretty(v)?;
+    super::teach::store::write_atomic(&state_file(file), text.as_bytes(), Some(0o600))
+}
+
+/// Ends the program with 2, as clap does for a wrong command line.
+pub(crate) fn usage_error(tool: &str, msg: &str) -> ! {
+    eprintln!("{tool}: {msg}");
+    std::process::exit(2);
+}
+
 /// `notify-send "magic <tool>" <msg>` if available.
 pub(crate) fn notify(tool: &str, msg: &str) {
     if have("notify-send") {
@@ -110,6 +203,14 @@ mod tests {
     fn linger() {
         assert!(linger_enabled("Linger=yes\n"));
         assert!(!linger_enabled("Linger=no\n"));
+    }
+
+    #[test]
+    fn watch_units() {
+        let t = watch_unit("/a b/magic".as_ref(), "audio", "default.target").unwrap();
+        assert!(t.contains("ExecStart=:\"/a b/magic\" audio watch\n"), "{t}");
+        assert!(t.contains("PartOf=default.target\n") && t.ends_with("WantedBy=default.target\n"));
+        assert!(watch_unit("/a\"b".as_ref(), "audio", "x").is_err());
     }
 
     #[test]
