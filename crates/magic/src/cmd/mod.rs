@@ -1,3 +1,4 @@
+pub mod app;
 pub mod apps;
 pub mod audio;
 pub mod backup;

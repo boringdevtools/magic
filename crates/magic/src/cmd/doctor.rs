@@ -1321,6 +1321,19 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
     }
 
     if cfg!(target_os = "linux")
+        && let Some(r) = super::app::check()
+    {
+        o.head("app (web apps)");
+        match r {
+            Ok(n) => o.ok(&format!("Chrome has the list ({n} apps)")),
+            Err((msg, fix)) => {
+                o.optional_missing += 1;
+                o.warn(&msg, &fix);
+            }
+        }
+    }
+
+    if cfg!(target_os = "linux")
         && let Some(f) = super::transcribe::facts()
     {
         {
