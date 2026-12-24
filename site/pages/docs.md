@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -193,6 +193,27 @@ structured-list Command,Action | au,picker | au status [--json],show the devices
 ```
 
 After `au install`: a device you picked is used again when you plug it in, and the next best one takes over when it goes. New USB and Bluetooth headphones are used at once. The speakers of a monitor and new microphones wait until you pick them. A choice made with another tool counts too. Needs `pactl` (Fedora: `pulseaudio-utils`), which works with PipeWire.
+
+<a id="app"></a>
+
+## app: web apps
+
+Web apps (PWAs) as native apps in Google Chrome on Linux. The list is `~/.config/magic/apps.toml`:
+
+```toml
+[[app]]
+name = "WhatsApp"
+url = "https://web.whatsapp.com/"
+profile = "Work"   # Chrome profile, by its name or folder; leave it out for the usual one
+```
+
+```cv
+structured-list Command,Action | magic app [--json],show the apps and which are installed | magic app sync [--print],let Chrome install the apps of the list and remove the others | magic app open <name>,go to the app's window or start the app (for a key)
+```
+
+`sync` writes `/etc/opt/chrome/policies/managed/magic-apps.json` with `sudo`, only if the list changed. Chrome then installs the apps by itself, in each of its profiles, and gives each a launcher entry and an icon. It checks an app for a new version whenever the app opens. Use the address that the site ends up on, such as `https://www.youtube.com/`, not one that redirects. While a list is in place, Chrome says that it is managed by your organization, and a listed app is removed by taking it off the list.
+
+`open` works in Hyprland, sway and cospace. A name can be a part of the app's name. An app without a `profile` opens in `Default`, or in cospace in the Chrome profile of the cospace profile you are in. Before an app is installed, it opens as a plain Chrome window without tabs. YouTube, Gmail, Drive, Docs, Sheets and Slides always do, because Chrome opens its own copies of them as tabs; for the launcher entry, choose "Open in window" in `chrome://apps`.
 
 <a id="ap"></a>
 

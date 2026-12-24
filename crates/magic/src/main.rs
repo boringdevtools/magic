@@ -83,6 +83,9 @@ enum Cmd {
     /// au   choose speakers and microphone; follows your choice on hotplug
     #[command(disable_help_flag = true, visible_alias = "au")]
     Audio(Raw),
+    /// app  web apps as native apps: installed from one list, focused if open
+    #[command(disable_help_flag = true)]
+    App(Raw),
     /// drop receive files from an iPhone over HTTPS
     #[command(disable_help_flag = true)]
     Drop(Raw),
@@ -181,6 +184,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Voice(r) => cmd::voice::run(r.args),
         Cmd::Monitors(r) => cmd::monitors::run(r.args),
         Cmd::Audio(r) => cmd::audio::run(r.args),
+        Cmd::App(r) => cmd::app::run(r.args),
         Cmd::Drop(r) => cmd::drop::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),

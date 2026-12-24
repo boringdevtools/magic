@@ -1,5 +1,6 @@
 //! The one integration-test binary of this crate: a module per topic.
 
+mod app;
 mod audio;
 mod common;
 mod drive;
