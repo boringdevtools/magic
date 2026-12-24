@@ -19,4 +19,5 @@ pub mod teach;
 pub mod term;
 pub mod transcribe;
 pub mod update;
+pub mod voice;
 pub mod vv;
