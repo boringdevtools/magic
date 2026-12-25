@@ -18,7 +18,7 @@ struct Cli {
 }
 
 const OVERVIEW: &str = "First time? Run `magic doctor` to check your setup and see what to install.
-Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, pal, dr, ss, cg, tx, vv, vo, mon, au).
+Each tool also runs through its short alias (ee, eee, rr, bt, pp, ap, bk, sy, slk, tch, pal, dr, shot, cg, tx, vv, vo, mon, au).
 Per-tool help: `magic <tool> --help`. Update: `magic update`.";
 
 #[derive(Subcommand)]
@@ -205,5 +205,60 @@ mod tests {
         for a in cmd::update::ALIASES {
             assert!(alias(a).is_some(), "{a}");
         }
+    }
+
+    #[test]
+    fn overview_lists_the_installed_aliases() {
+        assert!(
+            OVERVIEW.contains(&format!("({})", cmd::update::ALIASES.join(", "))),
+            "OVERVIEW and update::ALIASES differ"
+        );
+    }
+
+    /// Every tool has a tile on the landing page, a docs section with a working anchor, a row in
+    /// the docs overview table and a mention in the README.
+    #[test]
+    fn every_tool_is_on_the_site() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        let (landing, docs, readme) = (
+            read("site/pages/index.html"),
+            read("site/pages/docs.md"),
+            read("README.md"),
+        );
+        let table = docs
+            .lines()
+            .find(|l| l.starts_with("structured-list Alias,Subcommand,"))
+            .expect("docs overview table");
+        let mut missing = Vec::new();
+        for c in Cli::command().get_subcommands() {
+            let name = c.get_name();
+            let full = format!("magic {name}");
+            if !table.contains(&format!(",{full},")) && !table.contains(&format!(",{full} <")) {
+                missing.push(format!("{full}: no row in the docs overview table"));
+            }
+            // Setup commands, not tools: described under Install and Shell integration.
+            if matches!(name, "update" | "doctor" | "init") {
+                continue;
+            }
+            if !readme.contains(&format!("`{full}`")) {
+                missing.push(format!("{full}: not in README.md"));
+            }
+            let Some(tile) = landing
+                .lines()
+                .find(|l| l.contains(&format!("\"cmd\": \"{full}\"")))
+            else {
+                missing.push(format!("{full}: no tile in site/pages/index.html"));
+                continue;
+            };
+            let doc = tile
+                .split_once("\"doc\": \"")
+                .and_then(|(_, r)| r.split_once('"'))
+                .map_or("", |(d, _)| d);
+            if !docs.contains(&format!("<a id=\"{doc}\"></a>\n\n## {doc}: ")) {
+                missing.push(format!("{full}: no docs section behind /docs/#{doc}"));
+            }
+        }
+        assert!(missing.is_empty(), "{}", missing.join("\n"));
     }
 }

@@ -1,8 +1,6 @@
 <p align="center"><img src="site/public/logo.svg" width="72" height="72" alt="magic logo"></p>
 <h1 align="center">magic</h1>
-<p align="center"><b>Seven terminal chores. One tiny binary.</b><br>
-<code>ee</code> env files · <code>eee</code> repo jump · <code>rr</code> per-dir commands · <code>bt</code> share terminal ·
-<code>share</code> share a window · <code>pp</code> power profiles · <code>ap</code> per-app resources</p>
+<p align="center"><b>Your everyday chores. One small binary.</b></p>
 <p align="center"><a href="https://magic.boringdevtools.com">Website</a> · <a href="https://magic.boringdevtools.com/docs/">Docs</a> · <a href="https://github.com/boringdevtools/magic/releases/latest">Releases</a></p>
 
 ```sh
@@ -13,6 +11,36 @@ magic update    # replace the binary with the latest release
 
 Installs `magic` to `~/.local/bin`, symlinks the short aliases and adds `eval "$(magic init <shell>)"`
 to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `MAGIC_VERSION=v0.1.0`.
+
+## Tools
+
+| Alias  | Command            | What it does                                                                                         |
+| ------ | ------------------ | ---------------------------------------------------------------------------------------------------- |
+| `ee`   | `magic env`        | [Encrypted env files: pick one, load it into this shell](https://magic.boringdevtools.com/docs/#ee)  |
+| `eee`  | `magic repo`       | [Pick any cloned repo and cd straight into it](https://magic.boringdevtools.com/docs/#eee)           |
+| `rr`   | `magic run`        | [Set a command once per directory; type rr](https://magic.boringdevtools.com/docs/#rr)               |
+| `bt`   | `magic term`       | [Open this terminal in a browser tab](https://magic.boringdevtools.com/docs/#bt)                     |
+| `vv`   | `magic vv`         | [A tiny terminal IDE: vim keys, search, git](https://magic.boringdevtools.com/docs/#vv)              |
+| `cg`   | `magic changes`    | [Git changes: diff, discard, commit, push, sync](https://magic.boringdevtools.com/docs/#cg)          |
+| `tch`  | `magic teach`      | [Tool pages for agents: auth, tasks, gotchas](https://magic.boringdevtools.com/docs/#teach)          |
+| `slk`  | `magic slack`      | [Read, watch and answer Slack from scripts and agents](https://magic.boringdevtools.com/docs/#slack) |
+| `pal`  | `magic palette`    | [Launcher: apps, windows, clipboard, calculator](https://magic.boringdevtools.com/docs/#palette)     |
+|        | `magic app`        | [Web apps as native apps, from one list](https://magic.boringdevtools.com/docs/#app)                 |
+| `mon`  | `magic monitors`   | [Arrange monitors; remembers every set you plug in](https://magic.boringdevtools.com/docs/#mon)      |
+| `au`   | `magic audio`      | [Pick speakers and microphone; remembers your choice](https://magic.boringdevtools.com/docs/#au)     |
+|        | `magic share`      | [Stream a window or screen; add --control to drive it](https://magic.boringdevtools.com/docs/#share) |
+| `pp`   | `magic power`      | [Switch the power profile](https://magic.boringdevtools.com/docs/#pp)                                |
+| `ap`   | `magic apps`       | [Live CPU, memory and disk, one row per app](https://magic.boringdevtools.com/docs/#ap)              |
+| `shot` | `magic shot`       | [Screenshot, draw arrows, copy or save](https://magic.boringdevtools.com/docs/#shot)                 |
+| `tx`   | `magic transcribe` | [Dictate into any window with local whisper.cpp](https://magic.boringdevtools.com/docs/#transcribe)  |
+| `vo`   | `magic voice`      | [Narrate a script in your own voice, fully local](https://magic.boringdevtools.com/docs/#voice)      |
+| `dr`   | `magic drive`      | [Encrypted two-way folder sync over rclone](https://magic.boringdevtools.com/docs/#drive)            |
+| `sy`   | `magic sync`       | [Mirror a folder on every change](https://magic.boringdevtools.com/docs/#sync)                       |
+| `bk`   | `magic backup`     | [Encrypted backup of dotfiles, keys and history](https://magic.boringdevtools.com/docs/#backup)      |
+|        | `magic drop`       | [Send files from an iPhone over your own network](https://magic.boringdevtools.com/docs/#drop)       |
+
+## More
+
 Desktop command palette (companion binary `magic-palette`, installed with `magic` by the install script and `magic update`;
 Wayland layer shell or a plain window; plugins from marketplaces, kaihuman bundled; from source:
 `cargo install --locked --git https://github.com/boringdevtools/magic magic-palette`),

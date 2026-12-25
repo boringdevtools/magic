@@ -1147,7 +1147,8 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
     let fix = args.iter().any(|a| a == "--fix");
     if args.iter().any(|a| a == "-h" || a == "--help") {
         out!(
-            "Usage: magic doctor [--fix]\n\nChecks PATH, alias symlinks (ee eee rr bt pp ap sy), shell integration and\noptional tool dependencies. Exits 1 if a required check fails.\n--fix creates missing alias symlinks."
+            "Usage: magic doctor [--fix]\n\nChecks PATH, alias symlinks ({}),\nshell integration and optional tool dependencies. Exits 1 if a required check fails.\n--fix creates missing alias symlinks.",
+            super::update::ALIASES.join(" ")
         );
         return Ok(());
     }

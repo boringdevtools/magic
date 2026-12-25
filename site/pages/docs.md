@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -164,11 +164,36 @@ Fedora setup:
 
 Run `magic share --help` for every flag.
 
+### Screen sharing picker for Hyprland
+
+`magic-palette share-pick` replaces the window picker that Hyprland's portal (xdg-desktop-portal-hyprland) shows when a browser asks to share the screen. It shows previews of windows and screens, filters by app, and can share a region (needs `slurp`). The portal runs one program without a subcommand, so save this script, make it executable with `chmod +x`, and name it in the config:
+
+```bash
+#!/bin/sh
+# ~/.local/bin/magic-share-picker
+exec magic-palette share-pick "$@"
+```
+
+```ini
+# ~/.config/hypr/xdph.conf
+screencopy {
+    custom_picker_binary = /home/you/.local/bin/magic-share-picker
+}
+```
+
+Then run `systemctl --user restart xdg-desktop-portal-hyprland`. `magic doctor` checks the picker and the rest of the portal setup.
+
 <a id="pp"></a>
 
 ## pp: power profiles
 
-`pp` switches between power profiles (power-saver, balanced, performance) from the prompt. New in this release; run `pp --help` for the options.
+`pp` switches between the power profiles power-saver, balanced and performance.
+
+```cv
+structured-list Command,Action | pp,picker | pp s; pp b; pp p,switch to power-saver; balanced or performance (full names work too) | pp next,next profile (for a key) | pp status,print the active profile | pp list,print the profiles this machine has
+```
+
+It uses the first of these that it finds: `powerprofilesctl`, the PowerProfiles D-Bus service (also served by tuned-ppd), `tuned-adm`, or `pmset` on macOS.
 
 <a id="mon"></a>
 
@@ -219,7 +244,13 @@ structured-list Command,Action | magic app [--json],show the apps and which are 
 
 ## ap: apps
 
-`ap` is a live resource view like btop, with one row per app instead of one per process. New in this release; run `ap --help` for the keys.
+`ap` is a live resource view like btop, with one row per app instead of one per process. It shows CPU, memory and disk use.
+
+```cv
+structured-list Key,Action | Up / Down,move | Enter,show the processes of the app | c / m / i,sort by CPU; memory or disk | /,filter by name | k,close the app (asks first) | q,quit
+```
+
+`ap --once` prints the table and exits; so does `ap` in a pipe. `--sort cpu`, `--sort mem` or `--sort io` sets the order.
 
 <a id="drive"></a>
 
@@ -228,7 +259,7 @@ structured-list Command,Action | magic app [--json],show the apps and which are 
 `drive` keeps a local folder and a remote in two-way sync with `rclone bisync`. The remote only sees ciphertext (an rclone crypt remote built from the environment; the key is the ee file `drive-<name>`). Needs rclone 1.76.0 or newer; `magic doctor` checks it.
 
 ```cv
-structured-list Command,Action | drive init <name> <local> <remote>,write the config entry, create the key, first sync (push, pull or merge) | drive once [<name>],one sync pass (no name = all drives) | drive status [--format jsonl or pretty],last run, status (ok, held, blocked, needs resync), conflicts | drive resync <name>,rebuild the bisync listings after a blocked state | drive key export or import,move the key to another machine | drive config,print the config path | drive run [<name>],watch the folder and sync on change and every interval | drive install or uninstall [<name>],systemd user unit `magic-drive@<name>` | drive trash <name> [--prune],list or remove old trash dirs (local, remote, mirrors) | drive check <name>,compare local and remote with `rclone cryptcheck` (exit 1 on differences)
+structured-list Command,Action | drive init <name> <local> <remote>,write the config entry, create the key, first sync (push, pull or merge) | drive once [<name>],one sync pass (no name = all drives) | drive status [--format jsonl or pretty],last run, status (ok, held, blocked, needs resync), conflicts | drive resync <name>,rebuild the bisync listings after a blocked state | drive key export or import,move the key to another machine | drive config,print the config path | drive run [<name>],watch the folder and sync on change and every interval | drive install or uninstall [<name>],systemd user unit magic-drive@<name> | drive trash <name> [--prune],list or remove old trash dirs (local, remote, mirrors) | drive check <name>,compare local and remote with rclone cryptcheck (exit 1 on differences)
 ```
 
 Config `~/.config/magic/drive.toml`, written by `drive init`, never overwritten:
@@ -255,6 +286,71 @@ A mirror can be plain (`encrypt = false` in its table, e.g. Dropbox); `encrypt =
 
 Limits: bisync is not a backup (deleted files go to a dated trash, pruned after `trash_days`, not forever); a drive with more than `max_delete` percent deletions is held, not synced; both sides edited leaves two files and a desktop notification. `run` syncs on start, after a change (debounced, at most one pass per `min_gap`) and every `interval`; it needs `inotifywait` for change events and prunes the trash once a day. Mirrors are one-way copies (`rclone sync`, same key) run after a good sync every `mirror_interval`; a failed mirror exits 1 and leaves the drive status alone. For mirrors `max_delete` is rclone's file count.
 
+<a id="backup"></a>
+
+## backup: encrypted backup
+
+`magic backup` (`bk`) packs dotfiles, keys and shell history into one encrypted zip archive (AES-256). Needs `7za`, `7z` or `7zz`; `rclone` only for a remote copy.
+
+```cv
+structured-list Command,Action | bk; bk run [--dry-run],create an archive; upload it if remote is set; move it to local_dir | bk list,list local and remote archives | bk restore <archive or latest>,extract into $HOME; refuses to overwrite files without --force | bk config [--init],show the effective config or write a commented one
+```
+
+```bash
+export ZIP_PASS='…'                       # the archive password, see password_env
+bk run --dry-run                          # what would be archived
+bk run
+bk restore latest --to /tmp/check         # look before you overwrite anything
+bk restore latest --only .ssh .gitconfig  # only these paths
+```
+
+Keep the password somewhere other than the backup: without it the archive cannot be opened.
+
+Config `~/.config/magic/backup.toml`. Everything is optional:
+
+```toml
+paths = [".ssh", ".gitconfig", ".config/magic"] # relative to $HOME; replaces the built-in list
+exclude = [".jai"] # 7za patterns, matched at any depth
+password_env = "ZIP_PASS" # variable that holds the password
+encrypt = true # false = a plain zip
+local_dir = "~/Documents/backup"
+staging_dir = "/tmp" # where the archive is built
+# remote = "gdrive:dev/backup/" # also upload with rclone copy
+# keep = 10 # delete all but the newest 10 local archives
+```
+
+`bk config` prints the built-in `paths` (SSH and GPG keys, Git, shells, editors, magic's own config). `restore latest` uses the remote when there is no local archive.
+
+<a id="sync"></a>
+
+## sync: one-way folder sync
+
+`magic sync` (`sy`) keeps a copy of a folder up to date with `rclone` or `rsync`, on every change and at least once per `interval`. For two-way or encrypted sync, use [drive](#drive).
+
+**A sync deletes files at the destination that are not in the source.** Try a new job with `dry_run = true` first, or set `mode = "copy"`, which never deletes.
+
+```cv
+structured-list Command,Action | sy once [job],sync once and exit | sy run [job],sync; then watch for changes | sy list,list the jobs | sy status,job and unit state | sy install [job] [--force],run it in the background: systemd user unit magic-sync@<job> | sy uninstall [job],stop and disable the unit | sy config [--init],show the effective config or write a commented one
+```
+
+Without a job name, a command works on all jobs. Config `~/.config/magic/sync.toml`:
+
+```toml
+[[job]]
+name = "docs"
+source = "~/Documents" # must exist
+dest = "remote:documents" # rclone remote:path, or a local path
+backend = "rclone" # or "rsync" (rsync -a --delete; dest may be host:path)
+mode = "sync" # rclone only: "sync", "copy" (never deletes) or "bisync"
+args = ["--exclude", "*.tmp"] # extra arguments for the backend
+delay = "5s" # wait after a change, so a burst becomes one sync
+interval = "1h"
+notify = true
+dry_run = false
+```
+
+Watching needs `inotifywait` (package `inotify-tools`); without it, the job syncs only every `interval`.
+
 <a id="drop"></a>
 
 ## drop: files from an iPhone
@@ -262,7 +358,7 @@ Limits: bisync is not a backup (deleted files go to a dated trash, pruned after 
 `magic drop` receives files that an iPhone sends through a Shortcut ("Send to Linux" in the Share Sheet). Each file lands in `~/Downloads`. It is an HTTPS receiver on your own network: no iOS app, no account, no device list.
 
 ```cv
-structured-list Command,Action | magic drop [run],receive files (the default) | magic drop setup [--host NAME or IPv4]... [--force],create the CA, the certificate and a key; print the iPhone steps | magic drop key,new key; the old one stops working at once | magic drop install [--force],systemd user unit `magic-drop.service`; --force overwrites an edited unit | magic drop uninstall,stop, disable and remove the unit | magic drop status,names, port, folder, certificate expiry and unit state | magic drop config,show the effective config
+structured-list Command,Action | magic drop [run],receive files (the default) | magic drop setup [--host NAME or IPv4]... [--force],create the CA, the certificate and a key; print the iPhone steps | magic drop key,new key; the old one stops working at once | magic drop install [--force],systemd user unit magic-drop.service; --force overwrites an edited unit | magic drop uninstall,stop, disable and remove the unit | magic drop status,names, port, folder, certificate expiry and unit state | magic drop config,show the effective config
 ```
 
 Setup on Linux:
@@ -322,6 +418,66 @@ Network notes:
 `magic doctor` has a `drop` section: certificate expiry (a warning under 30 days), avahi, the port, and `qrencode`.
 
 Limits: the phone and Linux see the plaintext. At rest only disk encryption and file modes protect the received files. It works on the same network only, and it has no plain HTTP, not even as a fallback. Alternatives: LocalSend and Taildrop (each needs an extra app; Taildrop also needs an account).
+
+<a id="shot"></a>
+
+## shot: screenshots
+
+`shot` (or `magic shot`, `magic ss`) takes a screenshot on Wayland, opens it in a small editor and copies or saves it. Needs `grim`; also `slurp` to select and `wl-copy` to copy. The editor is part of `magic-palette`; without it, the picture is used as it is.
+
+```cv
+structured-list Command,Action | shot; shot region,drag a region | shot window [--pick],the active window; --pick: click a window | shot screen [--all],the focused screen or all of them | shot last,copy the last saved screenshot again | shot open,open the screenshot folder | shot config [--init],show the effective config or write a commented one
+```
+
+`--no-edit` skips the editor. `--copy`, `--save` and `--both` choose the output. `shot window` needs Hyprland or sway.
+
+```cv
+structured-list Editor key,Action | Drag,draw | a / r,arrow or rectangle | 1 to 9 and 0,color | Ctrl+Z / Ctrl+Shift+Z,undo or redo | Enter,the default output (action) | Ctrl+C / Ctrl+S,copy or save | Esc,cancel
+```
+
+Config `~/.config/magic/shot.toml`:
+
+```toml
+dir = "~/Pictures/Screenshots"
+name = "%Y%m%d-%H%M%S" # strftime, .png is added; never overwrites a file
+width = 4 # stroke width in pixels
+action = "both" # copy, save or both
+notify = true
+# colors = [...] # the 10 editor colors
+```
+
+For a key in Hyprland: `bind = , Print, exec, magic shot`. Exit codes: 0 ok, 1 error, 2 usage, 3 cancelled.
+
+<a id="transcribe"></a>
+
+## transcribe: dictation
+
+`magic transcribe` (`tx`) records your microphone, turns speech into text with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on your computer, copies the text and types it into the focused window. Run it once to start and again to stop, so one key is enough:
+
+```ini
+# Hyprland
+bind = SUPER, D, exec, magic transcribe
+```
+
+```cv
+structured-list Command,Action | tx; tx toggle,start; or stop and transcribe | tx start; tx stop,the same as two commands | tx cancel,stop and throw the audio away | tx status [--json],idle; recording or transcribing | tx config [--init],show the effective config or write a commented one
+```
+
+`--no-type` and `--no-copy` skip that step, and `tx stop --json` prints the text as JSON.
+
+You need a built whisper.cpp checkout (with `build/bin/whisper-cli`) and a model, `parecord` or `pw-record`, and `wtype` and `wl-copy` for typing and copying. Set the paths in `~/.config/magic/transcribe.toml`; `magic doctor` checks them:
+
+```toml
+whisper_dir = "~/hyprwhspr/whisper.cpp" # your checkout
+model = "models/ggml-base.en.bin" # relative to whisper_dir
+recorder = "auto" # auto, parecord or pw-record
+# language = "en"
+# threads = 4
+type = true
+copy = true
+```
+
+Exit codes: 0 ok, 1 error, 2 usage, 3 nothing to stop or no speech.
 
 <a id="voice"></a>
 
@@ -562,7 +718,34 @@ tch new petstore --from-openapi openapi.json [--tag pets]    # file or - for std
 structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, install refused) | 2,usage | 3,no doc for this tool (use --help) | 4,integrity (installed doc or overlay edited, or lock mismatch)
 ```
 
-<a id="palette"></a>
+<a id="slack"></a>
+
+## slack: Slack for scripts and agents
+
+`magic slack` (`slk`) reads, watches and answers Slack as **you**, not as a bot. Everyone sees its messages as yours, so take care what you let an agent send.
+
+Set up once: `slk auth login` leads you through creating a private Slack app from a ready-made manifest and pasting its user token (`xoxp-…`). `slk auth status` shows who you are, `slk auth logout` removes the token.
+
+```cv
+structured-list Command,Action | slk read <target> [--limit 50],print messages of a channel or thread | slk reply <thread> --text <text>,reply in a thread; --text - reads it from stdin | slk react <message> <emoji>,add a reaction | slk watch <target>... [--interval 60],print new messages as they come | slk auth login or status or manifest or logout,token setup
+```
+
+A target is a channel (`C0123`), a thread or message (`C0123:<ts>`), an alias from the config (`#team`, `#team:<ts>`) or a message link copied from Slack. Put quotes around an alias (`slk read '#team'`), because `#` starts a comment in the shell. Watching a channel does not show replies inside its threads; watch the thread for those.
+
+Output is one JSON object per line, or readable text in a terminal; `--format` sets it. `slk watch --exec '<cmd>'` runs a command for each message, with the JSON on stdin and `SLACK_CHANNEL`, `SLACK_TS`, `SLACK_USER` and `SLACK_TEXT` set. The text is written by other people: do not paste it into a shell command. A command that fails is not run again for that message. `--once` makes one pass, `--backfill 5` starts with the last 5 messages, `--include-bots` adds bot messages.
+
+Config `~/.config/magic/slack.toml`:
+
+```toml
+interval_secs = 60
+
+[aliases]
+team = "C0123456789"
+```
+
+The token is in `~/.config/magic/slack/token` (mode 0600); `SLACK_USER_TOKEN` wins over it. Exit codes: 0 ok, 1 error, 2 usage, 3 not signed in, 4 rate limited.
+
+<a id="vv"></a>
 
 ## vv: terminal editor
 
@@ -574,9 +757,13 @@ structured-list Key,What it does | Space f,find a file (recent ones first; with 
 
 Editing follows vim: counts, operators with motions and text objects (`ciw`, `d2w`, `yi(`), `.` to repeat, `v` and `V`, `gcc` to comment. Yanked text also goes to the system clipboard. Files changed on disk reload by themselves; if you have unsaved edits, `vv` warns and only `:w!` overwrites. Cursor positions and recent files live in `~/.local/state/magic/vv/`. Definitions and completion come from a fast text index, not from a language server.
 
+<a id="cg"></a>
+
 ## cg: git changes
 
 `cg` (or `magic changes`) shows the changed files and their diff. `Space` stages a file, `c` commits (the staged files, or everything when nothing is staged) and pushes, `d` discards after a question, `s` pulls and rebases, `l` shows the log, `e` opens the file, `?` lists the keys. When a sync conflicts, take your side, the remote one or edit by hand, then continue.
+
+<a id="palette"></a>
 
 ## palette: command palette
 
@@ -926,10 +1113,10 @@ sha256 = "0000000000000000000000000000000000000000000000000000000000000000"    #
 ## Storage
 
 ```cv
-structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts + favorites,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml | voice,voices + environment + model,~/.local/share/magic/voice/ | voice,cached chunks,~/.cache/magic/voice/ | palette,palette.toml (settings; marketplaces; enabled plugins),~/.config/magic/palette/ | palette,installed plugins + lock.toml,~/.local/share/magic/palette/ | palette,marketplace clones,~/.cache/magic/palette/src/ | palette,recents + Claude sessions + daemon.log,~/.local/state/magic/palette/ | palette; >u; >c,claude.toml (Claude profiles),~/.config/magic/ | palette; >pr,github.toml (PR watches),~/.config/magic/ | palette; >pr,github.json (PR cache),~/.cache/magic/palette/ | palette,socket,$XDG_RUNTIME_DIR/magic/palette.sock
+structured-list Tool,Data,Location | ee,encrypted env files + config + recent list + usage counts,~/.config/envvars/ | ee,key slot key.age,~/.local/share/magic/ee/ | eee,history + usage counts + favorites,~/.config/eee/ | eee,repos it lists,~/github.com/<org>/<repo> | rr,commands + usage counts,~/.config/rr/ | teach,docs + overlays,~/.config/magic/teach/ | teach,installed docs + lock.toml,~/.local/share/magic/teach/ | teach,marketplace clones,~/.cache/magic/teach/src/ | teach,trusted project overlays,~/.local/state/magic/teach/trust.toml | voice,voices + environment + model,~/.local/share/magic/voice/ | voice,cached chunks,~/.cache/magic/voice/ | palette,palette.toml (settings; marketplaces; enabled plugins),~/.config/magic/palette/ | palette,installed plugins + lock.toml,~/.local/share/magic/palette/ | palette,marketplace clones,~/.cache/magic/palette/src/ | palette,recents + Claude sessions + daemon.log,~/.local/state/magic/palette/ | palette; >u; >c,claude.toml (Claude profiles),~/.config/magic/ | palette; >pr,github.toml (PR watches),~/.config/magic/ | palette; >pr,github.json (PR cache),~/.cache/magic/palette/ | palette,socket,$XDG_RUNTIME_DIR/magic/palette.sock | drive,drive.toml (config),~/.config/magic/ | drive,status + sync state,~/.local/state/magic/drive/ | drop,drop.toml (config),~/.config/magic/ | drop,certificate + hash of the key,~/.local/state/magic/drop/ | backup,backup.toml (config),~/.config/magic/ | backup,archives,~/Documents/backup/ (local_dir) | sync,sync.toml (config),~/.config/magic/ | slack,slack.toml (config); slack/token,~/.config/magic/ | slack,cursors.json (last message seen),~/.local/state/magic/slack/ | shot,shot.toml (config),~/.config/magic/ | shot,shot.json (last color; tool and file),~/.local/state/magic/ | shot,screenshots,~/Pictures/Screenshots/ (dir) | transcribe,transcribe.toml (config),~/.config/magic/ | transcribe,recording + state,$XDG_RUNTIME_DIR/magic/transcribe/ | voice,voice.toml (config),~/.config/magic/ | mon,monitors.json (remembered arrangements),~/.local/state/magic/ | au,audio.json (devices you picked),~/.local/state/magic/ | app,apps.toml (list of apps),~/.config/magic/ | app,magic-apps.json (Chrome policy; written with sudo),/etc/opt/chrome/policies/managed/ | vv,cursor positions + recent files,~/.local/state/magic/vv/ | bt,running sessions,$XDG_RUNTIME_DIR/bt-sessions/ | install commands,systemd user units,~/.config/systemd/user/
 ```
 
-Nothing is written outside these directories.
+These are the defaults. The `XDG_*` variables move the config, data, state and cache folders under `magic/`.
 
 <a id="migrate"></a>
 
