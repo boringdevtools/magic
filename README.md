@@ -21,6 +21,7 @@ to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `
 | `rr`   | `magic run`        | [Set a command once per directory; type rr](https://magic.boringdevtools.com/docs/#rr)               |
 | `bt`   | `magic term`       | [Open this terminal in a browser tab](https://magic.boringdevtools.com/docs/#bt)                     |
 | `vv`   | `magic vv`         | [A tiny terminal IDE: vim keys, search, git](https://magic.boringdevtools.com/docs/#vv)              |
+| –      | `magic edit`       | [A text editor in a window: notes and code](https://magic.boringdevtools.com/docs/#edit)             |
 | `cg`   | `magic changes`    | [Git changes: diff, discard, commit, push, sync](https://magic.boringdevtools.com/docs/#cg)          |
 | `tch`  | `magic teach`      | [Tool pages for agents: auth, tasks, gotchas](https://magic.boringdevtools.com/docs/#teach)          |
 | `slk`  | `magic slack`      | [Read, watch and answer Slack from scripts and agents](https://magic.boringdevtools.com/docs/#slack) |
@@ -56,6 +57,8 @@ exit): `cargo run -p magic-palette -- --mock` from a clone, or `magic palette de
 `--theme <name>` or `--script <file>` (keys, waits, `shot out.png`) for screenshots.
 Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (default `kaihuman`, plus the cascivo themes: `magic palette theme list`,
 `magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity, `look` (`flat`/`card`).
+Text editor in a window: `magic edit [file]` (save, find and replace, line numbers and colours for code; `Ctrl+K` lists the
+commands). `magic edit --default` opens text files from other programs in it ([Docs › edit](https://magic.boringdevtools.com/docs/#edit)).
 Terminal editor `vv [path]` (a tiny IDE: vim keys, tree, fuzzy find, project search and replace, go to definition,
 tasks, git; long lines wrap, `Space w` toggles; Shift+arrows or a mouse drag select, `Ctrl-c` copies) and git changes TUI `cg` are part of `magic`; `F1` in `vv` lists the keys.
 

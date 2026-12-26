@@ -31,6 +31,18 @@ pub const SHELL_ENV: &str = "MAGIC_PALETTE_SHELL";
 /// Layer-surface namespace (for `layerrule = blur, magic-palette`) and toplevel `app_id`.
 pub const NAMESPACE: &str = "magic-palette";
 
+static APP_ID: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+
+/// Another toplevel `app_id` for this process (`magic edit`); call it before the first window.
+pub fn set_app_id(id: &'static str) {
+    let _ = APP_ID.set(id);
+}
+
+/// `app_id` of this process's toplevels.
+pub fn app_id() -> &'static str {
+    APP_ID.get().copied().unwrap_or(NAMESPACE)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
     Layer,
@@ -112,6 +124,12 @@ pub trait Handler {
     fn event(&mut self, shell: &mut dyn Shell, ev: ShellEvent) -> Flow;
     /// The resolved document to paint for `surface` (`None`: nothing to paint there).
     fn document(&mut self, surface: Surface) -> Option<&mut blitz_dom::BaseDocument>;
+    /// Text zoom of a surface: it is painted at its scale times this (the document is laid out
+    /// that much smaller).
+    fn zoom(&self, surface: Surface) -> f64 {
+        let _ = surface;
+        1.0
+    }
     /// Input and lifecycle events of the built-in editor toplevel (focused there). Palette
     /// events keep going to [`Handler::event`]; `ToplevelClosed` and `Wake` stay there too.
     fn toplevel_event(&mut self, shell: &mut dyn Shell, ev: ShellEvent) -> Flow {

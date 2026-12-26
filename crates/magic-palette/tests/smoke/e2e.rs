@@ -344,6 +344,42 @@ fn key_paint_p95(log: &str) -> Option<f64> {
         .and_then(|v| v.parse().ok())
 }
 
+/// `magic-palette edit`: a file in a window of its own; typing, replace all, save, close.
+#[test]
+fn e2e_text_editor_opens_edits_and_saves() {
+    let Some(sway) = Sway::start() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let dirs = setup(root.path(), "");
+    let file = root.path().join("notes.md");
+    std::fs::write(&file, "one two one\n").unwrap();
+    let mut editor = sway
+        .cmd(env!("CARGO_BIN_EXE_magic-palette"))
+        .args(["edit".as_ref(), file.as_os_str()])
+        .env("XDG_STATE_HOME", &dirs.state)
+        .env("XDG_CONFIG_HOME", &dirs.config)
+        .spawn()
+        .unwrap();
+    wait_for("window", Duration::from_secs(15), || {
+        tree(&sway).contains("\"magic-edit\"")
+    });
+    let wt = |args: &[&str]| sway.run("wtype", &[&["-s", "500"], args].concat());
+    let ctrl = |k: &str| wt(&["-M", "ctrl", "-k", k, "-m", "ctrl"]);
+    wt(&["zero "]);
+    ctrl("h");
+    wt(&["one"]);
+    wt(&["-k", "Tab"]);
+    wt(&["1"]);
+    ctrl("Return");
+    wt(&["-k", "Escape"]);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "one two one\n");
+    ctrl("s");
+    wait_for("saved", Duration::from_secs(5), || {
+        std::fs::read_to_string(&file).is_ok_and(|t| t == "zero 1 two 1\n")
+    });
+    ctrl("w");
+    assert!(editor.wait().unwrap().success());
+}
+
 /// E5.1 (palette-editor-plan) [GUI]: the built-in editor on headless sway. The kaihuman
 /// braindump view opens as an `xdg_toplevel`; wtype text lands in the braindump store; Ctrl+Z,
 /// Ctrl+O switcher + Enter, Esc closes; `edit --wait` on a file; key → paint from the daemon.

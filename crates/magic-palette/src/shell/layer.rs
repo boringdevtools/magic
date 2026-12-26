@@ -186,6 +186,14 @@ impl LayerShell {
         Self::with_connection(conn).inspect(|_| super::clip_watch::spawn())
     }
 
+    /// [`LayerShell::connect`] without the clipboard history's watcher: for a process of its own
+    /// beside the daemon, which records already.
+    pub fn connect_plain() -> Result<Self> {
+        Self::with_connection(
+            Connection::connect_to_env().context("connect to the Wayland display")?,
+        )
+    }
+
     /// Connect to the compositor socket at `path` (tests: a private headless sway).
     pub fn connect_socket(path: &std::path::Path) -> Result<Self> {
         let stream = std::os::unix::net::UnixStream::connect(path)

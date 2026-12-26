@@ -7,6 +7,7 @@ pub mod common;
 pub mod doctor;
 pub mod drive;
 pub mod drop;
+pub mod edit;
 pub mod env;
 pub mod init;
 pub mod monitors;

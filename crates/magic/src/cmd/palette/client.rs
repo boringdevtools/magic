@@ -61,7 +61,7 @@ pub fn find_binary(exe_dir: Option<&Path>, path_var: Option<&str>) -> Option<Pat
         .find(|p| p.is_file())
 }
 
-fn locate() -> Option<PathBuf> {
+pub fn locate() -> Option<PathBuf> {
     let exe = env::current_exe().ok();
     let dir = exe.as_deref().and_then(Path::parent);
     find_binary(dir, env::var("PATH").ok().as_deref())
