@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.29](https://github.com/boringdevtools/magic/compare/v0.1.28...v0.1.29) - 2026-12-26
+
+### Added
+
+- magic app: web apps from one list, installed by Chrome and focused if open ([#85](https://github.com/boringdevtools/magic/pull/85))
+- magic monitors (mon) and magic audio (au) ([#82](https://github.com/boringdevtools/magic/pull/82))
+- -magic-voice,-speech-in-your-own-voice-English-and-German ([#81](https://github.com/boringdevtools/magic/pull/81))
+- vv wraps long lines by default and selects with Shift+arrows and the mouse ([#84](https://github.com/boringdevtools/magic/pull/84))
+
+### Fixed
+
+- *(site)* list and document every magic tool ([#86](https://github.com/boringdevtools/magic/pull/86))
+
 ## [0.1.28](https://github.com/boringdevtools/magic/compare/v0.1.27...v0.1.28) - 2026-12-23
 
 ### Other
