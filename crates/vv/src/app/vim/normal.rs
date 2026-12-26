@@ -55,6 +55,7 @@ impl App {
         if k.modifiers.contains(KeyModifiers::CONTROL) {
             let n = std::mem::take(&mut self.vim.pending).parse().unwrap_or(1);
             match k.code {
+                KeyCode::Char('c') if visual => self.copy_selection(),
                 KeyCode::Char('r') if !visual && self.writable() => {
                     for _ in 0..n.min(1000) {
                         self.ed(Cmd::Redo);
@@ -65,6 +66,19 @@ impl App {
                 _ => {}
             }
             return;
+        }
+        if self.vim.pending.is_empty() {
+            if k.modifiers.contains(KeyModifiers::SHIFT) && self.select_key(k.code) {
+                return;
+            }
+            match k.code {
+                // The lines selected whole: a row inside one would change nothing.
+                KeyCode::Up | KeyCode::Down if self.vim.mode != Mode::VisualLine => {
+                    self.move_rows(1, k.code == KeyCode::Down);
+                    return;
+                }
+                _ => {}
+            }
         }
         let c = match k.code {
             KeyCode::Char(c) => c,

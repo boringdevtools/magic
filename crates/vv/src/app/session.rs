@@ -184,12 +184,19 @@ impl App {
         redraw
     }
 
-    /// Left click places the cursor or picks a tree row; the wheel scrolls.
+    /// Left click places the cursor or picks a tree row, dragging selects; the wheel scrolls.
     pub fn mouse(&mut self, m: MouseEvent) {
         let down = match m.kind {
             MouseEventKind::Down(MouseButton::Left) => None,
             MouseEventKind::ScrollDown => Some(true),
             MouseEventKind::ScrollUp => Some(false),
+            MouseEventKind::Drag(MouseButton::Left) => {
+                return self.drag_to(Position::new(m.column, m.row));
+            }
+            // A move without a button: the release was missed.
+            MouseEventKind::Up(MouseButton::Left) | MouseEventKind::Moved => {
+                return self.drag_end();
+            }
             _ => return,
         };
         if self.panel_shown() {
@@ -336,37 +343,22 @@ impl App {
         } else {
             self.reset_modal();
         }
-        let row = (at.y - self.hit.editor.y) as usize;
-        let cell = at.x.saturating_sub(self.hit.text_x) as usize;
-        let now = self.now();
-        let normal = self.vim.mode == Mode::Normal;
-        let Some(b) = self.bufs.get_mut(self.cur) else {
-            return;
-        };
-        let cell = cell + b.hscroll;
-        b.run(
-            Cmd::Click {
-                row,
-                cell,
-                extend: false,
-                count: 1,
-            },
-            now,
-        );
-        if normal {
-            let (mut line, col) = b.editor.cursor_chars();
-            let text = b.editor.buffer();
-            // Not on the empty line after a final newline, nor past the last character.
-            if line > 0 && line + 1 == text.line_count() && text.line(line).is_empty() {
-                line -= 1;
-            }
-            let len = text.line(line).chars().count();
-            b.editor
-                .set_cursor_chars(line, col.min(len.saturating_sub(1)));
-        }
         if insert {
+            let row = (at.y - self.hit.editor.y) as usize;
+            let cell = at.x.saturating_sub(self.hit.text_x) as usize;
+            let now = self.now();
+            if let Some(b) = self.bufs.get_mut(self.cur) {
+                let click = Cmd::Click {
+                    row,
+                    cell: cell + b.hscroll,
+                    extend: false,
+                    count: 1,
+                };
+                b.run(click, now);
+            }
             self.insert_resume();
         }
+        self.drag_start(at);
     }
 }
 

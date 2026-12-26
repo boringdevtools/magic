@@ -130,7 +130,7 @@ fn substitute_all_is_one_undo_step_with_a_message() {
 #[test]
 fn set_options_and_noh() {
     let (_d, mut a) = open("a.txt", &format!("{}end\nb\nc\n", "word ".repeat(20)));
-    keys(&mut a, "jj:set rnu\n");
+    keys(&mut a, "jj:set rnu nowrap\n");
     let b = screen(&mut a);
     assert!(row(&b, 0).contains("  2  word"), "{}", row(&b, 0));
     assert!(row(&b, 2).contains("  3  c"), "{}", row(&b, 2));

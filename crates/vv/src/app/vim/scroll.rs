@@ -1,7 +1,6 @@
 //! Half/full page keys, `zz zt zb` and the matching bracket.
 
-use super::motion::{self, Motion};
-use super::parse::Mv;
+use super::motion;
 use crate::app::App;
 use palette_edit::{Pos, view};
 
@@ -11,7 +10,6 @@ const BRACKET_SPAN: usize = 2000;
 impl App {
     /// Ctrl-d / u / f / b: cursor and view move together.
     pub(super) fn scroll_keys(&mut self, c: char, count: usize) {
-        let from = self.point();
         let Some(b) = self.current_mut() else { return };
         let rows = b.editor.options().rows;
         let row = b.editor.caret_row().saturating_sub(b.editor.top());
@@ -21,26 +19,10 @@ impl App {
             view::page(rows)
         };
         let step = step.saturating_mul(count.max(1));
-        let line = if matches!(c, 'd' | 'f') {
-            from.line.saturating_add(step).min(self.last_line())
-        } else {
-            from.line.saturating_sub(step)
-        };
-        let m = Mv::To(if line > from.line {
-            Motion::Down
-        } else {
-            Motion::Up
-        });
-        let n = line.abs_diff(from.line);
-        if n == 0 {
-            return;
-        }
-        if let Some(t) = self.target(m, Some(n), from) {
-            self.move_point(t.pos);
-            self.keep_want(m, t.pos);
-            if let Some(b) = self.current_mut() {
-                b.editor.scroll_caret_to(row);
-            }
+        if self.move_rows(step, matches!(c, 'd' | 'f'))
+            && let Some(b) = self.current_mut()
+        {
+            b.editor.scroll_caret_to(row);
         }
     }
 

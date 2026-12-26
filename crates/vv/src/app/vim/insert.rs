@@ -66,6 +66,9 @@ impl App {
         {
             return;
         }
+        if k.modifiers.contains(KeyModifiers::SHIFT) && self.select_from_insert(k.code) {
+            return;
+        }
         match k.code {
             KeyCode::Esc => self.finish_insert(),
             code => self.type_in(Ins::Key(code)),

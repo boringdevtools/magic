@@ -354,6 +354,11 @@ impl Editor {
         self.row_range(row).1
     }
 
+    /// Position under display cell `cell` of view row `row`, clamped to the text.
+    pub fn pos_at(&mut self, row: usize, cell: usize) -> Pos {
+        self.layout.pos_at(&self.buf, self.top + row, cell)
+    }
+
     /// Scroll so the caret's visual row is `row_in_view` rows below the top (clamped to the
     /// view and the text).
     pub fn scroll_caret_to(&mut self, row_in_view: usize) {

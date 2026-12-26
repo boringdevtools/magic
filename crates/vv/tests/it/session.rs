@@ -272,6 +272,7 @@ fn click_places_the_cursor() {
 #[test]
 fn click_follows_horizontal_scroll() {
     let (_d, mut a) = mouse_app(&format!("{}\n", "0123456789".repeat(10)));
+    keys(&mut a, ":set nowrap\n");
     keys(&mut a, "$");
     let scrolled = a.current().unwrap().hscroll;
     assert!(scrolled > 0);
