@@ -29,13 +29,27 @@ pub fn is_builtin(spec: &Toplevel) -> bool {
 /// Window attributes for the editor (pure; tests check them).
 pub fn attributes(spec: &Toplevel) -> WindowAttributes {
     let (w, h) = (spec.width.max(spec.min.0), spec.height.max(spec.min.1));
-    WindowAttributes::default()
+    platform(WindowAttributes::default())
         .with_title(spec.title.clone())
         .with_surface_size(LogicalSize::new(w, h))
         .with_min_surface_size(LogicalSize::new(spec.min.0, spec.min.1))
         .with_resizable(true)
         .with_decorations(true)
         .with_visible(true)
+}
+
+/// The Wayland `app_id`, which window rules and the launcher's icon go by.
+#[cfg(target_os = "linux")]
+fn platform(a: WindowAttributes) -> WindowAttributes {
+    use winit::platform::wayland::WindowAttributesWayland;
+    a.with_platform_attributes(Box::new(
+        WindowAttributesWayland::default().with_name(super::app_id(), ""),
+    ))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn platform(a: WindowAttributes) -> WindowAttributes {
+    a
 }
 
 /// Logical size of a physical surface size at `scale`.
@@ -137,7 +151,7 @@ impl TopWin {
     pub(super) fn paint(&mut self, handler: &mut dyn Handler) -> Option<Duration> {
         let t0 = Instant::now();
         let size = self.window.surface_size();
-        let scale = self.window.scale_factor();
+        let scale = self.window.scale_factor() * handler.zoom(Surface::Toplevel);
         let doc = handler.document(Surface::Toplevel)?;
         if set_viewport(doc, size.width, size.height, scale) {
             doc.resolve(0.0);

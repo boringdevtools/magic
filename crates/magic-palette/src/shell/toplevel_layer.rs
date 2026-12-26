@@ -29,7 +29,7 @@ use wayland_protocols::wp::viewporter::client::wp_viewport::WpViewport;
 use super::buffers::{self, Painter, Rect};
 use super::layer::State;
 use super::toplevel_winit::is_builtin;
-use super::{Handler, NAMESPACE, ShellEvent, Surface, Toplevel};
+use super::{Handler, ShellEvent, Surface, Toplevel};
 
 /// Opaque colour under the document's transparent pixels (premultiplied ARGB8888).
 const UNDER: u32 = 0xff00_0000;
@@ -107,7 +107,7 @@ impl State {
         let (fractional, viewport) = self.scalers(&wl, &qh);
         let window = xdg.create_window(wl, WindowDecorations::RequestServer, &qh);
         window.set_title(spec.title.clone());
-        window.set_app_id(NAMESPACE);
+        window.set_app_id(super::app_id());
         window.set_min_size(Some(spec.min));
         window.commit();
         let want = (spec.width.max(spec.min.0), spec.height.max(spec.min.1));
@@ -207,6 +207,7 @@ impl State {
         if !t.needs_paint || t.frame_pending || t.size.0 == 0 {
             return Ok(());
         }
+        let zoom = handler.zoom(Surface::Toplevel);
         let Some(doc) = handler.document(Surface::Toplevel) else {
             return Ok(());
         };
@@ -228,6 +229,7 @@ impl State {
             }
             None => return Ok(()),
         };
+        let scale = scale * zoom;
         if buffers::set_viewport(doc, bw, bh, scale) {
             doc.resolve(0.0);
         }

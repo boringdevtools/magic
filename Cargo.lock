@@ -2923,6 +2923,7 @@ dependencies = [
  "unicode-segmentation",
  "unicode-width",
  "url",
+ "vv",
  "wayland-protocols",
  "wayland-protocols-wlr",
  "winit",

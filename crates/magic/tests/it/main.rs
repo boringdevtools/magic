@@ -8,6 +8,7 @@ mod drive_real;
 mod drop_setup;
 mod e2e;
 mod edit;
+mod edit_text;
 mod eee;
 mod exec;
 mod key;
