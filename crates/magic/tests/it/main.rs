@@ -12,6 +12,7 @@ mod edit_text;
 mod eee;
 mod exec;
 mod key;
+mod media;
 mod migrate;
 mod monitors;
 #[cfg(feature = "onepassword")]

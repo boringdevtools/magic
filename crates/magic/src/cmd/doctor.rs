@@ -410,6 +410,56 @@ pub fn device_lines(
     v
 }
 
+/// Rows for `media`. `encoders`: the output of `ffmpeg -encoders`.
+pub fn media_lines(
+    have: &dyn Fn(&str) -> bool,
+    encoders: &str,
+    pm: Pm,
+) -> Vec<(Status, String, String)> {
+    use super::media::{Encoder, h264_encoder};
+    let mut v = Vec::new();
+    let im = ["magick", "convert"].into_iter().find(|b| have(b));
+    v.push(match im {
+        Some(b) => (Status::Ok, format!("ImageMagick ({b})"), String::new()),
+        None => (
+            Status::Warn,
+            "ImageMagick missing: pictures".into(),
+            pkg_fix(
+                pm,
+                ["ImageMagick", "imagemagick", "imagemagick", "imagemagick"],
+                "magick",
+            ),
+        ),
+    });
+    if !have("ffmpeg") || !have("ffprobe") {
+        v.push((
+            Status::Warn,
+            "ffmpeg missing: videos".into(),
+            pkg_fix(pm, ["ffmpeg-free", "ffmpeg", "ffmpeg", "ffmpeg"], "ffmpeg"),
+        ));
+        return v;
+    }
+    let full = if pm == Pm::Dnf {
+        "enable RPM Fusion (rpmfusion.org/Configuration), then: sudo dnf swap ffmpeg-free ffmpeg --allowerasing"
+    } else {
+        "install an ffmpeg with libx264"
+    };
+    v.push(match h264_encoder(encoders) {
+        Some(Encoder::X264) => (Status::Ok, "ffmpeg with x264".into(), String::new()),
+        Some(Encoder::OpenH264) => (
+            Status::Warn,
+            "ffmpeg without x264: videos work, but look a little worse at the same size".into(),
+            full.into(),
+        ),
+        None => (
+            Status::Warn,
+            "ffmpeg cannot write H.264: no small, trim or convert for videos".into(),
+            full.into(),
+        ),
+    });
+    v
+}
+
 /// Rows (status, message, fix) for the `tx` (transcribe) checks.
 pub fn transcribe_lines(
     f: &super::transcribe::Facts,
@@ -1321,6 +1371,24 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    {
+        o.head("media (pictures and videos)");
+        let encoders = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-encoders"])
+            .output()
+            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+            .unwrap_or_default();
+        for (st, msg, fix) in media_lines(&|b| which(b).is_some(), &encoders, pm) {
+            match st {
+                Status::Ok => o.ok(&msg),
+                Status::Warn => {
+                    o.optional_missing += 1;
+                    o.warn(&msg, &fix);
+                }
+            }
+        }
+    }
+
     if cfg!(target_os = "linux")
         && let Some(r) = super::app::check()
     {
@@ -1997,6 +2065,20 @@ mod tests {
         assert!(warn[0].1.starts_with("wlr-randr missing") && warn[0].2.contains("dnf"));
         assert_eq!(warn[1].2, "mon install");
         assert_eq!(warn.len(), 2);
+    }
+
+    #[test]
+    fn media_rows() {
+        let all = |_: &str| true;
+        let v = media_lines(&all, " V....D libx264 x", Pm::Dnf);
+        assert!(v.iter().all(|r| r.0 == Status::Ok), "{v:?}");
+        // Fedora's own ffmpeg.
+        let v = media_lines(&all, " V....D libopenh264 x", Pm::Dnf);
+        assert_eq!(v[1].0, Status::Warn);
+        assert!(v[1].2.contains("dnf swap ffmpeg-free ffmpeg"));
+        let v = media_lines(&|_| false, "", Pm::Apt);
+        assert_eq!(v[0].2, "sudo apt install imagemagick");
+        assert_eq!(v[1].2, "sudo apt install ffmpeg");
     }
 
     #[test]

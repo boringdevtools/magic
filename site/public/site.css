@@ -51,7 +51,7 @@ html { scroll-padding-top: calc(var(--mg-nav-h) + 1rem); }
 .mg-glyph[data-tool="ap"] { --_c: var(--cascivo-chart-7); }
 .mg-glyph:is([data-tool="vv"], [data-tool="sy"], [data-tool="mon"], [data-tool="tx"]) { --_c: var(--cascivo-chart-2); }
 .mg-glyph:is([data-tool="cg"], [data-tool="drop"], [data-tool="au"], [data-tool="vo"]) { --_c: var(--cascivo-chart-3); }
-.mg-glyph:is([data-tool="slk"], [data-tool="shot"]) { --_c: var(--cascivo-chart-7); }
+.mg-glyph:is([data-tool="slk"], [data-tool="shot"], [data-tool="media"]) { --_c: var(--cascivo-chart-7); }
 .mg-glyph:is([data-tool="app"], [data-tool="dr"]) { --_c: var(--cascivo-chart-5); }
 .mg-glyph[data-tool="bk"] { --_c: var(--cascivo-chart-4); }
 .mg-glyph:is([data-tool="github"], [data-tool="sun"], [data-tool="copy"]) {
