@@ -2,8 +2,9 @@
 //! window titles; Enter switches to it. Busiest first (then id), empty ones last. Hyprland:
 //! `hyprctl dispatch workspace <id>`, and for a Lua config (where `dispatch` evaluates Lua, see
 //! `docs/agents/project.md`) the retry `hl.dsp.focus({ workspace = "<id>" })` (Lua spelling
-//! unverified on a real Hyprland). sway: `swaymsg workspace number N` / `workspace <name>`.
+//! unverified on a real Hyprland). cospace: `crate::cospace`. sway: `swaymsg workspace number N` / `workspace <name>`.
 
+use crate::cospace;
 use magic_sys::wm::{Wm, Workspace};
 use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
 use palette_core::proto::{Badge, Effect, Item, Tone};
@@ -111,9 +112,15 @@ impl Mode for Workspaces {
     }
 
     fn query(&mut self, _q: &Query, sink: Sink) {
+        if magic_sys::cospace::detect() {
+            return cospace::list(sink, "No workspaces", cospace::workspace_rows);
+        }
         self.wm = Wm::detect();
         let Some(wm) = self.wm else {
-            return sink.items(vec![Item::new("note", "Workspaces needs Hyprland or sway")]);
+            return sink.items(vec![Item::new(
+                "note",
+                "Workspaces needs cospace, Hyprland or sway",
+            )]);
         };
         std::thread::spawn(move || match wm.workspaces() {
             Ok(w) if w.is_empty() => sink.empty("No workspaces"),
@@ -123,6 +130,9 @@ impl Mode for Workspaces {
     }
 
     fn action(&mut self, a: &ActionReq, sink: Sink) {
+        if magic_sys::cospace::detect() {
+            return cospace::act("workspaces", a, sink);
+        }
         let (Some(wm), Some(id)) = (self.wm.or_else(Wm::detect), a.item.as_deref()) else {
             return sink.done(None);
         };

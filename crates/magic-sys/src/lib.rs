@@ -1,5 +1,6 @@
 //! System helpers (`wm` runs hyprctl/swaymsg and reads the env; the rest is pure) shared by `magic` and `palette-base` (plan docs/plans/palette-7-plan.md, lane 0).
 
+pub mod cospace;
 pub mod desktop;
 pub mod input;
 pub mod wlinput;
