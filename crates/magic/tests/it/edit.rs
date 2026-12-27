@@ -306,7 +306,7 @@ fn sigint_to_group_aborts_cleanly() {
     // the thread aborts like TERM (exit 128 + 2). Both save nothing and wipe.
     assert!(
         matches!(st.code(), Some(1) | Some(130)),
-        "exit {:?}",
+        "exit {:?} {st:?}",
         st.code()
     );
     let t = std::time::Instant::now();

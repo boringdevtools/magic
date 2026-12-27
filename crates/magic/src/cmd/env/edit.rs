@@ -491,7 +491,12 @@ impl Watch {
             loop {
                 let Ok(sig) = waiter.wait() else { return };
                 if d.load(Ordering::SeqCst) {
-                    return;
+                    // `stop` wakes us with a HUP. Leave only on that one: after
+                    // a late INT it would stay pending and kill ee on unblock.
+                    if sig == Signal::SIGHUP {
+                        return;
+                    }
+                    continue;
                 }
                 // Held until exit: a spawn that is still storing its pid
                 // finishes first, so the editor is always seen and killed.
@@ -524,6 +529,16 @@ impl Watch {
         let _ = kill(Pid::this(), Signal::SIGHUP);
         if let Some(h) = self.handle.take() {
             let _ = h.join();
+        }
+        // An INT that came with the HUP can still be pending (the lower number
+        // is taken first) and would kill ee on unblock instead of letting it
+        // report the editor. Sending one more makes the wait return at once.
+        for sig in [Signal::SIGINT, Signal::SIGQUIT] {
+            let mut one = SigSet::empty();
+            one.add(sig);
+            if kill(Pid::this(), sig).is_ok() {
+                let _ = one.wait();
+            }
         }
         let _ = self.set.thread_unblock();
     }
