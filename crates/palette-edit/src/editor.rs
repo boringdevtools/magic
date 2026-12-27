@@ -11,6 +11,8 @@ use crate::wrap::Layout;
 use crate::{MAX_TEXT, TAB_CELLS, motion, view, word};
 use unicode_segmentation::UnicodeSegmentation;
 
+mod lines;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Motion {
     Left,
@@ -137,6 +139,7 @@ pub struct Editor {
     find: Option<FindState>,
     find_dirty: bool,
     prev_rows: Vec<FrameRow>,
+    max_text: usize,
 }
 
 impl Editor {
@@ -161,7 +164,13 @@ impl Editor {
             find: None,
             find_dirty: false,
             prev_rows: Vec::new(),
+            max_text: MAX_TEXT,
         }
+    }
+
+    /// Longest text edits may lead to, in bytes ([`MAX_TEXT`] unless set).
+    pub fn set_max_text(&mut self, bytes: usize) {
+        self.max_text = bytes;
     }
 
     /// Run one command. `now_ms` is the injected clock for undo coalescing.
@@ -272,7 +281,7 @@ impl Editor {
         }
         .ordered();
         let removed = self.buf.slice(a, b).len();
-        if self.opts.read_only || self.buf.len_bytes() - removed + text.len() > MAX_TEXT {
+        if self.opts.read_only || self.buf.len_bytes() - removed + text.len() > self.max_text {
             return out;
         }
         let (rev0, sel0, top0) = (self.buf.rev(), self.sel, self.top);
@@ -611,7 +620,7 @@ impl Editor {
         }
         let (a, b) = self.sel.ordered();
         let removed = self.buf.slice(a, b).len();
-        if self.buf.len_bytes() - removed + text.len() > MAX_TEXT {
+        if self.buf.len_bytes() - removed + text.len() > self.max_text {
             return;
         }
         let single = !text.contains(['\n', '\r']) && text.graphemes(true).count() == 1;
@@ -633,7 +642,7 @@ impl Editor {
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
         let text = format!("\n{indent}");
-        if self.buf.len_bytes() + text.len() > MAX_TEXT {
+        if self.buf.len_bytes() + text.len() > self.max_text {
             return;
         }
         self.replace(a, b, &text, Kind::Other, now);
@@ -831,7 +840,7 @@ impl Editor {
         if a.line == b.line {
             return self.replace(a, b, &unit, Kind::Other, now);
         }
-        if self.buf.len_bytes() + unit.len() * (hi - lo + 1) > MAX_TEXT {
+        if self.buf.len_bytes() + unit.len() * (hi - lo + 1) > self.max_text {
             return;
         }
         self.undo.begin(Kind::Other, self.sel, now);

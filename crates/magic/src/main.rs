@@ -74,6 +74,9 @@ enum Cmd {
     /// vv   terminal editor: files, search, highlighting, git
     #[command(disable_help_flag = true)]
     Vv(Raw),
+    /// text editor in a window of its own (files, notes, code)
+    #[command(disable_help_flag = true)]
+    Edit(Raw),
     /// vo   narrations in your own voice (setup, add, say)
     #[command(disable_help_flag = true, visible_alias = "vo")]
     Voice(Raw),
@@ -181,6 +184,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Transcribe(r) => cmd::transcribe::run(r.args),
         Cmd::Changes(r) => cmd::changes::run(r.args),
         Cmd::Vv(r) => cmd::vv::run(r.args),
+        Cmd::Edit(r) => cmd::edit::run(r.args),
         Cmd::Voice(r) => cmd::voice::run(r.args),
         Cmd::Monitors(r) => cmd::monitors::run(r.args),
         Cmd::Audio(r) => cmd::audio::run(r.args),

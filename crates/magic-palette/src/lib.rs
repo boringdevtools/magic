@@ -10,5 +10,6 @@ pub mod mock;
 pub mod query;
 pub mod share_pick;
 pub mod shell;
+pub mod textedit;
 pub mod theme_live;
 pub mod ui;

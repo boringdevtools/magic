@@ -39,6 +39,7 @@ pub trait Core {
     fn set_read_only(&mut self, read_only: bool);
     fn options(&self) -> Options;
     fn set_options(&mut self, opts: Options);
+    fn set_max_text(&mut self, _bytes: usize) {}
     fn frame(&mut self) -> Frame;
 }
 
@@ -73,6 +74,9 @@ impl Core for Editor {
     fn set_options(&mut self, opts: Options) {
         Editor::set_options(self, opts)
     }
+    fn set_max_text(&mut self, bytes: usize) {
+        Editor::set_max_text(self, bytes)
+    }
     fn frame(&mut self) -> Frame {
         Editor::frame(self)
     }
@@ -101,6 +105,8 @@ pub struct Config {
     pub wrap: bool,
     pub cols: usize,
     pub rows: usize,
+    /// Longest text in bytes ([`palette_edit::MAX_TEXT`]; only a file of its own may be longer).
+    pub max_text: usize,
 }
 
 impl Config {
@@ -114,6 +120,7 @@ impl Config {
             wrap: true,
             cols: 80,
             rows: 24,
+            max_text: palette_edit::MAX_TEXT,
         }
     }
 }
@@ -178,7 +185,8 @@ impl Host<Editor> {
 }
 
 impl<E: Core> Host<E> {
-    pub fn with_core(cfg: Config, ed: E) -> Host<E> {
+    pub fn with_core(cfg: Config, mut ed: E) -> Host<E> {
+        ed.set_max_text(cfg.max_text);
         let keys = cfg.keys.iter().map(|k| norm_key(k)).collect();
         let title = cfg.title.clone();
         let sent_rev = ed.rev();
@@ -274,6 +282,10 @@ impl<E: Core> Host<E> {
 
     pub fn set_metrics(&mut self, m: Metrics) {
         self.metrics = Some(m);
+    }
+
+    pub fn metrics(&self) -> Option<Metrics> {
+        self.metrics
     }
 
     /// The text area is `cols` x `rows` cells (the app measures it from the document; a
@@ -433,6 +445,33 @@ impl<E: Core> Host<E> {
             return self.close();
         }
         vec![]
+    }
+
+    /// The editing core, to read from.
+    pub fn editor(&self) -> &E {
+        &self.ed
+    }
+
+    /// Edit through the core itself (whole-line commands, replace); a change is announced like
+    /// a typed one.
+    pub fn edit<R>(&mut self, now_ms: u64, f: impl FnOnce(&mut E) -> R) -> R {
+        let before = self.ed.rev();
+        let r = f(&mut self.ed);
+        if self.ed.rev() != before {
+            self.host_status = None;
+            self.due = Some(now_ms + DEBOUNCE_MS);
+        }
+        r
+    }
+
+    /// Show `text` in the status line until the next edit.
+    pub fn note(&mut self, text: &str) {
+        self.host_status = (!text.is_empty()).then(|| text.to_string());
+    }
+
+    /// The query typed into the find bar.
+    pub fn find_query(&self) -> &str {
+        &self.find_query
     }
 
     // ---- internals ----
@@ -618,7 +657,7 @@ impl<E: Core> Host<E> {
         let mut out = self.ed.command(cmd, now_ms);
         let mut res = vec![];
         if self.ed.rev() != before {
-            if self.ed.text().len() > palette_edit::MAX_TEXT {
+            if self.ed.text().len() > self.cfg.max_text {
                 let _ = self.ed.command(Cmd::Undo, now_ms);
                 self.host_status = Some(TOO_LARGE.into());
                 out.changed.text = false;
@@ -668,7 +707,7 @@ impl<E: Core> Host<E> {
     }
 }
 
-fn make_private_dir(dir: &std::path::Path) -> bool {
+pub(crate) fn make_private_dir(dir: &std::path::Path) -> bool {
     use std::os::unix::fs::DirBuilderExt;
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -678,7 +717,7 @@ fn make_private_dir(dir: &std::path::Path) -> bool {
 }
 
 /// Unique temp (0600, `create_new`, so no symlink is followed) then rename over `p`.
-fn write_private(p: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_private(p: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let nanos = std::time::SystemTime::now()

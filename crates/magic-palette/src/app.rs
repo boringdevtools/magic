@@ -91,16 +91,21 @@ pub const EDIT_MAX: usize = palette_edit::MAX_TEXT;
 /// Read a file for `edit`: missing = empty (created on the first save); too large or not UTF-8
 /// = the reason.
 pub fn load_edit_file(path: &Path) -> Result<String, String> {
+    load_text(path, EDIT_MAX)
+}
+
+/// [`load_edit_file`] for files of at most `max` bytes.
+pub(crate) fn load_text(path: &Path, max: usize) -> Result<String, String> {
     match std::fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
         Err(e) => return Err(format!("{}: {e}", path.display())),
         Ok(m) if m.is_dir() => return Err(format!("{} is a directory", path.display())),
-        Ok(m) if m.len() > EDIT_MAX as u64 => {
+        Ok(m) if m.len() > max as u64 => {
             return Err(format!(
                 "{}: too large ({} bytes, limit {} KiB)",
                 path.display(),
                 m.len(),
-                EDIT_MAX >> 10
+                max >> 10
             ));
         }
         Ok(_) => {}
@@ -111,7 +116,7 @@ pub fn load_edit_file(path: &Path) -> Result<String, String> {
 
 /// Write `text` next to `path` and rename it over (keeps the file's permissions).
 /// A symlink is followed (the link stays, its target gets the text); the temp name is unique.
-fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
     let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
@@ -146,22 +151,22 @@ fn write_atomic(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// (mtime, len) of a file on disk; `None` = missing.
-type Stamp = Option<(std::time::SystemTime, u64)>;
+pub(crate) type Stamp = Option<(std::time::SystemTime, u64)>;
 
-fn disk_stamp(path: &Path) -> Stamp {
+pub(crate) fn disk_stamp(path: &Path) -> Stamp {
     let m = std::fs::metadata(path).ok()?;
     Some((m.modified().ok()?, m.len()))
 }
 
 /// The file changed behind our back: it exists now and differs from what we last saw.
-fn changed_on_disk(recorded: Stamp, now: Stamp) -> bool {
+pub(crate) fn changed_on_disk(recorded: Stamp, now: Stamp) -> bool {
     now.is_some() && now != recorded
 }
 
 const CHANGED_MSG: &str = "changed on disk; not saved (reopen to reload)";
 
 /// The editor's `\n` text with the file's own line ends.
-fn line_ends(text: &str, crlf: bool) -> String {
+pub(crate) fn line_ends(text: &str, crlf: bool) -> String {
     if crlf {
         text.replace('\n', "\r\n")
     } else {
@@ -205,12 +210,12 @@ pub struct AppConfig {
 }
 
 /// Wakes the shell at the engine's next debounce deadline.
-struct Timer {
+pub(crate) struct Timer {
     slot: Arc<(Mutex<Option<Instant>>, Condvar)>,
 }
 
 impl Timer {
-    fn new(waker: Arc<dyn Wake>) -> Timer {
+    pub(crate) fn new(waker: Arc<dyn Wake>) -> Timer {
         let slot: Arc<(Mutex<Option<Instant>>, Condvar)> = Arc::default();
         let s = slot.clone();
         std::thread::spawn(move || {
@@ -234,7 +239,7 @@ impl Timer {
         Timer { slot }
     }
 
-    fn arm(&self, at: Option<Instant>) {
+    pub(crate) fn arm(&self, at: Option<Instant>) {
         let (m, cv) = &*self.slot;
         let mut g = m.lock().unwrap();
         if *g != at {
@@ -1265,6 +1270,7 @@ impl App {
             line: b.host.position().0,
             col: b.host.position().1,
             words: b.host.word_count(),
+            ..Chrome::default()
         };
         doc.apply(&frame, &chrome);
         if let Some((row, cell)) = frame
