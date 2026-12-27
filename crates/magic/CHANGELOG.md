@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.30](https://github.com/boringdevtools/magic/compare/v0.1.29...v0.1.30) - 2026-12-27
+
+### Added
+
+- magic edit, a text editor in a window of its own ([#87](https://github.com/boringdevtools/magic/pull/87))
+
 ## [0.1.29](https://github.com/boringdevtools/magic/compare/v0.1.28...v0.1.29) - 2026-12-26
 
 ### Added
