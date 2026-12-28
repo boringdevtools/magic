@@ -302,6 +302,7 @@ structured-list Command,Action | magic config sync,sync now | magic config statu
 - It takes `~/.config/cospace`, `~/.config/magic` and the favorites of `eee`. In the repository `config/` is `~/.config` and `home/` the rest of your home directory. The list of what you added is in `magic-config.toml` there.
 - Secrets stay out: the `ee` store, the Slack token, SSH and GPG keys, and any file that looks like it holds a token or password. That check knows common tokens only, so keep secrets in `ee`.
 - Files over 5 MiB stay out, since the history keeps every version of them. Pictures such as wallpapers may have up to 50 MiB.
+- A `wallpaper` of cospace that lies somewhere else, such as `~/Pictures/office.jpg`, comes along by itself: the next sync copies it to `~/.config/cospace/wallpapers/PROFILE/1.jpg` and changes the path in your config, so it works on every computer. The original stays. `magic config status` lists other files that your settings name and that are not kept.
 - A GitHub repository has to be private, or `init` stops. Of any other server it cannot tell.
 - Two computers may change different lines of a file. If both changed the same lines, nothing is written and you choose: `magic config sync --use computer` or `--use repo`. The version that loses stays in the history.
 - What a sync replaces is in the history of the repository, or was copied to `~/.local/state/magic/config/` first. If most files are suddenly gone from a computer, it stops instead of removing them everywhere.
