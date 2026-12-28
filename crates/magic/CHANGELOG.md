@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.34](https://github.com/boringdevtools/magic/compare/v0.1.33...v0.1.34) - 2026-12-28
+
+### Added
+
+- magic config takes along the wallpapers that the config names ([#99](https://github.com/boringdevtools/magic/pull/99))
+- magic settings, every setting of cospace and magic on one page ([#100](https://github.com/boringdevtools/magic/pull/100))
+
+### Fixed
+
+- the install hint for offline translation gives commands that work ([#98](https://github.com/boringdevtools/magic/pull/98))
+
 ## [0.1.33](https://github.com/boringdevtools/magic/compare/v0.1.32...v0.1.33) - 2026-12-28
 
 ### Added
