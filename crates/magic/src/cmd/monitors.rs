@@ -10,7 +10,7 @@ use crate::tui::{self, Screen, Tty};
 use anyhow::{Result, bail};
 use backend::Backend;
 use clap::{Parser, Subcommand};
-use layout::{Memory, Mode, Monitor, Side};
+use layout::{Align, Edge, Memory, Mode, Monitor, Side};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::text::{Line, Span};
 use std::io::{IsTerminal, Write};
@@ -27,6 +27,8 @@ const TARGET: &str = "graphical-session.target";
     after_help = "MONITOR is a connector (DP-3), `laptop`, or a part of the name (dell).\n\
 Every arrangement is remembered for exactly the monitors that are connected. `mon install` \
 brings it back when you plug them in, at login and after a config reload.\n\
+`mon align center` puts the middles of the monitors at one height, `mon align bottom -40` the \
+monitor 40 pixels higher than level with the lower edge of the laptop.\n\
 Works on Hyprland (hyprctl) and on cospace, river and sway (wlr-randr).\n\
 Exit: 0 ok, 1 error, 2 usage."
 )]
@@ -55,6 +57,16 @@ enum Sub {
     Use {
         #[arg(required = true)]
         monitors: Vec<String>,
+    },
+    /// Line the monitors up, so that the pointer goes straight across; without EDGE: with the
+    /// arrow keys
+    #[command(allow_negative_numbers = true)]
+    Align {
+        /// Which edges are level (left, center, right for monitors above each other)
+        edge: Option<Edge>,
+        /// Move the monitor this much down (or right) from there, in pixels; -40 is up
+        #[arg(default_value_t = 0)]
+        by: i32,
     },
     /// Turn one on
     On { monitor: String },
@@ -104,6 +116,16 @@ pub fn run(args: Vec<String>) -> Result<()> {
     }
     let ms = b.list()?;
     let mut mem = memory()?;
+    if let Sub::Align { edge, by } = cmd {
+        return match edge {
+            Some(edge) => set_align(b, &ms, &mut mem, Align { edge, by }),
+            None if std::io::stdout().is_terminal() => adjust_align(b, &ms, &mut mem),
+            None => {
+                println!("{}", align_text(&ms, align_now(&ms, &mem)?));
+                Ok(())
+            }
+        };
+    }
     let one = |q: &str| layout::find(&ms, q).unwrap_or_else(|e| usage_error("mon", &e));
     let want = match cmd {
         Sub::Extend { side } => extend(&ms, side, &mem)?,
@@ -149,10 +171,10 @@ pub fn run(args: Vec<String>) -> Result<()> {
                 );
             };
             let want = layout::change(&ms, i, |m| m.mode = Some(mode));
-            let got = arrange(b, &want)?;
+            let got = arrange(b, &mem.lined_up(want), &mem)?;
             // A wrong mode can leave the monitor black, and nobody can type blind.
             if !keep() {
-                arrange(b, &ms)?;
+                arrange(b, &ms, &Memory::default())?;
                 println!(
                     "went back to {}",
                     ms[i].mode.map_or(String::new(), |m| m.to_string())
@@ -162,6 +184,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             return remember(&mut mem, &got);
         }
         Sub::Save => {
+            mem.check_align(&ms);
             remember(&mut mem, &ms)?;
             print_all(&ms);
             return Ok(());
@@ -179,15 +202,17 @@ pub fn run(args: Vec<String>) -> Result<()> {
         }
         Sub::Auto => {
             match layout::automatic(&ms, &mem, watch::lid_closed()) {
-                Some(want) => print_all(&arrange(b, &want)?),
+                Some(want) => print_all(&arrange(b, &want, &mem)?),
                 None if mem.knows(&ms) => println!("already as remembered"),
                 None => println!("nothing is remembered for these monitors"),
             }
             return Ok(());
         }
-        Sub::Status { .. } | Sub::Watch | Sub::Install | Sub::Uninstall => unreachable!(),
+        Sub::Status { .. } | Sub::Align { .. } | Sub::Watch | Sub::Install | Sub::Uninstall => {
+            unreachable!()
+        }
     };
-    let got = arrange(b, &want)?;
+    let got = arrange(b, &mem.lined_up(want), &mem)?;
     remember(&mut mem, &got)?;
     print_all(&got);
     Ok(())
@@ -262,13 +287,14 @@ fn settle(b: Backend, want: &[Monitor]) -> Result<Vec<Monitor>> {
 }
 
 /// Changes the monitors and checks that it happened. Never leaves all of them off.
-fn arrange(b: Backend, want: &[Monitor]) -> Result<Vec<Monitor>> {
+fn arrange(b: Backend, want: &[Monitor], mem: &Memory) -> Result<Vec<Monitor>> {
     if !want.iter().any(|m| m.on && m.mirror.is_none()) {
         bail!("that would turn off the last monitor");
     }
     b.apply(want)?;
     let mut got = settle(b, want)?;
     if let Some(better) = layout::adjust(want, &got) {
+        let better = mem.lined_up(better);
         for (w, n) in want.iter().zip(&better) {
             if (w.scale - n.scale).abs() >= 0.01 {
                 eprintln!(
@@ -293,6 +319,130 @@ fn arrange(b: Backend, want: &[Monitor]) -> Result<Vec<Monitor>> {
         }
     }
     Ok(got)
+}
+
+/// How they line up: as chosen, else as they stand.
+fn align_now(ms: &[Monitor], mem: &Memory) -> Result<Align> {
+    match mem.align(ms).or_else(|| layout::measure(ms)) {
+        Some(a) if layout::measure(ms).is_some() => Ok(a),
+        _ => bail!("there are no two monitors on beside each other"),
+    }
+}
+
+fn align_text(ms: &[Monitor], a: Align) -> String {
+    let stacked = layout::fit_align(ms, a).is_some_and(|f| f.1);
+    let edge = match (a.edge, stacked) {
+        (Edge::Top, false) => "top",
+        (Edge::Top, true) => "left",
+        (Edge::Center, _) => "center",
+        (Edge::Bottom, false) => "bottom",
+        (Edge::Bottom, true) => "right",
+    };
+    let way = match (a.by > 0, stacked) {
+        (true, false) => "lower",
+        (false, false) => "higher",
+        (true, true) => "further right",
+        (false, true) => "further left",
+    };
+    let to = if ms.iter().any(|m| m.laptop && m.on) {
+        "the laptop"
+    } else {
+        "the first one"
+    };
+    match a.by {
+        0 => format!("lined up at the {edge}"),
+        by => format!(
+            "lined up at the {edge}, {} px {way} than {to}",
+            by.unsigned_abs()
+        ),
+    }
+}
+
+fn set_align(b: Backend, ms: &[Monitor], mem: &mut Memory, a: Align) -> Result<()> {
+    align_now(ms, mem)?;
+    let Some((a, _)) = layout::fit_align(ms, a) else {
+        bail!("there are no two monitors on beside each other");
+    };
+    mem.aligns.insert(layout::set_key(ms), a);
+    let got = arrange(b, &mem.lined_up(ms.to_vec()), mem)?;
+    remember(mem, &got)?;
+    print_all(&got);
+    println!("{}", align_text(&got, a));
+    if !common::watch_installed("monitors") {
+        eprintln!("mon: `mon install` keeps it when you plug in and at login");
+    }
+    Ok(())
+}
+
+/// How far one key press moves.
+const STEP: i32 = 10;
+
+/// Moves the monitors with the arrow keys while the pointer can try the edge.
+fn adjust_align(b: Backend, ms: &[Monitor], mem: &mut Memory) -> Result<()> {
+    let mut a = align_now(ms, mem)?;
+    let stacked = layout::fit_align(ms, a).is_some_and(|f| f.1);
+    let mut now = ms.to_vec();
+    let mut tty = Tty::open()?;
+    let keep = loop {
+        let mut rows: Vec<Line> = lines(&now)
+            .into_iter()
+            .map(|l| Line::from(Span::styled(format!("  {l}"), tty.pal.muted)))
+            .collect();
+        rows.push(Line::default());
+        rows.push(Line::from(format!("  {}", align_text(&now, a))));
+        rows.push(Line::default());
+        rows.push(Line::from(Span::styled(
+            "  Move the pointer across the edge until it goes straight over.",
+            tty.pal.muted,
+        )));
+        tty.draw(&Screen {
+            header: Line::from(Span::styled("  line up", tty.pal.bold)),
+            rows,
+            footer: if stacked {
+                "  ←→ move  l left  c center  r right  enter keep  q back".into()
+            } else {
+                "  ↑↓ move  t top  c center  b bottom  enter keep  q back".into()
+            },
+            cursor: None,
+        })?;
+        // Keys that came while the monitors moved count together.
+        let mut end = None;
+        let before = a;
+        loop {
+            if let Some(k) = tui::read_key()? {
+                let level = |edge| Align { edge, by: 0 };
+                match k.code {
+                    KeyCode::Char('c') if tui::is_ctrl(&k, 'c') => end = Some(false),
+                    KeyCode::Esc | KeyCode::Char('q') => end = Some(false),
+                    KeyCode::Enter => end = Some(true),
+                    KeyCode::Up | KeyCode::Left | KeyCode::Char('k') => a.by -= STEP,
+                    KeyCode::Down | KeyCode::Right | KeyCode::Char('j') => a.by += STEP,
+                    KeyCode::Char('t' | 'l') => a = level(Edge::Top),
+                    KeyCode::Char('c') => a = level(Edge::Center),
+                    KeyCode::Char('b' | 'r') => a = level(Edge::Bottom),
+                    _ => {}
+                }
+                a = layout::fit_align(ms, a).map_or(a, |f| f.0);
+            }
+            if end.is_some() || !tui::key_waits()? {
+                break;
+            }
+        }
+        if a != before && end != Some(false) {
+            now = arrange(b, &layout::align(ms, a), &Memory::default())?;
+        }
+        if let Some(keep) = end {
+            break keep;
+        }
+    };
+    drop(tty);
+    if keep {
+        return set_align(b, ms, mem, a);
+    }
+    if !layout::matches(ms, &now) {
+        arrange(b, ms, &Memory::default())?;
+    }
+    Ok(())
 }
 
 /// Asks to keep a mode; no answer within 10 seconds is a no. Scripts are not asked.
@@ -345,13 +495,22 @@ fn print_all(ms: &[Monitor]) {
 
 fn status(b: Backend, json: bool) -> Result<()> {
     let ms = b.list()?;
-    let remembered = memory()?.knows(&ms);
+    let mem = memory()?;
+    let remembered = mem.knows(&ms);
     if json {
-        let v = serde_json::json!({ "remembered": remembered, "monitors": ms });
+        let v = serde_json::json!({ "remembered": remembered, "align": mem.align(&ms), "monitors": ms });
         println!("{v}");
         return Ok(());
     }
     print_all(&ms);
+    if let Some(a) = mem.align(&ms).filter(|_| layout::measure(&ms).is_some()) {
+        let not = if mem.is_lined_up(&ms) {
+            ""
+        } else {
+            "not now (`mon auto`), but chosen: "
+        };
+        println!("{not}{}", align_text(&ms, a));
+    }
     if remembered {
         println!("remembered for these monitors");
     }
@@ -397,18 +556,21 @@ fn pick(b: Backend) -> Result<()> {
     if list.is_empty() {
         return status(b, false);
     }
-    let Some(i) = pick_row(&ms, &list)? else {
+    let mut mem = memory()?;
+    let Some(i) = pick_row(&ms, &list, &mem)? else {
         return Ok(());
     };
-    let mut mem = memory()?;
-    let got = arrange(b, &list[i].1(&ms, &mem)?)?;
+    // The row after the arrangements.
+    let Some((_, make)) = list.get(i) else {
+        return adjust_align(b, &ms, &mut mem);
+    };
+    let got = arrange(b, &mem.lined_up(make(&ms, &mem)?), &mem)?;
     remember(&mut mem, &got)?;
     print_all(&got);
     Ok(())
 }
 
-fn pick_row(ms: &[Monitor], list: &[(&str, Make)]) -> Result<Option<usize>> {
-    let mem = Memory::default();
+fn pick_row(ms: &[Monitor], list: &[(&str, Make)], mem: &Memory) -> Result<Option<usize>> {
     let same = |want: &[Monitor]| {
         want.iter().zip(ms).all(|(w, m)| {
             w.on == m.on && w.mirror == m.mirror && (!w.on || (w.x, w.y) == (m.x, m.y))
@@ -416,7 +578,11 @@ fn pick_row(ms: &[Monitor], list: &[(&str, Make)]) -> Result<Option<usize>> {
     };
     let now = list
         .iter()
-        .position(|(_, f)| f(ms, &mem).is_ok_and(|w| same(&w)));
+        .position(|(_, f)| f(ms, mem).is_ok_and(|w| same(&mem.lined_up(w))));
+    let mut texts: Vec<&str> = list.iter().map(|l| l.0).collect();
+    if layout::measure(ms).is_some() {
+        texts.push("Line them up…");
+    }
     let mut sel = now.unwrap_or(0);
     let mut tty = Tty::open()?;
     loop {
@@ -425,14 +591,14 @@ fn pick_row(ms: &[Monitor], list: &[(&str, Make)]) -> Result<Option<usize>> {
             .map(|l| Line::from(Span::styled(format!("  {l}"), tty.pal.muted)))
             .collect();
         rows.push(Line::default());
-        rows.extend(list.iter().enumerate().map(|(i, (text, _))| {
+        rows.extend(texts.iter().enumerate().map(|(i, text)| {
             let mark = if now == Some(i) { "●" } else { " " };
             tui::row_line(&tty.pal, &format!("{} {mark} {text}", i + 1), "", i == sel)
         }));
         tty.draw(&Screen {
             header: Line::from(Span::styled("  monitors", tty.pal.bold)),
             rows,
-            footer: format!("  ↑↓/1-{} pick  enter set  q quit", list.len()),
+            footer: format!("  ↑↓/1-{} pick  enter set  q quit", texts.len()),
             cursor: None,
         })?;
         let Some(k) = tui::read_key()? else { continue };
@@ -441,12 +607,12 @@ fn pick_row(ms: &[Monitor], list: &[(&str, Make)]) -> Result<Option<usize>> {
         }
         match k.code {
             KeyCode::Up | KeyCode::Char('k') => sel = sel.saturating_sub(1),
-            KeyCode::Down | KeyCode::Char('j') => sel = (sel + 1).min(list.len() - 1),
+            KeyCode::Down | KeyCode::Char('j') => sel = (sel + 1).min(texts.len() - 1),
             KeyCode::Enter => return Ok(Some(sel)),
             KeyCode::Esc | KeyCode::Char('q') => return Ok(None),
             KeyCode::Char(c) => {
                 if let Some(d) = c.to_digit(10).map(|d| d as usize)
-                    && (1..=list.len()).contains(&d)
+                    && (1..=texts.len()).contains(&d)
                 {
                     return Ok(Some(d - 1));
                 }

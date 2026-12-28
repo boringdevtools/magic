@@ -7,6 +7,7 @@ use crate::cmd::common;
 use anyhow::{Context, Result, bail};
 use std::io::{BufRead, BufReader, Read};
 use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
@@ -19,6 +20,10 @@ const POLL: Duration = Duration::from_secs(2);
 const LOST: u32 = 5;
 /// How often a failed arrangement is tried again.
 const TRIES: u32 = 3;
+
+/// Between tries to reach cospace, and how many until we look whether the desktop is there.
+const AGAIN: Duration = Duration::from_millis(500);
+const GONE: u32 = 60;
 
 enum Event {
     Plug,
@@ -58,8 +63,39 @@ fn hypr_event(line: &str) -> Option<Event> {
         .then_some(Event::Reload)
 }
 
+/// cospace places the monitors by its `[[output]]` rules when it starts, also on `cospace restart`,
+/// where nothing is plugged. Its socket is silent for one who asks nothing, and ends with it.
+fn follow_cospace(path: PathBuf, tx: Sender<Event>) {
+    std::thread::spawn(move || {
+        let mut away = 0;
+        let mut first = true;
+        loop {
+            if let Ok(mut s) = UnixStream::connect(&path) {
+                if !first && tx.send(Event::Reload).is_err() {
+                    return;
+                }
+                (first, away) = (false, 0);
+                let _ = std::io::copy(&mut s, &mut std::io::sink());
+            } else {
+                // Not there when we start: it may still be about to place them.
+                first = false;
+                away += 1;
+                // Gone for good? A look tells.
+                if away % GONE == 0 && tx.send(Event::Reload).is_err() {
+                    return;
+                }
+            }
+            std::thread::sleep(AGAIN);
+        }
+    });
+}
+
 /// False: nobody tells about plugging, look yourself.
 fn sources(b: Backend, tx: &Sender<Event>) -> bool {
+    if b == Backend::Wlr && super::backend::is_cospace() {
+        let dir = std::env::var_os("XDG_RUNTIME_DIR").unwrap_or_default();
+        follow_cospace(PathBuf::from(dir).join("cospace/control.sock"), tx.clone());
+    }
     if b == Backend::Hyprland {
         let var = |k| std::env::var(k).unwrap_or_default();
         let path = format!(
@@ -164,7 +200,7 @@ fn react(b: Backend, ms: &[Monitor], plugged: bool) -> Result<()> {
     let Some(want) = layout::automatic(ms, &mem, lid_closed()) else {
         return Ok(());
     };
-    let done = super::arrange(b, &want);
+    let done = super::arrange(b, &want, &mem);
     if done.is_err() && !b.list()?.iter().any(|m| m.on) {
         b.rescue()?;
         eprintln!("mon: no monitor came on, reloaded the config of the desktop");

@@ -138,6 +138,41 @@ fn never_dark_and_clear_errors() {
     assert!(err(&o).contains("DP-3 did not turn on"), "{}", err(&o));
 }
 
+#[test]
+fn alignment_is_applied_and_kept() {
+    let w = W::new();
+    let laptop = |y: i32| mon(LAPTOP, 2560, false).replace("\"y\":0", &format!("\"y\":{y}"));
+    w.put("state", &[laptop(0), mon(DELL, 0, false)]);
+    w.put("next", &[laptop(200), mon(DELL, 0, false)]);
+    let o = w.run(&["align", "bottom", "40"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert!(w.log().contains("position = \"2560x200\""), "{}", w.log());
+    assert!(
+        out(&o).contains("lined up at the bottom, 40 px lower than the laptop"),
+        "{}",
+        out(&o)
+    );
+    assert!(err(&o).contains("mon install"), "{}", err(&o));
+    let o = w.run(&["align"]);
+    assert!(out(&o).contains("at the bottom, 40 px"), "{}", out(&o));
+
+    // The desktop put them back at one height.
+    w.put("state", &[laptop(0), mon(DELL, 0, false)]);
+    w.put("next", &[laptop(200), mon(DELL, 0, false)]);
+    assert_eq!(code(&w.run(&["auto"])), 0);
+    assert_eq!(w.log().lines().count(), 2, "{}", w.log());
+
+    // Moved by hand: that counts from now on.
+    w.put("state", &[laptop(5), mon(DELL, 0, false)]);
+    assert_eq!(code(&w.run(&["save"])), 0);
+    assert!(out(&w.run(&["auto"])).contains("already as remembered"));
+
+    w.put("state", &[laptop(0), mon(DELL, 0, true)]);
+    let o = w.run(&["align", "center", "-10"]);
+    assert_eq!(code(&o), 1);
+    assert!(err(&o).contains("no two monitors"), "{}", err(&o));
+}
+
 /// Only the monitor was on and is unplugged: the laptop must come back by itself.
 #[test]
 fn watch_turns_the_laptop_on_after_unplugging() {
