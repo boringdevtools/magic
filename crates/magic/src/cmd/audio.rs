@@ -1,6 +1,7 @@
 //! `magic audio` (`au`): choose speakers and microphone. Every choice is remembered as an order of
 //! devices; `watch` uses it when devices come and go.
 
+mod bluetooth;
 mod pactl;
 mod rank;
 mod watch;
@@ -75,6 +76,14 @@ enum Sub {
         #[arg(default_value = "toggle")]
         to: Call,
     },
+    /// Bluetooth headset: connect it and use it for sound and microphone; connected: disconnect it
+    Connect {
+        /// Part of its name (airpods); needed only if several are paired
+        name: Option<String>,
+        /// Good sound, without its microphone
+        #[arg(long)]
+        music: bool,
+    },
     /// Use the right device whenever devices come and go
     Watch,
     /// Run `watch` in the background from login on (systemd user unit)
@@ -131,6 +140,21 @@ pub fn run(args: Vec<String>) -> Result<()> {
             };
             println!("{}", call(&h, on)?);
             Ok(())
+        }
+        Sub::Connect { name, music } => {
+            // A key has no terminal that would show it.
+            let tty = std::io::stdout().is_terminal();
+            let tell = |text: &str| {
+                println!("{text}");
+                if !tty {
+                    common::notify("audio", text);
+                }
+            };
+            let done = connect(name.as_deref(), music, &tell);
+            if let (Err(e), false) = (&done, tty) {
+                common::notify("audio", &format!("{e:#}"));
+            }
+            done
         }
         Sub::Watch => watch::run(),
         Sub::Install => common::install_watch("audio", TARGET),
@@ -295,6 +319,37 @@ fn call(h: &Headset, on: bool) -> Result<String> {
         "{}: music (good sound, its microphone is off)",
         h.label
     ))
+}
+
+fn connect(name: Option<&str>, music: bool, tell: &dyn Fn(&str)) -> Result<()> {
+    let all = bluetooth::paired()?;
+    let d = match bluetooth::choose(&all, name) {
+        Ok(d) => d,
+        Err(e) if std::io::stdout().is_terminal() => usage_error("au", &e),
+        Err(e) => bail!(e),
+    };
+    if d.connected {
+        bluetooth::disconnect(d)?;
+        tell(&format!("{} disconnected", d.name));
+        return Ok(());
+    }
+    tell(&format!("Connecting {}…", d.name));
+    bluetooth::connect(d)?;
+    // The sound server needs a moment to see it.
+    let card = format!("bluez_card.{}", d.address.replace(':', "_"));
+    let end = Instant::now() + Duration::from_secs(8);
+    let h = loop {
+        let all = pactl::headsets(&pactl::list("cards")?);
+        if let Some(h) = all.into_iter().find(|h| h.card == card) {
+            break h;
+        }
+        if Instant::now() > end {
+            bail!("{} is connected, but brings no sound", d.name);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    tell(&call(&h, !music && h.call.is_some())?);
+    Ok(())
 }
 
 fn state(d: &Device) -> String {

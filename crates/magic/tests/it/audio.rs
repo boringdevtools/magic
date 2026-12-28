@@ -152,6 +152,55 @@ fn call_switches_the_headset_and_back() {
 }
 
 #[test]
+fn connect_uses_the_headset_for_a_call_and_again_disconnects() {
+    let w = W::new();
+    let t = w.tmp.path().display().to_string();
+    script(
+        &w.tmp.path().join("bin/bluetoothctl"),
+        &format!(
+            r#"echo "bt $*" >> {t}/log
+case "$*" in
+"devices Paired") echo "Device AA:BB:CC:DD:EE:FF My Buds"; echo "Device AA:BB:CC:DD:EE:00 Mouse";;
+"info AA:BB:CC:DD:EE:00") echo "	Icon: input-mouse";;
+info*) echo "	Icon: audio-headset"; echo "	Connected: $(cat {t}/on 2>/dev/null || echo no)";;
+*" connect "*) [ -e {t}/away ] && echo "Failed to connect: br-connection-page-timeout" || echo yes > {t}/on;;
+disconnect*) rm {t}/on;;
+esac"#
+        ),
+    );
+    script(
+        &w.tmp.path().join("bin/notify-send"),
+        &format!("echo \"say $*\" >> {t}/log"),
+    );
+    // The sound server names it after the address.
+    for f in ["cards", "sinks", "sources"] {
+        let f = w.tmp.path().join(f);
+        let text = fs::read_to_string(&f).unwrap();
+        fs::write(f, text.replace("AA_BB", "AA_BB_CC_DD_EE_FF")).unwrap();
+    }
+    fs::write(w.tmp.path().join("away"), "").unwrap();
+    let o = w.run(&["connect"]);
+    assert_eq!(code(&o), 1);
+    assert!(w.log().contains("say magic audio My Buds does not answer"));
+    fs::remove_file(w.tmp.path().join("away")).unwrap();
+
+    let o = w.run(&["connect", "buds"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    let log = w.log();
+    for want in [
+        "bt --timeout 10 connect AA:BB:CC:DD:EE:FF\n",
+        "set-card-profile bluez_card.AA_BB_CC_DD_EE_FF headset-head-unit\n",
+        "set-default-sink bluez_output.AA_BB_CC_DD_EE_FF.1\n",
+        "set-default-source bluez_input.AA_BB_CC_DD_EE_FF\n",
+        "say magic audio Buds: call",
+    ] {
+        assert!(log.contains(want), "{want} in {log}");
+    }
+    let o = w.run(&["connect"]);
+    assert_eq!(out(&o), "My Buds disconnected\n", "{}", err(&o));
+}
+
+#[test]
 fn volume_mute_and_next() {
     let w = W::new();
     assert_eq!(out(&w.run(&["vol", "+5"])), "Speakers 55%\n");
