@@ -1,9 +1,10 @@
-//! Built-in mode: windows (F2, `h`): list the compositor's windows (Hyprland, sway) and focus
-//! or close one. Other compositors get one note row. Lists come from `magic_sys::wm`; the
+//! Built-in mode: windows (F2, `h`): list the compositor's windows (cospace, Hyprland, sway) and
+//! focus or close one; on cospace also move it (`crate::cospace`). Other compositors get one note row. Lists come from `magic_sys::wm`; the
 //! commands are `hyprctl dispatch focuswindow|closewindow address:<id>` and
 //! `swaymsg [con_id=<id>] focus|kill`. Hyprland with a Lua config evaluates `dispatch` args as
 //! Lua (see `docs/agents/project.md`): unverified there.
 
+use crate::cospace;
 use magic_sys::wm::{Client, Wm};
 use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
 use palette_core::proto::{Badge, Effect, Item, ItemAction, Tone};
@@ -68,7 +69,7 @@ pub fn rows(clients: &[Client]) -> Vec<Item> {
 
 /// Shown when there is no supported compositor.
 pub fn note_row() -> Item {
-    Item::new("note", "Windows needs Hyprland or sway")
+    Item::new("note", "Windows needs cospace, Hyprland or sway")
 }
 
 struct Windows {
@@ -89,6 +90,9 @@ impl Mode for Windows {
     }
 
     fn query(&mut self, _q: &Query, sink: Sink) {
+        if magic_sys::cospace::detect() {
+            return cospace::list(sink, "No windows", cospace::window_rows);
+        }
         self.wm = Wm::detect();
         let Some(wm) = self.wm else {
             return sink.items(vec![note_row()]);
@@ -101,6 +105,9 @@ impl Mode for Windows {
     }
 
     fn action(&mut self, a: &ActionReq, sink: Sink) {
+        if magic_sys::cospace::detect() {
+            return cospace::act("windows", a, sink);
+        }
         let (Some(wm), Some(id)) = (self.wm.or_else(Wm::detect), a.item.as_deref()) else {
             return sink.done(None);
         };
@@ -171,7 +178,7 @@ mod tests {
     #[test]
     fn other_compositor_one_note_row() {
         let n = note_row();
-        assert_eq!(n.title, "Windows needs Hyprland or sway");
+        assert_eq!(n.title, "Windows needs cospace, Hyprland or sway");
         assert!(n.actions.is_empty());
     }
 }

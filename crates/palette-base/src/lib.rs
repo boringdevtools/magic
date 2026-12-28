@@ -7,6 +7,7 @@ pub mod ask;
 pub mod calc;
 pub mod claude;
 pub mod clipboard;
+pub mod cospace;
 pub mod emoji;
 pub mod files;
 pub mod find;
@@ -51,6 +52,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("shot", "ss"),
     ("power", "pp"),
     ("transcribe", "dt"),
+    ("cospace", "cs"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -154,6 +156,21 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
             )
         },
         claude::usage::new,
+    );
+    // Lane COSPACE: layouts and moving windows on the cospace desktop (`cs`). Before the apps:
+    // the main search asks it only for its own words, and an app that contains one is no better.
+    add(
+        ModeMeta {
+            main: true,
+            recents: false,
+            ..meta(
+                "cospace",
+                "cs",
+                "cospace",
+                "Change the layout or move windows, e.g. columns, move 3",
+            )
+        },
+        cospace::new,
     );
     // Lane C (plan palette-7): apps (no prefix), windows `h`, system `z`.
     add(
@@ -354,6 +371,7 @@ mod tests {
             "translate",
             "claude_code",
             "usage",
+            "cospace",
             "apps",
             "windows",
             "workspaces",
@@ -395,6 +413,7 @@ mod tests {
                 "github",
                 "power",
                 "transcribe",
+                "cospace",
             ]
             .contains(&m.id.as_str())
             {

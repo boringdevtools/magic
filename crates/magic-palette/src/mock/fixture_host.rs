@@ -130,6 +130,7 @@ pub const ENV: &[(&str, &str)] = &[
     ("XDG_DATA_DIRS", "{root}/home/.local/share"),
     // windows/system/apps: the fake hyprctl answers (never the real compositor).
     ("HYPRLAND_INSTANCE_SIGNATURE", "mock"),
+    ("XDG_CURRENT_DESKTOP", "Hyprland"),
     // eee/ee modes: the stub `magic`, never the real one beside the daemon.
     ("MAGIC_PALETTE_MAGIC_BIN", "{root}/bin/magic"),
 ];
