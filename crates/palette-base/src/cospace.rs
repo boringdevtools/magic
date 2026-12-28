@@ -536,6 +536,7 @@ mod tests {
             title: title.into(),
             app_id: "foot".into(),
             workspace: workspace.into(),
+            rect: (0, 0, 10, 10),
         }
     }
 

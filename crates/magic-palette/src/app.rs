@@ -722,7 +722,19 @@ impl App {
                     eprintln!("magic-palette: open {view}: no such built-in mode");
                 }
             }
-            Cmd::Open(view) => self.open_view(&view),
+            Cmd::Open(view) => {
+                // `open` on a daemon that never showed the palette (hotkey straight to the braindump).
+                if !self.plugins_loaded {
+                    self.load_pending = false;
+                    self.load_plugins();
+                }
+                // `kaihuman.prompts` is a mode, `kaihuman.braindump` both: the window wins.
+                if !self.views.contains_key(&view) && self.engine.open_mode(&view) {
+                    self.show(shell, Some(r.sent_at_ms));
+                } else {
+                    self.open_view(&view);
+                }
+            }
             Cmd::Edit { path, title, .. } => {
                 self.edit_file(shell, Path::new(&path), title, r.sent_at_ms)
             }
@@ -822,11 +834,6 @@ impl App {
     /// `open <view>` / `open_view`: ask the owner to open it (`editor.open`). `plugin.view`
     /// goes to that plugin; a bare view to every plugin (plugins ignore views not theirs).
     fn open_view(&mut self, view: &str) {
-        // `open` on a daemon that never showed the palette (hotkey straight to the braindump).
-        if !self.plugins_loaded {
-            self.load_pending = false;
-            self.load_plugins();
-        }
         let Some(h) = &self.host else {
             eprintln!("magic-palette: open {view}: no plugins loaded");
             return;

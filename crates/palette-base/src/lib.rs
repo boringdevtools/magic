@@ -19,6 +19,7 @@ pub mod system;
 pub mod tools;
 pub mod tools_magic;
 pub mod translate;
+pub mod translate_offline;
 pub mod web;
 pub mod wifi;
 pub mod windows;
@@ -53,6 +54,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("power", "pp"),
     ("transcribe", "dt"),
     ("cospace", "cs"),
+    ("translate_offline", "dl"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -119,6 +121,19 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
             )
         },
         translate::new,
+    );
+    add(
+        ModeMeta {
+            submit: true,
+            recents: false,
+            ..meta(
+                "translate_offline",
+                "dl",
+                "Translate offline",
+                "Text to translate on this computer (es: from Spanish, es:en: into English)",
+            )
+        },
+        translate_offline::new,
     );
     if cfg!(target_os = "linux") {
         // Fixed order (connected first, then signal): chosen networks never jump to "Recent".
@@ -369,6 +384,7 @@ mod tests {
             "symbols",
             "files",
             "translate",
+            "translate_offline",
             "claude_code",
             "usage",
             "cospace",
@@ -389,7 +405,7 @@ mod tests {
             "runner",
         ];
         if cfg!(target_os = "linux") {
-            want.insert(7, "wifi");
+            want.insert(8, "wifi");
             want.insert(want.len() - 9, "network");
         }
         assert_eq!(ids, want);

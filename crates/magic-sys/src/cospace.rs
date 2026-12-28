@@ -12,6 +12,8 @@ pub struct Window {
     pub app_id: String,
     /// `<profile>/<name>` with profiles.
     pub workspace: String,
+    /// `(x, y, w, h)` on the desktop.
+    pub rect: (i64, i64, i64, i64),
 }
 
 impl Window {
@@ -52,6 +54,18 @@ impl State {
     pub fn focused(&self) -> Option<&Window> {
         let id = self.focused?;
         self.windows.iter().find(|w| w.id == id)
+    }
+
+    /// The monitor of the workspace in use.
+    pub fn output(&self) -> Option<&str> {
+        let used = self.workspaces.iter().find(|w| w.focused)?;
+        used.output.as_deref()
+    }
+
+    /// On a monitor now.
+    pub fn visible(&self, w: &Window) -> bool {
+        let shown = |s: &&Workspace| s.name == w.workspace && s.output.is_some();
+        self.workspaces.iter().any(|s| shown(&s))
     }
 
     /// The name of the profile in use.
@@ -96,6 +110,10 @@ fn problem(line: &str) -> String {
 pub fn parse_state(json: &str) -> Result<State> {
     let v: Value = serde_json::from_str(json).context("parse cospace ctl state")?;
     let v = &v["state"];
+    let rect = |v: &Value| {
+        let n = |k: &str| v["rect"][k].as_i64().unwrap_or(0);
+        (n("x"), n("y"), n("w"), n("h"))
+    };
     let all = |k: &str| v[k].as_array().cloned().unwrap_or_default();
     let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_string();
     v["windows"]
@@ -112,6 +130,7 @@ pub fn parse_state(json: &str) -> Result<State> {
                     title: text(w, "title"),
                     app_id: text(w, "app_id"),
                     workspace: text(w, "workspace"),
+                    rect: rect(w),
                 })
             })
             .collect(),
@@ -129,8 +148,8 @@ pub fn parse_state(json: &str) -> Result<State> {
             .iter()
             .filter(|o| o["agent"].is_null() && o["stage"] != true)
             .map(|o| {
-                let n = |k: &str| o["rect"][k].as_i64().unwrap_or(0);
-                (text(o, "name"), n("x"), n("y"), n("w"), n("h"))
+                let (x, y, w, h) = rect(o);
+                (text(o, "name"), x, y, w, h)
             })
             .collect(),
         profiles: all("profiles")
@@ -153,7 +172,7 @@ mod tests {
         let s = parse_state(
             r#"{"command":"ctl","state":{"focused":7,"mode":"",
             "windows":[
-              {"id":7,"app_id":"foot","title":"~ zsh","workspace":"work/1","agent":null},
+              {"id":7,"app_id":"foot","title":"~ zsh","workspace":"work/1","agent":null,"rect":{"x":5,"y":30,"w":90,"h":20}},
               {"id":8,"app_id":"foot","title":"","workspace":"work/2","agent":null},
               {"id":9,"app_id":"chrome","title":"x","workspace":"agent:claude","agent":"claude"},
               {"id":10,"app_id":"scratch","title":"x","workspace":"","agent":null}],
@@ -171,6 +190,9 @@ mod tests {
         let ids: Vec<u64> = s.windows.iter().map(|w| w.id).collect();
         assert_eq!(ids, [7, 8]);
         assert_eq!(s.focused().unwrap().name(), "~ zsh");
+        assert_eq!(s.focused().unwrap().rect, (5, 30, 90, 20));
+        assert_eq!(s.output(), Some("DP-1"));
+        assert!(s.visible(&s.windows[0]) && !s.visible(&s.windows[1]));
         assert_eq!(s.windows[1].name(), "foot");
         assert_eq!(s.workspaces.len(), 1);
         assert_eq!(s.monitors, [("DP-1".to_string(), 0, 0, 100, 50)]);

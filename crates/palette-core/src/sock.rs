@@ -198,7 +198,7 @@ fn valid_view(v: &str) -> bool {
     let ok = |s: &str| {
         !s.is_empty()
             && s.bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'-' | b'_'))
     };
     matches!(v.split_once('.'), Some((p, w)) if ok(p) && ok(w))
 }
@@ -420,6 +420,13 @@ mod tests {
         assert_eq!(empty.line(1), "edit - /a 1\n", "empty title = none");
         let double = parse_line("edit - /a  1").unwrap();
         assert!(matches!(double.cmd, Cmd::Edit { title: None, .. }));
+    }
+
+    /// Ids of modes have underscores: `magic.claude_code`.
+    #[test]
+    fn views_and_modes() {
+        assert!(valid_view("magic.claude_code") && valid_view("kaihuman.braindump"));
+        assert!(!valid_view("magic") && !valid_view("a.b.c") && !valid_view("a.b c"));
     }
 
     #[test]
