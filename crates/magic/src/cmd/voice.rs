@@ -3,7 +3,7 @@
 pub mod audio;
 pub mod cache;
 pub mod config;
-mod record;
+pub mod record;
 mod say;
 pub mod setup;
 pub mod store;

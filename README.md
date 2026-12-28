@@ -35,6 +35,7 @@ to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `
 | `shot` | `magic shot`       | [Screenshot, draw arrows, copy or save](https://magic.boringdevtools.com/docs/#shot)                 |
 | `tx`   | `magic transcribe` | [Dictate into any window with local whisper.cpp](https://magic.boringdevtools.com/docs/#transcribe)  |
 | `vo`   | `magic voice`      | [Narrate a script in your own voice, fully local](https://magic.boringdevtools.com/docs/#voice)      |
+| –      | `magic media`      | [Resize, shrink, trim, convert pictures and videos](https://magic.boringdevtools.com/docs/#media)    |
 | `dr`   | `magic drive`      | [Encrypted two-way folder sync over rclone](https://magic.boringdevtools.com/docs/#drive)            |
 | `sy`   | `magic sync`       | [Mirror a folder on every change](https://magic.boringdevtools.com/docs/#sync)                       |
 | `bk`   | `magic backup`     | [Encrypted backup of dotfiles, keys and history](https://magic.boringdevtools.com/docs/#backup)      |
@@ -69,6 +70,8 @@ Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, 
 Files from an iPhone: `magic drop` receives what a Share Sheet Shortcut sends over HTTPS on your network ([Docs › drop](https://magic.boringdevtools.com/docs/#drop)).
 Monitors and sound: `mon` arranges monitors and `au` picks speakers and microphone; both remember your choice, and
 `mon install` / `au install` apply it on hotplug ([Docs › mon](https://magic.boringdevtools.com/docs/#mon)).
+Pictures and videos: `magic media` chooses from lists, `magic media small demo.mp4 10mb` fits an upload limit; the original is never
+changed and the ffmpeg or ImageMagick command is shown ([Docs › media](https://magic.boringdevtools.com/docs/#media)).
 Web apps as native apps: list them in `~/.config/magic/apps.toml`, `magic app sync` lets Chrome install them, and
 `magic app open <name>` goes to the open window or starts the app ([Docs › app](https://magic.boringdevtools.com/docs/#app)).
 Narrations in your own voice: `magic voice say -f script.md -o talk.wav`, English and German, fully local ([Docs › voice](https://magic.boringdevtools.com/docs/#voice)).

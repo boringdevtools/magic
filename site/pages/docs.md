@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -478,6 +478,25 @@ copy = true
 ```
 
 Exit codes: 0 ok, 1 error, 2 usage, 3 nothing to stop or no speech.
+
+<a id="media"></a>
+
+## media: pictures and videos
+
+The few jobs people do often, on top of ImageMagick and ffmpeg. `magic media` alone lets you choose files of the current folder, a job and its value from lists; `magic media demo.mp4` starts with that file.
+
+```cv
+structured-list Command,Action | magic media small demo.mp4 10mb,make pictures or videos fit a size; without a size as small as it still looks good | magic media resize *.jpg 1600,resize pictures: the longest side or 1600x900 or 50% (never larger) | magic media convert photo.heic jpg,pictures to jpg or png or webp or avif; videos and GIFs to mp4 | magic media strip photo.jpg,remove the place; camera and other hidden details (pictures and videos) | magic media trim demo.mp4 0:05 0:20,cut a part out; one time means up to the end; --fast does not encode again | magic media gif demo.mp4 [0:05 0:20],make a GIF (--width 640 --fps 12) | magic media sound demo.mp4 [mp3 or m4a or wav],save the sound | magic media mute demo.mp4,remove the sound
+```
+
+Every job takes several files. The original is never changed and no file is overwritten: the result is a new file beside it, such as `demo-small.mp4`, and `demo-small-2.mp4` the next time. `-o` names the new file or a folder. The command behind the job is printed, to copy and change; `-n` only prints it.
+
+- `small` lowers the quality first and then the number of pixels. Units are decimal (10mb is 10,000,000 bytes). A PNG becomes WebP, and HEIC becomes JPG.
+- `strip` keeps the colour profile and turns the picture upright. A JPEG is saved again at about the same quality; videos are copied without loss.
+- New videos are H.264 and AAC in an MP4. HDR videos of phones get normal colours. `convert` copies a video that only needs another container, at once and without loss.
+- `trim --fast` can only start at certain pictures of the video, often some seconds apart.
+
+Needs `ffmpeg` for videos and ImageMagick for pictures; `magic doctor` checks both. Fedora's own `ffmpeg-free` works too, with OpenH264, but the full `ffmpeg` of RPM Fusion looks better at the same size. HEIC on Fedora needs `ImageMagick-heic`.
 
 <a id="voice"></a>
 
