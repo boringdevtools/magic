@@ -2890,6 +2890,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml 1.2.3+spec-1.1.0",
+ "toml_edit",
  "ureq",
  "vv",
  "zeroize",
@@ -5678,6 +5679,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

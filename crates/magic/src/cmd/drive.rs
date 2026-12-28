@@ -2,7 +2,7 @@
 //! Plan: docs/plans/drive-3-plan.md (decisions: drive-2-eval.md). Exit codes: 0 ok, 1 error,
 //! 2 usage / invalid config / refused, 3 ee key locked, 4 drive blocked, held or needs resync.
 mod args;
-mod config;
+pub(super) mod config;
 mod key;
 mod lease;
 mod mirror;

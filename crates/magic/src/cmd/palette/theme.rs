@@ -9,7 +9,7 @@ use super::market::{coded, load_settings, save_settings};
 
 /// Theme names `set` accepts: `auto`, the cascivo themes and the palette's own
 /// (`palette_core::theme::EXTRA_THEMES`, e.g. the default `kaihuman`).
-pub fn names() -> Vec<&'static str> {
+pub(in crate::cmd) fn names() -> Vec<&'static str> {
     std::iter::once(palette_core::theme::AUTO)
         .chain(cascivo_tui::Theme::names().iter().copied())
         .chain(palette_core::theme::EXTRA_THEMES.iter().copied())

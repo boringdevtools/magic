@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | –,magic config,your cospace and magic settings in a private repository | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | –,magic settings,every setting of cospace and magic on one page | –,magic config,your cospace and magic settings in a private repository | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -257,6 +257,30 @@ structured-list Key,Action | Up / Down,move | Enter,show the processes of the ap
 ```
 
 `ap --once` prints the table and exits; so does `ap` in a pipe. `--sort cpu`, `--sort mem` or `--sort io` sets the order.
+
+<a id="settings"></a>
+
+## settings: everything on one page
+
+`magic settings` opens a page with every setting of cospace and magic: search for a name, a value or a shortcut, and change it there.
+
+```bash
+magic settings              # in cospace also Super+Ctrl+comma
+magic settings blur         # looks for it right away
+```
+
+```cv
+structured-list Option,Action | --no-open,print the address instead; it works once | --port N,a port of your choice on 127.0.0.1 | --stay,go on until Ctrl+C; else it ends five minutes after the page is closed
+```
+
+- The files stay what counts. A change is saved at once, only its line changes, and comments stay. Undo takes it back.
+- Every change is tried first: what `cospace check` or the tool itself would not take is not saved, and the page says why.
+- What you change in cospace goes to your own file (`desktop.toml`), which wins over the `cospace.toml` that comes with it. Entries of a list, such as one rule or one preset, change in the file that has the list. The page shows which file a value is in.
+- A new shortcut says what the keys do now, before it replaces that.
+- Values that look like a token or password are not shown, only replaced. The secrets of `ee` are not on this page.
+- Only this computer can reach it, and only the window that it opened: other computers, other websites and other programs without its key get nothing.
+
+The part about cospace needs a cospace with the command `cospace settings`; without it the page shows the settings of magic.
 
 <a id="config"></a>
 

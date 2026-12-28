@@ -2,7 +2,7 @@
 //! installs them; `open` goes to an app's window, or starts the app if it has none.
 
 mod chrome;
-mod config;
+pub(super) mod config;
 mod desktop;
 
 use crate::cmd::common::{self, usage_error, which};

@@ -2,7 +2,7 @@
 //! Plan: docs/plans/slack-1-plan.md. Ownership: session A = api/auth/post/read, session B = watch/cursor.
 
 mod api;
-mod auth;
+pub(super) mod auth;
 mod post;
 mod types;
 mod watch;

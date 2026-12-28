@@ -2,7 +2,7 @@
 //! computer. A sync commits what is here, merges what others changed and writes it back, so what it
 //! replaces is always in the history (or, if it was never committed, in a backup folder).
 
-mod files;
+pub(super) mod files;
 mod repo;
 
 use crate::cmd::common::{self, have, usage_error};
