@@ -345,6 +345,35 @@ fn a_file_with_a_secret_is_neither_sent_nor_replaced() {
 }
 
 #[test]
+fn a_large_picture_goes_along_and_other_large_files_do_not() {
+    let net = Net::new();
+    let (a, b) = pair(&net);
+    let large = |name: &str, head: &[u8], mib: u64| {
+        a.write(name, "");
+        let mut file = fs::File::create(a.home.join(name)).unwrap();
+        std::io::Write::write_all(&mut file, head).unwrap();
+        file.set_len(mib << 20).unwrap();
+    };
+    large(".config/cospace/lock.png", b"\x89PNG\r\n\x1a\n", 6);
+    large(".config/cospace/wall.jpg", b"\xff\xd8\xff\xe0", 6);
+    large(".config/cospace/huge.jpg", b"\xff\xd8\xff\xe0", 51);
+    large(".config/cospace/cache.png", b"SQLite format 3\0", 6);
+    a.ok(&["sync"]);
+    let status = a.ok(&["status"]);
+    let left: Vec<_> = status.lines().filter(|l| l.contains("left out")).collect();
+    assert_eq!(left.len(), 2, "{status}");
+    assert!(left[0].ends_with("cache.png: larger than 5 MiB"));
+    assert!(left[1].ends_with("huge.jpg: a picture larger than 50 MiB"));
+    b.ok(&["sync"]);
+    for name in ["lock.png", "wall.jpg"] {
+        let name = format!(".config/cospace/{name}");
+        let read = |pc: &Pc| fs::read(pc.home.join(&name)).unwrap();
+        assert!(read(&a) == read(&b), "{name}");
+    }
+    assert!(!b.home.join(".config/cospace/huge.jpg").exists());
+}
+
+#[test]
 fn a_link_stays_a_link() {
     let net = Net::new();
     let (a, b) = pair(&net);
