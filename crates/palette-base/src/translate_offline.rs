@@ -12,8 +12,12 @@ use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
 use palette_core::proto::Item;
 
 const PROGRAM: &str = "argos-translate";
-const INSTALL: &str = "Argos Translate is not installed: pipx install argostranslate, then \
-argospm install translate-de_en and translate-en_de";
+const MISSING: &str = "Argos Translate is not installed";
+/// `torch` 2.9 and newer cannot load the language packages, and without `cpu` it brings gigabytes
+/// for graphics cards.
+const INSTALL: &str = "uv tool install --python 3.13 --torch-backend cpu --with 'torch<2.9' \
+argostranslate && argospm update && argospm install translate-de_en && \
+argospm install translate-en_de";
 
 /// Words that only one of the two has.
 const GERMAN: &[&str] = &[
@@ -84,7 +88,7 @@ pub fn translate(program: &PathBuf, from: &str, to: &str, text: &str) -> Result<
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| match e.kind() {
-            std::io::ErrorKind::NotFound => INSTALL.to_string(),
+            std::io::ErrorKind::NotFound => MISSING.to_string(),
             _ => format!("Could not run {PROGRAM}: {e}"),
         })?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -126,6 +130,15 @@ impl Mode for Offline {
                 let langs = format!("{} → {}", from.to_uppercase(), to.to_uppercase());
                 i.subtitle = Some(format!("{langs} · on this computer · ⏎ copies"));
                 i.copy = Some(text);
+                i.score = Some(0.0);
+                i.ephemeral = true;
+                sink.items(vec![i]);
+            }
+            Err(e) if e == MISSING => {
+                let mut i = Item::new("install", MISSING);
+                i.subtitle =
+                    Some("⏎ copies the commands for a terminal · needs uv · 1.4 GB".into());
+                i.copy = Some(INSTALL.into());
                 i.score = Some(0.0);
                 i.ephemeral = true;
                 sink.items(vec![i]);
@@ -172,6 +185,18 @@ mod tests {
         assert_eq!(p(" "), "en>de ");
     }
 
+    fn ask_mode(mode: &mut Offline, text: &str) -> PluginMsg {
+        let (s, rx) = Sink::pair(1, "translate_offline");
+        let q = Query {
+            id: 1,
+            text: text.into(),
+            submit: true,
+            main: false,
+        };
+        mode.query(&q, s);
+        rx.recv_timeout(Duration::from_secs(10)).unwrap().msg
+    }
+
     #[test]
     fn the_text_goes_through_stdin_and_errors_say_what_to_do() {
         let dir = tempfile::tempdir().unwrap();
@@ -184,28 +209,21 @@ mod tests {
             meta: palette_core::modes::meta("translate_offline", "dl", "", ""),
             program: Some(program),
         };
-        let mut ask = |text: &str| {
-            let (s, rx) = Sink::pair(1, "translate_offline");
-            let q = Query {
-                id: 1,
-                text: text.into(),
-                submit: true,
-                main: false,
-            };
-            mode.query(&q, s);
-            rx.recv_timeout(Duration::from_secs(10)).unwrap().msg
-        };
-        let PluginMsg::Items { items, .. } = ask("the $(id) 'bank'") else {
+        let PluginMsg::Items { items, .. } = ask_mode(&mut mode, "the $(id) 'bank'") else {
             panic!()
         };
         let want = "--from-lang en --to-lang de [the $(id) 'bank']";
         assert_eq!(items[0].copy.as_deref(), Some(want));
-        let PluginMsg::Error { message, .. } = ask("xx: hi") else {
+        let PluginMsg::Error { message, .. } = ask_mode(&mut mode, "xx: hi") else {
             panic!()
         };
         assert!(message.contains("'xx' is not installed"), "{message}");
         assert!(message.contains("translate-xx_de"), "{message}");
-        let none = translate(&dir.path().join("none"), "en", "de", "x");
-        assert!(none.unwrap_err().contains("pipx install"));
+        mode.program = Some(dir.path().join("none"));
+        let PluginMsg::Items { items, .. } = ask_mode(&mut mode, "x") else {
+            panic!()
+        };
+        assert_eq!(items[0].title, MISSING);
+        assert_eq!(items[0].copy.as_deref(), Some(INSTALL));
     }
 }
