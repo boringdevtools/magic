@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.33](https://github.com/boringdevtools/magic/compare/v0.1.32...v0.1.33) - 2026-12-28
+
+### Added
+
+- screenshots on cospace, a key for the Bluetooth headset, offline translation ([#97](https://github.com/boringdevtools/magic/pull/97))
+- mon align lines monitors up so the pointer does not jump ([#96](https://github.com/boringdevtools/magic/pull/96))
+
+### Fixed
+
+- magic config takes pictures up to 50 MiB ([#94](https://github.com/boringdevtools/magic/pull/94))
+
 ## [0.1.32](https://github.com/boringdevtools/magic/compare/v0.1.31...v0.1.32) - 2026-12-28
 
 ### Added
