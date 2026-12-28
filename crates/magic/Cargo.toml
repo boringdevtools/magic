@@ -41,6 +41,7 @@ rcgen = { version = "0.14", default-features = false, features = ["ring", "pem",
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
 httparse = "1"
 rustls-pki-types = "1"
+toml_edit = "0.25"
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal", "fs", "resource", "process", "user", "term"] }

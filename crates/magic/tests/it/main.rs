@@ -21,6 +21,7 @@ mod op;
 mod palette;
 mod palette_market;
 mod rotate;
+mod settings;
 mod slack;
 mod source;
 mod teach;

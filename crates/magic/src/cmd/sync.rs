@@ -4,7 +4,7 @@
 //! for changes with `inotifywait` (interval-only without it), debounces and syncs
 //! again. `install` registers a systemd user unit `magic-sync@<job>`.
 
-mod config;
+pub(super) mod config;
 mod plan;
 
 use crate::cmd::common::{self, have, systemctl, unit_dir};

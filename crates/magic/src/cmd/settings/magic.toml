@@ -1,0 +1,447 @@
+# What can be set in the files of magic, for the page of `magic settings`. cospace describes its own part in the same way
+# (`cospace settings --json`; the types are explained in its assets/settings.toml).
+# `doc` names the file, see docs.rs. Tests compare keys and defaults with what the tools take.
+
+[[group]]
+id = "palette"
+doc = "palette"
+section = "Palette"
+title = "Palette"
+at = ""
+fields = [
+  { key = "terminal", title = "Terminal", type = "command", about = "For commands that need one. Without it `$TERMINAL`, then ghostty, foot, kitty, alacritty." },
+  { key = "editor", title = "Editor for notes", type = "choice", options = ["builtin", "external"], default = "builtin", about = "External is `$VISUAL` or `$EDITOR` in a terminal." },
+  { key = "input", title = "Pasting", type = "table", fields = [
+    { key = "paste_key", title = "Keys that paste", type = "choice", options = ["ctrl+v", "shift+insert"], default = "ctrl+v" },
+  ] },
+  { key = "clipboard", title = "Clipboard history", type = "table", fields = [
+    { key = "history", title = "Keep what you copy", type = "bool", default = true },
+    { key = "max", title = "Entries", type = "int", min = 1, max = 1000, default = 200 },
+    { key = "days", title = "Forget after", type = "int", min = 1, unit = "days", default = 7 },
+    { key = "max_image_mb", title = "Largest picture", type = "int", min = 1, max = 100, unit = "MB", default = 10 },
+  ] },
+  { key = "search", title = "File search", type = "table", about = "`>gr` in the palette.", fields = [
+    { key = "dirs", title = "Folders", type = "list", of = "path", about = "Without any: Documents, notes and Desktop." },
+    { key = "exclude", title = "Leave out", type = "list", of = "text", default = [], about = "Names, `*` stands for anything." },
+    { key = "max_size_kb", title = "Search inside files up to", type = "int", min = 0, unit = "KB", default = 1024 },
+    { key = "hidden", title = "Hidden files too", type = "bool", default = false },
+  ] },
+]
+
+[[group]]
+id = "palette-theme"
+doc = "palette"
+section = "Palette"
+title = "Palette theme"
+at = "theme"
+short = "name"
+fields = [
+  { key = "name", title = "Theme", type = "choice", options = "themes", default = "kaihuman", about = "`auto` follows the light or dark setting of the desktop." },
+  { key = "dark", title = "Theme for dark", type = "choice", options = "themes", default = "kaihuman", about = "Only with `auto`." },
+  { key = "light", title = "Theme for light", type = "choice", options = "themes", default = "light", about = "Only with `auto`." },
+  { key = "overrides", title = "Your changes to it", type = "table", fields = [
+    { key = "bg", title = "Background", type = "color" },
+    { key = "surface", title = "Surface", type = "color" },
+    { key = "surface2", title = "Second surface", type = "color" },
+    { key = "border", title = "Border", type = "color" },
+    { key = "border_strong", title = "Strong border", type = "color" },
+    { key = "fg", title = "Text", type = "color" },
+    { key = "muted", title = "Quiet text", type = "color" },
+    { key = "accent", title = "Accent", type = "color" },
+    { key = "accent_fg", title = "Text on the accent", type = "color" },
+    { key = "success", title = "Good", type = "color" },
+    { key = "warning", title = "Warning", type = "color" },
+    { key = "danger", title = "Bad", type = "color" },
+    { key = "info", title = "Information", type = "color" },
+    { key = "focus", title = "Focus", type = "color" },
+    { key = "selection", title = "Selection", type = "color" },
+    { key = "font", title = "Font", type = "text" },
+    { key = "font_size", title = "Font size", type = "number", min = 10, max = 24 },
+    { key = "radius", title = "Round corners", type = "number", min = 0, max = 32, unit = "px" },
+    { key = "opacity", title = "Opacity", type = "number", min = 0.3, max = 1, step = 0.05 },
+    { key = "density", title = "Density", type = "choice", options = ["compact", "normal", "comfortable"] },
+    { key = "look", title = "Rows", type = "choice", options = ["flat", "card"] },
+  ] },
+]
+
+[[group]]
+id = "quicklinks"
+doc = "palette"
+section = "Palette"
+title = "Quicklinks"
+about = "Web addresses in the main search. A change counts once the palette starts again (`magic palette quit`)."
+at = "quicklink"
+type = "tables"
+item = "quicklink"
+label = ["name"]
+fields = [
+  { key = "name", title = "Name", type = "text", required = true },
+  { key = "url", title = "Address", type = "text", required = true, about = "`{query}` stands for what you type." },
+  { key = "alias", title = "Short word", type = "text", about = "Type it, a space and what you look for." },
+]
+
+[[group]]
+id = "engines"
+doc = "palette"
+section = "Palette"
+title = "Search engines"
+about = "One with the name of a built-in one replaces it."
+at = "engine"
+type = "tables"
+item = "search engine"
+label = ["name"]
+fields = [
+  { key = "name", title = "Name", type = "text", required = true },
+  { key = "url", title = "Address", type = "text", required = true },
+  { key = "params", title = "Parameters", type = "any", about = "Such as `[{ key = \"q\", value = \"{query}\" }]`." },
+  { key = "description", title = "Description", type = "text" },
+  { key = "prefix", title = "Prefix", type = "text", about = "Only link tools use it." },
+]
+
+[[group]]
+id = "assistants"
+doc = "palette"
+section = "Palette"
+title = "Assistants"
+about = "Web pages that `>a` asks. One with the name of a built-in one replaces it."
+at = "assistant"
+type = "tables"
+item = "assistant"
+label = ["name"]
+fields = [
+  { key = "name", title = "Name", type = "text", required = true },
+  { key = "url", title = "Address", type = "text", required = true },
+  { key = "params", title = "Parameters", type = "any", about = "Such as `[{ key = \"q\", value = \"{query}\" }]`." },
+  { key = "description", title = "Description", type = "text" },
+  { key = "prefix", title = "Prefix", type = "text", about = "Only link tools use it." },
+]
+
+[[group]]
+id = "tools"
+doc = "palette"
+section = "Palette"
+title = "Link tools"
+about = "A prefix of its own opens an address with what you type."
+at = "tool"
+type = "tables"
+item = "link tool"
+label = ["name"]
+fields = [
+  { key = "name", title = "Name", type = "text", required = true },
+  { key = "prefix", title = "Prefix", type = "text", required = true, about = "Small letters and digits, typed after `>`." },
+  { key = "url", title = "Address", type = "text", required = true },
+  { key = "params", title = "Parameters", type = "any", about = "Such as `[{ key = \"q\", value = \"{query}\" }]`." },
+  { key = "description", title = "Description", type = "text" },
+]
+
+[[group]]
+id = "palette-modes"
+doc = "palette"
+section = "Palette"
+title = "Modes and prefixes"
+at = ""
+fields = [
+  { key = "alias", title = "Aliases", type = "map", of = "text", about = "A short word for an item such as `apps:firefox.desktop`, a mode, or an address with `{query}`." },
+  { key = "prefix", title = "Prefixes", type = "map", of = "text", about = "The prefix of a mode, such as `wifi` = `wf`. Empty takes it away." },
+  { key = "modes", title = "Modes on and off", type = "map", of = "bool", about = "A mode is on unless it is off here." },
+  { key = "base", title = "Built-in modes", type = "table", fields = [
+    { key = "disable", title = "Not loaded at all", type = "list", of = "text", default = [] },
+  ] },
+  { key = "fallback", title = "When nothing fits", type = "table", fields = [
+    { key = "order", title = "Offers, in this order", type = "list", of = "text", about = "`search`, `search:NAME` for one engine, a mode, or `run`." },
+  ] },
+]
+
+[[group]]
+id = "plugins"
+doc = "palette"
+section = "Palette"
+title = "Plugins"
+about = "`magic palette plugin add OWNER/REPO` installs one."
+at = ""
+fields = [
+  { key = "plugins", title = "Plugins", type = "table", fields = [
+    { key = "enabled", title = "Turned on", type = "list", of = "text", default = [] },
+  ] },
+  { key = "default", title = "Use the marketplace of magic", type = "bool", default = true },
+  { key = "marketplace", title = "Marketplaces", type = "tables", item = "marketplace", label = ["name"], fields = [
+    { key = "name", title = "Name", type = "text", required = true },
+    { key = "url", title = "Address", type = "text", required = true },
+    { key = "ref", title = "Branch or tag", type = "text" },
+  ] },
+]
+
+[[group]]
+id = "claude-presets"
+doc = "claude"
+section = "Claude and GitHub"
+title = "Claude presets"
+about = "Sessions that start with one Enter, in `>c` and in the main search."
+at = "preset"
+type = "tables"
+item = "preset"
+label = ["title", "name"]
+fields = [
+  { key = "name", title = "Name", type = "text", required = true, about = "Letters, digits, `-` and `_`." },
+  { key = "title", title = "Title", type = "text" },
+  { key = "where", title = "Where", type = "choice", options = ["local", "cloud"], required = true, about = "Local is a terminal, cloud is claude.ai/code." },
+  { key = "repo", title = "Repository", type = "text", required = true, about = "Local: a folder. Cloud: `owner/name`." },
+  { key = "prompt", title = "Prompt", type = "command", about = "What you type in the palette comes after it." },
+  { key = "ask_text", title = "Ask for the text if nothing is typed", type = "bool", default = false },
+  { key = "model", title = "Model", type = "text", suggest = ["haiku", "sonnet", "opus"], about = "Only for local ones." },
+  { key = "profile", title = "Claude profile", type = "text" },
+  { key = "chrome_profile", title = "Chrome profile", type = "text", about = "Only for the cloud." },
+]
+
+[[group]]
+id = "claude-profiles"
+doc = "claude"
+section = "Claude and GitHub"
+title = "Claude profiles"
+about = "One for each Claude account on this computer."
+at = "profile"
+type = "tables"
+item = "profile"
+label = ["name"]
+fields = [
+  { key = "name", title = "Name", type = "text", required = true, about = "Letters, digits, `-` and `_`." },
+  { key = "config_dir", title = "Folder of Claude Code", type = "path", required = true, about = "Such as `~/.claude`." },
+  { key = "model", title = "Model", type = "text", suggest = ["haiku", "sonnet", "opus"] },
+  { key = "chrome_profile", title = "Chrome profile", type = "text", about = "Its folder, such as `Profile 1`." },
+  { key = "chrome_bin", title = "Browser", type = "text" },
+]
+
+[[group]]
+id = "claude-defaults"
+doc = "claude"
+section = "Claude and GitHub"
+title = "Claude defaults"
+at = "defaults"
+fields = [
+  { key = "model", title = "Model", type = "text", suggest = ["haiku", "sonnet", "opus"] },
+  { key = "chrome_bin", title = "Browser", type = "text" },
+]
+
+[[group]]
+id = "github"
+doc = "github"
+section = "Claude and GitHub"
+title = "Pull requests"
+about = "Which ones `>pr` and the bar show."
+at = ""
+fields = [
+  { key = "watch", title = "Lists", type = "tables", item = "list", label = ["name"], fields = [
+    { key = "name", title = "Name", type = "text", required = true },
+    { key = "repos", title = "Repositories", type = "list", of = "text", required = true, about = "As `owner/name`." },
+    { key = "labels", title = "Labels", type = "list", of = "text", default = [], about = "All of them must be on the pull request." },
+    { key = "authors", title = "Only these authors", type = "list", of = "text", default = [] },
+    { key = "exclude_authors", title = "Not these authors", type = "list", of = "text", default = [] },
+    { key = "draft", title = "Drafts too", type = "bool", default = true },
+    { key = "state", title = "State", type = "choice", options = ["open", "closed", "merged", "all"], default = "open" },
+    { key = "approve", title = "Part of \"approve all\"", type = "bool", default = false },
+    { key = "force", title = "Approve in any state", type = "bool", default = false, about = "Also drafts, conflicts and failing checks." },
+  ] },
+  { key = "me", title = "Your GitHub name", type = "text", about = "Without it, `gh` is asked." },
+  { key = "notify", title = "Tell me about new ones", type = "bool", default = true },
+]
+
+[[group]]
+id = "apps"
+doc = "apps"
+section = "Tools"
+title = "Web apps"
+about = "For `magic app`."
+at = "app"
+type = "tables"
+item = "app"
+label = ["name"]
+fields = [
+  { key = "name", title = "Name", type = "text", required = true },
+  { key = "url", title = "Address", type = "text", required = true },
+  { key = "profile", title = "Chrome profile", type = "text", default = "", about = "Empty: the one in use." },
+]
+
+[[group]]
+id = "shot"
+doc = "shot"
+section = "Tools"
+title = "Screenshots"
+at = ""
+fields = [
+  { key = "dir", title = "Folder", type = "path", default = "~/Pictures/Screenshots" },
+  { key = "name", title = "File name", type = "text", default = "%Y%m%d-%H%M%S", about = "With the date as in `date`; `.png` is added." },
+  { key = "action", title = "Afterwards", type = "choice", options = ["copy", "save", "both"], default = "both" },
+  { key = "notify", title = "Notification", type = "bool", default = true },
+  { key = "width", title = "Width of lines", type = "int", min = 1, max = 64, unit = "px", default = 4 },
+  { key = "colors", title = "The ten colors of the editor", type = "list", of = "color", default = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#00897b", "#1e88e5", "#8e24aa", "#d81b60", "#000000", "#ffffff"] },
+]
+
+[[group]]
+id = "transcribe"
+doc = "transcribe"
+section = "Tools"
+title = "Dictation"
+at = ""
+fields = [
+  { key = "type", title = "Type the text into the window", type = "bool", default = true },
+  { key = "copy", title = "Copy the text", type = "bool", default = true },
+  { key = "language", title = "Language", type = "text", suggest = ["auto", "en", "de"] },
+  { key = "model", title = "Model file", type = "path", default = "models/ggml-base.en.bin", about = "In the folder of whisper.cpp, or a whole path." },
+  { key = "whisper_dir", title = "Folder of whisper.cpp", type = "path", default = "~/hyprwhspr/whisper.cpp" },
+  { key = "recorder", title = "Recorder", type = "choice", options = ["auto", "parecord", "pw-record"], default = "auto" },
+  { key = "threads", title = "CPU threads", type = "int", min = 1, max = 256 },
+]
+
+[[group]]
+id = "voice"
+doc = "voice"
+section = "Tools"
+title = "Your voice"
+about = "For `magic voice`."
+at = ""
+fields = [
+  { key = "voice", title = "Voice", type = "text", default = "", about = "A name from `magic voice list`." },
+  { key = "lufs", title = "Loudness", type = "number", min = -30, max = -9, step = 0.5, unit = "LUFS", default = -16.0 },
+  { key = "guidance", title = "Closeness to your sample", type = "number", min = 1, max = 4, step = 0.1, default = 2.0 },
+  { key = "pause", title = "Pause between sentences", type = "number", min = 0, max = 5, step = 0.1, unit = "seconds", default = 0.3 },
+  { key = "paragraph_pause", title = "Pause between paragraphs", type = "number", min = 0, max = 5, step = 0.1, unit = "seconds", default = 0.7 },
+  { key = "threads", title = "CPU threads", type = "int", min = 1, max = 256 },
+  { key = "recorder", title = "Recorder", type = "choice", options = ["auto", "parecord", "pw-record"], default = "auto" },
+]
+
+[[group]]
+id = "slack-cli"
+doc = "slack"
+section = "Tools"
+title = "Slack command"
+about = "For `magic slack`; `magic slack auth login` fills in who you are."
+at = ""
+fields = [
+  { key = "aliases", title = "Names for channels", type = "map", of = "text", about = "Such as `dev` for `C0123ABCD`." },
+  { key = "interval_secs", title = "`watch` looks every", type = "int", min = 1, unit = "seconds", default = 60 },
+  { key = "user_id", title = "Your user id", type = "text", default = "" },
+  { key = "team_id", title = "Workspace id", type = "text", default = "" },
+  { key = "team", title = "Workspace", type = "text", default = "" },
+]
+
+[[group]]
+id = "teach"
+doc = "teach"
+section = "Tools"
+title = "Teach marketplaces"
+about = "Where `magic teach` finds docs for agents."
+at = ""
+fields = [
+  { key = "default", title = "Use the marketplace of magic", type = "bool", default = true },
+  { key = "marketplace", title = "Marketplaces", type = "tables", item = "marketplace", label = ["name"], fields = [
+    { key = "name", title = "Name", type = "text", required = true },
+    { key = "url", title = "Address", type = "text", required = true },
+    { key = "ref", title = "Branch or tag", type = "text" },
+  ] },
+]
+
+[[group]]
+id = "backup"
+doc = "backup"
+section = "Files and sync"
+title = "Backup"
+at = ""
+fields = [
+  { key = "paths", title = "Files and folders", type = "list", of = "path", about = "Below your home directory. Your list replaces the built-in one." },
+  { key = "exclude", title = "Leave out", type = "list", of = "text", default = [".jai"] },
+  { key = "local_dir", title = "Archives go to", type = "path", default = "~/Documents/backup" },
+  { key = "remote", title = "Copy to (rclone)", type = "text", about = "Such as `gdrive:dev/backup/`." },
+  { key = "keep", title = "Keep the newest", type = "int", min = 1, unit = "archives", about = "Older ones here are deleted. Without it, all stay." },
+  { key = "encrypt", title = "Encrypt", type = "bool", default = true },
+  { key = "password_env", title = "Variable with the password", type = "text", default = "ZIP_PASS", about = "Its name, not the password." },
+  { key = "staging_dir", title = "Built in", type = "path", default = "/tmp" },
+]
+
+[[group]]
+id = "sync"
+doc = "sync"
+section = "Files and sync"
+title = "Sync jobs"
+about = "The target becomes an exact copy of the source: what is only there is deleted. Try a new job with \"Only show\" first."
+at = "job"
+type = "tables"
+item = "job"
+label = ["name"]
+fields = [
+  { key = "name", title = "Name", type = "text", required = true },
+  { key = "source", title = "Source", type = "path", required = true },
+  { key = "dest", title = "Target", type = "text", required = true, about = "`remote:folder` of rclone, or a folder." },
+  { key = "dry_run", title = "Only show what would change", type = "bool", default = false },
+  { key = "backend", title = "Program", type = "choice", options = ["rclone", "rsync"], default = "rclone" },
+  { key = "mode", title = "Mode", type = "choice", options = ["sync", "copy", "bisync"], default = "sync", about = "Only for rclone. Copy never deletes." },
+  { key = "delay", title = "Wait after a change", type = "text", default = "5s" },
+  { key = "interval", title = "At least every", type = "text", default = "1h" },
+  { key = "events", title = "Changes that count", type = "list", of = "text", suggest = ["modify", "delete", "create", "move"], default = ["modify", "delete", "create", "move"] },
+  { key = "args", title = "More arguments", type = "list", of = "text", default = [] },
+  { key = "notify", title = "Notifications", type = "bool", default = true },
+]
+
+[[group]]
+id = "drives"
+doc = "drive"
+section = "Files and sync"
+title = "Encrypted drives"
+about = "`magic drive init` sets one up, with its key."
+at = "drive"
+type = "tables"
+item = "drive"
+label = ["name"]
+fields = [
+  { key = "name", title = "Name", type = "text", required = true, about = "Small letters, digits and `_`." },
+  { key = "local", title = "Folder", type = "path", required = true },
+  { key = "remote", title = "Remote (rclone)", type = "text", required = true },
+  { key = "encrypt", title = "Encrypt", type = "bool", default = true },
+  { key = "mirrors", title = "Mirrors", type = "any", about = "A list, such as `[\"b2:bucket/docs\", { remote = \"dropbox:D\", encrypt = false }]`." },
+  { key = "interval", title = "Syncs at least every", type = "text", default = "15m" },
+  { key = "mirror_interval", title = "Mirrors at least every", type = "text", default = "1h" },
+  { key = "max_delete", title = "Stops if more than this would be deleted", type = "int", min = 1, max = 100, unit = "%", default = 25 },
+  { key = "trash_days", title = "Trash is kept for", type = "int", min = 0, unit = "days", default = 30 },
+  { key = "name_encoding", title = "Names on the remote", type = "choice", options = ["base32", "base64"], default = "base32", about = "Base64 only where upper and lower case differ." },
+  { key = "exclude", title = "Leave out", type = "list", of = "text", default = ["*.partial", "*~", ".~lock.*#", ".DS_Store"] },
+  { key = "args", title = "More arguments", type = "list", of = "text", default = [] },
+]
+
+[[group]]
+id = "drive-host"
+doc = "drive"
+section = "Files and sync"
+title = "Drives on this computer"
+at = ""
+fields = [
+  { key = "host", title = "Name of this computer", type = "text" },
+  { key = "lease_ttl", title = "Another computer waits at most", type = "text", default = "10m" },
+  { key = "min_gap", title = "Pause between two syncs", type = "text", default = "60s" },
+  { key = "debounce", title = "Wait after a change", type = "text", default = "10s" },
+]
+
+[[group]]
+id = "drop"
+doc = "drop"
+section = "Files and sync"
+title = "Files from the iPhone"
+about = "For `magic drop`."
+at = ""
+fields = [
+  { key = "dir", title = "Folder", type = "path", default = "~/Downloads" },
+  { key = "port", title = "Port", type = "int", min = 1024, max = 65535, default = 53318, about = "The Shortcut on the iPhone has it too." },
+  { key = "max_mb", title = "Largest file", type = "int", min = 1, max = 1048576, unit = "MB", default = 4096 },
+  { key = "notify", title = "Notification", type = "bool", default = true },
+]
+
+[[group]]
+id = "repo"
+doc = "repo"
+section = "Files and sync"
+title = "Config repository"
+about = "What `magic config` keeps besides the settings of cospace and magic."
+at = ""
+fields = [
+  { key = "paths", title = "More files and folders", type = "list", of = "path", default = [] },
+  { key = "exclude", title = "These stay out", type = "list", of = "path", default = [] },
+  { key = "allow", title = "No secret, although it looks like one", type = "list", of = "path", default = [] },
+]

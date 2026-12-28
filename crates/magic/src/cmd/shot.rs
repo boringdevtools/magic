@@ -2,7 +2,7 @@
 //! then copy and/or save. Plan: `docs/plans/shot-plan.md`.
 
 mod capture;
-mod config;
+pub(super) mod config;
 mod output;
 mod state;
 
