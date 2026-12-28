@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Component, Path, PathBuf};
 
@@ -22,7 +22,11 @@ const NEVER: [&str; 6] = [
 ];
 /// Written by cospace from the theme in use.
 const GENERATED: [&str; 1] = ["config/cospace/theme.toml"];
-const MAX_SIZE: u64 = 5 * 1024 * 1024;
+const MIB: u64 = 1024 * 1024;
+/// More than this is seldom config, and git keeps every version of it.
+const MAX_SIZE: u64 = 5 * MIB;
+/// Wallpapers seldom change. GitHub warns above this and refuses 100 MiB.
+const MAX_PICTURE: u64 = 50 * MIB;
 const MAX_FILES: usize = 2000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,13 +243,23 @@ impl Places {
         if !meta.is_file() {
             return Ok(());
         }
-        if meta.len() > MAX_SIZE {
-            scan.held.insert(name.to_owned(), "larger than 5 MiB");
-            return Ok(());
+        let large = meta.len() > MAX_SIZE;
+        if large {
+            let picture = picture(path).with_context(whole)?;
+            let why = match picture {
+                true if meta.len() <= MAX_PICTURE => None,
+                true => Some("a picture larger than 50 MiB"),
+                false => Some("larger than 5 MiB"),
+            };
+            if let Some(why) = why {
+                scan.held.insert(name.to_owned(), why);
+                return Ok(());
+            }
         }
         let bytes = std::fs::read(path).with_context(whole)?;
         let allowed = settings.allow.iter().filter_map(|p| self.named(p));
-        if secret(&bytes) && !allowed.into_iter().any(|a| a == name) {
+        // What is large here is a picture.
+        if !large && secret(&bytes) && !allowed.into_iter().any(|a| a == name) {
             scan.held
                 .insert(name.to_owned(), "looks like it holds a secret");
             return Ok(());
@@ -257,6 +271,17 @@ impl Places {
         scan.files.insert(name.to_owned(), File { bytes, exec });
         Ok(())
     }
+}
+
+/// By what is in it: a name can be wrong.
+fn picture(path: &Path) -> std::io::Result<bool> {
+    let mut head = Vec::new();
+    std::fs::File::open(path)?.take(12).read_to_end(&mut head)?;
+    let riff = head.starts_with(b"RIFF") && head.ends_with(b"WEBP");
+    // AVIF, HEIC and films have the same box.
+    let iso = head.get(4..8) == Some(b"ftyp");
+    let known: [&[u8]; 4] = [b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff", b"GIF8", b"\xff\x0a"];
+    Ok(riff || iso || known.iter().any(|k| head.starts_with(k)))
 }
 
 /// Only a rail: it knows common tokens, and long values with a telling name.

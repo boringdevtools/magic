@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// For what goes over the network: pictures on a slow line take a while.
+const TRANSFER: Duration = Duration::from_secs(15 * 60);
 
 pub struct Repo {
     pub dir: PathBuf,
@@ -73,7 +75,11 @@ impl Repo {
         ];
         let mut spec = spec(place, args);
         spec.cwd = Some(self.dir.clone());
-        run(&spec, TIMEOUT).map_err(anyhow::Error::msg)
+        let limit = match args[0] {
+            "fetch" | "push" => TRANSFER,
+            _ => TIMEOUT,
+        };
+        run(&spec, limit).map_err(anyhow::Error::msg)
     }
 
     pub fn git(&self, args: &[&str]) -> Result<String> {
@@ -95,7 +101,7 @@ impl Repo {
                 Vec::new(),
                 &["clone", "--no-recurse-submodules", "--", url, &to],
             ),
-            TIMEOUT,
+            TRANSFER,
         )
         .map_err(anyhow::Error::msg)?;
         if out.code != Some(0) {
