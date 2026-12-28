@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.32](https://github.com/boringdevtools/magic/compare/v0.1.31...v0.1.32) - 2026-12-28
+
+### Added
+
+- magic config: cospace and magic settings in a private repository, in step everywhere ([#92](https://github.com/boringdevtools/magic/pull/92))
+
 ## [0.1.31](https://github.com/boringdevtools/magic/compare/v0.1.30...v0.1.31) - 2026-12-28
 
 ### Added
