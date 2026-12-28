@@ -36,6 +36,7 @@ to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `
 | `tx`   | `magic transcribe` | [Dictate into any window with local whisper.cpp](https://magic.boringdevtools.com/docs/#transcribe)  |
 | `vo`   | `magic voice`      | [Narrate a script in your own voice, fully local](https://magic.boringdevtools.com/docs/#voice)      |
 | –      | `magic media`      | [Resize, shrink, trim, convert pictures and videos](https://magic.boringdevtools.com/docs/#media)    |
+| –      | `magic config`     | [Your settings in a private repo, on every computer](https://magic.boringdevtools.com/docs/#config)  |
 | `dr`   | `magic drive`      | [Encrypted two-way folder sync over rclone](https://magic.boringdevtools.com/docs/#drive)            |
 | `sy`   | `magic sync`       | [Mirror a folder on every change](https://magic.boringdevtools.com/docs/#sync)                       |
 | `bk`   | `magic backup`     | [Encrypted backup of dotfiles, keys and history](https://magic.boringdevtools.com/docs/#backup)      |
@@ -67,6 +68,8 @@ tasks, git; long lines wrap, `Space w` toggles; Shift+arrows or a mouse drag sel
 
 Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, knowledge, business invoices):
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
+Your cospace and magic settings on every computer: `magic config init` keeps them in a private GitHub repository and in step
+([Docs › config](https://magic.boringdevtools.com/docs/#config)).
 Files from an iPhone: `magic drop` receives what a Share Sheet Shortcut sends over HTTPS on your network ([Docs › drop](https://magic.boringdevtools.com/docs/#drop)).
 Monitors and sound: `mon` arranges monitors and `au` picks speakers and microphone; both remember your choice, and
 `mon install` / `au install` apply it on hotplug ([Docs › mon](https://magic.boringdevtools.com/docs/#mon)).
