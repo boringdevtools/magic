@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.31](https://github.com/boringdevtools/magic/compare/v0.1.30...v0.1.31) - 2026-12-28
+
+### Added
+
+- magic media, everyday jobs for pictures and videos ([#90](https://github.com/boringdevtools/magic/pull/90))
+- change cospace layouts and move windows from the palette ([#89](https://github.com/boringdevtools/magic/pull/89))
+
 ## [0.1.30](https://github.com/boringdevtools/magic/compare/v0.1.29...v0.1.30) - 2026-12-27
 
 ### Added
