@@ -2,6 +2,7 @@
 //! computer. A sync commits what is here, merges what others changed and writes it back, so what it
 //! replaces is always in the history (or, if it was never committed, in a backup folder).
 
+mod bring;
 mod files;
 mod repo;
 
@@ -170,6 +171,8 @@ struct Done {
     /// Others changed them.
     written: Vec<String>,
     held: BTreeMap<String, &'static str>,
+    /// Pictures that were copied beside the config.
+    brought: Vec<String>,
     /// Files that were replaced without being in the history.
     saved: Option<PathBuf>,
     offline: Option<String>,
@@ -401,7 +404,14 @@ fn sync(repo: &Repo, places: &Places, side: Option<Side>, deletions: bool) -> Re
     }
     let mut done = Done::default();
     for _ in 0..3 {
-        let scan = places.scan(&Settings::load(&repo.dir)?)?;
+        let settings = Settings::load(&repo.dir)?;
+        let mut scan = places.scan(&settings)?;
+        let brought = bring::bring(places, &settings, &scan)?;
+        if !brought.files.is_empty() {
+            reload(&brought.files);
+            done.brought.extend(brought.said);
+            scan = places.scan(&settings)?;
+        }
         collect(repo, places, &scan, deletions)?;
         let mut sent = Vec::new();
         repo.commit(|changed| format!("{host}: {}", names(changed)))?
@@ -473,6 +483,9 @@ fn finish(result: Synced) -> Result<()> {
             std::process::exit(CONFLICT);
         }
         Synced::Done(done) => {
+            for line in &done.brought {
+                println!("{line}");
+            }
             for path in &done.sent {
                 println!("saved    {}", places.shown(path));
             }
@@ -630,6 +643,9 @@ fn status() -> Result<()> {
     }
     for (name, why) in &scan.held {
         println!("left out    {}: {why}", places.shown(name));
+    }
+    for line in bring::missing(&places, &scan) {
+        println!("not kept    {line}");
     }
     if private == " (public)" {
         bail!("this repository is public: make it private in its settings on GitHub");
@@ -868,6 +884,9 @@ fn watch() -> Result<()> {
         let result = lock().and_then(|_lock| sync(&repo, &places, None, false));
         let trouble = match &result {
             Ok(Synced::Done(done)) => {
+                for line in &done.brought {
+                    eprintln!("{line}");
+                }
                 for path in done.sent.iter().chain(&done.written) {
                     eprintln!("synced {}", places.shown(path));
                 }

@@ -374,6 +374,64 @@ fn a_large_picture_goes_along_and_other_large_files_do_not() {
 }
 
 #[test]
+fn pictures_that_the_config_names_come_along() {
+    let net = Net::new();
+    let (a, b) = pair(&net);
+    let picture = |name: &str, more: &str| {
+        a.write(name, "");
+        let bytes = [b"\x89PNG\r\n\x1a\n", more.as_bytes()].concat();
+        fs::write(a.home.join(name), bytes).unwrap();
+    };
+    picture("Pictures/Büro 1.PNG", "one");
+    picture("Pictures/wide.png", "two");
+    picture(".config/cospace/lock.png", "three");
+    a.write("Pictures/notes.png", "no picture");
+    a.write("bin/run.sh", "#!/bin/sh\n");
+    let home = a.home.display();
+    let text = format!(
+        "# mine\n[[profile]]\nname = \"work\"\nwallpaper = [\"~/Pictures/Büro 1.PNG\", '{home}/Pictures/wide.png'] # two\n\n\
+         [[profile]]\nname = \"home\"\nwallpaper = \"{home}/.config/cospace/lock.png\"\n\n\
+         [[profile]]\nname = \"x\"\nwallpaper = \"~/Pictures/notes.png\"\n"
+    );
+    a.write(PROFILES, &text);
+    let chosen = format!("theme = \"nord\"\nwallpaper = \"{home}/Pictures/wide.png\"\n");
+    a.write(".config/cospace/chosen.toml", &chosen);
+    a.write(COSPACE, "k = \"spawn ~/bin/run.sh --now\"\n");
+
+    let said = a.ok(&["sync"]);
+    assert!(
+        said.contains("copied   ~/Pictures/Büro 1.PNG to ~/.config/cospace/wallpapers/work/1.png"),
+        "{said}"
+    );
+    let new = "# mine\n[[profile]]\nname = \"work\"\nwallpaper = [\"~/.config/cospace/wallpapers/work/1.png\", \
+               \"~/.config/cospace/wallpapers/work/2.png\"] # two\n\n\
+               [[profile]]\nname = \"home\"\nwallpaper = \"~/.config/cospace/lock.png\"\n\n\
+               [[profile]]\nname = \"x\"\nwallpaper = \"~/Pictures/notes.png\"\n";
+    assert_eq!(a.read(PROFILES), new);
+    // cospace takes this one relative to its folder only.
+    assert_eq!(
+        a.read(".config/cospace/chosen.toml"),
+        "theme = \"nord\"\nwallpaper = \"wallpapers/desktop/1.png\"\n"
+    );
+    assert!(a.home.join("Pictures/wide.png").exists());
+    assert_eq!(a.ok(&["sync"]), "in step\n");
+    let status = a.ok(&["status"]);
+    assert!(status.contains("magic config add ~/bin/run.sh"), "{status}");
+
+    b.ok(&["sync"]);
+    assert_eq!(b.read(PROFILES), new);
+    for n in ["work/1.png", "work/2.png", "desktop/1.png"] {
+        let file = format!(".config/cospace/wallpapers/{n}");
+        let read = |pc: &Pc| fs::read(pc.home.join(&file)).unwrap();
+        assert_eq!(read(&a), read(&b), "{n}");
+    }
+    let status = b.ok(&["status"]);
+    assert!(
+        status.contains("notes.png: ~/.config/cospace/profiles.toml names it, but it is not here")
+    );
+}
+
+#[test]
 fn a_link_stays_a_link() {
     let net = Net::new();
     let (a, b) = pair(&net);

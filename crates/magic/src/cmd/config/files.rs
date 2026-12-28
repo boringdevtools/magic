@@ -26,7 +26,7 @@ const MIB: u64 = 1024 * 1024;
 /// More than this is seldom config, and git keeps every version of it.
 const MAX_SIZE: u64 = 5 * MIB;
 /// Wallpapers seldom change. GitHub warns above this and refuses 100 MiB.
-const MAX_PICTURE: u64 = 50 * MIB;
+pub const MAX_PICTURE: u64 = 50 * MIB;
 const MAX_FILES: usize = 2000;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -274,7 +274,7 @@ impl Places {
 }
 
 /// By what is in it: a name can be wrong.
-fn picture(path: &Path) -> std::io::Result<bool> {
+pub fn picture(path: &Path) -> std::io::Result<bool> {
     let mut head = Vec::new();
     std::fs::File::open(path)?.take(12).read_to_end(&mut head)?;
     let riff = head.starts_with(b"RIFF") && head.ends_with(b"WEBP");
