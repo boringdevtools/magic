@@ -3,6 +3,7 @@
 mod app;
 mod audio;
 mod common;
+mod config;
 mod drive;
 mod drive_real;
 mod drop_setup;

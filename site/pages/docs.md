@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | –,magic config,your cospace and magic settings in a private repository | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -251,6 +251,31 @@ structured-list Key,Action | Up / Down,move | Enter,show the processes of the ap
 ```
 
 `ap --once` prints the table and exits; so does `ap` in a pipe. `--sort cpu`, `--sort mem` or `--sort io` sets the order.
+
+<a id="config"></a>
+
+## config: your settings on every computer
+
+`magic config` keeps the settings of cospace and magic in a private Git repository of yours, and keeps every computer in step with it.
+
+```bash
+magic config init                               # creates the private repository my-config on GitHub
+magic config init OWNER/my-config --use repo    # on the next computer
+```
+
+From then on it syncs by itself: a change here is sent after a few seconds, and changes of other computers are fetched every ten minutes. cospace takes them over at once.
+
+```cv
+structured-list Command,Action | magic config sync,sync now | magic config status,what is in it and what is not in step or stays out | magic config add ~/.zshrc,keep more files or folders | magic config remove PATH,leave something out; it stays on every computer | magic config restore [PATH],write files as they were at the last sync | magic config allow PATH,take a file although it looks like it holds a secret | magic config install,start the service that syncs by itself (init does this) | magic config uninstall,stop it
+```
+
+- It takes `~/.config/cospace`, `~/.config/magic` and the favorites of `eee`. In the repository `config/` is `~/.config` and `home/` the rest of your home directory. The list of what you added is in `magic-config.toml` there.
+- Secrets stay out: the `ee` store, the Slack token, SSH and GPG keys, and any file that looks like it holds a token or password. That check knows common tokens only, so keep secrets in `ee`.
+- A GitHub repository has to be private, or `init` stops. Of any other server it cannot tell.
+- Two computers may change different lines of a file. If both changed the same lines, nothing is written and you choose: `magic config sync --use computer` or `--use repo`. The version that loses stays in the history.
+- What a sync replaces is in the history of the repository, or was copied to `~/.local/state/magic/config/` first. If most files are suddenly gone from a computer, it stops instead of removing them everywhere.
+
+It needs `git`, for GitHub also `gh` (signed in), and `inotify-tools` to notice changes at once. Exit codes: 0 ok, 1 error, 2 usage, 4 changed on two computers.
 
 <a id="drive"></a>
 

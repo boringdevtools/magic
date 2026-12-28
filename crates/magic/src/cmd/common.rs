@@ -86,7 +86,7 @@ pub(crate) fn watch_unit(exe: &std::path::Path, tool: &str, target: &str) -> Res
         anyhow::bail!("systemd cannot run a program from this path, move magic: {exe:?}");
     }
     Ok(format!(
-        "[Unit]\nDescription=magic {tool}: react when devices come and go\nPartOf={target}\nAfter={target}\n\n[Service]\nExecStart=:{} {tool} watch\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy={target}\n",
+        "[Unit]\nDescription=magic {tool}: watch for changes\nPartOf={target}\nAfter={target}\n\n[Service]\nExecStart=:{} {tool} watch\nRestart=on-failure\nRestartSec=5\n\n[Install]\nWantedBy={target}\n",
         quoted(exe)
     ))
 }

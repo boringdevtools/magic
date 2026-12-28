@@ -4,6 +4,7 @@ pub mod audio;
 pub mod backup;
 pub mod changes;
 pub mod common;
+pub mod config;
 pub mod doctor;
 pub mod drive;
 pub mod drop;
