@@ -145,6 +145,9 @@ pub struct Place {
 pub struct Memory {
     #[serde(default)]
     pub layouts: BTreeMap<String, BTreeMap<String, Place>>,
+    /// How the monitors of a set line up, also after a new scale or side.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub aligns: BTreeMap<String, Align>,
 }
 
 pub fn set_key(ms: &[Monitor]) -> String {
@@ -172,11 +175,36 @@ impl Memory {
     }
 
     pub fn forget(&mut self, ms: &[Monitor]) -> bool {
+        self.aligns.remove(&set_key(ms));
         self.layouts.remove(&set_key(ms)).is_some()
     }
 
     pub fn knows(&self, ms: &[Monitor]) -> bool {
         self.layouts.contains_key(&set_key(ms))
+    }
+
+    pub fn align(&self, ms: &[Monitor]) -> Option<Align> {
+        self.aligns.get(&set_key(ms)).copied()
+    }
+
+    /// `ms` lined up as it was chosen for this set.
+    pub fn lined_up(&self, ms: Vec<Monitor>) -> Vec<Monitor> {
+        match self.align(&ms) {
+            Some(a) => align(&ms, a),
+            None => ms,
+        }
+    }
+
+    /// Another tool moved them: its places count, not the alignment.
+    pub fn check_align(&mut self, ms: &[Monitor]) {
+        if !self.is_lined_up(ms) {
+            self.aligns.remove(&set_key(ms));
+        }
+    }
+
+    pub fn is_lined_up(&self, ms: &[Monitor]) -> bool {
+        let place = |v: &[Monitor]| v.iter().map(|m| (m.x, m.y)).collect::<Vec<_>>();
+        place(&self.lined_up(ms.to_vec())) == place(ms)
     }
 
     /// The arrangement of this set. A mode the monitor no longer offers (another cable or dock)
@@ -319,6 +347,175 @@ pub fn current_side(ms: &[Monitor]) -> Option<Side> {
     })
 }
 
+/// Which edges are level: of monitors next to each other the top or bottom ones, of those above
+/// each other the left or right ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+pub enum Edge {
+    /// The upper edges
+    #[value(alias = "left")]
+    Top,
+    /// The middles
+    #[value(alias = "centre", alias = "middle")]
+    Center,
+    /// The lower edges
+    #[value(alias = "right")]
+    Bottom,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Align {
+    pub edge: Edge,
+    /// The others are this much further down (or right) than the laptop.
+    pub by: i32,
+}
+
+/// So much of an edge stays shared: the pointer must get across.
+const SHARED: i32 = 200;
+
+impl Align {
+    /// Where a length starts, beside one that starts at 0.
+    fn start(self, main: i32, len: i32) -> i32 {
+        let at = match self.edge {
+            Edge::Top => 0,
+            Edge::Center => (main - len) / 2,
+            Edge::Bottom => main - len,
+        };
+        let shared = SHARED.min(main).min(len);
+        at.saturating_add(self.by)
+            .clamp(shared - len, main - shared)
+    }
+
+    /// The same with an offset that moves something: beyond the limit it would do nothing.
+    fn limited(self, main: i32, len: i32) -> Align {
+        let level = Align { by: 0, ..self }.start(main, len);
+        Align {
+            by: self.start(main, len) - level,
+            ..self
+        }
+    }
+}
+
+type Group = (Side, Vec<usize>);
+
+/// The one that stays, and the others by the side they are on.
+fn sides(ms: &[Monitor]) -> Option<(usize, Vec<Group>)> {
+    let on = || (0..ms.len()).filter(|&i| ms[i].placed());
+    let main = on()
+        .find(|&i| ms[i].laptop)
+        .or_else(|| on().min_by_key(|&i| (ms[i].x, ms[i].y)))?;
+    let (m, (w, h)) = (&ms[main], ms[main].size());
+    // Horizontal and vertical side, if they do not share that range.
+    let where_is = |o: &Monitor| {
+        let (ow, oh) = o.size();
+        let side = |a: i32, al: i32, b: i32, bl: i32, before, after| {
+            if b + bl <= a {
+                Some(before)
+            } else {
+                (b >= a + al).then_some(after)
+            }
+        };
+        (
+            side(m.x, w, o.x, ow, Side::Left, Side::Right),
+            side(m.y, h, o.y, oh, Side::Above, Side::Below),
+        )
+    };
+    let others: Vec<_> = on()
+        .filter(|&i| i != main)
+        .map(|i| (i, where_is(&ms[i])))
+        .collect();
+    let mut out: Vec<Group> = Vec::new();
+    for &(i, at) in &others {
+        let side = match at {
+            (None, None) => return None,
+            (Some(s), None) | (None, Some(s)) => s,
+            // Off the corner: part of a row above or below, else beside.
+            (Some(x), Some(y)) => {
+                let row = others.iter().any(|(_, o)| *o == (None, Some(y)));
+                if row { y } else { x }
+            }
+        };
+        match out.iter_mut().find(|(s, _)| *s == side) {
+            Some((_, v)) => v.push(i),
+            None => out.push((side, vec![i])),
+        }
+    }
+    Some((main, out))
+}
+
+/// Start and length of `m` along the edge that it shares on this side.
+fn along(m: &Monitor, side: Side) -> (i32, i32) {
+    match side {
+        Side::Left | Side::Right => (m.y, m.size().1),
+        Side::Above | Side::Below => (m.x, m.size().0),
+    }
+}
+
+/// Lines the others up with the laptop, without changing who is on which side.
+pub fn align(ms: &[Monitor], a: Align) -> Vec<Monitor> {
+    let mut out = ms.to_vec();
+    let Some((main, groups)) = sides(ms) else {
+        return out;
+    };
+    for (side, group) in groups {
+        let (from, len) = along(&ms[main], side);
+        let range = |i: usize| {
+            let (s, l) = along(&ms[i], side);
+            (s, s + l)
+        };
+        // Each on its own, unless they would run into each other: then all together.
+        let across = match side {
+            Side::Left | Side::Right => Side::Above,
+            Side::Above | Side::Below => Side::Left,
+        };
+        let alone = group.iter().enumerate().all(|(n, &i)| {
+            group[n + 1..].iter().all(|&j| {
+                let ((a, al), (b, bl)) = (along(&ms[i], across), along(&ms[j], across));
+                a + al <= b || b + bl <= a
+            })
+        });
+        let parts: Vec<Vec<usize>> = if alone {
+            group.iter().map(|&i| vec![i]).collect()
+        } else {
+            vec![group]
+        };
+        for part in parts {
+            let start = part.iter().map(|&i| range(i).0).min().unwrap_or(0);
+            let end = part.iter().map(|&i| range(i).1).max().unwrap_or(0);
+            let shift = from + a.start(len, end - start) - start;
+            for i in part {
+                match side {
+                    Side::Left | Side::Right => out[i].y += shift,
+                    Side::Above | Side::Below => out[i].x += shift,
+                }
+            }
+        }
+    }
+    to_origin(&mut out);
+    out
+}
+
+/// The offset of `a` as far as it goes for the monitor next to the laptop, and whether they stand
+/// above each other. `None`: there is nothing to line up.
+pub fn fit_align(ms: &[Monitor], a: Align) -> Option<(Align, bool)> {
+    let (main, groups) = sides(ms)?;
+    let (side, group) = groups.first()?;
+    let (_, len) = along(&ms[main], *side);
+    let own = group.first().map(|&i| along(&ms[i], *side).1)?;
+    let stacked = matches!(side, Side::Above | Side::Below);
+    Some((a.limited(len, own), stacked))
+}
+
+/// How they stand now, measured at the upper or left edges.
+pub fn measure(ms: &[Monitor]) -> Option<Align> {
+    let (main, groups) = sides(ms)?;
+    let (side, group) = groups.first()?;
+    Some(Align {
+        edge: Edge::Top,
+        by: along(&ms[*group.first()?], *side).0 - along(&ms[main], *side).0,
+    })
+}
+
 /// Everything on, the others on this side of the laptop.
 pub fn extend(ms: &[Monitor], side: Side, mem: &Memory) -> Vec<Monitor> {
     let mut out = ms.to_vec();
@@ -447,7 +644,7 @@ pub fn matches(want: &[Monitor], got: &[Monitor]) -> bool {
 pub fn automatic(ms: &[Monitor], mem: &Memory, lid_closed: bool) -> Option<Vec<Monitor>> {
     let recalled = mem.recall(ms);
     let known = recalled.is_some();
-    let mut out = recalled.unwrap_or_else(|| ms.to_vec());
+    let mut out = mem.lined_up(recalled.unwrap_or_else(|| ms.to_vec()));
     if !known {
         // One that the compositor's own config turned off stays off, unless all are.
         let dark = !out.iter().any(Monitor::placed);
@@ -588,6 +785,100 @@ mod tests {
         ] {
             assert_eq!(current_side(&ms), Some(side));
         }
+    }
+
+    fn aligned(ms: &[Monitor], edge: Edge, by: i32) -> Vec<Monitor> {
+        align(ms, Align { edge, by })
+    }
+
+    #[test]
+    fn monitors_next_to_each_other_line_up() {
+        let d = desk(); // 1200 high at the right of 1440
+        let y = |edge, by| {
+            let r = aligned(&d, edge, by);
+            assert_eq!((r[0].x, r[1].x), (2560, 0));
+            (r[0].y, r[1].y)
+        };
+        assert_eq!(y(Edge::Top, 0), (0, 0));
+        assert_eq!(y(Edge::Center, 0), (120, 0));
+        assert_eq!(y(Edge::Bottom, 0), (240, 0));
+        // The monitor stands higher on the desk.
+        assert_eq!(y(Edge::Bottom, -100), (340, 0));
+        assert_eq!(y(Edge::Top, 50), (0, 50));
+        // The pointer can still get across.
+        assert_eq!(y(Edge::Top, -9000), (1240, 0));
+        let a = Align {
+            edge: Edge::Top,
+            by: -9000,
+        };
+        assert_eq!(fit_align(&d, a).unwrap().0.by, -1240);
+        let c = aligned(&d, Edge::Center, 10);
+        assert_eq!(aligned(&c, Edge::Center, 10), c);
+        assert_eq!(measure(&c).unwrap().by, -110);
+        assert_eq!(fit_align(&d[..1], a), None);
+        assert_eq!(aligned(&d[..1], Edge::Center, 9)[0].y, 0);
+    }
+
+    #[test]
+    fn monitors_above_each_other_line_up() {
+        let mem = Memory::default();
+        let d = extend(&desk(), Side::Above, &mem);
+        let r = aligned(&d, Edge::Bottom, 0);
+        assert_eq!(
+            (at(&r, "eDP-1"), at(&r, "DP-3")),
+            ((true, 640, 1440), (true, 0, 0))
+        );
+        assert!(
+            fit_align(
+                &d,
+                Align {
+                    edge: Edge::Top,
+                    by: 0
+                }
+            )
+            .unwrap()
+            .1
+        );
+        // Two of them stay side by side.
+        let mut three = desk();
+        three.push(mon("DP-4", 1920, 1080, 4480));
+        let r = aligned(&extend(&three, Side::Above, &mem), Edge::Top, 0);
+        assert_eq!([r[0].x, r[1].x, r[2].x], [0, 0, 2560]);
+        // In a row each one lines up by itself.
+        let r = aligned(&extend(&three, Side::Left, &mem), Edge::Bottom, 0);
+        assert_eq!([r[0].y, r[1].y, r[2].y], [240, 0, 360]);
+    }
+
+    #[test]
+    fn an_alignment_is_kept() {
+        let mut mem = Memory::default();
+        let d = desk();
+        mem.aligns.insert(
+            set_key(&d),
+            Align {
+                edge: Edge::Center,
+                by: 0,
+            },
+        );
+        let c = mem.lined_up(d.clone());
+        mem.remember(&c);
+        let text = serde_json::to_string(&mem).unwrap();
+        let mut mem: Memory = serde_json::from_str(&text).unwrap();
+        // The desktop put them back at one height.
+        assert_eq!(automatic(&d, &mem, false).unwrap(), c);
+        assert_eq!(automatic(&c, &mem, false), None);
+        // Another scale, another side: still the middles.
+        let r = mem.lined_up(change(&c, 0, |m| m.scale = 1.5));
+        assert_eq!(at(&r, "eDP-1"), (true, 2560, 320));
+        let r = mem.lined_up(extend(&d, Side::Right, &mem));
+        assert_eq!(at(&r, "eDP-1"), (true, 0, 120));
+        // Off and on again.
+        let r = mem.lined_up(switch(&switch(&c, 1, false, &mem), 1, true, &mem));
+        assert_eq!((r[0].y, r[1].y), (120, 0));
+        mem.check_align(&c);
+        assert!(mem.align(&c).is_some());
+        mem.check_align(&d);
+        assert_eq!(mem.align(&d), None);
     }
 
     #[test]

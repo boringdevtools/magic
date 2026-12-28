@@ -15,11 +15,20 @@ pub enum Backend {
     Wlr,
 }
 
+fn names_cospace(desktop: &str) -> bool {
+    desktop
+        .split(':')
+        .any(|p| p.eq_ignore_ascii_case("cospace"))
+}
+
+pub fn is_cospace() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| names_cospace(&d))
+}
+
 /// cospace in a window inside Hyprland can inherit its variable.
 fn choose(hypr: Option<&str>, desktop: Option<&str>, wayland: Option<&str>) -> Option<Backend> {
     let set = |v: Option<&str>| v.is_some_and(|s| !s.is_empty());
-    let cospace = desktop.is_some_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("cospace")));
-    if set(hypr) && !cospace {
+    if set(hypr) && !desktop.is_some_and(names_cospace) {
         Some(Backend::Hyprland)
     } else if set(wayland) {
         Some(Backend::Wlr)

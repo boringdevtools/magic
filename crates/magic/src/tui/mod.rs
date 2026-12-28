@@ -176,6 +176,11 @@ pub fn read_key() -> io::Result<Option<KeyEvent>> {
     })
 }
 
+/// More input is there already.
+pub fn key_waits() -> io::Result<bool> {
+    event::poll(std::time::Duration::ZERO)
+}
+
 /// True for Ctrl+`c`.
 pub fn is_ctrl(k: &KeyEvent, c: char) -> bool {
     k.code == KeyCode::Char(c) && k.modifiers.contains(KeyModifiers::CONTROL)
