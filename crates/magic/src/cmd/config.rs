@@ -3,7 +3,7 @@
 //! replaces is always in the history (or, if it was never committed, in a backup folder).
 
 mod bring;
-mod files;
+pub(super) mod files;
 mod repo;
 
 use crate::cmd::common::{self, have, usage_error};

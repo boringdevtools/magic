@@ -587,7 +587,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | toml | 0.5.11 | MIT/Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | yes | no | https://github.com/toml-rs/toml |
 | cargo | toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
-| cargo | toml_edit | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
+| cargo | toml_edit | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | yes | no | https://github.com/toml-rs/toml |
 | cargo | toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | tracing | 0.1.44 | MIT | no | no | https://github.com/tokio-rs/tracing |

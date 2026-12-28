@@ -11,7 +11,7 @@ pub(crate) mod doctor;
 pub(crate) mod github;
 mod market;
 mod plugin_cli;
-mod theme;
+pub(super) mod theme;
 pub(crate) mod usage;
 
 use anyhow::Result;

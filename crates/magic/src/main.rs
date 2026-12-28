@@ -95,6 +95,9 @@ enum Cmd {
     /// your cospace and magic settings in a private repository, on every computer
     #[command(disable_help_flag = true)]
     Config(Raw),
+    /// every setting of cospace and magic on one page in the browser
+    #[command(disable_help_flag = true)]
+    Settings(Raw),
     /// drop receive files from an iPhone over HTTPS
     #[command(disable_help_flag = true)]
     Drop(Raw),
@@ -197,6 +200,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::App(r) => cmd::app::run(r.args),
         Cmd::Media(r) => cmd::media::run(r.args),
         Cmd::Config(r) => cmd::config::run(r.args),
+        Cmd::Settings(r) => cmd::settings::run(r.args),
         Cmd::Drop(r) => cmd::drop::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),

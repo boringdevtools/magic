@@ -82,7 +82,7 @@ struct Raw {
 }
 
 #[derive(Serialize, Debug, PartialEq, Clone)]
-struct Config {
+pub(super) struct Config {
     paths: Vec<String>,
     exclude: Vec<String>,
     password_env: String,
@@ -155,7 +155,7 @@ fn merge(raw: Raw) -> Config {
     }
 }
 
-fn parse_config(text: &str) -> Result<Config> {
+pub(super) fn parse_config(text: &str) -> Result<Config> {
     Ok(merge(toml::from_str::<Raw>(text)?))
 }
 

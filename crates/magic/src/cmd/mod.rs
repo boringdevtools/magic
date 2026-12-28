@@ -17,6 +17,7 @@ pub mod palette;
 pub mod power;
 pub mod repo;
 pub mod run;
+pub mod settings;
 pub mod share;
 pub mod shot;
 pub mod slack;
