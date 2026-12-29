@@ -287,7 +287,7 @@ fields = [
   { key = "extra", title = "Ask GitHub, Stack Exchange, Hacker News and arXiv when the question is for them", type = "bool", default = true },
   { key = "results", title = "Results per engine", type = "int", min = 1, max = 20, default = 10 },
   { key = "pages", title = "Pages to read", type = "int", min = 1, max = 30, default = 12 },
-  { key = "profile", title = "Claude profile", type = "text", default = "", about = "A name in claude.toml; empty for the usual one." },
+  { key = "profile", title = "Claude profile", type = "text", default = "", about = "A name in claude.toml. Empty: the one named like the cospace profile in use, else the usual one." },
   { key = "model", title = "Claude model for the answer", type = "text", default = "", about = "Empty for the one that Claude Code uses." },
   { key = "search_model", title = "Claude model that only searches", type = "text", default = "haiku" },
   { key = "keys", title = "ee file with the keys of the engines", type = "text", default = "search" },

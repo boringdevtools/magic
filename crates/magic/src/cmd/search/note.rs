@@ -23,6 +23,8 @@ pub struct Note {
     pub date: String,
     pub status: String,
     pub tags: Vec<String>,
+    /// The Claude account it belongs to, a name of `claude.toml`.
+    pub account: String,
     pub answer: String,
     pub unsure: String,
     pub sources: Vec<Source>,
@@ -208,6 +210,7 @@ pub fn parse(text: &str) -> Note {
             "question" => note.question = unyaml(value),
             "date" => note.date = unyaml(value),
             "status" => note.status = unyaml(value),
+            "account" => note.account = unyaml(value),
             "tags" => {
                 note.tags = value
                     .trim()
@@ -353,6 +356,14 @@ pub fn set_status(text: &str, status: &str) -> String {
         })
         .collect();
     join(&out)
+}
+
+/// Names the Claude account, once, in the front matter.
+pub fn set_account(text: &str, name: &str) -> String {
+    if !text.starts_with("---\n") || !parse(text).account.is_empty() {
+        return text.to_owned();
+    }
+    text.replacen("\n---\n", &format!("\naccount: {}\n---\n", yaml(name)), 1)
 }
 
 /// The `[3]` in a text, but no `[3](link)`.
@@ -503,6 +514,16 @@ pub fn check(text: &str, look: &dyn Fn(&str) -> Texts) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_account_is_named_once() {
+        let t = new("Is it so?", "2026-12-29", &[]);
+        let named = set_account(&t, "personal");
+        assert!(named.contains("tags: []\naccount: personal\n---\n\n## Answer"));
+        assert_eq!(parse(&named).account, "personal");
+        assert_eq!(set_account(&named, "work"), named);
+        assert_eq!(set_account("no front matter", "work"), "no front matter");
+    }
 
     const FULL: &str = "---\nquestion: \"Rust: is it fast?\"\ndate: 2026-12-29\nstatus: open\ntags: [law, shop]\n---\n\n## Answer\n\nYes [1], very [1, 2].\n\n## Unsure\n\n- Maybe [3].\n\n## Sources\n\n1. [A [b] c](https://a.com/x_(y)) · exa, claude ★\n   > The “first”\n   > quote\n2. [B](https://b.com) · exa\n   > second … end\n3. [C](https://c.com) · claude\n   > third\n\n## Searches\n\n- 2026-12-29 `rust fast` · exa 10\n";
 

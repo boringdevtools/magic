@@ -131,7 +131,7 @@ pub struct Setup<'a> {
     pub keys: &'a Keys,
     pub results: u32,
     /// How to start Claude: program, and the variables of its profile.
-    pub claude: &'a dyn Fn() -> Command,
+    pub claude: &'a dyn Fn() -> Result<Command, String>,
     pub model: &'a str,
 }
 
@@ -483,7 +483,7 @@ fn claude(words: &str, s: &Setup<'_>) -> Result<Vec<Hit>, String> {
         "Call the WebSearch tool now for the search below. If one search is not enough, make a \
          second one with other words. Then answer only: ok\n\nSearch: {words}"
     );
-    let mut child = (s.claude)()
+    let mut child = (s.claude)()?
         .args(["-p", "--model", s.model])
         .args(["--tools", "WebSearch", "--allowedTools", "WebSearch"])
         .args(["--strict-mcp-config", "--no-session-persistence"])

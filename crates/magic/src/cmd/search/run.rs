@@ -1,5 +1,6 @@
 //! One round of a search: all engines at the same time, then the best pages, all into the cache.
 
+use super::account::Account;
 use super::config::Config;
 use super::engines::{self, Engine, Keys, Setup};
 use super::results::{Hit, Results, Run, Stage};
@@ -11,16 +12,23 @@ use std::time::{Duration, Instant};
 
 const PAGE: Duration = Duration::from_secs(12);
 
+/// What the engines need.
+pub struct With<'a> {
+    pub keys: &'a Keys,
+    pub config: &'a Config,
+    pub account: &'a Result<Account, String>,
+}
+
 /// `say` hears after each step how it stands.
 pub fn search(
     store: &Store,
     slug: &str,
     words: &str,
     who: &[Engine],
-    keys: &Keys,
-    c: &Config,
+    with: &With<'_>,
     say: &(dyn Fn(&Results) + Sync),
 ) -> Result<()> {
+    let (keys, c, account) = (with.keys, with.config, with.account);
     let words = note::line(words);
     let done = store.update(slug, |r| {
         r.stage = Stage::Searching;
@@ -42,7 +50,7 @@ pub fn search(
                 let setup = Setup {
                     keys,
                     results: c.results,
-                    claude: &|| claude::command(c),
+                    claude: &|| Ok(claude::command(account.as_ref().map_err(Clone::clone)?)),
                     model: &c.search_model,
                 };
                 let found = engines::search(*e, words, &setup);

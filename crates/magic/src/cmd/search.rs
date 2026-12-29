@@ -2,6 +2,7 @@
 //! checked quote for each claim, and every search kept as a small file in a private git
 //! repository. Plan: `docs/plans/search-plan.md`.
 
+mod account;
 mod app;
 mod claude;
 pub(super) mod config;
@@ -117,7 +118,7 @@ enum Sub {
         #[arg(short, long, hide = true)]
         quiet: bool,
     },
-    /// The settings, and which engines have a key; --init writes a commented file
+    /// The settings, the Claude account and which engines have a key; --init writes a commented file
     Config {
         #[arg(long)]
         init: bool,
@@ -253,7 +254,7 @@ fn ask(store: &Store, a: &Ask) -> Result<()> {
                 let fresh = e.note.answer.is_empty();
                 (e, fresh)
             }
-            None => (store.create(&question, &a.tag)?, true),
+            None => (create(store, &question, &a.tag, &c)?, true),
         };
         return window::open(&e.slug, fresh);
     }
@@ -266,7 +267,7 @@ fn ask(store: &Store, a: &Ask) -> Result<()> {
         Some(e) => e,
         None => {
             made = true;
-            store.create(&question, &a.tag)?
+            create(store, &question, &a.tag, &c)?
         }
     };
     let who = if a.engines.is_empty() {
@@ -275,9 +276,19 @@ fn ask(store: &Store, a: &Ask) -> Result<()> {
         a.engines.clone()
     };
     let told = Told::default();
-    run::search(store, &e.slug, &question, &who, &keys(&c), &c, &|r| {
-        told.say(r);
-    })?;
+    let account = account::of(store, &e, &c);
+    run::search(
+        store,
+        &e.slug,
+        &question,
+        &who,
+        &run::With {
+            keys: &keys(&c),
+            config: &c,
+            account: &account,
+        },
+        &|r| told.say(r),
+    )?;
     let r = store.results(&e.slug);
     if r.found.is_empty() {
         if made {
@@ -291,7 +302,8 @@ fn ask(store: &Store, a: &Ask) -> Result<()> {
         return Ok(());
     }
     eprintln!("Claude reads the pages …");
-    let said = claude::answer_alone(store, &e, &c)
+    let said = account
+        .and_then(|a| claude::answer_alone(store, &e, &c, &a))
         .map_err(|why| anyhow::anyhow!("Claude: {why}\n  the pages: magic search show {}", e.slug));
     let e = store.find(&e.slug)?;
     if e.note.answer.is_empty() {
@@ -301,6 +313,14 @@ fn ask(store: &Store, a: &Ask) -> Result<()> {
     print_answer(store, &e)?;
     sync_later();
     Ok(())
+}
+
+/// With the account of the moment: the profile may change while the windows open.
+fn create(store: &Store, question: &str, tags: &[String], c: &Config) -> Result<Entry> {
+    let e = store.create(question, tags)?;
+    // What is wrong with the account is said where Claude is needed.
+    _ = account::of(store, &e, c);
+    store.find(&e.slug)
 }
 
 /// Says each new state once.
@@ -357,7 +377,7 @@ fn list(store: &Store, words: &str, json: bool) -> Result<()> {
             .map(|e| {
                 serde_json::json!({
                     "name": e.slug, "question": e.note.question, "date": e.note.date,
-                    "status": e.note.status, "tags": e.note.tags, "answer": e.note.answer,
+                    "status": e.note.status, "account": e.note.account, "tags": e.note.tags, "answer": e.note.answer,
                     "sources": e.note.sources.len(), "file": store.path(e),
                 })
             })
@@ -405,7 +425,18 @@ fn more(store: &Store, name: &str, words: &[String]) -> Result<()> {
     let who = engines::choose(&c.engines, c.extra, &words);
     // The cache may be gone.
     store.update(&e.slug, |r| r.question.clone_from(&e.note.question))?;
-    run::search(store, &e.slug, &words, &who, &keys(&c), &c, &|_| {})?;
+    run::search(
+        store,
+        &e.slug,
+        &words,
+        &who,
+        &run::With {
+            keys: &keys(&c),
+            config: &c,
+            account: &account::of(store, &e, &c),
+        },
+        &|_| {},
+    )?;
     let mut r = store.results(&e.slug);
     println!("{}\n", r.runs_line());
     r.found.retain(|f| !before.contains(&f.id));
@@ -477,6 +508,15 @@ fn show_config(init: bool) -> Result<()> {
         "results {}, pages {}, keep_days {}",
         c.results, c.pages, c.keep_days
     );
+    match account::now(&c) {
+        Ok(a) => {
+            println!("Claude account for a new search: {}, by {}", a.text(), a.by);
+            if let Some(who) = a.signed_in() {
+                println!("  {who}");
+            }
+        }
+        Err(why) => println!("Claude account: {why}"),
+    }
     for e in engines::ALL {
         let on = if c.engines.contains(&e) { "on " } else { "   " };
         let how = match e.key() {
@@ -493,6 +533,8 @@ fn show_config(init: bool) -> Result<()> {
 /// For `magic doctor`; `None` if nobody uses it yet.
 pub struct Facts {
     pub claude: bool,
+    /// The account of a new search, or what is wrong with it.
+    pub account: Result<String, String>,
     pub pdf: bool,
     pub origin: Option<String>,
     pub searches: usize,
@@ -503,6 +545,7 @@ pub(super) fn facts() -> Option<Facts> {
     let searches = store.list().len();
     (searches > 0).then(|| Facts {
         claude: super::common::have("claude"),
+        account: account::now(&config().1).map(|a| a.text()),
         pdf: super::common::have("pdftotext"),
         origin: store.origin(),
         searches,
@@ -528,16 +571,28 @@ fn show(store: &Store, e: &Entry, window: bool, search: bool) -> Result<()> {
     let c = config().1;
     // It may ask for the passphrase, so before the window is drawn.
     let keys = keys(&c);
+    let account = account::of(store, e, &c);
     let slug = e.slug.as_str();
     window::title(&e.note.question);
     let mut tty = crate::tui::Tty::open()?;
     let done = std::thread::scope(|scope| {
         let mut app = App::default();
         let look = |words: String| {
-            let (c, keys) = (&c, &keys);
+            let (c, keys, account) = (&c, &keys, &account);
             scope.spawn(move || {
                 let who = engines::choose(&c.engines, c.extra, &words);
-                run::search(store, slug, &words, &who, keys, c, &|_| {})
+                run::search(
+                    store,
+                    slug,
+                    &words,
+                    &who,
+                    &run::With {
+                        keys,
+                        config: c,
+                        account,
+                    },
+                    &|_| {},
+                )
             })
         };
         let mut searching = search.then(|| look(e.note.question.clone()));

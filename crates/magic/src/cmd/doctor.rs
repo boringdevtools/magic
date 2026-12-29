@@ -477,6 +477,15 @@ pub fn search_lines(f: &super::search::Facts, pm: Pm) -> Vec<(Status, String, St
             "install Claude Code: https://claude.com/claude-code".into(),
         ),
         row(
+            f.account.is_ok(),
+            format!(
+                "Claude account of a new search: {}",
+                f.account.as_deref().unwrap_or_default()
+            ),
+            f.account.as_ref().err().map_or("", |e| e),
+            "a [[profile]] in ~/.config/magic/claude.toml".into(),
+        ),
+        row(
             f.pdf,
             "pdftotext (reads PDFs)".into(),
             "pdftotext not found: PDFs are not read",
@@ -1911,16 +1920,21 @@ mod tests {
         use super::super::search::Facts;
         let f = |ok: bool| Facts {
             claude: ok,
+            account: if ok {
+                Ok("work".into())
+            } else {
+                Err("none".into())
+            },
             pdf: ok,
             origin: ok.then(|| "git@x:a/b".into()),
             searches: 3,
         };
         let good = search_lines(&f(true), Pm::Dnf);
         assert!(good.iter().all(|r| r.0 == Status::Ok));
-        assert!(good[2].1.contains("3 searches"));
+        assert!(good[3].1.contains("3 searches"));
         let bad = search_lines(&f(false), Pm::Dnf);
         assert!(bad.iter().all(|r| r.0 == Status::Warn && !r.2.is_empty()));
-        assert!(bad[1].2.contains("dnf install poppler-utils"));
+        assert!(bad[2].2.contains("dnf install poppler-utils"));
     }
 
     #[test]

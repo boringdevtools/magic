@@ -1,32 +1,17 @@
 //! Claude Code writes the answer: it reads the page texts as files and changes one file.
 
+use super::account::Account;
 use super::config::Config;
 use super::store::{Entry, Store};
-use palette_core::claude_conf;
 use std::path::Path;
 use std::process::Command;
 
-/// `claude`, in the profile of the config.
-pub fn command(c: &Config) -> Command {
+/// `claude`, signed in as that account.
+pub fn command(a: &Account) -> Command {
     let mut cmd = Command::new("claude");
     // An agent that searches with magic is a Claude Code of its own.
     cmd.env_remove("CLAUDECODE");
-    if !c.profile.is_empty() {
-        let home = palette_core::fx::home();
-        let config =
-            std::env::var_os("XDG_CONFIG_HOME").map_or_else(|| home.join(".config"), Into::into);
-        let file = claude_conf::toml_path(&config);
-        let all = claude_conf::load_toml(&file);
-        let known = all
-            .and_then(Result::ok)
-            .and_then(|t| Some(t.profile(&c.profile)?.config_dir.clone()));
-        match known {
-            Some(dir) => {
-                cmd.env("CLAUDE_CONFIG_DIR", claude_conf::expand_home(&dir, &home));
-            }
-            None => eprintln!("search.toml: no profile {:?} in claude.toml", c.profile),
-        }
-    }
+    a.apply(&mut cmd);
     cmd
 }
 
@@ -89,8 +74,8 @@ fn allowed(store: &Store, e: &Entry) -> Vec<String> {
 }
 
 /// `claude` for this search, without the message.
-pub fn answer(store: &Store, e: &Entry, c: &Config) -> Command {
-    let mut cmd = command(c);
+pub fn answer(store: &Store, e: &Entry, c: &Config, a: &Account) -> Command {
+    let mut cmd = command(a);
     cmd.current_dir(&store.dir)
         .arg("--add-dir")
         .arg(store.cache_of(&e.slug))
@@ -105,8 +90,8 @@ pub fn answer(store: &Store, e: &Entry, c: &Config) -> Command {
 }
 
 /// Without a window: Claude works, then ends. Its last words, or what went wrong.
-pub fn answer_alone(store: &Store, e: &Entry, c: &Config) -> Result<String, String> {
-    let out = answer(store, e, c)
+pub fn answer_alone(store: &Store, e: &Entry, c: &Config, a: &Account) -> Result<String, String> {
+    let out = answer(store, e, c, a)
         .args(["--permission-mode", "dontAsk", "--strict-mcp-config"])
         .args(["--no-session-persistence", "--output-format", "json"])
         .args(["-p", "--", &task(e)])
