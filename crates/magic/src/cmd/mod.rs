@@ -18,6 +18,7 @@ pub mod palette;
 pub mod power;
 pub mod repo;
 pub mod run;
+pub mod search;
 pub mod settings;
 pub mod share;
 pub mod shot;

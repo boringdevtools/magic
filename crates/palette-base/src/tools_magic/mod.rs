@@ -1,10 +1,11 @@
-//! Modes that front the `magic` binary (eee repos, ee env files, pp power profiles). The crate must not depend on
+//! Modes that front the `magic` binary (eee repos, ee env files, pp power profiles, web search). The crate must not depend on
 //! `magic`; these run it as a child process and read its output. Shared here: finding the binary
 //! and a run helper with a timeout that keeps stdout/stderr in memory only.
 
 pub mod env;
 pub mod power;
 pub mod repos;
+pub mod search;
 pub mod transcribe;
 
 use std::io::Read;

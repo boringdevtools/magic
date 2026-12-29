@@ -132,6 +132,16 @@ impl Tty {
         Ok((s.width, s.height))
     }
 
+    /// Draws a window that is no [`Screen`].
+    pub fn paint(
+        &mut self,
+        draw: impl FnOnce(&mut ratatui::Frame<'_>, &Palette),
+    ) -> io::Result<()> {
+        let pal = self.pal;
+        self.term.draw(|f| draw(f, &pal))?;
+        Ok(())
+    }
+
     pub fn draw(&mut self, screen: &Screen) -> io::Result<()> {
         let muted = self.pal.muted;
         self.term.draw(|f| {

@@ -460,6 +460,45 @@ pub fn media_lines(
     v
 }
 
+/// Rows (status, message, fix) for `magic search`.
+pub fn search_lines(f: &super::search::Facts, pm: Pm) -> Vec<(Status, String, String)> {
+    let row = |ok: bool, good: String, bad: &str, fix: String| {
+        if ok {
+            (Status::Ok, good, String::new())
+        } else {
+            (Status::Warn, bad.to_owned(), fix)
+        }
+    };
+    vec![
+        row(
+            f.claude,
+            "claude (writes the answers)".into(),
+            "claude not found: pages, but no answers",
+            "install Claude Code: https://claude.com/claude-code".into(),
+        ),
+        row(
+            f.pdf,
+            "pdftotext (reads PDFs)".into(),
+            "pdftotext not found: PDFs are not read",
+            pkg_fix(
+                pm,
+                ["poppler-utils", "poppler-utils", "poppler", "poppler"],
+                "pdftotext",
+            ),
+        ),
+        row(
+            f.origin.is_some(),
+            format!(
+                "{} searches, kept in {}",
+                f.searches,
+                f.origin.as_deref().unwrap_or_default()
+            ),
+            "the searches are only on this computer",
+            "magic search init".into(),
+        ),
+    ]
+}
+
 /// Rows (status, message, fix) for the `tx` (transcribe) checks.
 pub fn transcribe_lines(
     f: &super::transcribe::Facts,
@@ -1420,6 +1459,19 @@ pub fn run(args: Vec<String>) -> anyhow::Result<()> {
         }
     }
 
+    if let Some(f) = super::search::facts() {
+        o.head("search");
+        for (st, msg, fix) in search_lines(&f, pm) {
+            match st {
+                Status::Ok => o.ok(&msg),
+                Status::Warn => {
+                    o.optional_missing += 1;
+                    o.warn(&msg, &fix);
+                }
+            }
+        }
+    }
+
     if let Some(f) = super::voice::facts() {
         o.head("vo (voice)");
         let have = |b: &str| which(b).is_some();
@@ -1852,6 +1904,23 @@ mod tests {
         assert!(l[0].1.contains("/w/whisper-cli"));
         assert!(l[2].2.contains("sudo dnf install pulseaudio-utils"));
         assert!(l[3].2.contains("wl-clipboard"));
+    }
+
+    #[test]
+    fn search_rows() {
+        use super::super::search::Facts;
+        let f = |ok: bool| Facts {
+            claude: ok,
+            pdf: ok,
+            origin: ok.then(|| "git@x:a/b".into()),
+            searches: 3,
+        };
+        let good = search_lines(&f(true), Pm::Dnf);
+        assert!(good.iter().all(|r| r.0 == Status::Ok));
+        assert!(good[2].1.contains("3 searches"));
+        let bad = search_lines(&f(false), Pm::Dnf);
+        assert!(bad.iter().all(|r| r.0 == Status::Warn && !r.2.is_empty()));
+        assert!(bad[1].2.contains("dnf install poppler-utils"));
     }
 
     #[test]

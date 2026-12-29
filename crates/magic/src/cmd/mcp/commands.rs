@@ -237,6 +237,45 @@ const ALLOWED: &[Allowed] = &[
     one("magic sync status", "", 0, "one-way folder syncs"),
     one("magic drive status", "[NAME]", 0, "two-way folder syncs"),
     one("magic backup list", "", 0, "the backups there are"),
+    Allowed {
+        always: &["--json"],
+        ..one(
+            "magic search list",
+            "[WORDS]",
+            0,
+            "what the user searched the web for before, with the answers",
+        )
+    },
+    Allowed {
+        always: &["--text"],
+        ..one(
+            "magic search show",
+            "NAME",
+            1,
+            "one search with its answer and sources",
+        )
+    },
+    Allowed {
+        always: &["--no-answer"],
+        ..one(
+            "magic search ask",
+            "QUESTION",
+            1,
+            "several search engines at once: the pages, with their texts in files",
+        )
+    },
+    one(
+        "magic search more",
+        "NAME WORDS|ADDRESS",
+        2,
+        "search again for it, or read one page",
+    ),
+    one(
+        "magic search check",
+        "NAME",
+        1,
+        "whether the quotes of an answer are on their pages",
+    ),
     one("magic transcribe status", "", 0, "whether dictation runs"),
     one(
         "magic doctor",

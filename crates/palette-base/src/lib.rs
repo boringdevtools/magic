@@ -55,6 +55,7 @@ pub const PREFIXES: &[(&str, &str)] = &[
     ("transcribe", "dt"),
     ("cospace", "cs"),
     ("translate_offline", "dl"),
+    ("web_search", "sr"),
 ];
 
 /// Add every base mode (help order), skipping the ids in `[base] disable`. Lanes append their
@@ -334,6 +335,20 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         },
         tools_magic::transcribe::new,
     );
+    // Web search with old answers via `magic search` (`sr`).
+    add(
+        ModeMeta {
+            recents: false,
+            preview: true,
+            ..meta(
+                "web_search",
+                "sr",
+                "Search the web",
+                "A question for the search engines and Claude, or words of an old one",
+            )
+        },
+        tools_magic::search::new,
+    );
 }
 
 /// `palette.toml: quicklink ...` lines for the invalid `[[quicklink]]` urls.
@@ -402,11 +417,12 @@ mod tests {
             "shot",
             "power",
             "transcribe",
+            "web_search",
             "runner",
         ];
         if cfg!(target_os = "linux") {
             want.insert(8, "wifi");
-            want.insert(want.len() - 9, "network");
+            want.insert(want.len() - 10, "network");
         }
         assert_eq!(ids, want);
         let paths = Paths::from(&Env::default());

@@ -22,6 +22,7 @@ mod op;
 mod palette;
 mod palette_market;
 mod rotate;
+mod search;
 mod settings;
 mod slack;
 mod source;

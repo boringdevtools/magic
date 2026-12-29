@@ -8,18 +8,19 @@ use serde_json::{Map, Value as Json, json};
 
 use super::edit::{self, Change, Step};
 use crate::cmd::{
-    app, backup, config, drive, drop, palette, shot, slack, sync, teach, transcribe, voice,
+    app, backup, config, drive, drop, palette, search, shot, slack, sync, teach, transcribe, voice,
 };
 
 const GROUPS: &str = include_str!("magic.toml");
 pub const COSPACE: &str = "cospace";
 
 /// The files of magic, and what to do after a change that does not count by itself.
-const FILES: [(&str, &str); 14] = [
+const FILES: [(&str, &str); 15] = [
     ("palette", ""),
     ("claude", ""),
     ("github", ""),
     ("apps", "`magic app sync` puts new apps into Chrome."),
+    ("search", ""),
     ("shot", ""),
     ("transcribe", ""),
     ("voice", ""),
@@ -682,6 +683,7 @@ fn magic_problems(id: &str, text: &str, home: &Path) -> Vec<String> {
         },
         "github" => said(palette_core::github::Config::parse(text).map(|_| ())),
         "apps" => one(app::config::parse(text).map(|_| ())),
+        "search" => lines(search::config::parse(text).1),
         "shot" => lines(shot::config::parse(text).1),
         "transcribe" => lines(transcribe::config::parse(text).1),
         "voice" => lines(voice::config::parse(text).1),
@@ -1127,6 +1129,7 @@ mod tests {
         }
         // Their templates name every key, some in a comment.
         for (doc, template) in [
+            ("search", search::config::TEMPLATE),
             ("shot", shot::config::TEMPLATE),
             ("transcribe", transcribe::config::TEMPLATE),
             ("voice", voice::config::TEMPLATE),
@@ -1201,6 +1204,10 @@ mod tests {
             );
         }
         assert_eq!(
+            search::config::parse(&file("search")).0,
+            search::config::Config::default()
+        );
+        assert_eq!(
             shot::config::parse(&file("shot")).0,
             shot::config::Config::default()
         );
@@ -1268,6 +1275,7 @@ mod tests {
     fn what_a_tool_would_not_take() {
         let bad = |id: &str, text: &str| magic_problems(id, text, Path::new("/h"));
         for (id, text, part) in [
+            ("search", "results = 99", "results"),
             ("shot", "width = 99", "width"),
             ("voice", "lufs = -99", "lufs"),
             ("palette", "theme = \"nope\"", "no theme"),
