@@ -1,4 +1,5 @@
-//! The workspace of a search: the window with answer and pages, and Claude beside it. One search
+//! The workspace of a search: the page with answer and sources (`serve.rs`; a terminal window where there is no
+//! browser), and Claude beside it. One search
 //! at a time; opening another one replaces both windows, and Claude goes on where it was.
 
 use super::config::Config;
@@ -6,6 +7,7 @@ use super::results::Stage;
 use super::store::{Entry, Store};
 use super::{account, claude};
 use crate::cmd::common::{have, which};
+use crate::cmd::page;
 use anyhow::{Context, Result, bail};
 use palette_core::fx::{self, term};
 use std::io::Write;
@@ -32,7 +34,13 @@ pub fn current() -> Option<String> {
 /// Held by a window for as long as it is there. `None` = there is one already.
 fn hold(name: &str) -> Result<Option<std::fs::File>> {
     std::fs::create_dir_all(dir())?;
-    let f = std::fs::File::create(dir().join(name))?;
+    // What the holder has written stays.
+    let mut how = std::fs::OpenOptions::new();
+    let f = how
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir().join(name))?;
     Ok(f.try_lock().is_ok().then_some(f))
 }
 
@@ -40,7 +48,7 @@ fn there(name: &str) -> bool {
     matches!(hold(name), Ok(None))
 }
 
-fn until(limit: Duration, done: impl Fn() -> bool) -> bool {
+fn until(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
     let end = Instant::now() + limit;
     while !done() {
         if Instant::now() > end {
@@ -53,6 +61,31 @@ fn until(limit: Duration, done: impl Fn() -> bool) -> bool {
 
 const PAGES: &str = "pages.lock";
 const CLAUDE: &str = "claude.lock";
+const ORDER: &str = "open.json";
+/// Held by the server while somebody has the page open.
+const WATCHED: &str = "watched.lock";
+/// In the title of the page.
+const TITLE: &str = " · magic search";
+
+pub fn hold_watched() -> Option<std::fs::File> {
+    hold(WATCHED).ok().flatten()
+}
+
+/// Whether Claude is there for this search; the one of the search before may still end.
+pub fn claude_is(slug: &str) -> bool {
+    let of = std::fs::read_to_string(dir().join(CLAUDE)).unwrap_or_default();
+    of == slug && there(CLAUDE)
+}
+
+/// Leaves a message for the Claude of this search, which may have to be started.
+pub fn tell(slug: &str, message: &str) -> Result<()> {
+    if !have("claude") {
+        bail!("Claude Code is not installed");
+    }
+    show(slug)?;
+    std::fs::write(dir().join("message"), message)?;
+    Ok(())
+}
 
 pub fn hold_pages() -> Result<Option<std::fs::File>> {
     // The one before may still close.
@@ -93,35 +126,113 @@ pub fn desktop() -> bool {
         .any(|v| std::env::var_os(v).is_some_and(|v| !v.is_empty()))
 }
 
+/// What the server of the page is to do next.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Order {
+    pub name: String,
+    /// The engines are to be asked first.
+    pub search: bool,
+}
+
+pub fn order() -> Option<Order> {
+    let text = std::fs::read_to_string(dir().join(ORDER)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+pub fn order_taken() {
+    _ = std::fs::remove_file(dir().join(ORDER));
+}
+
+/// What the windows show from now on; nothing = the page with all searches, and no Claude.
+pub fn show(slug: &str) -> Result<()> {
+    if current().as_deref() != Some(slug) {
+        std::fs::create_dir_all(dir())?;
+        crate::cmd::teach::store::write_atomic(&dir().join("current"), slug.as_bytes(), None)?;
+        _ = std::fs::remove_file(dir().join("message"));
+    }
+    Ok(())
+}
+
 /// Opens the search, or goes to it. `search` = the engines are to be asked first.
 pub fn open(slug: &str, search: bool) -> Result<()> {
     if !desktop() {
         bail!("there is no desktop here for the windows\n  see: magic search show {slug}");
     }
-    if magic_sys::cospace::detect()
-        && let Err(e) = magic_sys::cospace::ctl(&["workspace", WORKSPACE])
-    {
+    let cospace = magic_sys::cospace::detect();
+    if cospace && let Err(e) = magic_sys::cospace::ctl(&["workspace", WORKSPACE]) {
         eprintln!("magic search: {e}");
     }
+    let page = page::can_open();
     let same = current().as_deref() == Some(slug);
-    if !same {
-        std::fs::create_dir_all(dir())?;
-        std::fs::write(dir().join("current"), slug)?;
-        _ = std::fs::remove_file(dir().join("message"));
-        until(Duration::from_secs(3), || !there(PAGES) && !there(CLAUDE));
-    }
-    if !there(PAGES) {
-        let mut args = vec!["show", slug, "--window"];
-        if search {
-            args.push("--search");
+    show(slug)?;
+    if page {
+        let order = Order {
+            name: slug.into(),
+            search,
+        };
+        let order = serde_json::to_vec(&order)?;
+        crate::cmd::teach::store::write_atomic(&dir().join(ORDER), &order, None)?;
+        if !there(PAGES) {
+            serve()?;
         }
-        terminal(&args)?;
-        // So that the pages are left and Claude right.
-        until(Duration::from_secs(4), || there(PAGES));
+        // The page is left and Claude right; the browser may take a while to start.
+        until(Duration::from_secs(10), || {
+            !dir().join(ORDER).exists() && there(WATCHED)
+        });
+    } else {
+        if !same {
+            until(Duration::from_secs(3), || !there(PAGES));
+        }
+        if !there(PAGES) && !slug.is_empty() {
+            let mut args = vec!["show", slug, "--window"];
+            if search {
+                args.push("--search");
+            }
+            terminal(&args)?;
+            until(Duration::from_secs(4), || there(PAGES));
+        }
     }
-    if have("claude") && !there(CLAUDE) {
+    until(Duration::from_secs(6), || !there(CLAUDE) || claude_is(slug));
+    if !slug.is_empty() && have("claude") && !there(CLAUDE) {
         terminal(&["claude", slug])?;
+        until(Duration::from_secs(4), || there(CLAUDE));
     }
+    if cospace && page {
+        focus_page();
+    }
+    Ok(())
+}
+
+/// The keyboard belongs to the page, not to the window that came last.
+fn focus_page() {
+    let window = || {
+        let all = magic_sys::cospace::state().ok()?.windows;
+        all.into_iter().find(|w| w.title.contains(TITLE))
+    };
+    // The terminal of Claude takes the focus when it is drawn first.
+    std::thread::sleep(Duration::from_millis(300));
+    if let Some(w) = window() {
+        _ = magic_sys::cospace::ctl(&["focus-window", &w.id.to_string()]);
+    }
+}
+
+/// Starts the server in a process of its own.
+fn serve() -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    let log = std::fs::File::create(dir().join("serve.log"))?;
+    let mut c = std::process::Command::new(magic()?);
+    c.args(["search", "serve"])
+        .current_dir(fx::home())
+        // It serves other searches too; each of them knows its account.
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env("MAGIC_EE_NO_TTY", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(log)
+        .process_group(0);
+    let mut child = c.spawn().context("cannot start the page")?;
+    std::thread::spawn(move || child.wait());
     Ok(())
 }
 
@@ -132,12 +243,7 @@ pub fn replaced(slug: &str) -> bool {
 
 /// Tells Claude something, in its window or in a new one.
 pub fn ask(slug: &str, message: &str) -> Result<()> {
-    if !have("claude") {
-        bail!("Claude Code is not installed");
-    }
-    std::fs::create_dir_all(dir())?;
-    std::fs::write(dir().join("current"), slug)?;
-    std::fs::write(dir().join("message"), message)?;
+    tell(slug, message)?;
     if !there(CLAUDE) {
         terminal(&["claude", slug])?;
     }
@@ -160,11 +266,19 @@ pub fn title(text: &str) {
 
 /// The window of Claude: waits for the pages, then runs it and passes messages on.
 pub fn claude(store: &Store, e: &Entry, c: &Config) -> Result<()> {
-    until(Duration::from_secs(2), || !there(CLAUDE));
-    let Some(_lock) = hold(CLAUDE)? else {
+    // Somebody who only looks holds it for a moment too.
+    let mut lock = None;
+    until(Duration::from_secs(3), || !there(CLAUDE));
+    until(Duration::from_secs(1), || {
+        lock = hold(CLAUDE).ok().flatten();
+        lock.is_some()
+    });
+    let Some(mut lock) = lock else {
         bail!("Claude is there already");
     };
     let slug = e.slug.as_str();
+    lock.set_len(0)?;
+    lock.write_all(slug.as_bytes())?;
     let cache = store.cache_of(slug);
     let who = account::of(store, e, c).map_err(anyhow::Error::msg);
     let who = match who {

@@ -189,7 +189,7 @@ fn arguments<T: DeserializeOwned>(all: &Json) -> Result<T, String> {
 
 impl Tools {
     pub fn from_env() -> Result<Tools> {
-        let cospace = crate::cmd::settings::cospace();
+        let cospace = crate::cmd::page::cospace();
         Ok(Tools::new(Places::from_env(cospace)))
     }
 

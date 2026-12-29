@@ -833,14 +833,14 @@ structured-list Code,Meaning | 0,ok | 1,error (lint failure, bad overlay, instal
 
 ```bash
 magic search "does the BFSG apply to a small online shop?"            # the answer, in the terminal
-magic search --window "which rust crate reads epub files?"            # in windows, with Claude beside it
+magic search --window "which rust crate reads epub files?"            # as a page, with Claude beside it
 magic search list shop                                                # old searches with this word
 magic search open                                                     # the last one again
 magic search init                                                     # keep them in a private repository, `searches`
 ```
 
 ```cv
-structured-list Command,Action | magic search <question>,search; read and answer in the terminal | magic search --window <question>,the same in the windows below | magic search --no-answer <question>,only the pages and where their texts are | magic search list [words] [--json],old searches; newest first | magic search open [name],the windows of a search; Claude goes on where it was | magic search show [name] [--text],one search in this terminal or its plain text | magic search more <name> <words or address>,search again for the same question or read one page | magic search check <name>,look for each quote on its page (exit 4 if one is missing) | magic search rm <name>,delete it | magic search init [repository],keep all searches in a private repository on GitHub | magic search sync,fetch and send now; it also happens by itself | magic search config [--init],settings; the Claude account; and which engines have a key
+structured-list Command,Action | magic search <question>,search; read and answer in the terminal | magic search --window [question],the same as a page with Claude beside it | magic search --no-answer <question>,only the pages and where their texts are | magic search list [words] [--json],old searches; newest first | magic search open [name],the page of a search; Claude goes on where it was | magic search show [name] [--text],one search in this terminal or its plain text | magic search more <name> <words or address>,search again for the same question or read one page | magic search check <name>,look for each quote on its page (exit 4 if one is missing) | magic search rm <name>,delete it | magic search init [repository],keep all searches in a private repository on GitHub | magic search sync,fetch and send now; it also happens by itself | magic search config [--init],settings; the Claude account; and which engines have a key
 ```
 
 The same question again shows the answer you have; `--again` searches anew. `--engines exa,arxiv` asks only these. `--tag law` adds a word to find it by.
@@ -861,15 +861,17 @@ name = "personal"
 config_dir = "~/.claude-personal"
 ```
 
-The search then keeps this account, also when you open it from another profile; the window names it. `profile` in `search.toml` sets one account for all new searches, and `CLAUDE_CONFIG_DIR` in a terminal goes before both. Without any of these it is the usual one, `~/.claude`. `magic search config` shows which account a new search gets and who is signed in there. If an account is named but missing, Claude is not asked at all, rather than with another account.
+The search then keeps this account, also when you open it from another profile; the page names it. `profile` in `search.toml` sets one account for all new searches, and `CLAUDE_CONFIG_DIR` in a terminal goes before both. Without any of these it is the usual one, `~/.claude`. `magic search config` shows which account a new search gets and who is signed in there. If an account is named but missing, Claude is not asked at all, rather than with another account.
 
-**Windows.** Left the answer, its sources and what else was found; right Claude Code, for further questions. On cospace both open in the workspace `search`. In the palette, `>sr` finds old searches, with the answer as a preview, and starts new ones. For a key: `"super+slash" = "spawn magic palette open magic.web_search"`.
+**The page.** `magic search open`, `--window` and the palette show a search as a page in a window of its own: the answer, its sources with their quotes, and what else was found. It changes while the engines and Claude work. Beside it is Claude Code, for further questions. On cospace both open in the workspace `search`. `magic search --window` without a question starts with an empty one. In the palette, `>sr` finds old searches, with the answer as a preview, and starts new ones. For a key: `"super+slash" = "spawn magic palette open magic.web_search"`.
 
 ```cv
-structured-list Key,What it does | Enter,open the page; Chrome goes to the quoted sentence | k,keep a page as a source of your own (★) | x,remove a page | /,search again with other words | a,Claude brings the answer up to date with the new pages | d,dig deeper: Claude runs its deep research with several agents | g,the question on Google; in the browser | 1 to 9,go to this source | Space and PageUp,scroll the answer | q,close
+structured-list Key,What it does | ↑ ↓ or j k,go through the sources and the other pages | 1 to 9,go to this source and read it | Space,read the text of the page here; the quoted sentence is marked | Enter,open the page in the browser; Chrome goes to the quoted sentence | s,keep a page as a source of your own (★) | x,remove a page | /,search again with other words | a,Claude brings the answer up to date with the new pages | c,ask Claude something | d,dig deeper: Claude runs its deep research with several agents | n,new search | h,old searches: type to find one; Enter opens it; Delete twice deletes it | g,the question on Google; in the browser | y,copy the answer with its sources | ?,all keys | q,close the page and its Claude
 ```
 
-`✓` = the sentence is on the page. `?` = it is not, or the page could not be read.
+A green `✓` = the sentence is on the page. `?` = it is not, or the page could not be read. The number behind a sentence of the answer shows its quote under the mouse, and opens the page text with a click.
+
+The page comes from a small server that only answers this computer, and only the window that magic opened. It ends 10 minutes after the page was closed. Without a browser, or with `magic search show` over SSH, the search is shown in the terminal, with most of these keys.
 
 **What is kept.** Only the question, the answer, the sources with their quotes and the words you searched: 2 to 5 KB per search, in `~/.local/share/magic/search`. Texts of pages are only in the cache of this computer, for 30 days. If two computers change the same search, both versions stay.
 

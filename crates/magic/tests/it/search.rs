@@ -356,3 +356,161 @@ fn a_search_keeps_the_account_of_its_profile() {
     assert_eq!((code(&o), used.as_str()), (0, ""));
     assert!(out(&o).contains("no such [[profile]]"), "{}", out(&o));
 }
+
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        _ = self.0.kill();
+        _ = self.0.wait();
+    }
+}
+
+fn post(host: &str, key: &str, path: &str, body: Json) -> (u16, Json) {
+    let body = body.to_string();
+    let mut s = TcpStream::connect(host).unwrap();
+    write!(s, "POST {path} HTTP/1.1\r\nHost: {host}\r\nX-Magic-Key: {key}\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+    let mut all = String::new();
+    s.read_to_string(&mut all).unwrap();
+    let (head, body) = all.split_once("\r\n\r\n").unwrap();
+    let status = head.split(' ').nth(1).unwrap().parse().unwrap();
+    (status, serde_json::from_str(body).unwrap_or_default())
+}
+
+#[test]
+fn the_page_shows_a_search_and_goes_to_others() {
+    let w = World::new();
+    let home = w.tmp.path().join("home");
+    let run = w.tmp.path().join("run");
+    std::fs::create_dir(&run).unwrap();
+    for (name, log) in [
+        ("google-chrome", "chrome"),
+        ("term", "terminals"),
+        ("xdg-open", "opened"),
+    ] {
+        let p = w.tmp.path().join("bin").join(name);
+        std::fs::write(&p, format!("#!/bin/sh\necho \"$*\" >> \"$HOME/{log}\"\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let read = |name: &str| std::fs::read_to_string(home.join(name)).unwrap_or_default();
+    let until = |what: &str, done: &mut dyn FnMut() -> bool| {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !done() {
+            assert!(std::time::Instant::now() < end, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(30));
+        }
+    };
+    let desktop = |args: &[&str]| {
+        let mut c = w.command("home");
+        c.args(args)
+            .env("XDG_RUNTIME_DIR", &run)
+            .env("WAYLAND_DISPLAY", "none")
+            .env("TERMINAL", "term")
+            .env("NO_PROXY", "127.0.0.1");
+        c
+    };
+    assert_eq!(code(&w.run(&["is it so?"])), 0);
+    let _server = Server(desktop(&["serve"]).spawn().unwrap());
+    until("the server", &mut || {
+        run.join("magic/search/pages.lock").exists()
+    });
+
+    let mut open = Server(desktop(&["open", "so"]).spawn().unwrap());
+    until("a window", &mut || read("chrome").contains("#c="));
+    let window = read("chrome");
+    let (host, secret) = window.trim().split_once("/#c=").unwrap();
+    let host = host.rsplit("//").next().unwrap();
+    // Nobody else gets in.
+    assert_eq!(post(host, "x", "/api/list", json!({})).0, 403);
+    let (status, start) = post(host, "", "/api/start", json!({ "code": secret }));
+    assert_eq!(status, 200);
+    assert_eq!(
+        post(host, "", "/api/start", json!({ "code": secret })).0,
+        403
+    );
+    let key = start["key"].as_str().unwrap();
+    let ask = |path: &str, body: Json| post(host, key, path, body);
+    let good = |path: &str, body: Json| {
+        let (status, v) = ask(path, body);
+        assert_eq!(status, 200, "{path}: {v}");
+        v
+    };
+
+    let news = good("/api/news", json!({}));
+    let s = &news["search"];
+    assert_eq!(s["question"], "is it so?");
+    assert_eq!(s["answer"], "It is so [1].");
+    assert_eq!(s["stage"], "ready");
+    assert_eq!(s["sources"][0]["proven"], true, "{s}");
+    assert_eq!(s["found"].as_array().unwrap().len(), 1, "{s}");
+    // A page that waits for news is a window; then Claude comes beside it.
+    std::thread::scope(|t| {
+        t.spawn(|| ask("/api/news", json!({ "seen": news["version"] })));
+        until("Claude", &mut || {
+            read("terminals").contains("search claude so")
+        });
+        assert_eq!(good("/api/list", json!({ "words": "SO" }))["count"], 1);
+        // What waits hears of this.
+        let url = format!("{}/page/b", w.url);
+        good("/api/keep", json!({ "name": "so", "url": url }));
+    });
+    until("the end of open", &mut || {
+        open.0.try_wait().unwrap().is_some()
+    });
+    let s = &good("/api/news", json!({ "seen": news["version"] }))["search"];
+    assert_eq!(s["sources"][1]["kept"], true, "{s}");
+    assert_eq!(s["found"], json!([]));
+
+    let url = format!("{}/page/a", w.url);
+    let page = good("/api/read", json!({ "name": "so", "url": url }));
+    let marked: Vec<&Json> = page["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|p| p[1] == true)
+        .collect();
+    assert_eq!(marked.len(), 1, "{page}");
+    assert_eq!(marked[0][0], "Yes, it is “so”.");
+    good("/api/open", json!({ "name": "so", "url": url }));
+    until("the source", &mut || {
+        read("opened").contains("/page/a#:~:text=")
+    });
+    // Only what the search has found, and only in the search that the page shows.
+    assert_eq!(
+        ask(
+            "/api/open",
+            json!({ "name": "so", "url": "https://evil.example/" })
+        )
+        .0,
+        409
+    );
+    assert_eq!(
+        ask(
+            "/api/read",
+            json!({ "name": "so", "url": "file:///etc/passwd" })
+        )
+        .0,
+        409
+    );
+    assert_eq!(
+        ask("/api/drop", json!({ "name": "other", "url": url })).0,
+        409
+    );
+    assert_eq!(ask("/api/go", json!({ "name": "../../x" })).0, 400);
+
+    good("/api/new", json!({ "words": "two things" }));
+    let mut last = Json::Null;
+    until("the engines", &mut || {
+        last = good("/api/news", json!({}))["search"].take();
+        let past = last["searches"][0].as_str().unwrap_or_default();
+        last["stage"] == "ready" && past.contains("`two things`") && last["found"][0].is_object()
+    });
+    assert_eq!(last["question"], "two things");
+    good("/api/remove", json!({ "name": "two-things" }));
+    assert_eq!(good("/api/news", json!({}))["search"], Json::Null);
+    assert_eq!(good("/api/list", json!({}))["count"], 1);
+    good("/api/go", json!({ "name": "so" }));
+    assert_eq!(good("/api/news", json!({}))["search"]["name"], "so");
+    good("/api/close", json!({}));
+    assert_eq!(good("/api/news", json!({}))["search"], Json::Null);
+}

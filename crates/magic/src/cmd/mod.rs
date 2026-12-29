@@ -14,6 +14,7 @@ pub mod init;
 pub mod mcp;
 pub mod media;
 pub mod monitors;
+pub mod page;
 pub mod palette;
 pub mod power;
 pub mod repo;

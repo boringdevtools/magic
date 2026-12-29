@@ -9,7 +9,7 @@ use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 use ratatui::widgets::Paragraph;
 
-const KEYS: &str = "enter open · k keep · x drop · / search again · a answer again · d dig deeper · g Google · space scroll · q close";
+const KEYS: &str = "enter open · s keep · x drop · / search again · a answer again · d dig deeper · g Google · space scroll · q close";
 
 fn width(s: &str) -> usize {
     Span::raw(s).width()

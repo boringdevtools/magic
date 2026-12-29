@@ -2,24 +2,71 @@
 
 pub(crate) mod docs;
 pub(crate) mod edit;
-mod server;
 pub(crate) mod session;
 
-use std::os::unix::process::CommandExt;
-use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
 use clap::Parser;
 
-use crate::cmd::common::which;
+use crate::cmd::page::{self, Api, Files, No, Server};
 use docs::Places;
-use server::Server;
+use serde_json::Value as Json;
 use session::Session;
 
 /// The page says every 30 seconds that it is there; a browser may let that wait for a minute.
 const IDLE: Duration = Duration::from_secs(5 * 60);
+
+pub(crate) const PAGE: Files = &[
+    (
+        "/",
+        "text/html; charset=utf-8",
+        include_str!("settings/page/index.html"),
+    ),
+    (
+        "/app.css",
+        "text/css; charset=utf-8",
+        include_str!("settings/page/app.css"),
+    ),
+    (
+        "/app.js",
+        "text/javascript; charset=utf-8",
+        include_str!("settings/page/app.js"),
+    ),
+    (
+        "/icon.svg",
+        "image/svg+xml",
+        include_str!("settings/page/icon.svg"),
+    ),
+];
+
+pub(crate) struct Settings(Mutex<Session>);
+
+impl Settings {
+    pub(crate) fn new(session: Session) -> Settings {
+        Settings(Mutex::new(session))
+    }
+}
+
+impl Api for Settings {
+    fn call(&self, path: &str, body: Json, _: &dyn Fn() -> bool) -> Option<Result<Json, No>> {
+        let mut session = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(match path {
+            "/api/all" => Ok(session.all()),
+            "/api/edit" => match serde_json::from_value(body) {
+                Ok(edit) => session.edit(&edit),
+                Err(e) => Err(No::Bad(e.to_string())),
+            },
+            "/api/undo" => session.undo(body["id"].as_u64().unwrap_or_default()),
+            "/api/open" => session.open(
+                body["doc"].as_str().unwrap_or_default(),
+                body["file"].as_u64().unwrap_or(u64::MAX) as usize,
+            ),
+            _ => return None,
+        })
+    }
+}
 
 #[derive(Parser)]
 #[command(
@@ -45,55 +92,13 @@ struct Cli {
 
 pub fn run(args: Vec<String>) -> Result<()> {
     let cli = Cli::parse_from(std::iter::once("magic settings".to_owned()).chain(args));
-    let places = Places::from_env(cospace());
-    let server = Server::bind(Session::new(places), cli.port)
+    let places = Places::from_env(page::cospace());
+    let server = Server::bind(Settings::new(Session::new(places)), PAGE, cli.port)
         .with_context(|| format!("port {}", cli.port))?;
-    let url = server.url(&cli.words.join(" "));
-    if cli.no_open || !open(&url) {
+    let url = server.door().url(&cli.words.join(" "));
+    if cli.no_open || !page::open(&url) {
         println!("{url}");
     }
     let idle = (!cli.stay).then_some(IDLE);
     server.run(idle).context("the server stopped")
-}
-
-/// `~/.local/bin` too: a shortcut may run without it in PATH.
-pub(crate) fn cospace() -> Option<PathBuf> {
-    let local = || {
-        let file = PathBuf::from(std::env::var_os("HOME")?).join(".local/bin/cospace");
-        file.is_file().then_some(file)
-    };
-    which("cospace").or_else(local)
-}
-
-/// In a window of its own if there is a browser that can do that.
-fn open(url: &str) -> bool {
-    let app = format!("--app={url}");
-    let mut ways: Vec<(PathBuf, Vec<&str>)> = Vec::new();
-    let desktop = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d == "cospace");
-    ways.extend(
-        cospace()
-            .filter(|_| desktop)
-            .map(|p| (p, vec!["browser", &app])),
-    );
-    for name in [
-        "google-chrome",
-        "google-chrome-stable",
-        "chromium",
-        "chromium-browser",
-    ] {
-        ways.extend(which(name).map(|p| (p, vec![app.as_str()])));
-    }
-    for name in ["xdg-open", "open"] {
-        ways.extend(which(name).map(|p| (p, vec![url])));
-    }
-    ways.into_iter().any(|(program, args)| {
-        Command::new(program)
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .is_ok()
-    })
 }

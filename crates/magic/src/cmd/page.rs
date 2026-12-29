@@ -1,8 +1,10 @@
-//! HTTP for one person on this computer. Other sites in the browser and other computers get nothing: the port is bound to
+//! A web page for one person on this computer (`magic settings`, `magic search`), and the HTTP below it. Other sites in the browser and other computers get nothing: the port is bound to
 //! 127.0.0.1, `Host` and `Origin` have to be this address, and the page has a key that no URL carries.
 
 use std::io::{self, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
@@ -10,47 +12,40 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value as Json, json};
 
-use super::docs::No;
-use super::session::Session;
+use super::common::which;
+pub use super::settings::docs::No;
 
 const HEAD_MAX: usize = 16 * 1024;
 const BODY_MAX: usize = 1024 * 1024;
 const CONNECTIONS: usize = 32;
 const WAIT: Duration = Duration::from_secs(10);
 
-const PAGE: [(&str, &str, &str); 4] = [
-    (
-        "/",
-        "text/html; charset=utf-8",
-        include_str!("page/index.html"),
-    ),
-    (
-        "/app.css",
-        "text/css; charset=utf-8",
-        include_str!("page/app.css"),
-    ),
-    (
-        "/app.js",
-        "text/javascript; charset=utf-8",
-        include_str!("page/app.js"),
-    ),
-    ("/icon.svg", "image/svg+xml", include_str!("page/icon.svg")),
-];
+/// Path, kind and content.
+pub type Files = &'static [(&'static str, &'static str, &'static str)];
 
-pub struct Server {
-    listener: TcpListener,
-    port: u16,
-    state: Arc<State>,
+pub trait Api: Send + Sync + 'static {
+    /// `None`: there is no such call. `gone` tells whether the page still waits for the answer.
+    fn call(&self, path: &str, body: Json, gone: &dyn Fn() -> bool) -> Option<Result<Json, No>>;
 }
 
-struct State {
+pub struct Server<A> {
+    listener: TcpListener,
+    state: Arc<State<A>>,
+}
+
+struct State<A> {
+    door: Arc<Door>,
+    files: Files,
+    api: A,
+    open: AtomicUsize,
+}
+
+/// Lets pages in, each with an address that works once.
+pub struct Door {
     port: u16,
     key: String,
-    /// For one page, once: it stands in the address that opens the window.
-    code: Mutex<Option<String>>,
-    session: Mutex<Session>,
+    codes: Mutex<Vec<String>>,
     last: Mutex<Instant>,
-    open: AtomicUsize,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -72,29 +67,16 @@ fn equal(a: &str, b: &str) -> bool {
             == 0
 }
 
-impl Server {
-    /// Port 0 is any free one.
-    pub fn bind(session: Session, port: u16) -> io::Result<Server> {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
-        let port = listener.local_addr()?.port();
-        let state = State {
-            port,
-            key: random(),
-            code: Mutex::new(Some(random())),
-            session: Mutex::new(session),
-            last: Mutex::new(Instant::now()),
-            open: AtomicUsize::new(0),
-        };
-        Ok(Server {
-            listener,
-            port,
-            state: Arc::new(state),
-        })
-    }
-
+impl Door {
     /// The address that opens the page, once; `search` is what to look for.
     pub fn url(&self, search: &str) -> String {
-        let code = lock(&self.state.code).clone().unwrap_or_default();
+        let code = random();
+        let mut codes = lock(&self.codes);
+        // Of windows that never came up.
+        if codes.len() > 7 {
+            codes.remove(0);
+        }
+        codes.push(code.clone());
         let search: String = search
             .bytes()
             .map(|b| {
@@ -112,25 +94,51 @@ impl Server {
         };
         format!("http://127.0.0.1:{}/#c={code}{search}", self.port)
     }
+}
+
+impl<A: Api> Server<A> {
+    /// Port 0 is any free one.
+    pub fn bind(api: A, files: Files, port: u16) -> io::Result<Server<A>> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
+        let door = Door {
+            port: listener.local_addr()?.port(),
+            key: random(),
+            codes: Mutex::default(),
+            last: Mutex::new(Instant::now()),
+        };
+        let state = State {
+            door: Arc::new(door),
+            files,
+            api,
+            open: AtomicUsize::new(0),
+        };
+        Ok(Server {
+            listener,
+            state: Arc::new(state),
+        })
+    }
+
+    pub fn door(&self) -> Arc<Door> {
+        self.state.door.clone()
+    }
 
     /// Answers until no page has asked for anything for `idle`.
     pub fn run(self, idle: Option<Duration>) -> io::Result<()> {
         if let Some(idle) = idle {
-            let state = self.state.clone();
-            let port = self.port;
+            let door = self.door();
             thread::spawn(move || {
                 let mut awake = true;
                 while awake {
                     thread::sleep(idle.min(Duration::from_secs(5)));
-                    if lock(&state.last).elapsed() >= idle {
+                    if lock(&door.last).elapsed() >= idle {
                         // Wakes the loop below.
-                        awake = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).is_ok();
+                        awake = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port)).is_ok();
                     }
                 }
             });
         }
         for stream in self.listener.incoming() {
-            if idle.is_some_and(|idle| lock(&self.state.last).elapsed() >= idle) {
+            if idle.is_some_and(|idle| lock(&self.state.door.last).elapsed() >= idle) {
                 return Ok(());
             }
             let Ok(stream) = stream else {
@@ -180,11 +188,18 @@ fn no(status: &'static str, why: &str) -> Answer {
     answer(status, &json!({ "error": why }))
 }
 
-fn serve(state: &State, mut stream: TcpStream) -> io::Result<()> {
+fn serve<A: Api>(state: &State<A>, mut stream: TcpStream) -> io::Result<()> {
     stream.set_read_timeout(Some(WAIT))?;
     stream.set_write_timeout(Some(WAIT))?;
     let answer = match read(&mut stream)? {
-        Ok(request) => respond(state, &request),
+        Ok(request) => {
+            // The page sends nothing more, so all that can still come is the end.
+            let gone = || {
+                let _ = stream.set_read_timeout(Some(Duration::from_millis(1)));
+                matches!(stream.peek(&mut [0]), Ok(0))
+            };
+            respond(state, &request, &gone)
+        }
         Err(status) => no(status, "bad request"),
     };
     let head = format!(
@@ -271,8 +286,9 @@ fn read(stream: &mut impl Read) -> io::Result<Result<Request, &'static str>> {
     Ok(Ok(request))
 }
 
-fn respond(state: &State, request: &Request) -> Answer {
-    let hosts = ["127.0.0.1", "localhost"].map(|h| format!("{h}:{}", state.port));
+fn respond<A: Api>(state: &State<A>, request: &Request, gone: &dyn Fn() -> bool) -> Answer {
+    let door = &state.door;
+    let hosts = ["127.0.0.1", "localhost"].map(|h| format!("{h}:{}", door.port));
     // A name of another site may point to 127.0.0.1 too.
     if !hosts.contains(&request.host) {
         return no("403 Forbidden", "wrong address");
@@ -285,7 +301,7 @@ fn respond(state: &State, request: &Request) -> Answer {
             .site
             .as_ref()
             .is_some_and(|s| s != "same-origin" && s != "none");
-    if let Some((_, kind, text)) = PAGE.iter().find(|p| p.0 == request.path) {
+    if let Some((_, kind, text)) = state.files.iter().find(|p| p.0 == request.path) {
         // Someone may come here from a link; there is nothing of theirs in the page itself.
         return match request.method.as_str() {
             "GET" => Answer {
@@ -306,35 +322,24 @@ fn respond(state: &State, request: &Request) -> Answer {
         return no("400 Bad Request", "no JSON");
     };
     if request.path == "/api/start" {
-        let mut code = lock(&state.code);
-        let right = code
-            .as_ref()
-            .is_some_and(|c| equal(c, body["code"].as_str().unwrap_or_default()));
-        if !right {
+        let mut codes = lock(&door.codes);
+        let given = body["code"].as_str().unwrap_or_default();
+        let Some(at) = codes.iter().position(|c| equal(c, given)) else {
             return no("403 Forbidden", "this address was used already");
-        }
-        *code = None;
-        *lock(&state.last) = Instant::now();
-        return answer("200 OK", &json!({ "key": state.key }));
+        };
+        codes.remove(at);
+        *lock(&door.last) = Instant::now();
+        return answer("200 OK", &json!({ "key": door.key }));
     }
-    if !equal(&request.key, &state.key) {
+    if !equal(&request.key, &door.key) {
         return no("403 Forbidden", "no key");
     }
-    *lock(&state.last) = Instant::now();
-    let mut session = lock(&state.session);
-    let done = match request.path.as_str() {
-        "/api/alive" => Ok(json!({})),
-        "/api/all" => Ok(session.all()),
-        "/api/edit" => match serde_json::from_value(body) {
-            Ok(edit) => session.edit(&edit),
-            Err(e) => Err(No::Bad(e.to_string())),
-        },
-        "/api/undo" => session.undo(body["id"].as_u64().unwrap_or_default()),
-        "/api/open" => session.open(
-            body["doc"].as_str().unwrap_or_default(),
-            body["file"].as_u64().unwrap_or(u64::MAX) as usize,
-        ),
-        _ => return no("404 Not Found", "nothing here"),
+    *lock(&door.last) = Instant::now();
+    if request.path == "/api/alive" {
+        return answer("200 OK", &json!({}));
+    }
+    let Some(done) = state.api.call(&request.path, body, gone) else {
+        return no("404 Not Found", "nothing here");
     };
     match done {
         Ok(done) => answer("200 OK", &done),
@@ -343,10 +348,64 @@ fn respond(state: &State, request: &Request) -> Answer {
     }
 }
 
+/// `~/.local/bin` too: a shortcut may run without it in PATH.
+pub fn cospace() -> Option<PathBuf> {
+    let local = || {
+        let file = PathBuf::from(std::env::var_os("HOME")?).join(".local/bin/cospace");
+        file.is_file().then_some(file)
+    };
+    which("cospace").or_else(local)
+}
+
+/// Programs that show an address, best first: a window of its own if a browser can do that.
+fn browsers(url: &str) -> Vec<(PathBuf, Vec<String>)> {
+    let app = format!("--app={url}");
+    let mut ways = Vec::new();
+    let desktop = magic_sys::cospace::detect();
+    ways.extend(
+        cospace()
+            .filter(|_| desktop)
+            .map(|p| (p, vec!["browser".into(), app.clone()])),
+    );
+    for name in [
+        "google-chrome",
+        "google-chrome-stable",
+        "chromium",
+        "chromium-browser",
+    ] {
+        ways.extend(which(name).map(|p| (p, vec![app.clone()])));
+    }
+    for name in ["xdg-open", "open"] {
+        ways.extend(which(name).map(|p| (p, vec![url.to_owned()])));
+    }
+    ways
+}
+
+pub fn can_open() -> bool {
+    !browsers("").is_empty()
+}
+
+pub fn open(url: &str) -> bool {
+    use std::os::unix::process::CommandExt;
+    browsers(url).into_iter().any(|(program, args)| {
+        let child = Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .process_group(0)
+            .spawn();
+        // Waited for, or it stays as a zombie of a server that goes on for hours.
+        child.map(|mut c| thread::spawn(move || c.wait())).is_ok()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::cmd::settings::docs::Places;
+    use crate::cmd::settings::session::Session;
+    use crate::cmd::settings::{PAGE, Settings};
 
     fn start(dir: &std::path::Path) -> (u16, String) {
         let places = Places {
@@ -355,8 +414,8 @@ mod tests {
             data: dir.join("data"),
             cospace: None,
         };
-        let server = Server::bind(Session::new(places), 0).unwrap();
-        let (port, url) = (server.port, server.url("a b"));
+        let server = Server::bind(Settings::new(Session::new(places)), PAGE, 0).unwrap();
+        let (port, url) = (server.door().port, server.door().url("a b"));
         thread::spawn(move || server.run(None));
         (port, url)
     }
@@ -492,7 +551,7 @@ mod tests {
             data: dir.path().into(),
             cospace: None,
         };
-        let server = Server::bind(Session::new(places), 0).unwrap();
+        let server = Server::bind(Settings::new(Session::new(places)), PAGE, 0).unwrap();
         server.run(Some(Duration::from_millis(50))).unwrap();
     }
 }

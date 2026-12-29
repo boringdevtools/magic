@@ -6,6 +6,9 @@ use super::note::{self, Note, Report};
 use super::results::{Results, key as same_page};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
+/// What Claude is told when the pages have changed.
+pub const AGAIN: &str = "There are new pages, or the user kept or removed some: read the list again and bring the answer up to date.";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
     /// Index in the sources of the note.
@@ -84,6 +87,15 @@ impl App {
         self.rows().get(self.sel).cloned()
     }
 
+    /// Selects the page with this address.
+    pub fn select(&mut self, url: &str) -> bool {
+        let rows = self.rows();
+        let same = |r: &Row| self.url(r).is_some_and(|u| same_page(&u) == same_page(url));
+        let at = rows.iter().position(same);
+        self.sel = at.unwrap_or(self.sel);
+        at.is_some()
+    }
+
     pub fn key(&mut self, k: KeyEvent) -> Wish {
         self.msg.clear();
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
@@ -127,16 +139,10 @@ impl App {
                 }
             }
             KeyCode::Enter => return self.open(),
-            KeyCode::Char('k') => return self.keep(),
+            KeyCode::Char('s' | 'k') => return self.keep(),
             KeyCode::Char('x') => return self.drop(),
             KeyCode::Char('/') => self.input = Some(String::new()),
-            KeyCode::Char('a') => {
-                return Wish::Ask(
-                    "There are new pages, or the user kept or removed some: read the list again \
-                     and bring the answer up to date."
-                        .into(),
-                );
-            }
+            KeyCode::Char('a') => return Wish::Ask(AGAIN.into()),
             KeyCode::Char('d') => {
                 return Wish::Ask(format!("/deep-research {}", self.note.question));
             }
@@ -151,7 +157,7 @@ impl App {
         Wish::Nothing
     }
 
-    fn open(&mut self) -> Wish {
+    pub fn open(&self) -> Wish {
         match self.selected() {
             Some(Row::Source(i)) => {
                 let s = &self.note.sources[i];
@@ -162,7 +168,7 @@ impl App {
         }
     }
 
-    fn keep(&mut self) -> Wish {
+    pub fn keep(&self) -> Wish {
         match self.selected() {
             Some(Row::Source(i)) => {
                 let s = &self.note.sources[i];
@@ -181,7 +187,7 @@ impl App {
         }
     }
 
-    fn drop(&mut self) -> Wish {
+    pub fn drop(&mut self) -> Wish {
         match self.selected() {
             Some(Row::Source(i)) => {
                 let s = &self.note.sources[i];

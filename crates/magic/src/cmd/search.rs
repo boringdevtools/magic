@@ -12,6 +12,7 @@ mod net;
 mod note;
 mod results;
 mod run;
+mod serve;
 mod store;
 mod view;
 mod window;
@@ -49,7 +50,7 @@ struct Cli {
 struct Ask {
     /// The question
     words: Vec<String>,
-    /// Open the windows: the answer with its pages, and Claude
+    /// Open it as a page, with Claude beside it; without a question an empty one
     #[arg(short, long)]
     window: bool,
     /// Only find and read pages
@@ -76,7 +77,7 @@ enum Sub {
         #[arg(long)]
         json: bool,
     },
-    /// Open the windows of a search: the last one without a name
+    /// Open the page of a search: the last one without a name
     Open { name: Option<String> },
     /// One search: its window in this terminal, or its text
     Show {
@@ -99,6 +100,8 @@ enum Sub {
     Check { name: String },
     #[command(hide = true)]
     Claude { name: String },
+    #[command(hide = true)]
+    Serve,
     /// Delete a search
     Rm {
         name: String,
@@ -183,6 +186,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
             sync_later();
             r
         }
+        Some(Sub::Serve) => serve::run(store),
         Some(Sub::Rm { name, yes }) => {
             let e = store.find(&name)?;
             if !yes && !super::config::ask(&format!("Delete {:?}?", e.note.question)) {
@@ -235,6 +239,9 @@ fn sync_later() {
 
 fn ask(store: &Store, a: &Ask) -> Result<()> {
     let question = note::line(&a.words.join(" "));
+    if question.is_empty() && a.window {
+        return window::open("", false);
+    }
     if question.is_empty() {
         super::common::usage_error(TOOL, "what do you want to know?");
     }
@@ -554,8 +561,22 @@ pub(super) fn facts() -> Option<Facts> {
 
 // --- the window ---
 
+/// What a key in the window or a click on the page asked for.
+fn write(store: &Store, slug: &str, was: &str, text: String) -> Result<()> {
+    // Claude may have written meanwhile: then the user sees that text first.
+    store.edit(slug, |now| if now == was { text } else { now.to_owned() })
+}
+
+fn drop_page(store: &Store, slug: &str, url: &str) -> Result<()> {
+    store.update(slug, |r| {
+        if let Some(f) = r.find_mut(url) {
+            f.dropped = true;
+        }
+    })
+}
+
 /// The files as they were read last.
-#[derive(Default, PartialEq, Clone, Copy)]
+#[derive(Debug, Default, PartialEq, Clone, Copy)]
 struct Seen(Option<SystemTime>, Option<SystemTime>);
 
 fn show(store: &Store, e: &Entry, window: bool, search: bool) -> Result<()> {
@@ -638,19 +659,8 @@ fn show(store: &Store, e: &Entry, window: bool, search: bool) -> Result<()> {
                 Wish::Open(url) => {
                     palette_core::fx::open::open_url(&url).map_err(anyhow::Error::msg)
                 }
-                Wish::Write(text) => store.edit(slug, |now| {
-                    // Claude may have written meanwhile: then the user sees that text first.
-                    if now == app.text {
-                        text
-                    } else {
-                        now.to_owned()
-                    }
-                }),
-                Wish::Drop(url) => store.update(slug, |r| {
-                    if let Some(f) = r.find_mut(&url) {
-                        f.dropped = true;
-                    }
-                }),
+                Wish::Write(text) => write(store, slug, &app.text, text),
+                Wish::Drop(url) => drop_page(store, slug, &url),
                 Wish::Search(_) if searching.is_some() => {
                     app.msg = "one search at a time: this one is not done yet".into();
                     Ok(())

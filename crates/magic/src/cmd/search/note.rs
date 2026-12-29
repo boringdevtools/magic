@@ -390,8 +390,14 @@ pub fn cited(text: &str) -> Vec<u32> {
 
 /// For comparing: small letters, one kind of quotes, dashes and blanks, no Markdown.
 pub fn plain(text: &str) -> String {
+    plain_at(text).0
+}
+
+/// And for each of its bytes, where its letter begins in the text.
+fn plain_at(text: &str) -> (String, Vec<usize>) {
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
+    let mut at = Vec::with_capacity(text.len());
+    for (from, c) in text.char_indices() {
         let c = match c {
             '“' | '”' | '„' | '«' | '»' | '"' => '"',
             '‘' | '’' | '‚' | '`' | '´' | '\'' => '\'',
@@ -404,26 +410,57 @@ pub fn plain(text: &str) -> String {
             continue;
         }
         out.extend(c.to_lowercase());
+        at.resize(out.len(), from);
     }
-    out.trim_end().to_owned()
+    out.truncate(out.trim_end().len());
+    (out, at)
+}
+
+fn parts(quote: &str) -> Vec<String> {
+    let quote = quote.replace("[…]", "…").replace("[...]", "…");
+    let quote = plain(&quote.replace("...", "…"));
+    let quote = quote.trim_matches(['"', ' ']);
+    let parts = quote.split('…').map(str::trim).filter(|p| !p.is_empty());
+    parts.map(str::to_owned).collect()
+}
+
+/// The text in pieces; `true` are those that the quote has.
+pub fn marked(quote: &str, text: &str) -> Vec<(String, bool)> {
+    let (flat, at) = plain_at(text);
+    let mut out = Vec::new();
+    let (mut from, mut done) = (0, 0);
+    for part in parts(quote) {
+        let Some(found) = flat[from..].find(&part) else {
+            break;
+        };
+        let (a, b) = (from + found, from + found + part.len());
+        let start = at[a];
+        let last = at[b - 1];
+        let end = last + text[last..].chars().next().map_or(0, char::len_utf8);
+        if start > done {
+            out.push((text[done..start].to_owned(), false));
+        }
+        out.push((text[start..end].to_owned(), true));
+        (from, done) = (b, end);
+    }
+    if done < text.len() {
+        out.push((text[done..].to_owned(), false));
+    }
+    out
 }
 
 /// Whether every part of the quote (between `…`) is in the text, in this order.
 pub fn quoted(quote: &str, text: &str) -> bool {
-    let quote = quote.replace("[…]", "…").replace("[...]", "…");
-    let quote = plain(&quote.replace("...", "…"));
-    let quote = quote.trim_matches(['"', ' ']);
+    let parts = parts(quote);
     let text = plain(text);
     let mut rest = text.as_str();
-    let mut any = false;
-    for part in quote.split('…').map(str::trim).filter(|p| !p.is_empty()) {
-        let Some(at) = rest.find(part) else {
+    for part in &parts {
+        let Some(at) = rest.find(part.as_str()) else {
             return false;
         };
         rest = &rest[at + part.len()..];
-        any = true;
     }
-    any
+    !parts.is_empty()
 }
 
 /// What is known of a page: its own text, and what a search engine said it holds.
@@ -514,6 +551,25 @@ pub fn check(text: &str, look: &dyn Fn(&str) -> Texts) -> Report {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_quote_is_marked_in_its_page() {
+        let text = "Über uns\nIt is  “very” fast,\nand small. İx";
+        let is = |t: &str, m| (t.to_owned(), m);
+        assert_eq!(
+            marked("it is \"very\" fast … small.", text),
+            [
+                is("Über uns\n", false),
+                is("It is  “very” fast", true),
+                is(",\nand ", false),
+                is("small.", true),
+                is(" İx", false)
+            ]
+        );
+        assert_eq!(marked("not there", text), [is(text, false)]);
+        assert_eq!(marked("fast, and", text)[1], is("fast,\nand", true));
+        assert_eq!(marked("", ""), []);
+    }
 
     #[test]
     fn the_account_is_named_once() {

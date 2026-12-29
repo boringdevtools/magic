@@ -74,7 +74,7 @@ Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, 
 All settings of cospace and magic on one page, with search: `magic settings`. A change keeps the comments in your files, and
 a value that would not work is not saved ([Docs › settings](https://magic.boringdevtools.com/docs/#settings)).
 Search the web: `magic search "your question"` asks several engines at once, Claude answers with a checked quote per source,
-and each search stays as a small file in a private repository. `magic search open` shows it with Claude beside it
+and each search stays as a small file in a private repository. `magic search open` shows it as a page with Claude beside it
 ([Docs › search](https://magic.boringdevtools.com/docs/#search)).
 Your AI agent can do the same and work the desktop too: `magic mcp setup` gives Claude Code the tools
 ([Docs › mcp](https://magic.boringdevtools.com/docs/#mcp)).

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Search · magic search</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/app.css">
+<script src="/text.js" defer></script>
+<script src="/app.js" defer></script>
+</head>
+<body>
+<aside id="side" aria-label="Searches">
+  <h1><img src="/icon.svg" alt="" width="24" height="24">Searches</h1>
+  <input id="filter" type="search" placeholder="Find an old search" autocomplete="off" spellcheck="false" aria-label="Find an old search">
+  <nav id="list"></nav>
+  <p id="listkeys"><kbd>↑</kbd><kbd>↓</kbd><kbd>Enter</kbd>open<kbd>Delete</kbd>remove<kbd>Esc</kbd>back</p>
+</aside>
+<main id="main" tabindex="-1"><div id="search"></div></main>
+<section id="reader" aria-label="Page text" tabindex="-1" hidden></section>
+<footer id="bar">
+  <form id="form" hidden><label id="what" for="words"></label><input id="words" autocomplete="off" spellcheck="false"></form>
+  <div id="keys"></div>
+</footer>
+<div id="card" role="tooltip" hidden></div>
+<div id="help" role="dialog" aria-label="Keys" hidden></div>
+<div id="toast" role="status" hidden></div>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>
