@@ -296,3 +296,63 @@ fn two_computers_share_the_searches() {
     let list = out(&w.command("one").arg("list").output().unwrap());
     assert!(list.contains("first question") && list.contains("second question"));
 }
+
+#[test]
+fn a_search_keeps_the_account_of_its_profile() {
+    let w = World::new();
+    let put = |name: &str, text: &str| {
+        let p = w.tmp.path().join("bin").join(name);
+        std::fs::write(&p, text).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    };
+    put(
+        "claude",
+        &CLAUDE.replacen(
+            "printf",
+            "echo \"account=${CLAUDE_CONFIG_DIR-usual}\" >> \"$HOME/accounts\"\n[ \"$1\" = auth ] && { echo '{\"loggedIn\":true,\"email\":\"me@example.com\"}'; exit; }\nprintf",
+            1,
+        ),
+    );
+    put(
+        "cospace",
+        "#!/bin/sh\n[ -e \"$HOME/profile\" ] || exit 1\nsed \"s/@/$(cat \"$HOME/profile\")/\" <<'E'\n{\"state\":{\"windows\":[],\"profiles\":[{\"name\":\"@\",\"active\":true}]}}\nE\n",
+    );
+    let home = w.tmp.path().join("home");
+    std::fs::create_dir_all(home.join(".config/magic")).unwrap();
+    let toml = home.join(".config/magic/claude.toml");
+    let two = "[[profile]]\nname = \"work\"\nconfig_dir = \"~/.claude\"\n[[profile]]\nname = \"personal\"\nconfig_dir = \"~/.claude-personal\"\n";
+    std::fs::write(&toml, two).unwrap();
+    let on = |profile: &str, args: &[&str]| {
+        std::fs::write(home.join("profile"), profile).unwrap();
+        _ = std::fs::remove_file(home.join("accounts"));
+        let mut c = w.command("home");
+        let o = c.env("XDG_CURRENT_DESKTOP", "cospace").args(args).output();
+        let used = std::fs::read_to_string(home.join("accounts")).unwrap_or_default();
+        (o.unwrap(), used)
+    };
+    let personal = format!("account={}\n", home.join(".claude-personal").display());
+
+    // The web search and the answer.
+    let (o, used) = on("personal", &["Is it so?"]);
+    assert_eq!(code(&o), 0, "{}", err(&o));
+    assert_eq!(used, personal.repeat(2));
+    let text = std::fs::read_to_string(w.file("home", "so")).unwrap();
+    assert!(text.contains("\naccount: personal\n---\n"), "{text}");
+    // It stays with it in another profile, and a new one does not take it.
+    let (o, used) = on("work", &["more", "so", "other words"]);
+    assert_eq!((code(&o), used.as_str()), (0, personal.as_str()));
+    let (_, used) = on("work", &["Another one?"]);
+    assert_eq!(used, "account=usual\n".repeat(2));
+    let (o, _) = on("personal", &["config"]);
+    assert!(out(&o).contains("personal (") && out(&o).contains("me@example.com"));
+
+    // The account is gone: no other one instead.
+    std::fs::write(
+        &toml,
+        two.split("[[profile]]\nname = \"personal").next().unwrap(),
+    )
+    .unwrap();
+    let (o, used) = on("work", &["more", "so", "third words"]);
+    assert_eq!((code(&o), used.as_str()), (0, ""));
+    assert!(out(&o).contains("no such [[profile]]"), "{}", out(&o));
+}

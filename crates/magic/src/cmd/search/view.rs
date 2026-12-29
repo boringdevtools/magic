@@ -169,12 +169,17 @@ pub fn draw(f: &mut Frame<'_>, app: &mut App, pal: &Palette) {
     let part = |y: u16, h: u16| Rect::new(area.x + 2, area.y + y, area.width - 4, h);
     let question = cut(&app.note.question, wide);
     f.render_widget(Paragraph::new(Span::styled(question, pal.bold)), part(0, 1));
-    let runs = cut(&app.results.runs_line(), wide);
-    let state = if runs.is_empty() {
+    let runs = app.results.runs_line();
+    let mut state = if runs.is_empty() {
         format!("{} · {}", app.note.date, app.note.status)
     } else {
         runs
     };
+    // First, so that no long line of engines cuts it off.
+    if !app.note.account.is_empty() {
+        state = format!("Claude: {} · {state}", app.note.account);
+    }
+    let state = cut(&state, wide);
     f.render_widget(Paragraph::new(Span::styled(state, pal.muted)), part(1, 1));
 
     let body = area.height - 5;

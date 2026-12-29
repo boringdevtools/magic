@@ -1,10 +1,10 @@
 //! The workspace of a search: the window with answer and pages, and Claude beside it. One search
 //! at a time; opening another one replaces both windows, and Claude goes on where it was.
 
-use super::claude;
 use super::config::Config;
 use super::results::Stage;
 use super::store::{Entry, Store};
+use super::{account, claude};
 use crate::cmd::common::{have, which};
 use anyhow::{Context, Result, bail};
 use palette_core::fx::{self, term};
@@ -166,7 +166,21 @@ pub fn claude(store: &Store, e: &Entry, c: &Config) -> Result<()> {
     };
     let slug = e.slug.as_str();
     let cache = store.cache_of(slug);
-    title(&format!("Claude: {}", e.note.question));
+    let who = account::of(store, e, c).map_err(anyhow::Error::msg);
+    let who = match who {
+        Ok(w) => w,
+        Err(why) => {
+            println!("{why}\n\nEnter closes this window.");
+            _ = std::io::stdin().read_line(&mut String::new());
+            return Ok(());
+        }
+    };
+    let name = if who.name.is_empty() {
+        "Claude".to_owned()
+    } else {
+        format!("Claude ({})", who.name)
+    };
+    title(&format!("{name}: {}", e.note.question));
     if e.note.answer.is_empty() {
         let mut said = String::new();
         let end = Instant::now() + Duration::from_secs(90);
@@ -195,7 +209,7 @@ pub fn claude(store: &Store, e: &Entry, c: &Config) -> Result<()> {
         }
         let e = store.find(slug)?;
         let (id, old) = claude::session(&cache);
-        let mut cmd = claude::answer(store, &e, c);
+        let mut cmd = claude::answer(store, &e, c, &who);
         cmd.args([if old { "--resume" } else { "--session-id" }, &id]);
         // A finished search is only opened again: Claude waits for a question.
         if let Some(m) = message

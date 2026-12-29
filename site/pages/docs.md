@@ -840,7 +840,7 @@ magic search init                                                     # keep the
 ```
 
 ```cv
-structured-list Command,Action | magic search <question>,search; read and answer in the terminal | magic search --window <question>,the same in the windows below | magic search --no-answer <question>,only the pages and where their texts are | magic search list [words] [--json],old searches; newest first | magic search open [name],the windows of a search; Claude goes on where it was | magic search show [name] [--text],one search in this terminal or its plain text | magic search more <name> <words or address>,search again for the same question or read one page | magic search check <name>,look for each quote on its page (exit 4 if one is missing) | magic search rm <name>,delete it | magic search init [repository],keep all searches in a private repository on GitHub | magic search sync,fetch and send now; it also happens by itself | magic search config [--init],settings; and which engines have a key
+structured-list Command,Action | magic search <question>,search; read and answer in the terminal | magic search --window <question>,the same in the windows below | magic search --no-answer <question>,only the pages and where their texts are | magic search list [words] [--json],old searches; newest first | magic search open [name],the windows of a search; Claude goes on where it was | magic search show [name] [--text],one search in this terminal or its plain text | magic search more <name> <words or address>,search again for the same question or read one page | magic search check <name>,look for each quote on its page (exit 4 if one is missing) | magic search rm <name>,delete it | magic search init [repository],keep all searches in a private repository on GitHub | magic search sync,fetch and send now; it also happens by itself | magic search config [--init],settings; the Claude account; and which engines have a key
 ```
 
 The same question again shows the answer you have; `--again` searches anew. `--engines exa,arxiv` asks only these. `--tag law` adds a word to find it by.
@@ -852,6 +852,16 @@ ee new search      # EXA_API_KEY=…  FIRECRAWL_API_KEY=…  TAVILY_API_KEY=…
 ```
 
 An engine that does not answer is named, and the others go on. Your question goes to each engine you use, so leave out what nobody should read. Claude Code uses your own plan.
+
+**Claude account.** A new search uses the account named like the cospace profile in use, if `~/.config/magic/claude.toml` has one with that name:
+
+```toml
+[[profile]]
+name = "personal"
+config_dir = "~/.claude-personal"
+```
+
+The search then keeps this account, also when you open it from another profile; the window names it. `profile` in `search.toml` sets one account for all new searches, and `CLAUDE_CONFIG_DIR` in a terminal goes before both. Without any of these it is the usual one, `~/.claude`. `magic search config` shows which account a new search gets and who is signed in there. If an account is named but missing, Claude is not asked at all, rather than with another account.
 
 **Windows.** Left the answer, its sources and what else was found; right Claude Code, for further questions. On cospace both open in the workspace `search`. In the palette, `>sr` finds old searches, with the answer as a preview, and starts new ones. For a key: `"super+slash" = "spawn magic palette open magic.web_search"`.
 

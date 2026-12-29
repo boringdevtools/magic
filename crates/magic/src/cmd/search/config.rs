@@ -13,7 +13,7 @@ pub struct Config {
     pub results: u32,
     /// Pages to read per search.
     pub pages: u32,
-    /// Name in `claude.toml`; empty = the usual one.
+    /// Name in `claude.toml`; empty = like the cospace profile in use, else the usual one.
     pub profile: String,
     /// Claude's model for the answer; empty = the one Claude Code uses.
     pub model: String,
@@ -141,7 +141,8 @@ extra = true
 results = 10
 pages = 12
 
-# Claude for the answer: a profile of claude.toml and a model; empty = what Claude Code uses
+# Claude for the answer: a profile of claude.toml (empty = the one named like the cospace profile in use, else the
+# usual one) and a model (empty = what Claude Code uses)
 profile = ""
 model = ""
 # Only passes on what Claude's own web search finds
