@@ -85,6 +85,7 @@ fn ran(e: &mut Engine) -> bool {
 #[test]
 fn confirm_covers_system_rows() {
     let env = system::Env {
+        cospace: false,
         have: &|_| true,
         hypr: false,
         sway: true,
