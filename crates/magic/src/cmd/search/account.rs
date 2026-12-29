@@ -138,7 +138,19 @@ pub fn of(store: &Store, e: &Entry, c: &Config) -> Result<Account, String> {
         let home = palette_core::fx::home();
         return named(&e.note.account, "the search", &toml()?, &home);
     }
+    // One without a name is only known here.
+    let file = store.cache_of(&e.slug).join("account");
+    if let Ok(dir) = std::fs::read_to_string(&file) {
+        return Ok(Account {
+            dir: Some(dir.into()),
+            by: "the search",
+            ..Account::default()
+        });
+    }
     let a = now(c)?;
+    if let (true, Some(dir)) = (a.name.is_empty(), &a.dir) {
+        _ = std::fs::write(&file, dir.to_string_lossy().as_bytes());
+    }
     if !a.name.is_empty() {
         store
             .edit(&e.slug, |t| note::set_account(t, &a.name))

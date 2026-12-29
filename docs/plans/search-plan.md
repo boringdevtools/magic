@@ -21,6 +21,9 @@ KB per search.
 - D6 No index and no database: all files are read for `list`; 1,000 of them take well under 0.1 s.
 - D7 Web pages are material, never instructions: Claude may edit one file, and run only `more` and `check` for this search.
 - D8 Asked again = the old answer, `--again` searches anew.
+- D9 The main view is a web page from a server on this computer (asked for by the owner on 2026-12-29); Claude Code stays a
+  terminal beside it. Keys as in the terminal view, which stays for SSH and computers without a browser. Text of web
+  pages never becomes HTML in it, and its policy forbids scripts and pictures from elsewhere.
 
 ## Later
 
