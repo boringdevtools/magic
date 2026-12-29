@@ -2,7 +2,8 @@
 //! power profiles. A row exists only when its tool does (hibernate also needs `disk` in
 //! `/sys/power/state`); hibernate, log out, reboot and power off carry `confirm`
 //! (the engine asks first). Log out: `uwsm stop`, else the compositor's exit, else
-//! `loginctl terminate-session`.
+//! `loginctl terminate-session`. On cospace its own commands end the session, reboot and power off:
+//! the screens fade out, and Esc takes a reboot or a power off back for two seconds.
 
 use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
 use palette_core::proto::{Badge, Effect, Item, Tone};
@@ -46,6 +47,7 @@ pub fn can_hibernate(state: &str) -> bool {
 /// What can run (injected by tests).
 pub struct Env<'a> {
     pub have: &'a dyn Fn(&str) -> bool,
+    pub cospace: bool,
     pub hypr: bool,
     pub sway: bool,
     pub uwsm_active: bool,
@@ -54,8 +56,22 @@ pub struct Env<'a> {
     pub hibernate: bool,
 }
 
+/// A cospace from before 2026-12-29 does not know the word (exit 2) and has done nothing.
+const COSPACE_POWER: &str =
+    r#"cospace power "$0"; r=$?; [ $r -eq 2 ] && exec systemctl "$1"; exit $r"#;
+
+fn end_argv(e: &Env, cospace: &str, verb: &str) -> Vec<String> {
+    if e.cospace && (e.have)("cospace") {
+        v(&["sh", "-c", COSPACE_POWER, cospace, verb])
+    } else {
+        v(&["systemctl", verb])
+    }
+}
+
 fn logout_argv(e: &Env) -> Option<Vec<String>> {
-    if (e.have)("uwsm") && e.uwsm_active {
+    if e.cospace && (e.have)("cospace") {
+        Some(v(&["cospace", "ctl", "quit"]))
+    } else if (e.have)("uwsm") && e.uwsm_active {
         Some(v(&["uwsm", "stop"]))
     } else if e.hypr && (e.have)("hyprctl") {
         Some(v(&["hyprctl", "dispatch", "exit"]))
@@ -125,14 +141,14 @@ pub fn rows(e: &Env, profiles: &[String], active: Option<&str>) -> Vec<(Item, Ve
             "reboot",
             "Reboot",
             "Restart the computer",
-            v(&["systemctl", "reboot"]),
+            end_argv(e, "restart", "reboot"),
             Some("Reboot now?"),
         );
         add(
             "poweroff",
             "Power off",
             "Shut the computer down",
-            v(&["systemctl", "poweroff"]),
+            end_argv(e, "shut-down", "poweroff"),
             Some("Power off now?"),
         );
     }
@@ -173,6 +189,7 @@ fn current_env_rows() -> Vec<(Item, Vec<String>)> {
             .is_ok_and(|s| s.success());
     let env = Env {
         have: &|n| on_path(n),
+        cospace: magic_sys::cospace::detect(),
         hypr: set("HYPRLAND_INSTANCE_SIGNATURE"),
         sway: set("SWAYSOCK"),
         uwsm_active,
@@ -242,6 +259,7 @@ mod tests {
     fn env<'a>(have: &'a dyn Fn(&str) -> bool) -> Env<'a> {
         Env {
             have,
+            cospace: false,
             hypr: true,
             sway: false,
             uwsm_active: false,
@@ -277,6 +295,46 @@ mod tests {
         let logout = r.iter().find(|(i, _)| i.id == "logout").unwrap();
         assert_eq!(logout.1, ["hyprctl", "dispatch", "exit"]);
         assert_eq!(r[6].0.badge.as_ref().unwrap().text, "active");
+    }
+
+    #[test]
+    fn cospace_ends_with_its_own_commands() {
+        let argv = |e: &Env, id: &str| {
+            let r = rows(e, &[], None);
+            r.into_iter().find(|(i, _)| i.id == id).unwrap().1
+        };
+        let mut e = env(&all);
+        assert_eq!(argv(&e, "reboot"), ["systemctl", "reboot"]);
+        e.cospace = true;
+        assert_eq!(argv(&e, "logout"), ["cospace", "ctl", "quit"]);
+        assert_eq!(argv(&e, "reboot")[3..], ["restart", "reboot"]);
+        assert_eq!(argv(&e, "poweroff")[3..], ["shut-down", "poweroff"]);
+    }
+
+    #[test]
+    fn an_old_cospace_falls_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let run = |code: i32| {
+            for (name, text) in [
+                ("cospace", format!("echo \"cospace $*\"; exit {code}")),
+                ("systemctl", "echo \"systemctl $*\"".into()),
+            ] {
+                use std::os::unix::fs::PermissionsExt;
+                let file = dir.path().join(name);
+                std::fs::write(&file, format!("#!/bin/sh\n{text}\n")).unwrap();
+                std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let path = format!("{}:/usr/bin:/bin", dir.path().display());
+            let out = std::process::Command::new("sh")
+                .args(["-c", COSPACE_POWER, "restart", "reboot"])
+                .env("PATH", path)
+                .output()
+                .unwrap();
+            String::from_utf8(out.stdout).unwrap()
+        };
+        assert_eq!(run(0), "cospace power restart\n");
+        assert_eq!(run(1), "cospace power restart\n");
+        assert_eq!(run(2), "cospace power restart\nsystemctl reboot\n");
     }
 
     #[test]
