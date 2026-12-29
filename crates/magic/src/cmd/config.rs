@@ -6,7 +6,7 @@ mod after;
 mod bring;
 mod check;
 pub(super) mod files;
-mod repo;
+pub(super) mod repo;
 mod watch;
 
 use crate::cmd::common::{self, have, usage_error};
@@ -824,7 +824,7 @@ fn visibility(name: &str) -> Result<Option<String>> {
     bail!("GitHub: {}\n  fix: gh auth login", why.trim());
 }
 
-fn ask(question: &str) -> bool {
+pub(super) fn ask(question: &str) -> bool {
     if !std::io::stdin().is_terminal() || !std::io::stderr().is_terminal() {
         return false;
     }
@@ -836,19 +836,21 @@ fn ask(question: &str) -> bool {
 }
 
 /// The address to clone, after the repository is there and private.
-fn address(repo: &str, yes: bool) -> Result<String> {
+///
+/// `tool` asks, for `what`.
+pub(super) fn address(tool: &str, what: &str, repo: &str, yes: bool) -> Result<String> {
     let url = repo.contains("://") || repo.starts_with("git@") || repo.starts_with('/');
     let name = match github(repo) {
         Some(name) => name,
         None if url => {
-            eprintln!("magic config: cannot see who may read {repo}: make sure that only you can");
+            eprintln!("{tool}: cannot see who may read {repo}: make sure that only you can");
             return Ok(repo.to_owned());
         }
         None => {
             let ok = |c: char| c.is_ascii_alphanumeric() || "-_./".contains(c);
             if repo.starts_with(['-', '/']) || repo.split('/').count() > 2 || !repo.chars().all(ok)
             {
-                usage_error("magic config", &format!("no repository: {repo}"));
+                usage_error(tool, &format!("no repository: {repo}"));
             }
             if repo.contains('/') {
                 repo.to_owned()
@@ -868,17 +870,14 @@ fn address(repo: &str, yes: bool) -> Result<String> {
     };
     match visibility(&name)?.as_deref() {
         Some("private") => {}
-        Some(what) => bail!("{name} is {what}: your settings need a private repository"),
+        Some(seen) => bail!("{name} is {seen}: your {what} need a private repository"),
         None => {
             if !yes && !ask(&format!("Create the private repository {name} on GitHub?")) {
-                usage_error(
-                    "magic config",
-                    &format!("{name} does not exist; --yes creates it"),
-                );
+                usage_error(tool, &format!("{name} does not exist; --yes creates it"));
             }
             let out = Command::new("gh")
                 .args(["repo", "create", &name, "--private"])
-                .args(["--description", "My settings, kept by magic config"])
+                .args(["--description", &format!("My {what}, kept by {tool}")])
                 .stdin(Stdio::null())
                 .output()?;
             if !out.status.success() {
@@ -904,7 +903,7 @@ fn init(repo: &str, side: Option<Side>, yes: bool, no_watch: bool) -> Result<()>
         let url = Repo { dir }.url()?;
         bail!("already set up with {url}\n  see: magic config status");
     }
-    let url = address(repo, yes)?;
+    let url = address("magic config", "settings", repo, yes)?;
     // Beside its place first: an init that stops halfway leaves nothing behind.
     let parent = dir.parent().unwrap_or(Path::new("/"));
     std::fs::create_dir_all(parent)?;

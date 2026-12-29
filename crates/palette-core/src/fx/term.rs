@@ -10,7 +10,7 @@ pub const SCRIPT: &str = r#"printf '$ %s\n\n' "$1"; eval "$1"; status=$?; echo; 
 pub const FALLBACKS: &[&str] = &["ghostty", "foot", "kitty", "alacritty"];
 
 /// The flag(s) a terminal wants before the program to run.
-fn exec_flags(term: &str) -> &'static [&'static str] {
+pub fn exec_flags(term: &str) -> &'static [&'static str] {
     let base = term.rsplit('/').next().unwrap_or(term);
     match base {
         "foot" | "kitty" => &[],

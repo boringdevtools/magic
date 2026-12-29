@@ -277,6 +277,24 @@ fields = [
 ]
 
 [[group]]
+id = "search"
+doc = "search"
+section = "Tools"
+title = "Web search"
+at = ""
+fields = [
+  { key = "engines", title = "Search engines", type = "list", of = "text", default = ["claude", "exa", "firecrawl"], about = "Of claude, exa, firecrawl, tavily, github, stackexchange, hackernews, arxiv." },
+  { key = "extra", title = "Ask GitHub, Stack Exchange, Hacker News and arXiv when the question is for them", type = "bool", default = true },
+  { key = "results", title = "Results per engine", type = "int", min = 1, max = 20, default = 10 },
+  { key = "pages", title = "Pages to read", type = "int", min = 1, max = 30, default = 12 },
+  { key = "profile", title = "Claude profile", type = "text", default = "", about = "A name in claude.toml; empty for the usual one." },
+  { key = "model", title = "Claude model for the answer", type = "text", default = "", about = "Empty for the one that Claude Code uses." },
+  { key = "search_model", title = "Claude model that only searches", type = "text", default = "haiku" },
+  { key = "keys", title = "ee file with the keys of the engines", type = "text", default = "search" },
+  { key = "keep_days", title = "Days to keep page texts on this computer", type = "int", min = 1, max = 3650, default = 30 },
+]
+
+[[group]]
 id = "transcribe"
 doc = "transcribe"
 section = "Tools"

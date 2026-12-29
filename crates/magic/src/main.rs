@@ -95,6 +95,9 @@ enum Cmd {
     /// your cospace and magic settings in a private repository, on every computer
     #[command(disable_help_flag = true)]
     Config(Raw),
+    /// Search the web with several engines and Claude; every search is kept
+    #[command(disable_help_flag = true)]
+    Search(Raw),
     /// every setting of cospace and magic on one page in the browser
     #[command(disable_help_flag = true)]
     Settings(Raw),
@@ -203,6 +206,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::App(r) => cmd::app::run(r.args),
         Cmd::Media(r) => cmd::media::run(r.args),
         Cmd::Config(r) => cmd::config::run(r.args),
+        Cmd::Search(r) => cmd::search::run(r.args),
         Cmd::Settings(r) => cmd::settings::run(r.args),
         Cmd::Mcp(r) => cmd::mcp::run(r.args),
         Cmd::Drop(r) => cmd::drop::run(r.args),

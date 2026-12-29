@@ -24,6 +24,7 @@ to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `
 | –      | `magic edit`       | [A text editor in a window: notes and code](https://magic.boringdevtools.com/docs/#edit)             |
 | `cg`   | `magic changes`    | [Git changes: diff, discard, commit, push, sync](https://magic.boringdevtools.com/docs/#cg)          |
 | `tch`  | `magic teach`      | [Tool pages for agents: auth, tasks, gotchas](https://magic.boringdevtools.com/docs/#teach)          |
+|        | `magic search`     | [Ask several engines and Claude; keep every search](https://magic.boringdevtools.com/docs/#search)   |
 | `slk`  | `magic slack`      | [Read, watch and answer Slack from scripts and agents](https://magic.boringdevtools.com/docs/#slack) |
 | `pal`  | `magic palette`    | [Launcher: apps, windows, clipboard, calculator](https://magic.boringdevtools.com/docs/#palette)     |
 |        | `magic app`        | [Web apps as native apps, from one list](https://magic.boringdevtools.com/docs/#app)                 |
@@ -72,6 +73,9 @@ Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, 
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
 All settings of cospace and magic on one page, with search: `magic settings`. A change keeps the comments in your files, and
 a value that would not work is not saved ([Docs › settings](https://magic.boringdevtools.com/docs/#settings)).
+Search the web: `magic search "your question"` asks several engines at once, Claude answers with a checked quote per source,
+and each search stays as a small file in a private repository. `magic search open` shows it with Claude beside it
+([Docs › search](https://magic.boringdevtools.com/docs/#search)).
 Your AI agent can do the same and work the desktop too: `magic mcp setup` gives Claude Code the tools
 ([Docs › mcp](https://magic.boringdevtools.com/docs/#mcp)).
 Your cospace and magic settings on every computer: `magic config init` keeps them in a private GitHub repository and in step

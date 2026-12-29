@@ -158,6 +158,8 @@ fn mock_demo_has_rows_for_every_new_mode() {
         ("power", "", "Performance"),
         ("power", "perf", "Fastest, more power and heat"),
         ("transcribe", "", "Start dictation"),
+        ("web_search", "", "Does the BFSG apply"),
+        ("web_search", "new question", "Search: new question"),
         ("github", "", "Approve all 1 PR ready"),
         ("github", "dark", "Add dark mode toggle"),
         ("claude_code", "", "Demo skill in notes"),

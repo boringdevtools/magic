@@ -786,6 +786,12 @@ fn setup() -> Result<Ctx, EeError> {
     })
 }
 
+/// Whether there is an ee file `name`; asks for no key.
+pub(crate) fn has_secret(name: &str) -> bool {
+    cli::name_ok(name)
+        && Paths::from_env().is_some_and(|p| p.store.join(format!("{name}.age")).is_file())
+}
+
 /// Plain content of the ee file `name` for other commands (`magic drive`), with the
 /// same refresh and unlock chain as `ee decrypt`. Locked key = `Exit::Locked` (3).
 /// Does not call `unlock::harden` (its umask 077 would leak into the caller's children).
