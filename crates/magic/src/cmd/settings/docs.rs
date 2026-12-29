@@ -182,7 +182,7 @@ fn binding(value: &Json) -> bool {
 }
 
 /// Modifiers, sorted, and the key, as cospace compares them.
-fn combo(text: &str) -> (Vec<String>, String) {
+pub fn combo(text: &str) -> (Vec<String>, String) {
     let text = text.to_lowercase();
     let (head, key) = match text.strip_suffix('+') {
         Some(head) => (head.strip_suffix('+').unwrap_or(head), "+"),

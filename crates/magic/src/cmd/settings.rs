@@ -1,9 +1,9 @@
 //! `magic settings`: every setting of cospace and magic on one page, served to this computer only.
 
-mod docs;
-mod edit;
+pub(crate) mod docs;
+pub(crate) mod edit;
 mod server;
-mod session;
+pub(crate) mod session;
 
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
@@ -57,7 +57,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
 }
 
 /// `~/.local/bin` too: a shortcut may run without it in PATH.
-fn cospace() -> Option<PathBuf> {
+pub(crate) fn cospace() -> Option<PathBuf> {
     let local = || {
         let file = PathBuf::from(std::env::var_os("HOME")?).join(".local/bin/cospace");
         file.is_file().then_some(file)

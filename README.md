@@ -38,6 +38,7 @@ to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `
 | –      | `magic media`      | [Resize, shrink, trim, convert pictures and videos](https://magic.boringdevtools.com/docs/#media)    |
 | –      | `magic config`     | [Your settings in a private repo, on every computer](https://magic.boringdevtools.com/docs/#config)  |
 | –      | `magic settings`   | [Every setting of cospace and magic on one page](https://magic.boringdevtools.com/docs/#settings)    |
+| –      | `magic mcp`        | [Let your AI agent change settings and the desktop](https://magic.boringdevtools.com/docs/#mcp)      |
 | `dr`   | `magic drive`      | [Encrypted two-way folder sync over rclone](https://magic.boringdevtools.com/docs/#drive)            |
 | `sy`   | `magic sync`       | [Mirror a folder on every change](https://magic.boringdevtools.com/docs/#sync)                       |
 | `bk`   | `magic backup`     | [Encrypted backup of dotfiles, keys and history](https://magic.boringdevtools.com/docs/#backup)      |
@@ -71,6 +72,8 @@ Companion CLI `kh` (agent-first access to a kaihuman repo: todos, ideas, files, 
 `cargo install --locked --git https://github.com/boringdevtools/magic kh`, then `kh help --agent`.
 All settings of cospace and magic on one page, with search: `magic settings`. A change keeps the comments in your files, and
 a value that would not work is not saved ([Docs › settings](https://magic.boringdevtools.com/docs/#settings)).
+Your AI agent can do the same and work the desktop too: `magic mcp setup` gives Claude Code the tools
+([Docs › mcp](https://magic.boringdevtools.com/docs/#mcp)).
 Your cospace and magic settings on every computer: `magic config init` keeps them in a private GitHub repository and in step
 ([Docs › config](https://magic.boringdevtools.com/docs/#config)).
 Files from an iPhone: `magic drop` receives what a Share Sheet Shortcut sends over HTTPS on your network ([Docs › drop](https://magic.boringdevtools.com/docs/#drop)).
