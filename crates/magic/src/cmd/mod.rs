@@ -11,6 +11,7 @@ pub mod drop;
 pub mod edit;
 pub mod env;
 pub mod init;
+pub mod mcp;
 pub mod media;
 pub mod monitors;
 pub mod palette;

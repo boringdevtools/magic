@@ -13,6 +13,7 @@ mod edit_text;
 mod eee;
 mod exec;
 mod key;
+mod mcp;
 mod media;
 mod migrate;
 mod monitors;

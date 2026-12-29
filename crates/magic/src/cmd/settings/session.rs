@@ -18,6 +18,13 @@ pub struct Session {
     next: u64,
 }
 
+/// A change that is saved.
+pub struct Done {
+    pub undo: u64,
+    pub file: String,
+    pub note: &'static str,
+}
+
 struct Undo {
     id: u64,
     doc: String,
@@ -93,6 +100,11 @@ impl Session {
     }
 
     pub fn edit(&mut self, edit: &Edit) -> Result<Json, No> {
+        let done = self.change(edit)?;
+        Ok(json!({ "undo": done.undo, "file": done.file, "note": done.note, "all": self.all() }))
+    }
+
+    pub fn change(&mut self, edit: &Edit) -> Result<Done, No> {
         let all = docs::load(&self.places);
         let doc = all
             .docs
@@ -122,12 +134,19 @@ impl Session {
             before: file.text.clone(),
             after: plan.text,
         });
-        Ok(
-            json!({ "undo": id, "file": self.places.shown(&file.path), "note": doc.note, "all": self.all() }),
-        )
+        Ok(Done {
+            undo: id,
+            file: self.places.shown(&file.path),
+            note: doc.note,
+        })
     }
 
     pub fn undo(&mut self, id: u64) -> Result<Json, No> {
+        self.take_back(id)?;
+        Ok(json!({ "all": self.all() }))
+    }
+
+    pub fn take_back(&mut self, id: u64) -> Result<(), No> {
         let at = self
             .undo
             .iter()
@@ -137,7 +156,7 @@ impl Session {
         self.write(&one.path, Some(&one.after), one.before.as_deref())?;
         self.changed(&one.doc);
         self.undo.remove(at);
-        Ok(json!({ "all": self.all() }))
+        Ok(())
     }
 
     /// `new`: the text to be, or no file. Only if the file still has `old`.

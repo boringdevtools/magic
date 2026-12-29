@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | –,magic settings,every setting of cospace and magic on one page | –,magic config,your cospace and magic settings in a private repository | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | –,magic settings,every setting of cospace and magic on one page | –,magic mcp,your AI agent changes settings and works the desktop (MCP server) | –,magic config,your cospace and magic settings in a private repository | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -281,6 +281,32 @@ structured-list Option,Action | --no-open,print the address instead; it works on
 - Only this computer can reach it, and only the window that it opened: other computers, other websites and other programs without its key get nothing.
 
 The part about cospace needs a cospace with the command `cospace settings`; without it the page shows the settings of magic.
+
+<a id="mcp"></a>
+
+## mcp: your AI agent at the controls
+
+`magic mcp` is an MCP server. With it your own AI agent finds and changes every setting of cospace and magic, arranges windows, and switches theme, monitors or sound.
+
+```bash
+magic mcp setup             # gives it to Claude Code, in each of your Claude profiles
+```
+
+Start Claude Code again and ask, for example, "make the gaps smaller and put the terminal on workspace 3". Any other MCP client starts `magic mcp` itself, over stdin and stdout.
+
+```cv
+structured-list Tool,What the agent does with it | settings,find a setting or shortcut and see value; type and default | change,set or add or remove one | undo,take a change back | desktop,see monitors; workspaces and windows | act,focus; move; arrange and close windows; open a preset | run,a command of magic or cospace from a fixed list
+```
+
+- A change goes the same way as on the page of `magic settings`: only its line changes, comments stay, and what is not valid is not saved. The agent reads why and can try again.
+- `run` takes only commands from its list. The secrets of `ee`, Slack, dictation and turning the microphone on are not among them. `magic mcp call run` prints the list.
+- Some things stay with you: answering the questions of other agents, what agents may do, showing windows in a call, ending the session, and starting any program directly.
+- Values that look like a token or password are never shown to the agent. Titles of windows marked as private and commands of your shells are left out too.
+- The agent does see the titles of your other windows, your meetings and your screenshots when it asks for them. Claude Code asks you before each tool; allow `change` for good only if you would let the agent run commands too, because a shortcut can start any program.
+
+An agent without MCP uses the same tools from its shell: `magic mcp tools` prints them, `magic mcp call settings '{"find":"blur"}'` uses one. There `undo` does not work, since it belongs to one session; `change` prints the value from before.
+
+`desktop` and `act` need cospace. An agent that runs in a cospace sandbox has a screen of its own and the tools of `cospace mcp`; it gets nothing from `magic mcp`.
 
 <a id="config"></a>
 
