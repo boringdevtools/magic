@@ -218,6 +218,11 @@ pub fn run(args: Vec<String>) -> Result<()> {
     Ok(())
 }
 
+/// Whether `mon` can read this as its memory.
+pub fn check(text: &str) -> serde_json::Result<()> {
+    serde_json::from_str::<Memory>(text).map(|_| ())
+}
+
 fn memory() -> Result<Memory> {
     common::read_state(STATE)
 }

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const TIMEOUT: Duration = Duration::from_secs(60);
+const ASK: Duration = Duration::from_secs(12);
 /// For what goes over the network: pictures on a slow line take a while.
 const TRANSFER: Duration = Duration::from_secs(15 * 60);
 
@@ -23,6 +24,9 @@ fn spec(place: Vec<String>, args: &[&str]) -> Spec {
         "core.symlinks=false",
         "commit.gpgSign=false",
         "protocol.ext.allow=never",
+        // A line that went away, as after sleep, must not hold up the next try.
+        "http.lowSpeedLimit=1",
+        "http.lowSpeedTime=20",
     ] {
         all.extend(["-c".to_owned(), setting.to_owned()]);
     }
@@ -67,6 +71,14 @@ fn nul(text: &str) -> Vec<String> {
 impl Repo {
     /// Any exit code.
     pub fn try_git(&self, args: &[&str]) -> Result<Output> {
+        let limit = match args[0] {
+            "fetch" | "push" => TRANSFER,
+            _ => TIMEOUT,
+        };
+        self.git_within(args, limit)
+    }
+
+    fn git_within(&self, args: &[&str], limit: Duration) -> Result<Output> {
         let dir = self.dir.display();
         // Named, so that variables of a git that runs us do not count.
         let place = vec![
@@ -75,10 +87,6 @@ impl Repo {
         ];
         let mut spec = spec(place, args);
         spec.cwd = Some(self.dir.clone());
-        let limit = match args[0] {
-            "fetch" | "push" => TRANSFER,
-            _ => TIMEOUT,
-        };
         run(&spec, limit).map_err(anyhow::Error::msg)
     }
 
@@ -140,6 +148,29 @@ impl Repo {
     /// The commit of the server, as of the last fetch.
     pub fn remote(&self) -> Result<Option<String>> {
         self.commit_of(&format!("refs/remotes/origin/{}", self.branch()?))
+    }
+
+    /// Asks the server for commits; what is wrong if it does not answer.
+    pub fn fetch(&self) -> Result<Option<String>> {
+        let branch = format!("refs/heads/{}", self.branch()?);
+        // Quick to ask, also over a line that is only half there.
+        let there = self.git_within(&["ls-remote", "origin", &branch], ASK);
+        let there = match there {
+            Ok(out) if out.code == Some(0) => out.stdout,
+            Ok(out) => return Ok(Some(message(&out))),
+            Err(e) => return Ok(Some(format!("{e:#}"))),
+        };
+        let known = self.remote()?;
+        if known.is_some() && there.split_whitespace().next() == known.as_deref() {
+            return Ok(None);
+        }
+        Ok(
+            match self.try_git(&["fetch", "--quiet", "--prune", "--no-tags", "origin"]) {
+                Ok(out) if out.code == Some(0) => None,
+                Ok(out) => Some(message(&out)),
+                Err(e) => Some(format!("{e:#}")),
+            },
+        )
     }
 
     pub fn url(&self) -> Result<String> {

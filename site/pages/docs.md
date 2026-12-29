@@ -319,21 +319,26 @@ magic config init                               # creates the private repository
 magic config init OWNER/my-config --use repo    # on the next computer
 ```
 
-From then on it syncs by itself: a change here is sent after a few seconds, and changes of other computers are fetched every ten minutes. cospace takes them over at once.
+From then on it syncs by itself: a change here is sent after a few seconds, and changes of other computers are fetched at login, when the computer wakes up, when you unlock it, when the network comes back, and every ten minutes. cospace takes them over at once.
+
+You can also change the repository itself, on GitHub or with an agent in a checkout of it. `magic config check` in the checkout says whether the files would work, with cospace's own check if cospace is installed there.
 
 ```cv
-structured-list Command,Action | magic config sync,sync now | magic config status,what is in it and what is not in step or stays out | magic config add ~/.zshrc,keep more files or folders | magic config remove PATH,leave something out; it stays on every computer | magic config restore [PATH],write files as they were at the last sync | magic config allow PATH,take a file although it looks like it holds a secret | magic config install,start the service that syncs by itself (init does this) | magic config uninstall,stop it
+structured-list Command,Action | magic config sync,sync now | magic config status,what is in it and what is not in step or stays out | magic config add ~/.zshrc,keep more files or folders | magic config remove PATH,leave something out; it stays on every computer | magic config restore [PATH],write files as they were at the last sync | magic config allow PATH,take a file although it looks like it holds a secret | magic config check [DIR],try the files of a checkout of the repository; exit 1 and the lines if something is wrong | magic config install,start the service that syncs by itself (init does this) | magic config uninstall,stop it
 ```
 
 - It takes `~/.config/cospace`, `~/.config/magic` and the favorites of `eee`. In the repository `config/` is `~/.config` and `home/` the rest of your home directory. The list of what you added is in `magic-config.toml` there.
 - Secrets stay out: the `ee` store, the Slack token, SSH and GPG keys, and any file that looks like it holds a token or password. That check knows common tokens only, so keep secrets in `ee`.
 - Files over 5 MiB stay out, since the history keeps every version of them. Pictures such as wallpapers may have up to 50 MiB.
 - A `wallpaper` of cospace that lies somewhere else, such as `~/Pictures/office.jpg`, comes along by itself: the next sync copies it to `~/.config/cospace/wallpapers/PROFILE/1.jpg` and changes the path in your config, so it works on every computer. The original stays. `magic config status` lists other files that your settings name and that are not kept.
+- It also takes what `mon` and `au` remember: monitor layouts and the order of sound devices.
+- A change that cospace, magic or zsh would refuse is not taken: your settings stay, and a notification names the file and the line, as does `magic config status`. It is tried again by itself, so a repaired file, or one that only needed an update of cospace, arrives without a command.
+- Some things need you: a new list of web apps wants `magic app sync`, and programs that start with the desktop, its environment and `hypridle.conf` change at the next login. A notification says so.
 - A GitHub repository has to be private, or `init` stops. Of any other server it cannot tell.
 - Two computers may change different lines of a file. If both changed the same lines, nothing is written and you choose: `magic config sync --use computer` or `--use repo`. The version that loses stays in the history.
 - What a sync replaces is in the history of the repository, or was copied to `~/.local/state/magic/config/` first. If most files are suddenly gone from a computer, it stops instead of removing them everywhere.
 
-It needs `git`, for GitHub also `gh` (signed in), and `inotify-tools` to notice changes at once. Exit codes: 0 ok, 1 error, 2 usage, 4 changed on two computers.
+It needs `git`, for GitHub also `gh` (signed in), and `inotify-tools` to notice changes at once and `glib2` (`gdbus`) to notice waking up and unlocking. Exit codes: 0 ok, 1 error, 2 usage, 4 changed on two computers, 5 a change in the repository has a mistake and was not taken.
 
 <a id="drive"></a>
 

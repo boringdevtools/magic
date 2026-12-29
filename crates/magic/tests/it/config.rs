@@ -499,8 +499,226 @@ fn cospace_takes_over_what_came_from_elsewhere() {
     b.ok(&["sync"]);
     assert_eq!(
         (a.read("asked"), b.read("asked")),
-        ("(none)".into(), "ctl reload\n".into())
+        (
+            "(none)".into(),
+            format!(
+                "check {}/.local/share/magic/config/config/cospace/cospace.toml --json\ntheme refresh\nctl reload\n",
+                b.home.display()
+            )
+        )
     );
+}
+
+/// Somebody changes the repository itself, as an agent does.
+fn agent(net: &Net, files: &[(&str, &str)]) -> PathBuf {
+    let dir = net.tmp.path().join("agent");
+    if dir.exists() {
+        git(&dir, &["pull", "-q"]);
+    } else {
+        git(net.tmp.path(), &["clone", "-q", &net.server(), "agent"]);
+    }
+    for (file, text) in files {
+        fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+        fs::write(dir.join(file), text).unwrap();
+    }
+    git(&dir, &["add", "-A"]);
+    let who = ["-c", "user.name=x", "-c", "user.email=x@x"];
+    git(&dir, &[&who[..], &["commit", "-qm", "x"]].concat());
+    git(&dir, &["push", "-q"]);
+    dir
+}
+
+#[test]
+fn a_mistake_in_the_repository_is_not_taken() {
+    let net = Net::new();
+    let (a, _) = pair(&net);
+    let profiles = "config/cospace/profiles.toml";
+    agent(
+        &net,
+        &[
+            (profiles, "p = 2\np = \n"),
+            ("config/eee/favorites", "x/y\n"),
+        ],
+    );
+    a.write(COSPACE, "one = 5\n");
+    for _ in 0..2 {
+        let o = a.run(&["sync"]);
+        let said = err(&o);
+        assert_eq!(code(&o), 5, "{said}");
+        assert!(
+            said.contains("~/.config/cospace/profiles.toml, line 2: "),
+            "{said}"
+        );
+    }
+    assert_eq!(a.read(PROFILES), "p = 1\n");
+    assert_eq!(a.read(".config/eee/favorites"), "(none)");
+    agent(&net, &[(profiles, "p = 3\n")]);
+    a.ok(&["sync"]);
+    assert_eq!(a.read(PROFILES), "p = 3\n");
+    assert_eq!(a.read(COSPACE), "one = 5\n");
+    assert_eq!(net.show("config/cospace/cospace.toml"), "one = 5\n");
+    // A file of magic with a key that it does not know, and a list that is no list.
+    for (file, text) in [
+        ("config/magic/apps.toml", "[[app]]\nnme = \"x\"\n"),
+        ("magic-config.toml", "paths = 3\n"),
+    ] {
+        let old = net.show("magic-config.toml");
+        agent(&net, &[(file, text)]);
+        let o = a.run(&["sync"]);
+        assert!(
+            code(&o) == 5 && err(&o).contains(file.rsplit('/').next().unwrap()),
+            "{}",
+            err(&o)
+        );
+        agent(
+            &net,
+            &[(
+                file,
+                if file.ends_with("apps.toml") {
+                    ""
+                } else {
+                    &old
+                },
+            )],
+        );
+        a.ok(&["sync"]);
+    }
+    let dir = agent(&net, &[("x", "")]);
+    fs::remove_file(dir.join("config/cospace/cospace.toml")).unwrap();
+    agent_push(&dir);
+    assert_eq!(code(&a.run(&["sync"])), 5);
+    assert_eq!(a.read(COSPACE), "one = 5\n");
+}
+
+fn agent_push(dir: &Path) {
+    let who = ["-c", "user.name=x", "-c", "user.email=x@x"];
+    git(dir, &[&who[..], &["commit", "-qam", "x"]].concat());
+    git(dir, &["push", "-q"]);
+}
+
+/// Refuses a config with `new`, unless there is `$HOME/updated`.
+const PICKY: &str = r#"[ "$1" = check ] || exit 0
+if [ ! -e "$HOME/updated" ] && grep -q new "$2"; then
+  echo "{\"ok\":false,\"file\":\"$2\",\"line\":1,\"problem\":\"unknown field \`new\`, expected one of x\"}"; exit 1
+fi
+echo '{"ok":true}'"#;
+
+#[test]
+fn a_setting_for_a_newer_cospace_waits_for_the_update() {
+    let net = Net::new();
+    let (a, _) = pair(&net);
+    net.fake("cospace", PICKY);
+    agent(&net, &[("config/cospace/cospace.toml", "new = 1\n")]);
+    let o = a.run(&["sync"]);
+    let said = err(&o);
+    assert_eq!(code(&o), 5, "{said}");
+    assert!(
+        said.contains("~/.config/cospace/cospace.toml, line 1: unknown field"),
+        "{said}"
+    );
+    assert!(said.contains("older here than it needs"), "{said}");
+    assert!(!a.read(COSPACE).contains("new"));
+    assert!(a.ok(&["status"]).contains("line 1: unknown field `new`\n"));
+    a.write("updated", "");
+    a.ok(&["sync"]);
+    assert_eq!(a.read(COSPACE), "new = 1\n");
+    assert!(!a.ok(&["status"]).contains("would not work"));
+    // One that has the mistake already gets the next version, whatever it is.
+    fs::remove_file(a.home.join("updated")).unwrap();
+    agent(&net, &[("config/cospace/cospace.toml", "new = 2\n")]);
+    a.ok(&["sync"]);
+    assert_eq!(a.read(COSPACE), "new = 2\n");
+}
+
+#[test]
+fn what_programs_remember_goes_along_and_never_stops_a_sync() {
+    let net = Net::new();
+    let (a, b) = pair(&net);
+    const AUDIO: &str = ".local/state/magic/audio.json";
+    const CHOSEN: &str = ".config/cospace/chosen.toml";
+    let audio =
+        |id: &str| format!("{{\n  \"outputs\": [\n    \"{id}\"\n  ],\n  \"inputs\": []\n}}");
+    a.write(AUDIO, &audio("one"));
+    a.write(".local/state/magic/palette/usage.json", "{}");
+    a.ok(&["sync"]);
+    b.ok(&["sync"]);
+    assert_eq!(b.read(AUDIO), audio("one"));
+    assert!(!net.files().iter().any(|f| f.contains("usage")));
+    for (pc, id) in [(&a, "two"), (&b, "three")] {
+        pc.write(AUDIO, &audio(id));
+        pc.write(CHOSEN, &format!("theme = \"{id}\"\n"));
+        pc.ok(&["sync"]);
+    }
+    assert_eq!(b.read(AUDIO), audio("three"));
+    assert_eq!(b.read(CHOSEN), "theme = \"two\"\n");
+}
+
+#[test]
+fn a_file_that_an_agent_adds_comes_with_its_line_in_the_list() {
+    let net = Net::new();
+    let (a, _) = pair(&net);
+    a.write(".config/nvim/init.lua", "mine\n");
+    agent(&net, &[("config/foo/x", "x\n")]);
+    a.write(PROFILES, "p = 4\n");
+    a.ok(&["sync"]);
+    assert_eq!(
+        (a.read(".config/foo/x"), net.show("config/foo/x")),
+        ("(none)".into(), "x\n".into())
+    );
+    agent(
+        &net,
+        &[(
+            "magic-config.toml",
+            "paths = [\"~/.config/foo\", \"~/.config/nvim\"]\n",
+        )],
+    );
+    a.ok(&["sync"]);
+    assert_eq!(a.read(".config/foo/x"), "x\n");
+    assert_eq!(net.show("config/nvim/init.lua"), "mine\n");
+}
+
+#[test]
+fn check_tells_whoever_changes_the_repository() {
+    let net = Net::new();
+    let (a, _) = pair(&net);
+    let dir = agent(&net, &[("config/cospace/wallpapers/work/1.png", "x")]);
+    let dir = dir.to_str().unwrap();
+    let said = a.ok(&["check", dir]);
+    assert!(
+        said.contains("cospace is not installed here") && said.ends_with("ok: 3 files\n"),
+        "{said}"
+    );
+    agent(
+        &net,
+        &[
+            ("config/foo/x", "x"),
+            ("config/magic/apps.toml", "x = \n"),
+            (
+                "config/cospace/profiles.toml",
+                "[[profile]]\nwallpaper = [\"~/.config/cospace/wallpapers/work/1.png\", \"~/Pictures/a.png\"]\n",
+            ),
+            (
+                "config/cospace/chosen.toml",
+                "wallpaper = \"wallpapers/work/2.png\"\n",
+            ),
+            ("home/.zshrc", "export GITHUB_TOKEN=abcdefghij0123456789\n"),
+            ("magic-config.toml", "paths = [\"~/.zshrc\"]\n"),
+        ],
+    );
+    let o = a.run(&["check", dir]);
+    assert_eq!(code(&o), 1);
+    let said = out(&o);
+    for line in [
+        "config/foo/x: no computer takes this",
+        "config/magic/apps.toml, line 1: ",
+        "config/cospace/profiles.toml: the wallpaper ~/Pictures/a.png is not",
+        "config/cospace/chosen.toml: the wallpaper wallpapers/work/2.png is not",
+        "home/.zshrc: looks like it holds a secret",
+    ] {
+        assert!(said.contains(line), "{line}\n{said}");
+    }
+    assert!(!said.contains("work/1.png is not"), "{said}");
+    assert_eq!(code(&a.run(&["check"])), 2);
 }
 
 /// `gh` that knows one repository, `me/there`, with the visibility in `$HOME/visibility`.
@@ -549,6 +767,48 @@ fn only_a_private_repository() {
         net.show("README.md")
             .contains("magic config init me/my-config --use repo")
     );
+}
+
+/// While it runs, `gdbus` says what is in `$HOME/bus`, as soon as that is there.
+#[test]
+fn watch_fetches_when_the_computer_wakes_up_or_is_unlocked() {
+    let net = Net::new();
+    let (a, _) = pair(&net);
+    net.fake(
+        "gdbus",
+        r#"case "$*" in *login1) ;; *) exec sleep 60 ;; esac
+while [ -d "$HOME" ]; do [ -e "$HOME/bus" ] && cat "$HOME/bus" && rm "$HOME/bus"; sleep 0.1; done"#,
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_magic"))
+        .args(["config", "watch"])
+        .env_clear()
+        .env("HOME", &a.home)
+        .env("PATH", &a.path)
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let mut fine = Vec::new();
+    for (n, line) in [
+        "/org/freedesktop/login1: org.freedesktop.login1.Manager.PrepareForSleep (false,)",
+        "/x: org.freedesktop.DBus.Properties.PropertiesChanged ('org.freedesktop.login1.Session', {'LockedHint': <false>}, @as [])",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let text = format!("p = {}\n", n + 20);
+        agent(&net, &[("config/cospace/profiles.toml", &text)]);
+        a.write("bus.new", &format!("{line}\n"));
+        fs::rename(a.home.join("bus.new"), a.home.join("bus")).unwrap();
+        fine.push((0..50).any(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            a.read(PROFILES) == text
+        }));
+        // Its own writing is a change as well, which it looks at after 3 seconds.
+        std::thread::sleep(std::time::Duration::from_secs(5));
+    }
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert_eq!(fine, [true, true]);
 }
 
 #[test]

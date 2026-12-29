@@ -228,6 +228,12 @@ const ALLOWED: &[Allowed] = &[
         0,
         "send and fetch the settings now",
     ),
+    one(
+        "magic config check",
+        "[DIR]",
+        0,
+        "whether the files in a checkout of that repository would work",
+    ),
     one("magic sync status", "", 0, "one-way folder syncs"),
     one("magic drive status", "[NAME]", 0, "two-way folder syncs"),
     one("magic backup list", "", 0, "the backups there are"),

@@ -173,6 +173,11 @@ fn word(d: Dir) -> &'static str {
     }
 }
 
+/// Whether `au` can read this as its memory.
+pub fn check(text: &str) -> serde_json::Result<()> {
+    serde_json::from_str::<Ranks>(text).map(|_| ())
+}
+
 fn ranks() -> Result<Ranks> {
     common::read_state(STATE)
 }
