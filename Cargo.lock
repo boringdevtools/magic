@@ -2862,7 +2862,7 @@ dependencies = [
 
 [[package]]
 name = "magic"
-version = "0.1.34"
+version = "0.1.35"
 dependencies = [
  "age",
  "anyhow",
