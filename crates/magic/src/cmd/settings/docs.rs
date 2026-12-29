@@ -650,6 +650,16 @@ pub fn problems(places: &Places, doc: &Doc, new: Option<(usize, &str)>) -> Vec<S
     vec![format!("{place}{}", tidy(why))]
 }
 
+/// What the tool says of its file `name`, such as `config/magic/shot.toml`.
+pub fn file_problems(name: &str, text: &str, home: &Path) -> Vec<String> {
+    let name = name.strip_prefix("config/magic/").unwrap_or_default();
+    let name = name.strip_prefix("palette/").unwrap_or(name);
+    match name.strip_suffix(".toml") {
+        Some(id) if id != "repo" => magic_problems(id, text, home),
+        _ => Vec::new(),
+    }
+}
+
 fn magic_problems(id: &str, text: &str, home: &Path) -> Vec<String> {
     let one = |r: anyhow::Result<()>| {
         r.err()

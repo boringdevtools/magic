@@ -2,13 +2,18 @@
 //! computer. A sync commits what is here, merges what others changed and writes it back, so what it
 //! replaces is always in the history (or, if it was never committed, in a backup folder).
 
+mod after;
 mod bring;
+mod check;
 pub(super) mod files;
 mod repo;
+mod watch;
 
 use crate::cmd::common::{self, have, usage_error};
 use crate::cmd::teach::store::write_atomic;
+use after::After;
 use anyhow::{Context, Result, bail};
+use check::Problem;
 use clap::{Parser, Subcommand, ValueEnum};
 use files::{File, Places, Scan, Settings};
 use repo::Repo;
@@ -17,12 +22,17 @@ use std::io::{IsTerminal, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+use watch::Event;
 
 const TARGET: &str = "default.target";
 const CONFLICT: i32 = 4;
+const REFUSED: i32 = 5;
 /// So often a running watch asks for changes of other computers.
 const FETCH_EVERY: u64 = 600;
+const LOCKED_EVERY: u64 = 60;
+/// So long after the start of the service the desktop may still be starting.
+const STARTING: Duration = Duration::from_secs(120);
 
 #[derive(Parser)]
 #[command(
@@ -30,7 +40,7 @@ const FETCH_EVERY: u64 = 600;
     about = "Keep the settings of cospace and magic in a private repository of yours",
     after_help = "It takes ~/.config/cospace, ~/.config/magic and the favorites of eee, and what you `add`.\n\
 Files that look like they hold a secret stay out; keep secrets in `ee`.\n\
-Exit: 0 ok, 1 error, 2 usage, 4 changed on two computers (choose with --use)."
+Exit: 0 ok, 1 error, 2 usage, 4 changed on two computers (choose with --use),\n5 a change in the repository has a mistake and was not taken."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -90,6 +100,11 @@ enum Sub {
     },
     /// Write files as they were at the last sync; without PATH all of them
     Restore { paths: Vec<String> },
+    /// Whether the files in a checkout of the repository would work; for whoever changes them there
+    Check {
+        /// The checkout; without it, the folder you are in
+        dir: Option<PathBuf>,
+    },
     /// Sync at every change (the service runs this)
     Watch,
     /// Start the service that syncs by itself
@@ -109,6 +124,7 @@ fn places() -> Places {
     Places {
         home: PathBuf::from(std::env::var("HOME").unwrap_or_default()),
         config: base("XDG_CONFIG_HOME", ".config"),
+        state: base("XDG_STATE_HOME", ".local/state"),
     }
 }
 
@@ -123,6 +139,11 @@ fn open() -> Result<Repo> {
     }
     Ok(Repo { dir })
 }
+
+/// Why the last sync took nothing.
+const WHY: &str = ".git/magic-refused";
+/// Written by `cospace theme` and `cospace wallpaper`.
+const CHOSEN: &str = "config/cospace/chosen.toml";
 
 /// One sync at a time, also beside the service. Held until it is dropped.
 fn lock() -> Result<std::fs::File> {
@@ -153,6 +174,7 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Sub::Remove { paths } => change(&paths, Change::Remove),
         Sub::Allow { paths } => change(&paths, Change::Allow),
         Sub::Restore { paths } => restore(&paths),
+        Sub::Check { dir } => check(dir),
         Sub::Watch => watch(),
         Sub::Install => {
             open()?;
@@ -176,12 +198,16 @@ struct Done {
     /// Files that were replaced without being in the history.
     saved: Option<PathBuf>,
     offline: Option<String>,
+    /// What programs have to be told, as far as it could not be done yet, and what the user has to.
+    after: After,
 }
 
 enum Synced {
     Done(Done),
     /// Both sides changed the same lines of these; nothing was written.
     Conflict(Vec<String>),
+    /// These would not work here; nothing was written.
+    Refused(Vec<Problem>),
 }
 
 fn file(path: &Path) -> Result<Option<File>> {
@@ -196,18 +222,18 @@ fn file(path: &Path) -> Result<Option<File>> {
     }
 }
 
-/// Files below `config/` and `home/` in the working tree of the repository.
+/// Files below `config/`, `home/` and `state/` in the working tree of the repository.
 fn tracked(repo: &Repo) -> Result<Vec<String>> {
-    repo.list(&["ls-files", "-z", "--", "config", "home"])
+    repo.list(&["ls-files", "-z", "--", "config", "home", "state"])
 }
 
 /// Brings the working tree to what is on this computer.
 fn collect(repo: &Repo, places: &Places, scan: &Scan, deletions: bool) -> Result<()> {
     let settings = Settings::load(&repo.dir)?;
     let tracked = tracked(repo)?;
-    let (mine, others): (Vec<_>, Vec<_>) = tracked
-        .iter()
-        .partition(|name| places.managed(&settings, name));
+    // Others stay: somebody put them there, and `magic config check` tells that nobody takes them.
+    let mine = tracked.iter().filter(|n| places.managed(&settings, n));
+    let mine: Vec<_> = mine.collect();
     let gone: Vec<_> = mine
         .iter()
         .filter(|n| !scan.files.contains_key(**n) && !scan.held.contains_key(**n))
@@ -221,7 +247,7 @@ fn collect(repo: &Repo, places: &Places, scan: &Scan, deletions: bool) -> Result
             mine.len()
         );
     }
-    for name in gone.into_iter().copied().chain(others) {
+    for name in gone {
         std::fs::remove_file(repo.dir.join(name)).ok();
     }
     for (name, new) in &scan.files {
@@ -247,7 +273,7 @@ fn names(paths: &[String]) -> String {
     }
 }
 
-/// Files that are not TOML any more after git has put two versions together.
+/// Files that are no TOML or JSON any more after git has put two versions together.
 fn broken(repo: &Repo, mine: &str, theirs: &str) -> Result<Vec<String>> {
     let differs = |from: &str| {
         repo.list(&[
@@ -261,9 +287,14 @@ fn broken(repo: &Repo, mine: &str, theirs: &str) -> Result<Vec<String>> {
     };
     let theirs = differs(theirs)?;
     let mut both = differs(mine)?;
-    both.retain(|p| p.ends_with(".toml") && theirs.contains(p));
     both.retain(|p| {
-        std::fs::read_to_string(repo.dir.join(p)).is_ok_and(|t| t.parse::<toml::Table>().is_err())
+        theirs.contains(p)
+            && std::fs::read_to_string(repo.dir.join(p)).is_ok_and(|t| {
+                p.ends_with(".toml") && t.parse::<toml::Table>().is_err()
+                    || p.ends_with(".json")
+                        && files::LEARNED.contains(&p.as_str())
+                        && serde_json::from_str::<serde_json::Value>(&t).is_err()
+            })
     });
     Ok(both)
 }
@@ -288,14 +319,24 @@ fn merge(repo: &Repo, theirs: &str, side: Option<Side>) -> Result<Vec<String>> {
     conflicts.extend(broken(repo, &mine, theirs)?);
     conflicts.sort();
     conflicts.dedup();
+    // Programs write these, and nobody could tell which lines are right: this computer knows its
+    // own devices, and a theme that was chosen elsewhere was chosen later.
+    if side.is_none() {
+        let known = |p: &String| files::LEARNED.contains(&p.as_str()) || p == CHOSEN;
+        if conflicts.iter().any(|p| !known(p)) {
+            repo.git(&["reset", "--hard", "--quiet", &mine])?;
+            return Ok(conflicts.into_iter().filter(|p| !known(p)).collect());
+        }
+        for path in &conflicts {
+            repo.take(if path == CHOSEN { theirs } else { &mine }, path)?;
+        }
+        repo.commit_staged("merge")?;
+        return Ok(Vec::new());
+    }
     let from = match side {
         _ if conflicts.is_empty() => theirs,
         Some(Side::Computer) => &mine,
-        Some(Side::Repo) => theirs,
-        None => {
-            repo.git(&["reset", "--hard", "--quiet", &mine])?;
-            return Ok(conflicts);
-        }
+        _ => theirs,
     };
     for path in &conflicts {
         repo.take(from, path)?;
@@ -308,6 +349,7 @@ struct Applied {
     written: Vec<String>,
     held: Vec<String>,
     saved: Option<PathBuf>,
+    after: After,
 }
 
 /// Writes the working tree to this computer. `known` is what the history has of it: anything else
@@ -324,6 +366,7 @@ fn apply(
         written: Vec::new(),
         held: Vec::new(),
         saved: None,
+        after: After::default(),
     };
     let mut save = |name: &str, old: &File| -> Result<()> {
         let dir = done.saved.get_or_insert_with(|| {
@@ -365,6 +408,8 @@ fn apply(
             mode & !0o111
         };
         write_atomic(&to, &new.bytes, Some(mode))?;
+        let old = old.as_ref().map(|o| &o.bytes[..]);
+        done.after.add(name, old, Some(&new.bytes));
         done.written.push(name.clone());
     }
     for (name, old) in &known.files {
@@ -375,22 +420,73 @@ fn apply(
             && file(&path)?.as_ref() == Some(old)
         {
             std::fs::remove_file(&path)?;
+            done.after.add(name, Some(&old.bytes), None);
             done.written.push(name.clone());
         }
     }
     Ok(done)
 }
 
-/// Lets running programs take over new settings; magic's own read theirs again by themselves.
-fn reload(written: &[String]) {
-    if written.iter().any(|p| p.starts_with("config/cospace/")) && have("cospace") {
-        _ = Command::new("cospace")
-            .args(["ctl", "reload"])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+/// What speaks against taking the merge that is in the working tree. `mine` is the commit before it.
+fn refuse(repo: &Repo, places: &Places, mine: &str) -> Result<Vec<Problem>> {
+    let tracked = tracked(repo)?;
+    let main = check::COSPACE;
+    let had = repo.try_git(&["cat-file", "-e", &format!("{mine}:{main}")])?;
+    if had.code == Some(0) && !tracked.iter().any(|t| t == main) {
+        let gone = "it was removed, and without it cospace has none of your settings";
+        return Ok(vec![Problem {
+            name: main.into(),
+            line: None,
+            what: gone.into(),
+        }]);
     }
+    check::against(&repo.dir, &tracked, places)
+}
+
+fn refused(places: &Places, problems: &[Problem]) -> String {
+    let mut text = String::from(
+        "a change in the repository would not work here, so nothing of it was taken:\n",
+    );
+    for p in problems {
+        let file = match p.name.as_str() {
+            files::SETTINGS => files::SETTINGS.to_owned(),
+            name => places.shown(name),
+        };
+        text += &format!("{}\n", p.text(&file));
+    }
+    text += "Your settings stay as they are. It is tried again by itself.";
+    if problems.iter().any(Problem::unknown) {
+        text +=
+            "\nIf the setting is right, cospace or magic is older here than it needs: update it.";
+    }
+    text
+}
+
+fn check(dir: Option<PathBuf>) -> Result<()> {
+    let dir = match dir {
+        Some(dir) => dir
+            .canonicalize()
+            .with_context(|| dir.display().to_string())?,
+        None => std::env::current_dir()?,
+    };
+    if !dir.join(files::SETTINGS).is_file() {
+        let what = format!("{} has no {}", dir.display(), files::SETTINGS);
+        usage_error("magic config", &what);
+    }
+    let report = check::report(&dir, &places())?;
+    for p in &report.problems {
+        println!("{}", p.text(&p.name));
+    }
+    if !report.cospace {
+        println!(
+            "not checked: what the settings of cospace mean, as cospace is not installed here"
+        );
+    }
+    if report.problems.is_empty() {
+        println!("ok: {} files", report.files);
+        return Ok(());
+    }
+    std::process::exit(1);
 }
 
 fn sync(repo: &Repo, places: &Places, side: Option<Side>, deletions: bool) -> Result<Synced> {
@@ -403,12 +499,16 @@ fn sync(repo: &Repo, places: &Places, side: Option<Side>, deletions: bool) -> Re
         std::fs::remove_file(&unfinished)?;
     }
     let mut done = Done::default();
-    for _ in 0..3 {
+    for _ in 0..4 {
         let settings = Settings::load(&repo.dir)?;
         let mut scan = places.scan(&settings)?;
         let brought = bring::bring(places, &settings, &scan)?;
         if !brought.files.is_empty() {
-            reload(&brought.files);
+            let mut after = After::default();
+            for name in &brought.files {
+                after.add(name, None, None);
+            }
+            done.after.join(after.run(places));
             done.brought.extend(brought.said);
             scan = places.scan(&settings)?;
         }
@@ -432,9 +532,8 @@ fn sync(repo: &Repo, places: &Places, side: Option<Side>, deletions: bool) -> Re
         let Some(mine) = repo.head()? else {
             bail!("no settings of cospace or magic here yet");
         };
-        let fetched = repo.try_git(&["fetch", "--quiet", "--prune", "--no-tags", "origin"])?;
-        if fetched.code != Some(0) {
-            done.offline = Some(fetched.stderr.trim().to_owned());
+        done.offline = repo.fetch()?;
+        if done.offline.is_some() {
         } else if let Some(theirs) = repo.remote()? {
             std::fs::write(&unfinished, &mine)?;
             let conflicts = merge(repo, &theirs, side)?;
@@ -442,18 +541,43 @@ fn sync(repo: &Repo, places: &Places, side: Option<Side>, deletions: bool) -> Re
                 std::fs::remove_file(&unfinished)?;
                 return Ok(Synced::Conflict(conflicts));
             }
+            if repo.head()?.as_ref() != Some(&mine) {
+                let problems = refuse(repo, places, &mine)?;
+                if !problems.is_empty() {
+                    repo.git(&["reset", "--hard", "--quiet", &mine])?;
+                    std::fs::remove_file(&unfinished)?;
+                    std::fs::write(repo.dir.join(WHY), refused(places, &problems))?;
+                    return Ok(Synced::Refused(problems));
+                }
+            }
+        }
+        if done.offline.is_none() {
+            std::fs::remove_file(repo.dir.join(WHY)).ok();
         }
         let applied = apply(repo, places, &scan, |_| true)?;
         std::fs::remove_file(&unfinished).ok();
-        reload(&applied.written);
+        let tell = applied.after.tell.clone();
+        done.after.join(applied.after.run(places));
+        done.after.tell.extend(tell);
+        // More belongs to it than when this began.
+        let more = Settings::load(&repo.dir)? != settings;
         done.written.extend(applied.written);
         done.saved = done.saved.or(applied.saved);
         done.held = scan.held;
+        if done.offline.is_none() && more {
+            continue;
+        }
         if done.offline.is_some() || repo.remote()? == repo.head()? {
             return Ok(Synced::Done(done));
         }
         let to = format!("HEAD:refs/heads/{}", repo.branch()?);
-        let pushed = repo.try_git(&["push", "--quiet", "origin", &to])?;
+        let pushed = match repo.try_git(&["push", "--quiet", "origin", &to]) {
+            Ok(pushed) => pushed,
+            Err(e) => {
+                done.offline = Some(format!("{e:#}"));
+                return Ok(Synced::Done(done));
+            }
+        };
         if pushed.code == Some(0) {
             return Ok(Synced::Done(done));
         }
@@ -482,6 +606,10 @@ fn finish(result: Synced) -> Result<()> {
             );
             std::process::exit(CONFLICT);
         }
+        Synced::Refused(problems) => {
+            eprintln!("magic config: {}", refused(&places, &problems));
+            std::process::exit(REFUSED);
+        }
         Synced::Done(done) => {
             for line in &done.brought {
                 println!("{line}");
@@ -491,6 +619,9 @@ fn finish(result: Synced) -> Result<()> {
             }
             for path in &done.written {
                 println!("updated  {}", places.shown(path));
+            }
+            for line in &done.after.tell {
+                println!("note     {line}");
             }
             for (path, why) in &done.held {
                 println!("left out {}: {why}", places.shown(path));
@@ -558,6 +689,12 @@ fn change(paths: &[String], what: Change) -> Result<()> {
                 if places.managed(&settings, &name) {
                     settings.exclude.push(shown);
                 }
+                for file in tracked(&repo)? {
+                    let inside = file == name || file.starts_with(&format!("{name}/"));
+                    if inside && !places.managed(&settings, &file) {
+                        std::fs::remove_file(repo.dir.join(file)).ok();
+                    }
+                }
             }
             Change::Allow => {
                 if !places.managed(&settings, &name) {
@@ -599,7 +736,7 @@ fn restore(paths: &[String]) -> Result<()> {
                 .iter()
                 .any(|(n, inside)| t == n || t.starts_with(inside))
     })?;
-    reload(&done.written);
+    done.after.clone().run(&places);
     for path in &done.written {
         println!("updated  {}", places.shown(path));
     }
@@ -638,7 +775,9 @@ fn status() -> Result<()> {
             println!("changed     {}", places.shown(name));
         }
     }
-    if repo.remote()? != repo.head()? {
+    if let Ok(why) = std::fs::read_to_string(repo.dir.join(WHY)) {
+        println!("{why}");
+    } else if repo.remote()? != repo.head()? {
         println!("not sent to the repository yet: magic config sync");
     }
     for (name, why) in &scan.held {
@@ -813,7 +952,7 @@ fn init(repo: &str, side: Option<Side>, yes: bool, no_watch: bool) -> Result<()>
     let first = apply(&repo, &places, &Scan::default(), |name| {
         side == Side::Repo || !differ.iter().any(|d| d == name)
     })?;
-    reload(&first.written);
+    first.after.clone().run(&places);
     for name in &first.written {
         println!("updated  {}", places.shown(name));
     }
@@ -832,44 +971,20 @@ fn init(repo: &str, side: Option<Side>, yes: bool, no_watch: bool) -> Result<()>
 
 // --- watch ---
 
-/// Waits for a change here, or until it is time to ask for those of others.
-fn wait(places: &Places, repo: &Repo) {
-    let settings = Settings::load(&repo.dir).unwrap_or_default();
-    let roots: Vec<_> = places
-        .roots(&settings)
-        .iter()
-        .filter_map(|r| places.to_home(r))
-        .filter(|p| p.exists())
-        .collect();
-    let pause = |s| std::thread::sleep(Duration::from_secs(s));
-    if roots.is_empty() || !have("inotifywait") {
-        return pause(FETCH_EVERY / 2);
-    }
-    let code = Command::new("inotifywait")
-        .args([
-            "--quiet",
-            "--quiet",
-            "--recursive",
-            "--exclude",
-            r"/\.git(/|$)",
-        ])
-        .args(["--timeout", &FETCH_EVERY.to_string()])
-        .args([
-            "--event",
-            "close_write,move,create,delete,move_self,delete_self,attrib",
-        ])
-        .arg("--")
-        .args(roots)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .status()
-        .ok()
-        .and_then(|s| s.code());
-    match code {
-        // An editor may write several files.
-        Some(0) => pause(3),
-        Some(2) => {}
-        _ => pause(60),
+fn say(text: &str) {
+    eprintln!("magic config: {text}");
+    common::notify("config", text);
+}
+
+/// How long until the server is asked again, after `failed` tries without an answer in a row.
+fn pause(failed: u32, locked: bool, files: bool) -> u64 {
+    match failed {
+        // The network or the keyring are often a few seconds behind the login.
+        1..=6 => 1 << failed,
+        // Somebody may unlock it any time.
+        _ if locked => LOCKED_EVERY,
+        _ if files => FETCH_EVERY,
+        _ => FETCH_EVERY / 2,
     }
 }
 
@@ -879,10 +994,24 @@ fn watch() -> Result<()> {
     if !have("inotifywait") {
         eprintln!("magic config: syncs every few minutes only (install inotify-tools)");
     }
-    let mut told = String::new();
+    let (tx, rx) = std::sync::mpsc::channel();
+    watch::follow_system(&tx);
+    let (mut told, mut offline) = (String::new(), None);
+    let (mut failed, mut locked, mut number) = (0, false, 0);
+    // What the user has to know, but cannot see while it is locked.
+    let mut news: Vec<&str> = Vec::new();
+    let mut after = After::default();
+    let started = Instant::now();
     loop {
+        if watch::replaced() {
+            bail!("magic was updated: starting again");
+        }
+        number += 1;
+        let settings = Settings::load(&repo.dir).unwrap_or_default();
+        // Before the sync, so that no change during it is missed.
+        let files = watch::Files::watch(&places, &places.roots(&settings), number, &tx);
         let result = lock().and_then(|_lock| sync(&repo, &places, None, false));
-        let trouble = match &result {
+        let trouble = match result {
             Ok(Synced::Done(done)) => {
                 for line in &done.brought {
                     eprintln!("{line}");
@@ -890,23 +1019,75 @@ fn watch() -> Result<()> {
                 for path in done.sent.iter().chain(&done.written) {
                     eprintln!("synced {}", places.shown(path));
                 }
-                if let Some(why) = &done.offline {
-                    eprintln!("not sent yet: {why}");
+                if done.offline != offline
+                    && let Some(why) = &done.offline
+                {
+                    eprintln!("not in step yet: {why}");
                 }
+                failed = if done.offline.is_some() {
+                    failed + 1
+                } else {
+                    0
+                };
+                offline = done.offline;
+                news.extend(&done.after.tell);
+                after.join(done.after);
                 String::new()
             }
             Ok(Synced::Conflict(paths)) => format!(
                 "{} changed here and on another computer. Run: magic config sync",
-                names(paths)
+                names(&paths)
             ),
+            Ok(Synced::Refused(problems)) => refused(&places, &problems),
             Err(e) => format!("{e:#}"),
         };
         if !trouble.is_empty() && trouble != told {
-            eprintln!("magic config: {trouble}");
-            common::notify("config", &trouble);
+            say(&trouble);
         }
         told = trouble;
-        wait(&places, &repo);
+        let mut until = Instant::now() + Duration::from_secs(pause(failed, locked, files.told()));
+        loop {
+            if !locked {
+                news.drain(..).for_each(say);
+            }
+            let now = Instant::now();
+            if now >= until {
+                break;
+            }
+            let mut wait = until - now;
+            // cospace may be starting, with the files of before.
+            if after.waits() {
+                if after::desktop_runs() {
+                    after = std::mem::take(&mut after).run(&places);
+                } else if started.elapsed() > STARTING {
+                    after = After::default();
+                }
+                wait = wait.min(Duration::from_millis(500));
+            }
+            match rx.recv_timeout(wait) {
+                // An editor may write several files.
+                Ok(Event::File(n)) if n == number => {
+                    std::thread::sleep(Duration::from_secs(3));
+                    break;
+                }
+                Ok(Event::File(_)) | Err(_) => {}
+                Ok(Event::Lock) => {
+                    locked = true;
+                    until = until.min(now + Duration::from_secs(LOCKED_EVERY));
+                }
+                Ok(Event::Unlock) => {
+                    locked = false;
+                    // It was said when nobody could see it.
+                    told.clear();
+                    failed = 0;
+                    break;
+                }
+                Ok(Event::Wake | Event::Network) => {
+                    failed = 0;
+                    break;
+                }
+            }
+        }
     }
 }
 

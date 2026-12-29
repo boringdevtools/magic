@@ -200,6 +200,35 @@ pub fn bring(places: &Places, settings: &Settings, scan: &Scan) -> Result<Brough
     Ok(done)
 }
 
+/// The wallpapers that the files of cospace in `dir` name: the file, and what it says.
+pub fn named_in(dir: &Path, names: &[String]) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for name in names {
+        if !name.starts_with(COSPACE) || !name.ends_with(".toml") {
+            continue;
+        }
+        let text = std::fs::read_to_string(dir.join(name)).unwrap_or_default();
+        let mut named = Vec::new();
+        pictures(&text.parse().unwrap_or_default(), SHARED, &mut named);
+        // `wallpaper = "#1e1e2e"` is a color.
+        named.retain(|(written, _)| !written.is_empty() && !written.starts_with('#'));
+        out.extend(
+            named
+                .into_iter()
+                .map(|(written, _)| (name.clone(), written)),
+        );
+    }
+    out
+}
+
+/// The name in the repository of a wallpaper that the file `name` calls `written`.
+pub fn kept_as(name: &str, written: &str, places: &Places) -> Option<String> {
+    match absolute(places, written) {
+        Some(path) => places.to_repo(&path),
+        None => Some(format!("{}/{written}", name.rsplit_once('/')?.0)),
+    }
+}
+
 /// Files that the settings name and that other computers will not have.
 pub fn missing(places: &Places, scan: &Scan) -> Vec<String> {
     let mut out = BTreeSet::new();

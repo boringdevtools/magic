@@ -10,7 +10,15 @@ use std::path::{Component, Path, PathBuf};
 /// In the repository, so every computer has the same list.
 pub const SETTINGS: &str = "magic-config.toml";
 /// Always part of it. `config/` is `~/.config`, `home/` the rest of the home directory.
-const BUILT_IN: [&str; 3] = ["config/cospace", "config/magic", "config/eee/favorites"];
+const BUILT_IN: [&str; 5] = [
+    "config/cospace",
+    "config/magic",
+    "config/eee/favorites",
+    LEARNED[0],
+    LEARNED[1],
+];
+/// What `mon` and `au` remember: `state/` is `~/.local/state`, which has nothing else of ours.
+pub const LEARNED: [&str; 2] = ["state/magic/monitors.json", "state/magic/audio.json"];
 /// Keys and the encrypted `ee` store: other tools look after these.
 const NEVER: [&str; 6] = [
     "config/magic/slack/token",
@@ -24,7 +32,7 @@ const NEVER: [&str; 6] = [
 const GENERATED: [&str; 1] = ["config/cospace/theme.toml"];
 const MIB: u64 = 1024 * 1024;
 /// More than this is seldom config, and git keeps every version of it.
-const MAX_SIZE: u64 = 5 * MIB;
+pub const MAX_SIZE: u64 = 5 * MIB;
 /// Wallpapers seldom change. GitHub warns above this and refuses 100 MiB.
 pub const MAX_PICTURE: u64 = 50 * MIB;
 const MAX_FILES: usize = 2000;
@@ -74,11 +82,12 @@ pub struct Scan {
     pub held: BTreeMap<String, &'static str>,
 }
 
-/// The two folders that the repository mirrors.
+/// The folders that the repository mirrors.
 #[derive(Debug, Clone)]
 pub struct Places {
     pub home: PathBuf,
     pub config: PathBuf,
+    pub state: PathBuf,
 }
 
 /// `path` is `root` or in it.
@@ -98,6 +107,10 @@ fn leftover(path: &str) -> bool {
 impl Places {
     /// The name in the repository of an absolute path.
     pub fn to_repo(&self, path: &Path) -> Option<String> {
+        let learned = |name: &&&str| self.to_home(name).is_some_and(|p| p == path);
+        if let Some(name) = LEARNED.iter().find(learned) {
+            return Some((*name).to_owned());
+        }
         let (top, rest) = match path.strip_prefix(&self.config) {
             Ok(rest) => ("config", rest),
             Err(_) => ("home", path.strip_prefix(&self.home).ok()?),
@@ -122,6 +135,7 @@ impl Places {
         match top {
             "config" => Some(self.config.join(rest)),
             "home" => Some(self.home.join(rest)),
+            "state" if LEARNED.contains(&name) => Some(self.state.join(rest)),
             _ => None,
         }
     }
@@ -360,6 +374,7 @@ mod tests {
         Places {
             home: "/h".into(),
             config: "/h/.config".into(),
+            state: "/h/.local/state".into(),
         }
     }
 
@@ -369,6 +384,7 @@ mod tests {
         for (path, name) in [
             ("/h/.config/cospace/a.toml", "config/cospace/a.toml"),
             ("/h/.zshrc", "home/.zshrc"),
+            ("/h/.local/state/magic/audio.json", "state/magic/audio.json"),
         ] {
             assert_eq!(p.to_repo(Path::new(path)).as_deref(), Some(name));
             assert_eq!(p.to_home(name).unwrap(), Path::new(path));
@@ -379,6 +395,7 @@ mod tests {
             "config//etc/x/../..",
             "other/x",
             "home/",
+            "state/magic/palette/usage.json",
             "README.md",
         ] {
             assert_eq!(p.to_home(bad), None, "{bad}");
