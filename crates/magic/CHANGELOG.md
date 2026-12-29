@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.36](https://github.com/boringdevtools/magic/compare/v0.1.35...v0.1.36) - 2026-12-29
+
+### Added
+
+- magic search, several search engines, a checked answer, every search kept ([#106](https://github.com/boringdevtools/magic/pull/106))
+- magic config is in step at login, wake and unlock, and takes no mistakes ([#104](https://github.com/boringdevtools/magic/pull/104))
+- the palette restarts and shuts down through cospace, where Esc takes it back ([#107](https://github.com/boringdevtools/magic/pull/107))
+
 ## [0.1.35](https://github.com/boringdevtools/magic/compare/v0.1.34...v0.1.35) - 2026-12-29
 
 ### Added
