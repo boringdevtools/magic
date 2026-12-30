@@ -141,6 +141,15 @@ resolve_version() {
   echo "$tag"
 }
 
+previous_version() {
+  # previous_version <target>: the newest release that has files for it
+  fetch_stdout "${MAGIC_RELEASES_URL:-https://api.github.com/repos/${REPO}/releases?per_page=20}" \
+    | grep -o "\"magic-[0-9.]*-$1\.tar\.gz\"" \
+    | sed -E 's/^"magic-([0-9.]+)-.*/v\1/' \
+    | sort -t. -k1.2,1n -k2,2n -k3,3n \
+    | tail -n 1
+}
+
 sha256_check() {
   # sha256_check <file> <sumfile>
   file="$1"
@@ -246,23 +255,37 @@ setup_shell_integration() {
   done
 }
 
+name_files() {
+  # sets what depends on $version and $target
+  version_num="${version#v}"
+  name="magic-${version_num}-${target}"
+  archive="${name}.tar.gz"
+  sumfile="${archive}.sha256"
+  base_url="${MAGIC_DOWNLOAD_BASE:-https://github.com/${REPO}/releases/download/${version}}"
+}
+
 do_install() {
   need tar
   need uname
 
   target=$(detect_target)
   version=$(resolve_version)
-  version_num="${version#v}"
-  name="magic-${version_num}-${target}"
-  archive="${name}.tar.gz"
-  sumfile="${archive}.sha256"
-  base_url="${MAGIC_DOWNLOAD_BASE:-https://github.com/${REPO}/releases/download/${version}}"
+  name_files
 
   tmpdir=$(mktemp -d)
   trap 'rm -rf "$tmpdir"' EXIT
 
   log "Downloading ${archive} (${version})..."
-  fetch "${base_url}/${archive}" "${tmpdir}/${archive}"
+  if ! fetch "${base_url}/${archive}" "${tmpdir}/${archive}"; then
+    # A new release gets its files only once they are built, which can take an hour.
+    [ -z "$VERSION" ] || die "cannot download ${archive}"
+    newest="$version"
+    version=$(previous_version "$target")
+    { [ -n "$version" ] && [ "$version" != "$newest" ]; } || die "cannot download ${archive}"
+    name_files
+    log "${newest} has no files yet. Downloading ${archive} (${version})..."
+    fetch "${base_url}/${archive}" "${tmpdir}/${archive}"
+  fi
   fetch "${base_url}/${sumfile}" "${tmpdir}/${sumfile}"
   sha256_check "${tmpdir}/${archive}" "${tmpdir}/${sumfile}"
 
