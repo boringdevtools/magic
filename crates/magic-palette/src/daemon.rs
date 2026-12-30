@@ -63,7 +63,12 @@ impl Fx for CoreFx {
                 if *secret {
                     crate::shell::clip_watch::skip_next(text);
                 }
-                clip::copy(text).map(|_| None)
+                let copy = if *secret {
+                    clip::copy_secret
+                } else {
+                    clip::copy
+                };
+                copy(text).map(|_| None)
             }
             E::Notify { title, body } => {
                 notify::notify(title, body);
