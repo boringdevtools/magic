@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.37](https://github.com/boringdevtools/magic/compare/v0.1.36...v0.1.37) - 2026-12-30
+
+### Added
+
+- *(palette)* your cospace layouts in >cs and for agents ([#111](https://github.com/boringdevtools/magic/pull/111))
+- *(search)* show a search as a web page, with Claude beside it ([#109](https://github.com/boringdevtools/magic/pull/109))
+- a search uses the Claude account of the cospace profile in use, and keeps it ([#108](https://github.com/boringdevtools/magic/pull/108))
+
+### Fixed
+
+- *(palette)* mark copied secrets, so that clipboard programs do not keep them ([#112](https://github.com/boringdevtools/magic/pull/112))
+
 ## [0.1.36](https://github.com/boringdevtools/magic/compare/v0.1.35...v0.1.36) - 2026-12-29
 
 ### Added
