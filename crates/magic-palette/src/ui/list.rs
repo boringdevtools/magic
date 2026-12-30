@@ -16,6 +16,8 @@ pub struct ListNodes {
     first: usize,
     shown: usize,
     metrics: Metrics,
+    /// Height the input's extra lines take from the list.
+    pub less: f32,
 }
 
 impl ListNodes {
@@ -32,6 +34,7 @@ impl ListNodes {
             first: 0,
             shown: 0,
             metrics,
+            less: 0.0,
         })
     }
 
@@ -68,7 +71,11 @@ impl ListNodes {
     ) {
         let complete = complete && rows.len() <= MAX_ROWS;
         let rows = &rows[..rows.len().min(MAX_ROWS)];
-        let (first, last) = window(rows, selected, self.first, &self.metrics);
+        let metrics = Metrics {
+            list_h: self.metrics.list_h - self.less,
+            ..self.metrics
+        };
+        let (first, last) = window(rows, selected, self.first, &metrics);
         // The section the first shown row is in (the engine names it on the first model row).
         let mut section = rows[..first.min(rows.len())]
             .iter()

@@ -16,6 +16,7 @@ use palette_core::proto::Tone;
 use super::actions::{self, ActionsNodes};
 use super::detail::DetailNodes;
 use super::ellipsis::{self, Fit};
+use super::input::InputNodes;
 use super::list::ListNodes;
 use super::preview::{self, PreviewNodes};
 use super::prompt::{MAX_CHOICES, PromptNodes};
@@ -44,9 +45,10 @@ fn skeleton(theme: &Theme) -> String {
     format!(
         "<!doctype html><html><head><meta charset=\"utf-8\"><style>{css}</style></head><body>\
 <div id=\"panel\">\
-<div id=\"bar\"><span id=\"chip\" class=\"off\"></span><span id=\"csep\" class=\"off\">&#8250;</span><span id=\"pre\"></span>\
-<span id=\"pe\" class=\"off\" style=\"text-decoration:underline\"></span><span id=\"caret\"></span>\
-<span id=\"post\"></span><span id=\"ph\"></span><span id=\"cnt\" class=\"off\"></span></div>\
+<div id=\"bar\"><span id=\"chip\" class=\"off\"></span><span id=\"csep\" class=\"off\">&#8250;</span>\
+<div id=\"in\"><div id=\"txt\"><span id=\"pre\"></span>\
+<span id=\"pe\" class=\"off\" style=\"text-decoration:underline\"></span>\
+<span id=\"post\"></span></div><span id=\"ph\"></span><span id=\"caret\"></span></div><span id=\"cnt\" class=\"off\"></span></div>\
 <div id=\"body\">\
 <div id=\"v-list\">{rows}</div>\
 <div id=\"empty\" class=\"off\"><div id=\"e-ico\"></div><div id=\"e-t\"></div><div id=\"e-s\"></div></div>\
@@ -91,6 +93,9 @@ pub fn foot_hints(m: &UiModel) -> Vec<(String, Vec<String>)> {
             if let Some(r) = m.selected.and_then(|i| m.rows.get(i)).filter(|r| !r.note) {
                 if let Some(h) = &r.hint {
                     out.push(hint_parts(h));
+                }
+                if m.input.multiline && !m.input.text.is_empty() && out.len() < 2 && !r.children {
+                    out.push(("New line".into(), vec!["⇧".into(), "↵".into()]));
                 }
                 if r.children && !out.iter().any(|(_, keys)| keys == &k("⇥")) {
                     out.push(("More".into(), k("⇥")));
@@ -257,9 +262,7 @@ pub struct PaletteDoc {
     csep: NodeId,
     /// `UiModel.input.prefix` of the last frame (the chip shows the crumb instead).
     prefix: String,
-    pre: NodeId,
-    pe: NodeId,
-    post: NodeId,
+    input: InputNodes,
     ph: NodeId,
     status: NodeId,
     toast: NodeId,
@@ -273,7 +276,6 @@ pub struct PaletteDoc {
     fsep: NodeId,
     fa: NodeId,
     body: NodeId,
-    caret: NodeId,
     actions: ActionsNodes,
     preview: PreviewNodes,
     fit: Fit,
@@ -327,8 +329,9 @@ impl PaletteDoc {
             dom.query(s)
                 .ok_or_else(|| anyhow!("palette document: missing {s}"))
         };
-        let (chip, pre, post, ph) = (q("#chip")?, q("#pre")?, q("#post")?, q("#ph")?);
-        let pe = q("#pe")?;
+        let (chip, ph) = (q("#chip")?, q("#ph")?);
+        let input = InputNodes::lookup(&dom, theme.metrics())
+            .ok_or_else(|| anyhow!("palette document: input"))?;
         let csep = q("#csep")?;
         let (status, toast) = (q("#status")?, q("#toast")?);
         let (v_list, v_prompt, v_detail) = (q("#v-list")?, q("#v-prompt")?, q("#v-detail")?);
@@ -355,16 +358,14 @@ impl PaletteDoc {
             ActionsNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: actions"))?;
         let preview =
             PreviewNodes::lookup(&dom).ok_or_else(|| anyhow!("palette document: preview"))?;
-        let (fa, body, caret) = (q("#fa")?, q("#body")?, q("#caret")?);
+        let (fa, body) = (q("#fa")?, q("#body")?);
         let (meas_t, meas_s) = (q("#meas-t")?, q("#meas-s")?);
         let mut me = Self {
             doc,
             chip,
             csep,
             prefix: String::new(),
-            pre,
-            pe,
-            post,
+            input,
             ph,
             status,
             toast,
@@ -378,7 +379,6 @@ impl PaletteDoc {
             fsep,
             fa,
             body,
-            caret,
             actions,
             preview,
             fit: Fit::new(0.0, 0.0, list_w(false), theme.row_chrome()),
@@ -467,18 +467,6 @@ impl PaletteDoc {
     fn patch(&mut self, m: &UiModel, late: bool) {
         let mut dom = self.doc.dom();
         // Input bar.
-        let dots = |s: &str| "\u{2022}".repeat(s.chars().count());
-        let text = if m.input.masked {
-            dots(&m.input.text)
-        } else {
-            m.input.text.clone()
-        };
-        let at = text
-            .char_indices()
-            .nth(m.input.cursor)
-            .map_or(text.len(), |(i, _)| i);
-        dom.set_text(self.pre, &text[..at]);
-        dom.set_text(self.post, &text[at..]);
         let (crumb, status) = chip_and_status(m);
         dom.set_class(self.chip, "off", crumb.is_empty());
         dom.set_class(self.csep, "off", crumb.is_empty());
@@ -486,7 +474,7 @@ impl PaletteDoc {
         if self.prefix != m.input.prefix {
             self.prefix.clone_from(&m.input.prefix);
         }
-        let composing = !dom.has_class(self.pe, "off");
+        let composing = self.input.composing(&dom);
         let ph_on = m.input.text.is_empty() && !composing;
         dom.set_class(self.ph, "off", !ph_on);
         dom.set_text(self.ph, if ph_on { &m.input.placeholder } else { "" });
@@ -511,10 +499,14 @@ impl PaletteDoc {
             // every row's budget changed: redraw the texts
             self.list.clear(&mut dom);
         }
+        // The bar grows with the text and the list gets the rest; the open actions panel needs
+        // the whole body.
+        let panel = list && m.panel.is_some();
+        self.list.less = self.input.set(&mut dom, &m.input, &crumb, panel);
         self.preview.set(&mut dom, split, m.preview.as_ref());
         self.actions
             .set(&mut dom, m.panel.as_ref().filter(|_| list));
-        dom.set_class(self.caret, "off", self.actions.is_shown());
+        self.input.hide_caret(&mut dom, self.actions.is_shown());
         let empty = if list && !loading(m) {
             empty_note(m)
         } else {
@@ -693,8 +685,23 @@ impl PaletteDoc {
     /// `document().resolve` after.
     pub fn set_preedit(&mut self, text: &str) {
         let mut dom = self.doc.dom();
-        dom.set_class(self.pe, "off", text.is_empty());
-        dom.set_text(self.pe, text);
+        self.input.set_preedit(&mut dom, text);
+    }
+
+    /// Up / Down in text of several drawn lines: the char index one line up (`-1`) or down (`1`).
+    /// `None` on the first / last line, so the key moves the selection there.
+    pub fn caret_line(&self, delta: isize) -> Option<usize> {
+        self.input.line(&self.doc, delta)
+    }
+
+    /// The caret's rect in the panel (logical px) when it is drawn in the input bar.
+    pub fn caret_rect(&self) -> (f32, f32, f32, f32) {
+        self.input.caret_rect(&self.doc)
+    }
+
+    /// Drawn lines of the input bar (tests).
+    pub fn input_lines(&self) -> usize {
+        self.input.lines()
     }
 
     /// The model row under panel point `(x, y)` (logical px), list view only.
@@ -729,12 +736,12 @@ impl PaletteDoc {
             } else {
                 dom.text(self.chip)
             },
-            input_before: dom.text(self.pre),
-            input_after: dom.text(self.post),
-            preedit: if off(self.pe) {
+            input_before: dom.text(self.input.pre),
+            input_after: dom.text(self.input.post),
+            preedit: if off(self.input.pe) {
                 String::new()
             } else {
-                dom.text(self.pe)
+                dom.text(self.input.pe)
             },
             placeholder: if off(self.ph) {
                 String::new()
@@ -772,7 +779,7 @@ impl PaletteDoc {
             s.actions_title = self.actions.title(&dom);
             s.actions_filter = self.actions.filter(&dom);
         }
-        s.caret_in_filter = self.actions.is_shown() && off(self.caret);
+        s.caret_in_filter = self.actions.is_shown() && off(self.input.caret);
         s.split = self.preview.is_shown();
         if s.split {
             (s.preview_title, s.preview_text, s.preview_stale) = self.preview.snapshot(&dom);

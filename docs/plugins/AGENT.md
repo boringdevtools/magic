@@ -46,7 +46,7 @@ id = "main" # [a-z0-9-]{1,24}; engine id "my-tool.main"; never rename
 prefix = "mt" # [a-z]{1,3}; not a c h i k m n o s t u v w y z; not another plugin's
 title = "My tool"
 # placeholder = ""  main = false  submit = false  history = false  debounce_ms = 30 (0-500)
-# preview = false   frecency = false
+# preview = false   frecency = false   multiline = false
 
 [[action]] # global action in root search; not declarative
 id = "add"

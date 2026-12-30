@@ -528,9 +528,36 @@ impl Engine {
         &self.text
     }
 
-    /// Typed or pasted text at the cursor (newlines become spaces).
+    /// The text may have several lines: free-text modes, and the text steps of their prompts.
+    pub fn multiline(&self) -> bool {
+        if self.detail.is_some() {
+            return false;
+        }
+        if let Some(p) = &self.prompt {
+            return p.steps[p.step].kind == StepKind::Text && self.modes[p.mode].meta().multiline;
+        }
+        matches!(&self.level, Level::Mode(l)
+            if l.parents.is_empty() && l.choices.is_none() && self.modes[l.mode].meta().multiline)
+    }
+
+    /// Newlines stay where the text may have several lines, else they become spaces.
+    fn lines(&self, s: &str) -> String {
+        let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        if self.multiline() && self.panel().is_none() {
+            s
+        } else {
+            s.replace('\n', " ")
+        }
+    }
+
+    /// Put the cursor at a char index (a front end that knows how the text wraps).
+    pub fn set_cursor(&mut self, at: usize) {
+        self.cursor = at.min(self.char_len());
+    }
+
+    /// Typed or pasted text at the cursor.
     pub fn insert(&mut self, s: &str) {
-        let s: String = s.chars().map(|c| if c == '\n' { ' ' } else { c }).collect();
+        let s = self.lines(s);
         if s.is_empty() || self.detail.is_some() || self.b_insert(&s) {
             return;
         }
@@ -542,7 +569,7 @@ impl Engine {
 
     /// Replace the whole input (`open <query>`, `set_query`), as if typed.
     pub fn set_text(&mut self, s: &str) {
-        self.text = s.replace('\n', " ");
+        self.text = self.lines(s);
         self.cursor = self.text.chars().count();
         self.on_text();
     }
@@ -736,11 +763,21 @@ impl Engine {
                     self.delete_range(self.cursor, end);
                 }
             }
-            Command::Home => self.cursor = 0,
-            Command::End => self.cursor = self.char_len(),
-            Command::Shortcut(k) => {
+            // The start and the end of the line (without newlines: of the text).
+            Command::Home => {
+                let at = self.byte_at(self.cursor);
+                let start = self.text[..at].rfind('\n').map_or(0, |i| i + 1);
+                self.cursor = self.text[..start].chars().count();
+            }
+            Command::End => {
+                let at = self.byte_at(self.cursor);
+                let rest = self.text[at..].split('\n').next().unwrap_or_default();
+                self.cursor += rest.chars().count();
+            }
+            Command::NewLine(_) if self.multiline() => self.insert("\n"),
+            Command::NewLine(k) | Command::Shortcut(k) => {
                 // Item action keys first; lane A gets the keys nothing used (Alt+1..9, pin).
-                return self.shortcut(k) || self.a_key(c).unwrap_or(false);
+                return self.shortcut(k) || self.a_key(Command::Shortcut(k)).unwrap_or(false);
             }
         }
         true
@@ -2474,6 +2511,7 @@ impl Engine {
                 placeholder: self.placeholder(),
                 masked,
                 prefix: self.chip(),
+                multiline: self.multiline(),
             },
             rows,
             selected,

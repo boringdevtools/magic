@@ -10,6 +10,7 @@ pub mod edit_doc;
 pub mod editor;
 pub mod ellipsis;
 pub mod img_net;
+pub mod input;
 pub mod list;
 pub mod preview;
 pub mod prompt;

@@ -36,6 +36,8 @@ pub struct ModeMeta {
     pub debounce_ms: u32,
     /// Reserve the split preview column for the whole mode (manifest `preview`).
     pub preview: bool,
+    /// Shift+Enter starts a new line and a paste keeps its lines (free text: questions, prompts).
+    pub multiline: bool,
 }
 
 /// A query for one mode. `main` = the unprefixed search.

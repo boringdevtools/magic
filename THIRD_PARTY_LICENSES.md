@@ -403,7 +403,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | parking_lot | 0.12.5 | MIT OR Apache-2.0 | no | no | https://github.com/Amanieu/parking_lot |
 | cargo | parking_lot_core | 0.9.12 | MIT OR Apache-2.0 | no | no | https://github.com/Amanieu/parking_lot |
 | cargo | parlance | 0.1.2 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/parley |
-| cargo | parley | 0.13.0 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/parley |
+| cargo | parley | 0.13.0 | Apache-2.0 OR MIT | yes | no | https://github.com/linebender/parley |
 | cargo | parley_data | 0.13.0 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/parley |
 | cargo | parley_emoji | 0.13.0 | MIT | no | no | https://github.com/linebender/parley |
 | cargo | parley_engine | 0.13.0 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/parley |

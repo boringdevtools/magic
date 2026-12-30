@@ -39,7 +39,7 @@ Types: `Query { id, text, submit, main }`, `ActionReq { id, action, item: Option
 BTreeMap<String,String> }` (`action == "default"` = Enter), `palette_core::proto::{Item, ItemAction,
 Effect, PromptStep, StepKind, DetailFormat, PreviewFormat, Badge, Tone}`, `Ctx { meta, paths, links }`.
 
-`ModeMeta { id, prefix, title, placeholder, main, submit, history, recents, debounce_ms, preview }`;
+`ModeMeta { id, prefix, title, placeholder, main, submit, history, recents, debounce_ms, preview, multiline }`;
 build it with `palette_core::modes::meta(id, prefix, title, placeholder)` (sets `recents: true`,
 the rest off) and struct update: `ModeMeta { main: true, ..meta("x", "x", "X", "") }`. Built-in ids
 have no `.` (plugins are `<plugin>.<id>`); inside a request they are trusted for `secret_set` with a value (`fx::secret::secret_set_for`).

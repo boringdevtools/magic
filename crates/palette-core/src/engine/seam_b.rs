@@ -270,7 +270,7 @@ impl Engine {
                 p.view.filter.clear();
                 self.panel_refilter();
             }
-            Command::Shortcut(k) => {
+            Command::NewLine(k) | Command::Shortcut(k) => {
                 if let Some(i) = p
                     .view
                     .rows

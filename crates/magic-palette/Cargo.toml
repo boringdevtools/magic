@@ -24,6 +24,8 @@ blitz-dom = { version = "=0.3.0-beta.6", default-features = false, features = [
   "woff",
   "system-fonts",
 ] }
+# The text layout Blitz makes (same version): where the caret is in wrapped text.
+parley = { version = "=0.13.0", default-features = false }
 blitz-paint = { version = "=0.3.0-beta.6", default-features = false, features = ["svg"] }
 blitz-traits = { version = "=0.3.0-beta.6", default-features = false }
 # Already in the graph (blitz, anyrender_svg) with these formats: clipboard image thumbnails.

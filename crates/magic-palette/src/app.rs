@@ -651,6 +651,26 @@ impl App {
         }
     }
 
+    /// Up / Down between the lines of a long text. The list keeps the keys while a row below the
+    /// first is selected (Up), and gets them at the first and the last line.
+    fn line_key(&mut self, k: PaletteKey) -> bool {
+        let delta = match k.to_string().as_str() {
+            "up" if self.model.first == 0 && self.model.selected.unwrap_or(0) == 0 => -1,
+            "down" => 1,
+            _ => return false,
+        };
+        if self.model.panel.is_some()
+            || matches!(self.model.view, palette_core::model::View::Detail(_))
+        {
+            return false;
+        }
+        let Some(at) = self.doc.caret_line(delta) else {
+            return false;
+        };
+        self.engine.set_cursor(at);
+        true
+    }
+
     /// IME composition drawn at the caret until commit (`Text`) or hide.
     fn set_preedit(&mut self, shell: &mut dyn Shell, text: &str) {
         if self.preedit == text {
@@ -1405,7 +1425,9 @@ impl Handler for App {
                 }
             }
             ShellEvent::Key(k) => {
-                self.engine.key(k);
+                if !self.line_key(k) {
+                    self.engine.key(k);
+                }
             }
             ShellEvent::Text(t) => {
                 self.set_preedit(shell, "");

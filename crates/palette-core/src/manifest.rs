@@ -128,6 +128,9 @@ pub struct ModeDecl {
     /// Reserve the split preview column for the whole mode.
     #[serde(default, skip_serializing_if = "is_false")]
     pub preview: bool,
+    /// The text may have several lines (Shift+Enter).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub multiline: bool,
     /// The host may reorder rows that carry `score` by usage.
     #[serde(default, skip_serializing_if = "is_false")]
     pub frecency: bool,

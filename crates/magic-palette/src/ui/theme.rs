@@ -23,6 +23,8 @@ pub struct Metrics {
     pub list_pad: f32,
     /// Height of the list area (panel minus bar, footer, hairlines and padding).
     pub list_h: f32,
+    /// Line height of the input text.
+    pub in_lh: f32,
     /// Icon tile edge.
     pub ico: f32,
     /// Plain rows that fit the list area.
@@ -282,6 +284,7 @@ impl Theme {
             sec_h: even(sec * k),
             list_pad,
             list_h,
+            in_lh: even(self.font_size * 1.2 * 1.35),
             ico: even(ico * k).min(row_h - 8.0),
             page: ((list_h / row_h) as usize).max(1),
         }
@@ -411,7 +414,7 @@ impl Theme {
             if self.look == Look::Flat { 400 } else { 500 }
         ));
         v.push_str(&format!(
-            "--t-xs:{};--t-sm:{};--t-md:{};--t-lg:{};--t-xl:{};--t-in:{};--t-body:{};\
+            "--t-xs:{};--t-sm:{};--t-md:{};--t-lg:{};--t-xl:{};--t-in:{};--in-lh:{};--t-body:{};\
 --row-h:{};--main-h:{};--sec-h:{};--list-pad:{};--list-h:{};--ico:{};--row-pad-x:{};\
 --r-row:{};--r-ctl:{};--r-key:{};--r-pill:{};--r-in:{};",
             px(xs),
@@ -420,6 +423,7 @@ impl Theme {
             px(fs),
             px(fs + 1.0),
             px((fs * 1.2).round()),
+            px(m.in_lh),
             px(fs - 1.0),
             px(m.row_h),
             px(m.row_h - 2.0),
@@ -514,12 +518,16 @@ pub fn css(theme: &Theme) -> String {
 html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font-size:var(--fs);color:var(--fg)}
 .off{display:none !important}
 #panel{box-sizing:border-box;width:720px;height:460px;margin:0;background:var(--panel);border:1px solid var(--edge);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column}
-#bar{flex:none;display:flex;flex-direction:row;align-items:center;height:var(--bar-h);padding:0 16px;border-bottom:1px solid var(--line);font-size:var(--t-in);white-space:nowrap;overflow:hidden}
+#bar{flex:none;position:relative;display:flex;flex-direction:row;align-items:center;height:var(--bar-h);padding:0 16px;border-bottom:1px solid var(--line);font-size:var(--t-in);white-space:nowrap;overflow:hidden}
 #chip{flex:none;height:24px;line-height:24px;padding:0 8px;margin-right:10px;border-radius:var(--r-ctl);background:var(--bg2);color:var(--accent-t);font-size:var(--t-sm);font-weight:600;max-width:300px;overflow:hidden;white-space:nowrap}
 #csep{display:none}
-#caret{flex:none;width:2px;height:22px;background:var(--mark)}
-#ph{color:var(--dim);margin-left:2px;overflow:hidden}
-#cnt{flex:none;margin-left:auto;padding-left:12px;font-size:var(--t-sm);color:var(--dim)}
+#in{flex:1;min-width:0;position:relative;height:var(--in-lh);line-height:var(--in-lh);margin-right:84px;overflow:hidden}
+#txt{position:relative;top:0;white-space:pre-wrap;overflow-wrap:anywhere}
+#caret{position:absolute;left:0;top:0;width:2px;height:var(--in-lh);background:var(--mark)}
+#ph{position:absolute;left:4px;top:0;right:0;color:var(--dim);overflow:hidden}
+#bar.ml{align-items:flex-start}
+#bar.ml #chip,#bar.ml #csep{height:var(--in-lh);line-height:var(--in-lh)}
+#cnt{position:absolute;right:16px;top:0;height:var(--bar-h);line-height:var(--bar-h);font-size:var(--t-sm);color:var(--dim)}
 #body{flex:1;position:relative;overflow:hidden}
 #v-list{padding:var(--list-pad) var(--list-x)}
 #empty{padding-top:96px;display:flex;flex-direction:column;align-items:center}
@@ -607,6 +615,7 @@ html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font
 .ar.dsep{border-top:1px solid var(--line)}
 #a-none{height:32px;line-height:32px;padding:0 8px;font-size:var(--t-md);color:var(--dim)}
 #a-filter{display:flex;flex-direction:row;align-items:center;height:30px;margin-top:6px;padding:0 8px;border-top:1px solid var(--line);font-size:var(--t-md);white-space:nowrap;overflow:hidden}
+#a-pre{white-space:pre}
 #a-caret{flex:none;width:2px;height:18px;background:var(--mark)}
 #a-ph{color:var(--dim);margin-left:2px}
 "#,
