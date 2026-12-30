@@ -2862,7 +2862,7 @@ dependencies = [
 
 [[package]]
 name = "magic"
-version = "0.1.38"
+version = "0.1.39"
 dependencies = [
  "age",
  "anyhow",
@@ -2898,7 +2898,7 @@ dependencies = [
 
 [[package]]
 name = "magic-palette"
-version = "0.1.17"
+version = "0.1.18"
 dependencies = [
  "anyhow",
  "anyrender",
@@ -3529,7 +3529,7 @@ dependencies = [
 
 [[package]]
 name = "palette-base"
-version = "0.1.13"
+version = "0.1.14"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.4.3",
@@ -3545,7 +3545,7 @@ dependencies = [
 
 [[package]]
 name = "palette-core"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "anyhow",
  "magic-sys",
@@ -3571,7 +3571,7 @@ dependencies = [
 
 [[package]]
 name = "palette-kaihuman"
-version = "0.1.11"
+version = "0.1.12"
 dependencies = [
  "aes-gcm",
  "anyhow",

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.39](https://github.com/boringdevtools/magic/compare/v0.1.38...v0.1.39) - 2026-12-30
+
+### Fixed
+
+- *(palette)* show the caret and every space, and allow several lines ([#116](https://github.com/boringdevtools/magic/pull/116))
+
 ## [0.1.38](https://github.com/boringdevtools/magic/compare/v0.1.37...v0.1.38) - 2026-12-30
 
 ### Fixed
