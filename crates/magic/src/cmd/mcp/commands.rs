@@ -72,6 +72,12 @@ const ALLOWED: &[Allowed] = &[
     one("cospace remind list", "", 0, "reminders to come"),
     one("cospace remind cancel", "ID", 1, "forget a reminder"),
     one(
+        "cospace layout",
+        "",
+        0,
+        "the layouts of a workspace, and mistakes in them; use one with `act`",
+    ),
+    one(
         "cospace preset",
         "",
         0,

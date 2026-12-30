@@ -3,7 +3,7 @@
 //! focus of the desktop stays on that window while the palette has the keyboard, so an action
 //! runs as its key binding would. Also here: what `windows` and `workspaces` show on cospace.
 
-use magic_sys::cospace::{self, State, Window};
+use magic_sys::cospace::{self, Layout, State, Window};
 use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
 use palette_core::proto::{Badge, Choice, Item, ItemAction, PromptStep, StepKind, Tone};
 
@@ -32,6 +32,12 @@ const LAYOUTS: &[(&str, &str, &str, &str)] = &[
         "Layout: grid",
         "All windows in a grid",
         "arrange tiles",
+    ),
+    (
+        "arrange auto",
+        "Layout: automatic",
+        "Whatever suits the screen and the number of windows",
+        "arrange auto",
     ),
     (
         "balance",
@@ -233,9 +239,60 @@ fn row(id: String, title: String, subtitle: String) -> Item {
     }
 }
 
+/// Puts the windows here into a layout of the user, or opens it elsewhere if none of them belongs to it.
+fn layout_row(s: &State, l: &Layout) -> Item {
+    let here = s.workspaces.iter().find(|w| w.focused);
+    let empty = !here.is_some_and(|h| s.windows.iter().any(|w| w.workspace == h.name));
+    let elsewhere = !empty && l.missing.len() == l.places;
+    let windows = match l.places {
+        1 => "1 window".to_string(),
+        n => format!("{n} windows"),
+    };
+    let sub = if empty {
+        format!("Opens {windows}")
+    } else if elsewhere {
+        format!("Opens {windows} on a new workspace")
+    } else if l.missing.is_empty() {
+        "Fits the windows here".into()
+    } else {
+        format!(
+            "Puts the windows here in place, without {}",
+            l.missing.join(", ")
+        )
+    };
+    let verb = if elsewhere { "layout-new" } else { "layout" };
+    let action = |id: &str, title: &str, key: &str| ItemAction {
+        id: id.into(),
+        title: title.into(),
+        key: Some(key.into()),
+        ..Default::default()
+    };
+    let mut actions = Vec::new();
+    if !elsewhere {
+        actions.push(action("new", "Open on a new workspace", "alt+enter"));
+    }
+    if !empty && !elsewhere && !l.missing.is_empty() {
+        actions.push(action("fill", "Also start what is missing", "alt+s"));
+    }
+    Item {
+        actions,
+        ..row(
+            format!("run:{verb} {}", l.name),
+            format!("Layout: {}", l.name),
+            sub,
+        )
+    }
+}
+
 /// The rows of the mode for `query`.
 pub fn rows(s: &State, query: &str) -> Vec<Item> {
     let mut out: Vec<(Item, String)> = Vec::new();
+    // What fits first.
+    let mut layouts: Vec<&Layout> = s.layouts.iter().collect();
+    layouts.sort_by_key(|l| (!l.fits, l.missing.len() == l.places));
+    for l in layouts {
+        out.push((layout_row(s, l), "arrange open".into()));
+    }
     for (action, title, sub, words) in LAYOUTS {
         let item = row(format!("run:{action}"), (*title).into(), (*sub).into());
         out.push((item, (*words).into()));
@@ -418,7 +475,9 @@ fn calls(mode: &str, a: &ActionReq) -> Option<Vec<Vec<String>>> {
         ("workspaces", "send") => vec![v(&["send", item])],
         ("workspaces", _) => vec![v(&["workspace", item])],
         (_, action) => {
-            if let Some(words) = item.strip_prefix("run:") {
+            if let (Some(name), "new" | "fill") = (item.strip_prefix("run:layout "), action) {
+                vec![v(&[&format!("layout-{action}"), name])]
+            } else if let Some(words) = item.strip_prefix("run:") {
                 let words: Vec<&str> = words.split(' ').collect();
                 vec![v(&words)]
             } else {
@@ -609,6 +668,43 @@ mod tests {
         assert_eq!(three.title, "Move window to workspace 3");
         assert_eq!(three.subtitle.as_deref(), Some("1 window: Inbox"));
         assert_eq!(three.actions[0].key.as_deref(), Some("alt+enter"));
+    }
+
+    #[test]
+    fn layouts_of_the_user_lead_with_what_fits() {
+        let layout = |name: &str, missing: &[&str], fits| Layout {
+            name: name.into(),
+            places: 2,
+            missing: missing.iter().map(ToString::to_string).collect(),
+            fits,
+        };
+        let mut s = state();
+        s.layouts = vec![
+            layout("mail", &["a", "b"], false),
+            layout("code", &["b"], false),
+            layout("review", &[], true),
+        ];
+        let r = rows(&s, "");
+        assert_eq!(
+            ids(&r)[..3],
+            [
+                "run:layout review",
+                "run:layout code",
+                "run:layout-new mail"
+            ]
+        );
+        assert_eq!(r[0].subtitle.as_deref(), Some("Fits the windows here"));
+        let keys = |i: &Item| i.actions.iter().map(|a| a.id.clone()).collect::<Vec<_>>();
+        assert_eq!(keys(&r[0]), ["new"]);
+        assert_eq!(keys(&r[1]), ["new", "fill"]);
+        assert!(r[2].actions.is_empty());
+        assert_eq!(ids(&rows(&s, "layout rev")), ["run:layout review"]);
+        let one = |action| calls("cospace", &req(action, Some("run:layout code"), &[])).unwrap();
+        assert_eq!(one("default"), [["layout", "code"]]);
+        assert_eq!(one("new"), [["layout-new", "code"]]);
+        assert_eq!(one("fill"), [["layout-fill", "code"]]);
+        s.windows.clear();
+        assert_eq!(rows(&s, "")[0].subtitle.as_deref(), Some("Opens 2 windows"));
     }
 
     #[test]

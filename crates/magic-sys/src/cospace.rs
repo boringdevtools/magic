@@ -35,6 +35,18 @@ pub struct Workspace {
     pub focused: bool,
 }
 
+/// A `[[layout]]` of its config, and how it suits the workspace in use.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Layout {
+    pub name: String,
+    /// How many windows it has a place for.
+    pub places: usize,
+    /// Those of them that are not there, in words.
+    pub missing: Vec<String>,
+    /// All that it needs is there.
+    pub fits: bool,
+}
+
 /// What the user can reach; nothing of an agent's screen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct State {
@@ -48,6 +60,8 @@ pub struct State {
     /// All profiles, and which one is in use.
     pub profiles: Vec<(String, bool)>,
     pub presets: Vec<String>,
+    /// None with an older cospace.
+    pub layouts: Vec<Layout>,
 }
 
 impl State {
@@ -160,6 +174,20 @@ pub fn parse_state(json: &str) -> Result<State> {
             .iter()
             .filter_map(|p| Some(p.as_str()?.to_string()))
             .collect(),
+        layouts: all("layouts")
+            .iter()
+            .map(|l| Layout {
+                name: text(l, "name"),
+                places: l["places"].as_u64().unwrap_or(0) as usize,
+                missing: l["missing"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|m| Some(m.as_str()?.to_string()))
+                    .collect(),
+                fits: l["fits"] == true,
+            })
+            .collect(),
     })
 }
 
@@ -184,6 +212,7 @@ mod tests {
               {"name":"HEADLESS-1","rect":{"x":20000,"y":0,"w":1,"h":1},"agent":"claude"},
               {"name":"HEADLESS-2","rect":{"x":30000,"y":0,"w":1,"h":1},"agent":null,"stage":true}],
             "profiles":[{"name":"work","active":true},{"name":"home","active":false}],
+            "layouts":[{"name":"review","places":2,"missing":["nvim"],"fits":false}],
             "presets":["morning"]}}"#,
         )
         .unwrap();
@@ -198,6 +227,13 @@ mod tests {
         assert_eq!(s.monitors, [("DP-1".to_string(), 0, 0, 100, 50)]);
         assert_eq!(s.profile(), Some("work"));
         assert_eq!(s.presets, ["morning"]);
+        let review = Layout {
+            name: "review".into(),
+            places: 2,
+            missing: vec!["nvim".into()],
+            fits: false,
+        };
+        assert_eq!(s.layouts, [review]);
     }
 
     #[test]
