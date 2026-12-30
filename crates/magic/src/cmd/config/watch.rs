@@ -92,24 +92,24 @@ impl Files {
             .arg("--")
             .args(roots)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            // It says nothing, but the end of the pipe tells that it ended, without asking again and again.
+            .stdout(Stdio::piped())
             .spawn();
-        let Ok(child) = child else {
+        let Ok(mut child) = child else {
             return Files(None);
         };
+        let mut end = child.stdout.take();
         let child = Arc::new(Mutex::new(child));
         let (own, tx) = (Arc::clone(&child), tx.clone());
         std::thread::spawn(move || {
-            loop {
-                match own.lock().map(|mut c| c.try_wait()) {
-                    Ok(Ok(None)) => {}
-                    Ok(Ok(Some(status))) if status.code() == Some(0) => {
-                        _ = tx.send(Event::File(number));
-                        return;
-                    }
-                    _ => return,
-                }
-                std::thread::sleep(Duration::from_millis(200));
+            if let Some(end) = &mut end {
+                _ = std::io::copy(end, &mut std::io::sink());
+            }
+            let status = own.lock().map(|mut c| c.wait());
+            if let Ok(Ok(status)) = status
+                && status.code() == Some(0)
+            {
+                _ = tx.send(Event::File(number));
             }
         });
         Files(Some(child))
