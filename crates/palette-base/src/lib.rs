@@ -67,7 +67,13 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
             reg.add(m, new);
         }
     };
-    add(meta("ask", "a", "Ask", "Ask an assistant"), ask::new);
+    add(
+        ModeMeta {
+            multiline: true,
+            ..meta("ask", "a", "Ask", "Ask an assistant")
+        },
+        ask::new,
+    );
     add(
         ModeMeta {
             recents: false,
@@ -114,6 +120,7 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         ModeMeta {
             submit: true,
             history: true,
+            multiline: true,
             ..meta(
                 "translate",
                 "t",
@@ -127,6 +134,7 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         ModeMeta {
             submit: true,
             recents: false,
+            multiline: true,
             ..meta(
                 "translate_offline",
                 "dl",
@@ -152,6 +160,8 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
             recents: false,
             // `[[preset]]` rows in the main search.
             main: true,
+            // A prompt for Claude.
+            multiline: true,
             ..meta(
                 "claude_code",
                 "c",
@@ -340,6 +350,7 @@ pub fn register(reg: &mut Registry, paths: &Paths, cfg: &BaseCfg) {
         ModeMeta {
             recents: false,
             preview: true,
+            multiline: true,
             ..meta(
                 "web_search",
                 "sr",

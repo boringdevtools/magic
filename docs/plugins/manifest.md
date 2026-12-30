@@ -63,6 +63,7 @@ what the user approves.
 | `history`       | bool   | `false` | the mode lists items for the empty query                                                               |
 | `debounce_ms`   | int    | `30`    | 0-500; delay before a keystroke becomes a `query`                                                      |
 | `preview`       | bool   | `false` | reserve the split preview pane for the whole mode (items still opt in with `item.preview`)             |
+| `multiline`     | bool   | `false` | the text may have several lines (Shift+Enter, paste); `query.text` then holds `\n`                     |
 | `frecency`      | bool   | `false` | rows that carry `score` may be reordered by usage (rows without `score` are always ranked by the host) |
 | `url`           | string |         | declarative only: link mode (see below)                                                                |
 | `params`        | array  | `[]`    | `[{ key, value, empty? }]`; needs `url`; `key` non-empty                                               |

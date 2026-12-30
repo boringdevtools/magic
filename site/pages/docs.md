@@ -966,7 +966,7 @@ On Wayland compositors with the layer-shell protocol (Hyprland, sway, river, KDE
 Type to search. `>` plus a prefix switches the mode (`>k 5 km`, `>v`, `>h firefox`); `?` lists every mode and key. Apps, calc, quicklinks, bookmarks and offers answer in the root search without a prefix.
 
 ```cv
-structured-list Key,Action | Up / Down,move (the list wraps) | Enter,run the selected row | Ctrl+K,actions panel of the selected row (type to filter; Ctrl+K or Esc closes) | Tab or Right,open the entries under the selected row | Alt+P,pin or unpin (pins lead the empty list) | Alt+1 .. Alt+9,choose row 1 to 9 (a plain digit in a choice step) | Backspace on an empty query,leave the mode | Ctrl+Left / Ctrl+Right,move by words (Ctrl+Backspace / Ctrl+Delete delete one) | Esc,back one step; at the root hide
+structured-list Key,Action | Up / Down,move (the list wraps); in a text of several lines first between its lines | Enter,run the selected row | Shift+Enter,new line (in the modes for longer text: ask; translate; Claude Code; web search) | Ctrl+K,actions panel of the selected row (type to filter; Ctrl+K or Esc closes) | Tab or Right,open the entries under the selected row | Alt+P,pin or unpin (pins lead the empty list) | Alt+1 .. Alt+9,choose row 1 to 9 (a plain digit in a choice step) | Backspace on an empty query,leave the mode | Ctrl+Left / Ctrl+Right,move by words (Ctrl+Backspace / Ctrl+Delete delete one) | Esc,back one step; at the root hide
 ```
 
 ```cv

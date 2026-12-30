@@ -64,6 +64,9 @@ pub struct Input {
     pub masked: bool,
     /// The mode's prefix chip (`b`, `gw`), empty in the main search.
     pub prefix: String,
+    /// Shift+Enter starts a new line here.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub multiline: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

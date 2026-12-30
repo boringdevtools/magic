@@ -106,6 +106,7 @@ fn ui_input_chip_cursor_placeholder() {
             placeholder: "Search bookmarks".into(),
             masked: false,
             prefix: "b".into(),
+            multiline: false,
         },
         ..UiModel::default()
     };
@@ -732,6 +733,95 @@ fn ui_preedit_at_the_caret_hides_the_placeholder() {
 
 /// Perf regression guard (warm show of the root with app rows): an unchanged document keeps its
 /// pixels; any change (selection, text, preedit, size) paints again and matches a fresh paint.
+fn typed(text: &str, cursor: usize) -> UiModel {
+    let mut m = list((0..30).map(|i| row(&format!("r{i}"))).collect(), Some(0));
+    m.total = 30;
+    m.input.text = text.into();
+    m.input.cursor = cursor;
+    m.input.prefix = "f".into();
+    m.input.multiline = true;
+    m
+}
+
+/// The caret moves with every space, also at the end, and nothing else moves when it goes left.
+#[test]
+fn ui_spaces_move_the_caret() {
+    let mut d = doc();
+    let mut at = |t: &str, c: usize| {
+        d.apply(&typed(t, c));
+        d.caret_rect()
+    };
+    let (a, b, c) = (at("how", 3), at("how ", 4), at("how  ", 5));
+    let space = b.0 - a.0;
+    assert!(space > 2.0, "{a:?} {b:?}");
+    assert!((c.0 - b.0 - space).abs() < 1.5, "{b:?} {c:?}");
+    assert_eq!(at("how  do", 3), a, "the same place, whatever follows");
+    assert!(a.2 > 0.0 && a.3 > 10.0, "drawn: {a:?}");
+}
+
+/// Text wider than the bar wraps: the caret is always inside the bar, the bar grows up to
+/// `MAX_LINES` and the list gets shorter.
+#[test]
+fn ui_long_text_wraps_and_keeps_the_caret_in_view() {
+    let mut d = doc();
+    d.apply(&typed("one", 3));
+    let rows = d.visible().1;
+    d.apply(&typed("one", 0));
+    let one = d.caret_rect();
+    assert_eq!(d.input_lines(), 1);
+    let long = "words that go on ".repeat(12);
+    let n = long.chars().count();
+    d.apply(&typed(&long, n));
+    let lines = d.input_lines();
+    assert!((2..=5).contains(&lines), "{lines}");
+    assert!(d.visible().1 < rows, "the list gives the room");
+    let end = d.caret_rect();
+    assert!(end.1 > one.1 + 10.0, "{end:?}");
+    d.apply(&typed(&long, 0));
+    assert_eq!(d.caret_rect(), one, "home");
+    // More lines than fit scroll, and one word without spaces breaks.
+    for long in ["line\n".repeat(20), "x".repeat(900)] {
+        for c in (0..=long.chars().count()).step_by(7).chain([long.len()]) {
+            d.apply(&typed(&long, c));
+            let r = d.caret_rect();
+            assert_eq!(d.input_lines(), 5);
+            assert!(r.0 > 0.0 && r.0 < 720.0, "{c}: {r:?}");
+            assert!(r.1 >= one.1 && r.1 < one.1 + 5.0 * one.3, "{c}: {r:?}");
+        }
+    }
+    let mut m = typed(&long, n);
+    m.panel = Some(panel(3, 0));
+    d.apply(&m);
+    assert_eq!(d.input_lines(), 1, "the panel needs the room");
+    d.apply(&typed("one", 0));
+    assert_eq!((d.caret_rect(), d.visible().1), (one, rows));
+}
+
+#[test]
+fn ui_up_and_down_between_lines() {
+    let mut d = doc();
+    d.apply(&typed("first line\nsé\n\nlast", 9));
+    assert_eq!(d.input_lines(), 4);
+    assert_eq!(d.caret_line(-1), None);
+    assert_eq!(d.caret_line(1), Some(13), "the end of a shorter line");
+    d.apply(&typed("first line\nsé\n\nlast", 13));
+    assert_eq!(d.caret_line(-1), Some(2));
+    assert_eq!(d.caret_line(1), Some(14), "the empty line");
+    d.apply(&typed("first line\nsé\n\nlast", 14));
+    assert_eq!(d.caret_line(1), Some(15));
+    d.apply(&typed("first line\nsé\n\nlast", 17));
+    assert_eq!(d.caret_line(1), None);
+    // A new line at the end is a line already.
+    d.apply(&typed("one", 3));
+    let y = d.caret_rect().1;
+    d.apply(&typed("one\n", 4));
+    assert_eq!(d.input_lines(), 2);
+    assert!(d.caret_rect().1 > y + 10.0);
+    assert_eq!(d.caret_line(-1), Some(0));
+    d.apply(&typed("", 0));
+    assert_eq!((d.input_lines(), d.caret_line(-1)), (1, None));
+}
+
 #[test]
 fn ui_paint_kept_until_the_document_changes() {
     use magic_palette::shell::buffers::Painter;

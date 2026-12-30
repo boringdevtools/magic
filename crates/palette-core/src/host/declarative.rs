@@ -68,6 +68,7 @@ pub fn meta(plugin: &str, md: &ModeDecl) -> ModeMeta {
         recents: true,
         debounce_ms: md.debounce_ms,
         preview: md.preview,
+        multiline: md.multiline,
     }
 }
 

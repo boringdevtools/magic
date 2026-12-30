@@ -84,6 +84,7 @@ html,body{margin:0;padding:0;background:transparent;font-family:var(--font);font
 #panel{box-sizing:border-box;width:720px;height:460px;background:var(--panel);border:1px solid var(--edge);border-radius:var(--radius);overflow:hidden;display:flex;flex-direction:column}
 #bar{flex:none;box-sizing:border-box;display:flex;flex-direction:row;align-items:center;height:40px;padding:0 14px;border-bottom:1px solid var(--line);font-size:var(--t-in);white-space:nowrap;overflow:hidden}
 #lead{flex:none;margin-right:10px;color:var(--accent-t);font-size:var(--t-sm);font-weight:600}
+#pre{white-space:pre}
 #caret{flex:none;width:2px;height:20px;background:var(--mark)}
 #ph{color:var(--dim);margin-left:2px;overflow:hidden}
 #cnt{flex:none;margin-left:auto;padding-left:12px;font-size:var(--t-sm);color:var(--dim)}

@@ -1396,6 +1396,41 @@ fn engine_word_moves_and_ctrl_delete() {
     assert_eq!(cur(&t), 8, "stays at the end");
 }
 
+/// Shift+Enter and a paste make lines only in a mode that wants them; Home and End stay in the line.
+#[test]
+fn engine_several_lines() {
+    let log = Log::default();
+    let mut free = meta("free", "f", "Free");
+    free.multiline = true;
+    let mut t = T::new(vec![kh(&log), Fake::new(free, vec![], &log)]);
+    let text = |t: &T| t.e.model().input.text.clone();
+    let cur = |t: &T| t.e.model().input.cursor;
+    t.typ("a").key("shift+enter");
+    t.e.insert("b\nc");
+    assert_eq!(text(&t), "ab c", "the main search has one line");
+    assert!(!t.e.model().input.multiline);
+    t.e.set_text(">f one ");
+    assert!(t.e.model().input.multiline);
+    assert_eq!((text(&t).as_str(), cur(&t)), ("one ", 4), "the space stays");
+    t.key("shift+enter");
+    t.e.insert("two\r\nthree");
+    assert_eq!(text(&t), "one \ntwo\nthree");
+    t.e.set_cursor(6);
+    t.key("home");
+    assert_eq!(cur(&t), 5);
+    t.key("end");
+    assert_eq!(cur(&t), 8);
+    t.e.set_cursor(99);
+    assert_eq!(cur(&t), 14);
+    assert!(
+        log.lock()
+            .unwrap()
+            .last()
+            .unwrap()
+            .contains("one \\ntwo\\nthree")
+    );
+}
+
 /// Tools fake like palette-base `tools`: one link row built from `"<prefix> <term>"`.
 struct ToolsFake;
 

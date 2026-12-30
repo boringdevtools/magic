@@ -27,6 +27,8 @@ pub enum Command {
     WordRight,
     Home,
     End,
+    /// Shift+Enter: a new line where the text may have several, else a shortcut.
+    NewLine(PaletteKey),
     /// A modified key (`ctrl+s`, `ctrl+enter`) for the selected item's actions.
     Shortcut(PaletteKey),
 }
@@ -37,6 +39,7 @@ pub fn command(k: PaletteKey) -> Command {
     match k.key {
         Key::Escape => Command::Back,
         Key::Enter if plain && !m.shift => Command::Enter,
+        Key::Enter if plain => Command::NewLine(k),
         Key::Up if plain => Command::Move(-1),
         Key::Down if plain => Command::Move(1),
         Key::Tab if plain && m.shift => Command::Move(-1),
@@ -85,9 +88,11 @@ mod tests {
         for (k, want) in cases {
             assert_eq!(command(k.parse().unwrap()), *want, "{k}");
         }
-        for k in ["ctrl+s", "ctrl+enter", "shift+enter", "alt+m", "ctrl+up"] {
+        for k in ["ctrl+s", "ctrl+enter", "alt+m", "ctrl+up"] {
             let pk: PaletteKey = k.parse().unwrap();
             assert_eq!(command(pk), Command::Shortcut(pk), "{k}");
         }
+        let pk: PaletteKey = "shift+enter".parse().unwrap();
+        assert_eq!(command(pk), Command::NewLine(pk));
     }
 }

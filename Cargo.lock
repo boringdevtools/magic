@@ -2915,6 +2915,7 @@ dependencies = [
  "palette-core",
  "palette-edit",
  "palette-kaihuman",
+ "parley",
  "png",
  "serde_json",
  "smithay-client-toolkit",
