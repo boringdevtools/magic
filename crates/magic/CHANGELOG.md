@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.38](https://github.com/boringdevtools/magic/compare/v0.1.37...v0.1.38) - 2026-12-30
+
+### Fixed
+
+- *(config)* wait for the file watcher without waking up five times per second ([#113](https://github.com/boringdevtools/magic/pull/113))
+
 ## [0.1.37](https://github.com/boringdevtools/magic/compare/v0.1.36...v0.1.37) - 2026-12-30
 
 ### Added
