@@ -977,9 +977,9 @@ Ranking: a row you chose before ranks higher within its tier, in every mode, wit
 
 On the cospace desktop, `>cs` changes the layout of the workspace and moves windows. It also works in the root search when the line starts with one of these words: `layout`, `arrange`, `columns`, `rows`, `grid`, `balance`, `maximize`, `fullscreen`, `float`, `unlink`, `undo`, `redo`, `move`, `send`, `preset`.
 
-structured-list Type,What it does | columns; rows; grid,all windows side by side; below each other; in a grid | layout main,the focused window large on the left with the others beside it | balance; maximize; fullscreen; float,as the cospace action with that name | move 3,the focused window goes to workspace 3; Alt+Enter goes there too | move home 3,the same in the profile home | move another,choose the window and then the workspace | move monitor,the whole workspace goes to the monitor beside this one | undo,takes the last change back
+structured-list Type,What it does | columns; rows; grid,all windows side by side; below each other; in a grid | layout main,the focused window large on the left with the others beside it | layout automatic,what suits the screen and the number of windows | layout NAME,your own layout from cospace's `[[layout]]`: the windows go to their places; Alt+Enter opens all of it on a new workspace; Alt+S also starts what is missing | balance; maximize; fullscreen; float,as the cospace action with that name | move 3,the focused window goes to workspace 3; Alt+Enter goes there too | move home 3,the same in the profile home | move another,choose the window and then the workspace | move monitor,the whole workspace goes to the monitor beside this one | undo,takes the last change back
 
-`columns`, `rows`, `grid`, `layout main` and moving or closing a window that is not the focused one need a cospace with `cospace ctl arrange` and `cospace ctl send-window`.
+`columns`, `rows`, `grid`, `layout main` and moving or closing a window that is not the focused one need a cospace with `cospace ctl arrange` and `cospace ctl send-window`. `layout automatic` and your own layouts need one that has `cospace layout`.
 
 Settings are in `~/.config/magic/palette/palette.toml`:
 

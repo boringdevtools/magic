@@ -74,9 +74,11 @@ const TOOLS: [Tool; 6] = [
         "act",
         "Do things on the desktop, in this order; the first one that fails ends it. Answers with the desktop after it. \
          With an id: `focus-window 7`, `send-window 7 3` (to workspace 3), `close-window 7`. On the focused window or its \
-         workspace: focus|move|swap left|right|up|down, `arrange columns|rows|main|grid`, balance, maximize, fullscreen, \
+         workspace: focus|move|swap left|right|up|down, `arrange columns|rows|main|grid|auto`, balance, maximize, fullscreen, \
          float, `resize x +100`, link, unlink, `send 3`. Elsewhere: `workspace 3`, `workspace-output left`, \
-         `profile work`, `preset NAME`, `scene NAME`, `preset-save NAME`, `scene-save NAME`, undo, redo. \
+         `profile work`, `preset NAME`, `scene NAME`, `preset-save NAME`, `scene-save NAME`, `layout NAME` (the \
+         windows of this workspace into its places), `layout-fill NAME` (also starts the missing ones), `layout-new NAME` \
+         (all of it on a free workspace), `layout-save NAME`, undo, redo. \
          {\"actions\":[\"focus-window 7\",\"maximize\"]}",
         &["actions"],
         &["actions"],
