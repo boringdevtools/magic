@@ -55,6 +55,40 @@ pub fn copy(text: &str) -> FxResult<()> {
     copy_with(&candidates(std::env::consts::OS, wayland), text, None)
 }
 
+/// [`copy`] for a password or a key: other clipboard programs (CopyQ, Klipper) see the mark
+/// `x-kde-passwordManagerHint` and do not keep it.
+pub fn copy_secret(text: &str) -> FxResult<()> {
+    let wayland = std::env::var_os("WAYLAND_DISPLAY").is_some_and(|v| !v.is_empty());
+    copy_secret_with(&candidates(std::env::consts::OS, wayland), text, None)
+}
+
+/// Only `wl-copy` can set the mark, from 2.3.0 on. An older one refuses the flag and ends; then, as with the other
+/// programs, the text is copied without it.
+fn copy_secret_with(cands: &[Vec<String>], text: &str, path: Option<&str>) -> FxResult<()> {
+    if cands.first().is_none_or(|c| c[0] != "wl-copy") {
+        return copy_with(cands, text, path);
+    }
+    let mut cmd = Command::new("wl-copy");
+    cmd.arg("--sensitive")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(p) = path {
+        cmd.env("PATH", p);
+    }
+    let Ok(mut child) = cmd.spawn() else {
+        return copy_with(cands, text, path);
+    };
+    // It goes to the background once it has the text, so this wait is short.
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(text.as_bytes());
+    }
+    match child.wait() {
+        Ok(s) if s.success() => Ok(()),
+        _ => copy_with(cands, text, path),
+    }
+}
+
 /// Programs that put a file's bytes on the clipboard as `mime` (stdin = the file). macOS:
 /// `osascript` reads the file itself, PNG only.
 pub fn file_candidates(os: &str, wayland: bool, mime: &str, file: &str) -> Vec<Vec<String>> {
@@ -151,6 +185,47 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         panic!("text not delivered");
+    }
+
+    /// What `wl-copy` got, once it wrote: its arguments, then the text.
+    fn got(out: &Path) -> Option<String> {
+        for _ in 0..100 {
+            if let Ok(s) = std::fs::read_to_string(out) {
+                return Some(s);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        None
+    }
+
+    #[test]
+    fn a_secret_is_marked_for_other_clipboard_programs() {
+        let t = tempfile::tempdir().unwrap();
+        let out = t.path().join("out");
+        let body = format!(
+            "(echo \"$*\"; cat) > {0}.new; mv {0}.new {0}",
+            out.display()
+        );
+        fake(t.path(), "wl-copy", &body);
+        let path = format!("{}:/usr/bin:/bin", t.path().display());
+        copy_secret_with(&candidates("linux", true), "hunter2", Some(&path)).unwrap();
+        assert_eq!(got(&out).unwrap(), "--sensitive\nhunter2");
+    }
+
+    #[test]
+    fn a_secret_is_copied_without_the_mark_by_an_old_wl_copy() {
+        let t = tempfile::tempdir().unwrap();
+        let out = t.path().join("out");
+        let body = format!(
+            "[ $# = 0 ] || exit 1; (echo old; cat) > {0}.new; mv {0}.new {0}",
+            out.display()
+        );
+        fake(t.path(), "wl-copy", &body);
+        let path = format!("{}:/usr/bin:/bin", t.path().display());
+        // Longer than a pipe holds: the old one ends without reading it.
+        let text = "x".repeat(200_000);
+        copy_secret_with(&candidates("linux", true), &text, Some(&path)).unwrap();
+        assert_eq!(got(&out).unwrap(), format!("old\n{text}"));
     }
 
     #[test]
