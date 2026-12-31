@@ -326,7 +326,7 @@ mod tests {
         for (written, named) in [("drawn:mark", 0), ("#1e1e2e", 0), ("wallpapers/a.png", 1)] {
             std::fs::write(&path, format!("wallpaper = \"{written}\"\n")).unwrap();
             assert_eq!(
-                named_in(dir.path(), &[name.clone()]).len(),
+                named_in(dir.path(), std::slice::from_ref(&name)).len(),
                 named,
                 "{written}"
             );
