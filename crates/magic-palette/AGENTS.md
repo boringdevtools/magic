@@ -35,7 +35,7 @@ A crate in the root Cargo workspace (`Cargo.toml`, `crates/*`), run by Turborepo
   15 roles (`ensure` mixes toward `fg` in 5 % steps until WCAG 4.5, UI marks 3.0), CSS
   `--accent-t --accent-ts --dim-s --dim-k --{ok,warn,bad,info}-t --mark --edge --hov --scrim
   --foot-bg` (names: `palette_core::theme::DERIVED_TOKENS`); test `contrast_contract_all_themes`
-  checks every text pair in all 13 themes plus an override. Text colours in CSS use the `-t`
+  checks every text pair in all 14 themes plus an override. Text colours in CSS use the `-t`
   variants, never a raw role. `Theme::metrics()` = bar/foot/row/section/list heights from density
   × `font_size / 15` (rows even px); `rows::window` and the CSS (`--row-h --sec-h --list-h`) use
   the same numbers. Row markup `rows::ROW_HTML` + `theme::row_css()` are shared with the editor

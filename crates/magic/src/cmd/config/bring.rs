@@ -210,8 +210,9 @@ pub fn named_in(dir: &Path, names: &[String]) -> Vec<(String, String)> {
         let text = std::fs::read_to_string(dir.join(name)).unwrap_or_default();
         let mut named = Vec::new();
         pictures(&text.parse().unwrap_or_default(), SHARED, &mut named);
-        // `wallpaper = "#1e1e2e"` is a color.
-        named.retain(|(written, _)| !written.is_empty() && !written.starts_with('#'));
+        // `wallpaper = "#1e1e2e"` is a color, and `drawn:mark` one that cospace draws.
+        let file = |w: &str| !w.is_empty() && !w.starts_with('#') && !w.starts_with("drawn:");
+        named.retain(|(written, _)| file(written));
         out.extend(
             named
                 .into_iter()
@@ -314,6 +315,22 @@ mod tests {
         assert_eq!(rewrite(text, &with).as_deref(), Some(new));
         // Written in a way of its own: better untouched than half done.
         assert_eq!(rewrite("x = \"/a/\\u00fc b.png\"\n", &with), None);
+    }
+
+    #[test]
+    fn a_wallpaper_that_is_no_file_is_not_missed() {
+        let dir = tempfile::tempdir().unwrap();
+        let name = format!("{COSPACE}chosen.toml");
+        let path = dir.path().join(&name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        for (written, named) in [("drawn:mark", 0), ("#1e1e2e", 0), ("wallpapers/a.png", 1)] {
+            std::fs::write(&path, format!("wallpaper = \"{written}\"\n")).unwrap();
+            assert_eq!(
+                named_in(dir.path(), std::slice::from_ref(&name)).len(),
+                named,
+                "{written}"
+            );
+        }
     }
 
     #[test]

@@ -103,8 +103,8 @@ mod tests {
         let l = list_lines(&table(""));
         assert!(l.contains(&"* kaihuman".to_string()) && l.contains(&"  auto".to_string()));
         assert!(l.contains(&"  dark".to_string()));
-        assert_eq!(l.len(), cascivo_tui::Theme::names().len() + 2);
-        assert_eq!(l.len(), 14, "auto + 13 themes");
+        assert_eq!(l.len(), cascivo_tui::Theme::names().len() + 3);
+        assert_eq!(l.len(), 15, "auto + 14 themes");
         let l = list_lines(&table("theme = \"warm\""));
         assert!(l.contains(&"* warm".to_string()));
     }
