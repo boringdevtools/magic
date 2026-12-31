@@ -56,18 +56,21 @@ pub fn hint_parts(hint: &str) -> (String, Vec<String>) {
     (label, head.chars().map(String::from).collect())
 }
 
-/// Icon tile text: the row's `icon`, else the first letter of the mode prefix, of the section the
-/// row is in, or of the title; upper case. `bad` rows show `!`. At most two grapheme clusters
-/// (an icon name like `utilities-terminal` would be clipped in the tile).
+/// Icon tile text: the row's `icon`, else the first letter of the title, of the mode prefix or of
+/// the section; upper case. `bad` rows show `!`. At most two grapheme clusters. The name of an
+/// icon (`utilities-terminal`) is none.
 pub fn monogram(r: &Row, prefix: &str, section: Option<&str>) -> String {
     if r.tone == Some(Tone::Bad) {
         return "!".into();
     }
-    if let Some(i) = r.icon.as_deref().filter(|i| !i.trim().is_empty()) {
+    if let Some(i) = r.icon.as_deref().filter(|i| {
+        let i = i.trim();
+        !i.is_empty() && !(i.len() > 2 && i.is_ascii())
+    }) {
         return i.trim().graphemes(true).take(2).collect();
     }
     let first = |s: &str| s.chars().find(|c| c.is_alphanumeric());
-    [prefix, section.unwrap_or(""), r.title.as_str()]
+    [r.title.as_str(), prefix, section.unwrap_or("")]
         .into_iter()
         .find_map(first)
         .map(|c| c.to_uppercase().collect())
@@ -215,6 +218,8 @@ impl RowNodes {
         );
         flag(dom, self.sec, r.section.is_some());
         dom.set_text(self.sn, r.section.as_deref().unwrap_or(""));
+        // Rows that belong to nothing have a gap above them, not a number.
+        let count = count.filter(|_| r.section.as_deref().is_some_and(|s| !s.is_empty()));
         flag(dom, self.sc, count.is_some());
         dom.set_text(self.sc, &count.map(|c| c.to_string()).unwrap_or_default());
         self.set_meter(dom, r.meter.as_ref());
@@ -470,13 +475,14 @@ mod tests {
             icon: Some("❤️x".into()),
             ..r("x")
         };
-        let cases: [(&Row, &str, Option<&str>, &str); 10] = [
+        let cases: [(&Row, &str, Option<&str>, &str); 11] = [
             (&with_icon, "b", Some("Sec"), "★"),
-            (&long, "b", None, "ut"),
+            (&long, "b", None, "X"),
             (&emoji, "b", None, "❤️x"),
             (&bad, "b", None, "!"),
-            (&r("title"), "gw", Some("Sec"), "G"),
-            (&r("title"), ">", Some("bookmarks"), "B"),
+            (&r("title"), "gw", Some("Sec"), "T"),
+            (&r("…"), "gw", Some("Sec"), "G"),
+            (&r("…"), ">", Some("bookmarks"), "B"),
             (&r("title"), "", None, "T"),
             (&r("ärger"), "", None, "Ä"),
             (&r("日本"), "", None, "日"),

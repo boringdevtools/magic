@@ -424,13 +424,27 @@ fn ui_icon_tile_monogram_and_keycaps() {
     d.apply(&m);
     let s = d.snapshot();
     let icons: Vec<_> = s.rows.iter().map(|r| r.icon.as_str()).collect();
-    assert_eq!(icons, ["B", "★"]);
+    assert_eq!(icons, ["A", "★"]);
     assert_eq!(s.rows[0].hint, "Copy ↵");
     m.input.prefix = "gw".into();
     m.rows[1].icon = None;
     d.apply(&m);
     let icons: Vec<_> = d.snapshot().rows.iter().map(|r| r.icon.clone()).collect();
-    assert_eq!(icons, ["G", "G"]);
+    assert_eq!(icons, ["A", "B"]);
+}
+
+/// Rows that belong to no section are set apart by a gap, without a number that stands for nothing.
+#[test]
+fn ui_a_nameless_section_has_no_count() {
+    let mut d = doc();
+    let mut m = list(vec![row("a"), row("b"), row("c")], Some(0));
+    m.rows[0].section = Some("bookmarks".into());
+    m.rows[1].section = Some(String::new());
+    d.apply(&m);
+    let doc = d.document();
+    let counts = doc.query_selector_all(".row .sc").unwrap();
+    let text = |i: usize| doc.get_node(counts[i]).unwrap().text_content();
+    assert_eq!((text(0), text(1)), ("1".to_owned(), String::new()));
 }
 
 #[test]

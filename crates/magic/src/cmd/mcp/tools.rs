@@ -322,6 +322,7 @@ mod tests {
             home: dir.into(),
             config: dir.join(".config"),
             data: dir.join("data"),
+            state: dir.join("state"),
             cospace: None,
         })
     }

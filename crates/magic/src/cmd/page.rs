@@ -412,6 +412,7 @@ mod tests {
             home: dir.into(),
             config: dir.join("config"),
             data: dir.join("data"),
+            state: dir.join("state"),
             cospace: None,
         };
         let server = Server::bind(Settings::new(Session::new(places)), PAGE, 0).unwrap();
@@ -549,6 +550,7 @@ mod tests {
             home: dir.path().into(),
             config: dir.path().into(),
             data: dir.path().into(),
+            state: dir.path().into(),
             cospace: None,
         };
         let server = Server::bind(Settings::new(Session::new(places)), PAGE, 0).unwrap();

@@ -47,6 +47,8 @@ pub struct Places {
     pub config: PathBuf,
     /// `$XDG_DATA_HOME`
     pub data: PathBuf,
+    /// `$XDG_STATE_HOME`
+    pub state: PathBuf,
     pub cospace: Option<PathBuf>,
 }
 
@@ -60,6 +62,7 @@ impl Places {
         Places {
             config: base("XDG_CONFIG_HOME", ".config"),
             data: base("XDG_DATA_HOME", ".local/share"),
+            state: base("XDG_STATE_HOME", ".local/state"),
             home,
             cospace,
         }
