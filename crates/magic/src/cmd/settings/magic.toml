@@ -273,6 +273,9 @@ fields = [
   { key = "action", title = "Afterwards", type = "choice", options = ["copy", "save", "both"], default = "both" },
   { key = "notify", title = "Notification", type = "bool", default = true },
   { key = "width", title = "Width of lines", type = "int", min = 1, max = 64, unit = "px", default = 4 },
+  { key = "record_dir", title = "Folder for videos", type = "path", default = "~/Videos/Recordings", about = "Of `magic record`." },
+  { key = "record_sound", title = "Sound of videos", type = "choice", options = ["off", "system", "mic"], default = "off", about = "`system` is what the computer plays." },
+  { key = "text_languages", title = "Languages of copied text", type = "text", default = "", about = "Of `magic shot text`, such as `deu+eng`. Empty: those that tesseract has." },
   { key = "colors", title = "The ten colors of the editor", type = "list", of = "color", default = ["#e53935", "#fb8c00", "#fdd835", "#43a047", "#00897b", "#1e88e5", "#8e24aa", "#d81b60", "#000000", "#ffffff"] },
 ]
 

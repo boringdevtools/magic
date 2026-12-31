@@ -98,15 +98,15 @@ impl Env {
     }
 }
 
-/// `$XDG_RUNTIME_DIR/magic/transcribe`, else `/tmp/magic-<uid>/transcribe` (must be ours, 0700).
-fn runtime_dir(xdg: Option<&str>, uid: u32) -> PathBuf {
+/// `$XDG_RUNTIME_DIR/magic/<tool>`, else `/tmp/magic-<uid>/<tool>` (must be ours, 0700).
+pub(crate) fn runtime_dir(xdg: Option<&str>, uid: u32, tool: &str) -> PathBuf {
     match xdg {
-        Some(x) if !x.is_empty() => Path::new(x).join("magic/transcribe"),
-        _ => PathBuf::from(format!("/tmp/magic-{uid}/transcribe")),
+        Some(x) if !x.is_empty() => Path::new(x).join("magic").join(tool),
+        _ => PathBuf::from(format!("/tmp/magic-{uid}/{tool}")),
     }
 }
 
-fn ensure_private(dir: &Path, uid: u32) -> Result<()> {
+pub(crate) fn ensure_private(dir: &Path, uid: u32) -> Result<()> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -140,7 +140,11 @@ fn load_env() -> Result<Env> {
         Err(_) => config::Config::default(),
     };
     let uid = nix::unistd::getuid().as_raw();
-    let dir = runtime_dir(std::env::var("XDG_RUNTIME_DIR").ok().as_deref(), uid);
+    let dir = runtime_dir(
+        std::env::var("XDG_RUNTIME_DIR").ok().as_deref(),
+        uid,
+        "transcribe",
+    );
     let paths = config::resolve(&cfg, &home);
     Ok(Env {
         cfg,
@@ -150,13 +154,13 @@ fn load_env() -> Result<Env> {
     })
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs())
 }
 
-fn alive(pid: u32) -> bool {
+pub(crate) fn alive(pid: u32) -> bool {
     if kill(Pid::from_raw(pid as i32), None).is_err() {
         return false;
     }
@@ -518,12 +522,15 @@ mod tests {
     #[test]
     fn runtime_dirs() {
         assert_eq!(
-            runtime_dir(Some("/run/user/1"), 1),
+            runtime_dir(Some("/run/user/1"), 1, "transcribe"),
             Path::new("/run/user/1/magic/transcribe")
         );
-        assert_eq!(runtime_dir(None, 7), Path::new("/tmp/magic-7/transcribe"));
         assert_eq!(
-            runtime_dir(Some(""), 7),
+            runtime_dir(None, 7, "transcribe"),
+            Path::new("/tmp/magic-7/transcribe")
+        );
+        assert_eq!(
+            runtime_dir(Some(""), 7, "transcribe"),
             Path::new("/tmp/magic-7/transcribe")
         );
     }

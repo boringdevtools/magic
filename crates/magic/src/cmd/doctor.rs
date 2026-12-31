@@ -183,6 +183,29 @@ const TOOLS: &[Tool] = &[
                 pkgs: ["wl-clipboard", "wl-clipboard", "wl-clipboard", ""],
                 linux_only: true,
             },
+            Dep {
+                bins: &["tesseract"],
+                what: "tesseract (`shot text`: letters)",
+                pkgs: [
+                    "tesseract tesseract-langpack-deu",
+                    "tesseract-ocr",
+                    "tesseract tesseract-data-eng",
+                    "",
+                ],
+                linux_only: true,
+            },
+            Dep {
+                bins: &["zbarimg"],
+                what: "zbarimg (`shot text`: QR codes)",
+                pkgs: ["zbar", "zbar-tools", "zbar", ""],
+                linux_only: true,
+            },
+            Dep {
+                bins: &["wf-recorder"],
+                what: "wf-recorder (`magic record`)",
+                pkgs: ["wf-recorder", "wf-recorder", "wf-recorder", ""],
+                linux_only: true,
+            },
         ],
     },
     Tool {

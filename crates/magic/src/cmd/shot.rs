@@ -1,10 +1,11 @@
 //! `magic shot` (`ss`): screenshot (grim + slurp), annotate in `magic-palette annotate`,
 //! then copy and/or save. Plan: `docs/plans/shot-plan.md`.
 
-mod capture;
+pub(super) mod capture;
 pub(super) mod config;
-mod output;
+pub(super) mod output;
 mod state;
+mod text;
 
 use anyhow::{Context, Result, bail};
 use capture::{Got, Kind};
@@ -14,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Exit code for Esc in slurp or the editor.
-const CANCELLED: i32 = 3;
+pub(super) const CANCELLED: i32 = 3;
 
 #[derive(Parser)]
 #[command(
@@ -43,6 +44,8 @@ enum Sub {
         #[arg(long)]
         all: bool,
     },
+    /// Copy the text or the QR code in a region (tesseract, zbarimg)
+    Text,
     /// Copy the last saved screenshot again
     Last,
     /// Open the screenshot folder
@@ -142,14 +145,24 @@ fn annotate_args(
     .collect()
 }
 
-struct Env {
-    cfg: config::Config,
+pub(super) struct Env {
+    pub(super) cfg: config::Config,
     cfg_path: PathBuf,
     state_path: PathBuf,
     home: PathBuf,
 }
 
-fn load_env() -> Result<Env> {
+impl Env {
+    /// A folder of the config.
+    pub(super) fn folder(&self, dir: &str) -> PathBuf {
+        PathBuf::from(crate::cmd::common::expand_home(
+            dir,
+            &self.home.to_string_lossy(),
+        ))
+    }
+}
+
+pub(super) fn load_env() -> Result<Env> {
     let home = std::env::var_os("HOME")
         .map(PathBuf::from)
         .context("HOME is not set")?;
@@ -174,10 +187,34 @@ fn load_env() -> Result<Env> {
 }
 
 fn dir(e: &Env) -> PathBuf {
-    PathBuf::from(crate::cmd::common::expand_home(
-        &e.cfg.dir,
-        &e.home.to_string_lossy(),
-    ))
+    e.folder(&e.cfg.dir)
+}
+
+/// Copies what stands in a region.
+fn read_text(e: &Env) -> Result<i32> {
+    let geometry = match capture::region(Kind::Region)? {
+        Got::Target(capture::Target::Geometry(g)) => g,
+        _ => return Ok(CANCELLED),
+    };
+    let shot = tempfile::Builder::new()
+        .prefix("magic-shot-")
+        .suffix(".png")
+        .tempfile()?;
+    capture::grim(&capture::Target::Geometry(geometry.clone()), shot.path())?;
+    let text = text::read(shot.path(), &geometry, &e.cfg.text_languages)?;
+    if text.is_empty() {
+        bail!("nothing to read there");
+    }
+    println!("{text}");
+    output::copy_as("text/plain;charset=utf-8", text.as_bytes())?;
+    if e.cfg.notify {
+        let mut start: String = text.chars().take(120).collect();
+        if start.len() < text.len() {
+            start.push('…');
+        }
+        crate::cmd::common::notify("copied", &start);
+    }
+    Ok(0)
 }
 
 fn editor() -> Option<PathBuf> {
@@ -287,6 +324,12 @@ fn do_config(e: &Env, init: bool) -> Result<()> {
     println!("dir = {:?}\nname = {:?}", c.dir, c.name);
     println!("colors = {:?}", c.colors);
     println!(
+        "record_dir = {:?}\nrecord_sound = {:?}\ntext_languages = {:?}",
+        c.record_dir,
+        c.record_sound.name(),
+        c.text_languages
+    );
+    println!(
         "width = {}\naction = {:?}\nnotify = {}",
         c.width,
         c.action.name(),
@@ -320,6 +363,18 @@ pub fn run(args: Vec<String>) -> Result<()> {
             }
         }
         Some(Sub::Config { init }) => return do_config(&e, init),
+        Some(Sub::Text) => {
+            let code = read_text(&e).inspect_err(|err| {
+                // From a key nobody sees stderr.
+                if !std::io::IsTerminal::is_terminal(&std::io::stderr()) {
+                    crate::cmd::common::notify("shot", &format!("{err:#}"));
+                }
+            })?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            return Ok(());
+        }
         Some(Sub::Last) => {
             let st = state::load(&e.state_path);
             let last = st.last.context("no saved screenshot yet")?;

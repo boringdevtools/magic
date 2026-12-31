@@ -282,6 +282,12 @@ const ALLOWED: &[Allowed] = &[
         1,
         "whether the quotes of an answer are on their pages",
     ),
+    one(
+        "magic record status",
+        "",
+        0,
+        "whether the screen is recorded",
+    ),
     one("magic transcribe status", "", 0, "whether dictation runs"),
     one(
         "magic doctor",

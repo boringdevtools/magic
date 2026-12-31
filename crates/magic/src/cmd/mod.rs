@@ -17,6 +17,7 @@ pub mod monitors;
 pub mod page;
 pub mod palette;
 pub mod power;
+pub mod record;
 pub mod repo;
 pub mod run;
 pub mod search;

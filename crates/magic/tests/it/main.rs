@@ -21,6 +21,7 @@ mod monitors;
 mod op;
 mod palette;
 mod palette_market;
+mod record;
 mod rotate;
 mod search;
 mod settings;
