@@ -16,7 +16,40 @@ pub const AUTO: &str = "auto";
 pub const DEFAULT_DARK: &str = "kaihuman";
 pub const DEFAULT_LIGHT: &str = "light";
 /// Themes beyond the cascivo ones (palettes in `magic-palette` `ui/theme.rs` `EXTRA`), in order.
-pub const EXTRA_THEMES: &[&str] = &["kaihuman"];
+pub const EXTRA_THEMES: &[&str] = &["kaihuman", COSPACE];
+/// The colors of the desktop, from the file that `cospace theme` writes; without it those of its theme `ink`.
+pub const COSPACE: &str = "cospace";
+
+/// The color tokens from the `colors.json` of cospace; `None` if it is not one.
+pub fn cospace_colors(json: &str) -> Option<[[u8; 4]; 15]> {
+    let all: serde_json::Value = serde_json::from_str(json).ok()?;
+    let get = |name: &str| parse_color(all["colors"][name].as_str()?);
+    let (bg, fg, accent) = (get("background")?, get("foreground")?, get("accent")?);
+    let share = |of: [u8; 4], part: f32| {
+        let at = |i: usize| {
+            let (a, b) = (f32::from(bg[i]), f32::from(of[i]));
+            (a + (b - a) * part).round() as u8
+        };
+        [at(0), at(1), at(2), 255]
+    };
+    Some([
+        bg,
+        share(fg, 0.04),
+        share(fg, 0.09),
+        share(fg, 0.16),
+        share(fg, 0.30),
+        fg,
+        share(fg, 0.62),
+        accent,
+        bg,
+        get("green")?,
+        get("orange")?,
+        get("red")?,
+        get("blue")?,
+        accent,
+        share(accent, 0.18),
+    ])
+}
 
 /// Color tokens, in cascivo role order (`bg` … `selection`).
 pub const COLOR_TOKENS: [&str; 15] = [
@@ -376,6 +409,19 @@ mod tests {
             .unwrap();
         let back = Settings::parse(&toml::to_string(&s).unwrap()).unwrap();
         assert_eq!(back.theme, s.theme);
+    }
+
+    #[test]
+    fn colors_of_cospace() {
+        let json = r##"{"theme":"paper","light":true,"colors":{"background":"#f8f4e3","foreground":"#0c0b07",
+            "accent":"#0060c2","green":"#067132","orange":"#a54b00","red":"#bb061e","blue":"#0060c2"}}"##;
+        let c = cospace_colors(json).unwrap();
+        let at = |n: &str| c[COLOR_TOKENS.iter().position(|t| *t == n).unwrap()];
+        assert_eq!(at("bg"), [0xf8, 0xf4, 0xe3, 255]);
+        assert_eq!(at("accent"), [0x00, 0x60, 0xc2, 255]);
+        assert_eq!(at("danger"), [0xbb, 0x06, 0x1e, 255]);
+        assert_eq!(cospace_colors("{}"), None);
+        assert_eq!(cospace_colors("{"), None);
     }
 
     #[test]

@@ -1,6 +1,6 @@
 //! Theme glue for the daemon: `palette.toml` `theme` → [`Theme`] (problems on stderr), the system
 //! dark/light probe for `theme = "auto"`, and the watcher that asks for a `reload` when
-//! `palette.toml` changes (or, with `auto`, when the system scheme flips). Owner: L2 theming.
+//! `palette.toml` or the colors of cospace change (or, with `auto`, when the system scheme flips). Owner: L2 theming.
 //!
 //! The watcher polls (mtime + length, 1 s; the scheme every 30 s and only with `auto`) only
 //! while the palette is visible ([`Gate`]); a hidden daemon has no timer at all (0 wakeups),
@@ -60,9 +60,17 @@ pub fn system_dark() -> Option<bool> {
     theme::scheme_from(None, gs.as_deref(), gtk.as_deref(), apple.as_deref())
 }
 
+/// What `cospace theme` writes: `$XDG_STATE_HOME/cospace/theme/colors.json`.
+fn desktop_colors() -> PathBuf {
+    let own = palette_core::paths::Paths::from_env().state;
+    let state = own.ancestors().nth(2).unwrap_or(&own);
+    state.join("cospace/theme/colors.json")
+}
+
 /// The theme for `setting`; problems go to stderr once per call.
 pub fn resolve(setting: Option<&ThemeSetting>) -> Theme {
-    let (t, problems) = Theme::from_setting(setting, system_dark);
+    let desktop = || theme::cospace_colors(&std::fs::read_to_string(desktop_colors()).ok()?);
+    let (t, problems) = Theme::from_setting_in(setting, system_dark, desktop);
     for p in problems {
         eprintln!("magic-palette: palette.toml: {p}");
     }
@@ -92,8 +100,8 @@ fn stamp(path: &Path) -> Stamp {
 
 /// What the watcher decides on one tick (pure; tested).
 pub fn should_reload(
-    prev: Stamp,
-    now: Stamp,
+    prev: (Stamp, Stamp),
+    now: (Stamp, Stamp),
     scheme_was: Option<bool>,
     scheme: Option<bool>,
 ) -> bool {
@@ -143,13 +151,16 @@ pub fn watch(path: PathBuf, queue: Queue, waker: Arc<dyn Wake>) -> Arc<Gate> {
                 .and_then(|s| s.theme)
                 .is_some_and(|t| t.is_auto())
         };
-        let mut last = stamp(&path);
+        // Watched whatever the theme is: a reload that changes nothing keeps the document.
+        let colors = desktop_colors();
+        let stamps = || (stamp(&path), stamp(&colors));
+        let mut last = stamps();
         let mut auto = is_auto(&path);
         let mut scheme = if auto { system_dark() } else { None };
         let mut asked = Instant::now();
         loop {
             g.wait(Duration::from_secs(1));
-            let now = stamp(&path);
+            let now = stamps();
             let mut next_scheme = scheme;
             if now != last {
                 auto = is_auto(&path);
@@ -180,10 +191,12 @@ mod tests {
     #[test]
     fn reload_decision() {
         let t = SystemTime::UNIX_EPOCH;
-        let a = Some((t, 1));
+        let one = Some((t, 1));
+        let a = (one, one);
         assert!(!should_reload(a, a, None, None));
-        assert!(should_reload(a, Some((t, 2)), None, None));
-        assert!(should_reload(a, None, None, None), "file removed");
+        assert!(should_reload(a, (Some((t, 2)), one), None, None));
+        assert!(should_reload(a, (None, one), None, None), "file removed");
+        assert!(should_reload(a, (one, None), None, None), "other colors");
         assert!(
             should_reload(a, a, Some(true), Some(false)),
             "scheme flipped"

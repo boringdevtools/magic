@@ -60,7 +60,7 @@ Built-in editor: `magic palette edit <file> [--wait]` opens a file in a palette 
 Try it offline with sample data (no network, keyring, GitHub or real files; everything is gone on
 exit): `cargo run -p magic-palette -- --mock` from a clone, or `magic palette demo`. Add
 `--theme <name>` or `--script <file>` (keys, waits, `shot out.png`) for screenshots.
-Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (default `kaihuman`, plus the cascivo themes: `magic palette theme list`,
+Themes: `theme = "<name>"` or `"auto"` in `palette.toml` (default `kaihuman`, `cospace` for the theme of the cospace desktop, plus the cascivo themes: `magic palette theme list`,
 `magic palette theme set <name>`), `[theme.overrides]` for colors, radius, font, density, opacity, `look` (`flat`/`card`).
 Text editor in a window: `magic edit [file]` (save, find and replace, line numbers and colours for code; `Ctrl+K` lists the
 commands). `magic edit --default` opens text files from other programs in it ([Docs › edit](https://magic.boringdevtools.com/docs/#edit)).
