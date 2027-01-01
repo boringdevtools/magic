@@ -1,4 +1,5 @@
-//! Built-in mode: screenshots (`ss`, also in the main search). Each row runs `magic shot …` in
+//! Built-in mode: screenshots, text from the screen and recordings (`ss`, also in the main search). Each row runs
+//! `magic shot …` or `magic record …` in
 //! the background after a short delay, so the palette is gone before grim captures;
 //! `alt+enter` = the same without the editor. `magic` is found like the `tools_magic` modes.
 
@@ -9,73 +10,180 @@ use palette_core::proto::{Effect, Item, ItemAction};
 /// Seconds to wait so the palette has hidden before the capture.
 const DELAY: &str = "0.3";
 
-/// (item id, title, subtitle, `magic shot` args; empty = not a capture).
-const ROWS: &[(&str, &str, &str, &[&str])] = &[
-    ("shot:region", "Region", "Drag an area", &["region"]),
-    ("shot:window", "Window", "The active window", &["window"]),
-    (
-        "shot:pick",
-        "Pick window…",
-        "Click a window",
-        &["window", "--pick"],
-    ),
-    ("shot:screen", "Screen", "The focused output", &["screen"]),
-    (
-        "shot:all",
-        "All screens",
-        "Every output",
-        &["screen", "--all"],
-    ),
-    (
-        "shot:open",
-        "Open folder",
-        "Where screenshots are saved",
-        &["open"],
-    ),
-    ("shot:last", "Last screenshot", "Copy it again", &["last"]),
-];
-
-fn is_capture(id: &str) -> bool {
-    !matches!(id, "shot:open" | "shot:last")
+struct Row {
+    id: &'static str,
+    title: &'static str,
+    subtitle: &'static str,
+    /// Of `magic`.
+    args: &'static [&'static str],
+    /// The palette has to be gone before.
+    waits: bool,
+    /// Alt+Enter: its name, and what comes to the arguments.
+    other: Option<(&'static str, &'static [&'static str])>,
 }
 
+const NO_EDIT: Option<(&str, &[&str])> = Some(("Without the editor", &["--no-edit"]));
+const GIF: Option<(&str, &[&str])> = Some(("As a GIF", &["--gif"]));
+
+const fn row(
+    id: &'static str,
+    title: &'static str,
+    subtitle: &'static str,
+    args: &'static [&'static str],
+) -> Row {
+    Row {
+        id,
+        title,
+        subtitle,
+        args,
+        waits: true,
+        other: None,
+    }
+}
+
+const ROWS: &[Row] = &[
+    Row {
+        other: NO_EDIT,
+        ..row(
+            "shot:region",
+            "Screenshot: Region",
+            "Drag an area",
+            &["shot", "region"],
+        )
+    },
+    Row {
+        other: NO_EDIT,
+        ..row(
+            "shot:window",
+            "Screenshot: Window",
+            "The active window",
+            &["shot", "window"],
+        )
+    },
+    Row {
+        other: NO_EDIT,
+        ..row(
+            "shot:pick",
+            "Screenshot: Pick window…",
+            "Click a window",
+            &["shot", "window", "--pick"],
+        )
+    },
+    Row {
+        other: NO_EDIT,
+        ..row(
+            "shot:screen",
+            "Screenshot: Screen",
+            "The focused output",
+            &["shot", "screen"],
+        )
+    },
+    Row {
+        other: NO_EDIT,
+        ..row(
+            "shot:all",
+            "Screenshot: All screens",
+            "Every output",
+            &["shot", "screen", "--all"],
+        )
+    },
+    Row {
+        waits: false,
+        ..row(
+            "shot:open",
+            "Screenshot: Open folder",
+            "Where screenshots are saved",
+            &["shot", "open"],
+        )
+    },
+    Row {
+        waits: false,
+        ..row(
+            "shot:last",
+            "Screenshot: Last screenshot",
+            "Copy it again",
+            &["shot", "last"],
+        )
+    },
+    row(
+        "shot:text",
+        "Copy text from the screen",
+        "Drag an area with text or a QR code",
+        &["shot", "text"],
+    ),
+    Row {
+        other: GIF,
+        ..row(
+            "record:region",
+            "Record the screen: Region",
+            "Drag an area; again to stop",
+            &["record", "region"],
+        )
+    },
+    Row {
+        other: GIF,
+        ..row(
+            "record:window",
+            "Record the screen: Window",
+            "Where the active window is; again to stop",
+            &["record", "window"],
+        )
+    },
+    Row {
+        other: GIF,
+        ..row(
+            "record:screen",
+            "Record the screen: Screen",
+            "The focused output; again to stop",
+            &["record", "screen"],
+        )
+    },
+    row(
+        "record:stop",
+        "Stop recording",
+        "Save and copy the video",
+        &["record", "stop"],
+    ),
+    row(
+        "record:cancel",
+        "Cancel recording",
+        "Throw the video away",
+        &["record", "cancel"],
+    ),
+];
+
 pub fn rows() -> Vec<Item> {
+    let action = |(title, _): (&str, _)| ItemAction {
+        id: "other".into(),
+        title: title.into(),
+        key: Some("alt+enter".into()),
+        ..Default::default()
+    };
     ROWS.iter()
-        .map(|(id, title, sub, _)| Item {
-            subtitle: Some((*sub).into()),
-            actions: if is_capture(id) {
-                vec![ItemAction {
-                    id: "no_edit".into(),
-                    title: "Without the editor".into(),
-                    key: Some("alt+enter".into()),
-                    ..Default::default()
-                }]
-            } else {
-                vec![]
-            },
-            ..Item::new(*id, format!("Screenshot: {title}"))
+        .map(|r| Item {
+            subtitle: Some(r.subtitle.into()),
+            actions: r.other.map(action).into_iter().collect(),
+            ..Item::new(r.id, r.title)
         })
         .collect()
 }
 
-/// Background argv for `id`: captures wait [`DELAY`] first (`sh -c 'sleep …; exec "$0" "$@"'`).
-pub fn argv(magic: &str, id: &str, no_edit: bool) -> Option<Vec<String>> {
-    let (_, _, _, args) = ROWS.iter().find(|r| r.0 == id)?;
-    let mut v: Vec<String> = vec![magic.into(), "shot".into()];
-    v.extend(args.iter().map(|s| s.to_string()));
-    if !is_capture(id) {
-        return Some(v);
+/// Background argv for `id`: what needs the palette gone waits [`DELAY`] first
+/// (`sh -c 'sleep …; exec "$0" "$@"'`).
+pub fn argv(magic: &str, id: &str, other: bool) -> Option<Vec<String>> {
+    let row = ROWS.iter().find(|r| r.id == id)?;
+    let more = row
+        .other
+        .filter(|_| other)
+        .map_or(&[][..], |(_, args)| args);
+    let run = std::iter::once(&magic).chain(row.args).chain(more);
+    let run = run.map(|s| s.to_string());
+    if !row.waits {
+        return Some(run.collect());
     }
-    if no_edit {
-        v.push("--no-edit".into());
-    }
-    let mut sh = vec![
-        "sh".to_string(),
-        "-c".into(),
-        format!("sleep {DELAY}; exec \"$0\" \"$@\""),
-    ];
-    sh.extend(v);
-    Some(sh)
+    let script = format!("sleep {DELAY}; exec \"$0\" \"$@\"");
+    let head = ["sh".to_owned(), "-c".into(), script];
+    Some(head.into_iter().chain(run).collect())
 }
 
 struct Shot {
@@ -107,7 +215,7 @@ impl Mode for Shot {
             return sink
                 .error("magic not found (MAGIC_PALETTE_MAGIC_BIN, beside the palette or on PATH)");
         };
-        match argv(&magic.to_string_lossy(), id, a.action == "no_edit") {
+        match argv(&magic.to_string_lossy(), id, a.action == "other") {
             Some(argv) => {
                 sink.effect(Effect::RunBackground {
                     argv,
@@ -115,7 +223,7 @@ impl Mode for Shot {
                 });
                 sink.done(None);
             }
-            None => sink.error("unknown screenshot row"),
+            None => sink.error("unknown row"),
         }
     }
 }
@@ -127,7 +235,7 @@ mod tests {
     #[test]
     fn rows_and_actions() {
         let r = rows();
-        assert_eq!(r.len(), 7);
+        assert_eq!(r.len(), 13);
         assert_eq!(r[0].title, "Screenshot: Region");
         assert_eq!(r[0].actions[0].key.as_deref(), Some("alt+enter"));
         assert!(
@@ -163,6 +271,11 @@ mod tests {
             argv("/m", "shot:open", false).unwrap(),
             ["/m", "shot", "open"]
         );
+        assert_eq!(
+            argv("/m", "record:screen", true).unwrap()[3..],
+            ["/m", "record", "screen", "--gif"]
+        );
+        assert_eq!(argv("/m", "shot:text", true).unwrap(), sh(&["text"]));
         assert!(argv("/m", "x", false).is_none());
     }
 }

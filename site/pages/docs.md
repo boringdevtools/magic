@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | –,magic settings,every setting of cospace and magic on one page | –,magic mcp,your AI agent changes settings and works the desktop (MCP server) | –,magic config,your cospace and magic settings in a private repository | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic search,ask several search engines and Claude; keep the answers | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | –,magic settings,every setting of cospace and magic on one page | –,magic mcp,your AI agent changes settings and works the desktop (MCP server) | –,magic config,your cospace and magic settings in a private repository | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | –,magic record,record the screen as a video or a GIF | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic search,ask several search engines and Claude; keep the answers | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -514,10 +514,12 @@ Limits: the phone and Linux see the plaintext. At rest only disk encryption and 
 `shot` (or `magic shot`, `magic ss`) takes a screenshot on Wayland, opens it in a small editor and copies or saves it. Needs `grim`; also `slurp` to select and `wl-copy` to copy. The editor is part of `magic-palette`; without it, the picture is used as it is.
 
 ```cv
-structured-list Command,Action | shot; shot region,drag a region | shot window [--pick],the active window; --pick: click a window | shot screen [--all],the focused screen or all of them | shot last,copy the last saved screenshot again | shot open,open the screenshot folder | shot config [--init],show the effective config or write a commented one
+structured-list Command,Action | shot; shot region,drag a region | shot window [--pick],the active window; --pick: click a window | shot screen [--all],the focused screen or all of them | shot text,copy the text or the QR code in a region | shot last,copy the last saved screenshot again | shot open,open the screenshot folder | shot config [--init],show the effective config or write a commented one
 ```
 
 `--no-edit` skips the editor. `--copy`, `--save` and `--both` choose the output. `shot window` needs cospace, Hyprland or sway.
+
+`shot text` reads the region with [tesseract](https://github.com/tesseract-ocr/tesseract) on your computer and copies what it says; a QR code in it wins (needs `zbarimg`). It uses the languages that tesseract has, on Fedora `sudo dnf install tesseract tesseract-langpack-deu zbar`. Small letters of a terminal can come out wrong, so check numbers.
 
 ```cv
 structured-list Editor key,Action | Drag,draw | a / r,arrow or rectangle | 1 to 9 and 0,color | Ctrl+Z / Ctrl+Shift+Z,undo or redo | Enter,the default output (action) | Ctrl+C / Ctrl+S,copy or save | Esc,cancel
@@ -532,9 +534,26 @@ width = 4 # stroke width in pixels
 action = "both" # copy, save or both
 notify = true
 # colors = [...] # the 10 editor colors
+record_dir = "~/Videos/Recordings" # for magic record
+record_sound = "off" # off, system or mic
+text_languages = "" # for shot text, such as "deu+eng"; empty: those installed
 ```
 
 For a key in Hyprland: `bind = , Print, exec, magic shot`. Exit codes: 0 ok, 1 error, 2 usage, 3 cancelled.
+
+<a id="record"></a>
+
+## record: the screen as a video
+
+`magic record` records a part of the screen until you run it again, so one key is enough. Then the video is saved and copied as a file: Ctrl+V in a chat or a file manager puts it there. Needs `wf-recorder` and `slurp` on a wlroots desktop such as cospace, river, sway or Hyprland.
+
+```cv
+structured-list Command,Action | magic record; magic record region,drag a region; again: stop and save | magic record window [--pick],the place of the active window; --pick: click a window | magic record screen,the focused screen | magic record stop,stop and save | magic record cancel,stop and throw the video away | magic record status [--json],whether it records and since when
+```
+
+`--sound system` also records what the computer plays, `--sound mic` the microphone. `--gif` makes a GIF, without sound and at most 1000 pixels wide (needs `ffmpeg`). A window is recorded by its place: what covers it is in the video too, and it is not followed.
+
+Videos go to `~/Videos/Recordings`; change that and the default sound in `~/.config/magic/shot.toml` ([shot](#shot)). To cut or shrink one, see [media](#media). Exit codes: 0 ok, 1 error, 2 usage, 3 cancelled or nothing to stop.
 
 <a id="transcribe"></a>
 

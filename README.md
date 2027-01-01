@@ -34,6 +34,7 @@ to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `
 | `pp`   | `magic power`      | [Switch the power profile](https://magic.boringdevtools.com/docs/#pp)                                |
 | `ap`   | `magic apps`       | [Live CPU, memory and disk, one row per app](https://magic.boringdevtools.com/docs/#ap)              |
 | `shot` | `magic shot`       | [Screenshot, draw arrows, copy or save](https://magic.boringdevtools.com/docs/#shot)                 |
+| –      | `magic record`     | [Record the screen as a video or a GIF](https://magic.boringdevtools.com/docs/#record)               |
 | `tx`   | `magic transcribe` | [Dictate into any window with local whisper.cpp](https://magic.boringdevtools.com/docs/#transcribe)  |
 | `vo`   | `magic voice`      | [Narrate a script in your own voice, fully local](https://magic.boringdevtools.com/docs/#voice)      |
 | –      | `magic media`      | [Resize, shrink, trim, convert pictures and videos](https://magic.boringdevtools.com/docs/#media)    |

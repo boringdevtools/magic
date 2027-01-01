@@ -62,6 +62,25 @@ pub fn copy(png: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Copies `data` as `kind`.
+pub fn copy_as(kind: &str, data: &[u8]) -> anyhow::Result<()> {
+    use std::io::Write;
+    let mut child = Command::new("wl-copy")
+        .args(["--type", kind])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| anyhow::anyhow!("run wl-copy: {e} (install wl-clipboard)"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(data)?;
+    }
+    if !child.wait()?.success() {
+        anyhow::bail!("wl-copy failed");
+    }
+    Ok(())
+}
+
 /// Copy `png` to a free path in `dir`; returns that path.
 pub fn save(png: &Path, dir: &Path, stamp: &str) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;

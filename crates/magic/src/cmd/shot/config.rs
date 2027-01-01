@@ -1,6 +1,7 @@
 //! `$XDG_CONFIG_HOME/magic/shot.toml`: every key optional; an unknown key or a bad value is one
 //! problem line and the default is used for it.
 
+use crate::cmd::record::Sound;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +48,11 @@ pub struct Config {
     pub width: u32,
     pub action: Action,
     pub notify: bool,
+    /// Of `magic record`.
+    pub record_dir: String,
+    pub record_sound: Sound,
+    /// For tesseract, such as `deu+eng`; empty: the installed ones.
+    pub text_languages: String,
 }
 
 impl Default for Config {
@@ -58,6 +64,9 @@ impl Default for Config {
             width: 4,
             action: Action::Both,
             notify: true,
+            record_dir: "~/Videos/Recordings".into(),
+            record_sound: Sound::Off,
+            text_languages: String::new(),
         }
     }
 }
@@ -116,6 +125,21 @@ pub fn parse(text: &str) -> (Config, Vec<String>) {
                 Some(b) => c.notify = b,
                 None => problem("expected true or false"),
             },
+            "record_dir" => match v.as_str().filter(|s| !s.trim().is_empty()) {
+                Some(s) => c.record_dir = s.into(),
+                None => problem("expected a non-empty string"),
+            },
+            "record_sound" => match v.as_str().and_then(Sound::parse) {
+                Some(s) => c.record_sound = s,
+                None => problem("expected off, system or mic"),
+            },
+            "text_languages" => match v.as_str().filter(|s| {
+                s.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "_+".contains(c))
+            }) {
+                Some(s) => c.text_languages = s.into(),
+                None => problem("expected languages such as \"deu+eng\""),
+            },
             _ => bad.push(format!("shot.toml: unknown key {k:?}")),
         }
     }
@@ -149,6 +173,15 @@ action = "both"
 
 # Desktop notification after a capture.
 notify = true
+
+# Where `magic record` saves videos, with the same file names.
+record_dir = "~/Videos/Recordings"
+
+# Its sound: off, system (what the computer plays) or mic.
+record_sound = "off"
+
+# Languages of `magic shot text`, such as "deu+eng". Empty: those that tesseract has.
+text_languages = ""
 "##;
 
 #[cfg(test)]

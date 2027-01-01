@@ -190,6 +190,19 @@ fn on_cospace(kind: Kind) -> anyhow::Result<Got> {
     })
 }
 
+/// [`resolve`] as a place on the screen, for what cannot take a window by itself.
+pub fn region(kind: Kind) -> anyhow::Result<Got> {
+    let window = matches!(kind, Kind::Window { .. });
+    let Some(wm) = Wm::detect().filter(|_| window && !cospace::detect()) else {
+        return resolve(kind);
+    };
+    let clients = wm.clients()?;
+    Ok(match kind {
+        Kind::Window { pick: true } => pick(&clients, false)?,
+        _ => Got::Target(window_target(wm::Follower::new(wm, "")?.client()?, false)),
+    })
+}
+
 /// Decide what to capture (runs slurp / the compositor as needed).
 pub fn resolve(kind: Kind) -> anyhow::Result<Got> {
     if kind != Kind::Region && cospace::detect() {

@@ -65,6 +65,9 @@ enum Cmd {
     /// shot screenshot, annotate, copy/save
     #[command(disable_help_flag = true, visible_alias = "ss")]
     Shot(Raw),
+    /// record the screen as a video or GIF; again: stop
+    #[command(disable_help_flag = true)]
+    Record(Raw),
     /// tx   local dictation with whisper.cpp (toggle, status)
     #[command(disable_help_flag = true, visible_alias = "tx")]
     Transcribe(Raw),
@@ -196,6 +199,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Palette(r) => cmd::palette::run(r.args),
         Cmd::Drive(r) => cmd::drive::run(r.args),
         Cmd::Shot(r) => cmd::shot::run(r.args),
+        Cmd::Record(r) => cmd::record::run(r.args),
         Cmd::Transcribe(r) => cmd::transcribe::run(r.args),
         Cmd::Changes(r) => cmd::changes::run(r.args),
         Cmd::Vv(r) => cmd::vv::run(r.args),
