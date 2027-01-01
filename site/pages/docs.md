@@ -8,7 +8,7 @@ description = "magic reference: keys, commands, flags, shell integration and whe
 Everything the landing page skips: keys, flags, shell setup and storage. Every tool is the same `magic` binary; the aliases are symlinks and `magic` dispatches on `argv[0]`.
 
 ```cv
-structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | –,magic settings,every setting of cospace and magic on one page | –,magic mcp,your AI agent changes settings and works the desktop (MCP server) | –,magic config,your cospace and magic settings in a private repository | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | –,magic record,record the screen as a video or a GIF | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic search,ask several search engines and Claude; keep the answers | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
+structured-list Alias,Subcommand,What it does | ee,magic env,pick and load env files | eee,magic repo,jump into cloned repos | rr,magic run,run the right command per directory | bt,magic term,share this terminal in the browser | –,magic share,share any desktop window in the browser | pp,magic power,switch power profile | ap,magic apps,live CPU and memory per app | tch,magic teach,tool pages for agents (auth; tasks; gotchas) | pal,magic palette,desktop command palette (companion binary magic-palette) | cg,magic changes,git changes TUI (diff; discard; commit; push; sync) | vv,magic vv,terminal editor (files; search; highlighting; git) | –,magic edit,text editor in a window (notes; code; replace) | vo,magic voice,narrations in your own voice | mon,magic monitors,arrange monitors; remembers each set you plug in | au,magic audio,choose speakers and microphone; follows your choice on hotplug | –,magic app,web apps as native apps: installed from one list and focused if open | –,magic media,everyday jobs for pictures and videos (resize; shrink; trim; GIF) | –,magic settings,every setting of cospace and magic on one page | –,magic mcp,your AI agent changes settings and works the desktop (MCP server) | –,magic config,your cospace and magic settings in a private repository | dr,magic drive,encrypted two-way folder sync | –,magic drop,receive files from an iPhone | –,magic tunnel,give a local port a public https address | bk,magic backup,encrypted backup of dotfiles; keys and shell history | sy,magic sync,one-way continuous sync of a folder | shot,magic shot,screenshot; annotate; copy or save | –,magic record,record the screen as a video or a GIF | tx,magic transcribe,local dictation with whisper.cpp | slk,magic slack,Slack as your own user for scripts and agents | –,magic search,ask several search engines and Claude; keep the answers | –,magic update,replace magic with the latest release | –,magic doctor,check setup and optional dependencies | –,magic init <shell>,print shell functions
 ```
 
 <a id="install"></a>
@@ -506,6 +506,36 @@ Network notes:
 `magic doctor` has a `drop` section: certificate expiry (a warning under 30 days), avahi, the port, and `qrencode`.
 
 Limits: the phone and Linux see the plaintext. At rest only disk encryption and file modes protect the received files. It works on the same network only, and it has no plain HTTP, not even as a fallback. Alternatives: LocalSend and Taildrop (each needs an extra app; Taildrop also needs an account).
+
+<a id="tunnel"></a>
+
+## tunnel: a public address for a local port
+
+`magic tunnel 3000` gives `localhost:3000` an address such as `https://k7m2…-tunnel.example.com` until Ctrl+C. It is like ngrok, but the relay is a small Worker in your own Cloudflare account: no other service, and only your token opens tunnels.
+
+```cv
+structured-list Command,Action | magic tunnel <port>,share localhost:<port> under a new random address | magic tunnel <port> --name shop,the fixed address shop-tunnel.<domain>; visitors need the key in the printed link | --open,no key for a fixed name (webhooks) | --lock,a key for a random address too | --for 2h,end by itself | --keep-host,the app sees the public host name | --json --while-stdin,for programs: one line with the url and the end when stdin closes | magic tunnel setup --domain <domain>,create or update the relay | magic tunnel setup --new-token,the same with a new token; the old one stops working | magic tunnel status,does the relay answer? | magic tunnel remove,delete the relay and its DNS record
+```
+
+Setup, once (needs Node.js and a domain whose DNS is at Cloudflare):
+
+1. `magic tunnel setup --domain example.com`. It shows what it will create and asks first: the Worker `magic-tunnel` for `*-tunnel.example.com`, and the DNS record `*.example.com` if there is none. Cloudflare's CLI `cf` opens the browser when you are not signed in.
+2. `magic tunnel 3000`.
+
+The DNS record makes every unused name of the domain resolve. Names that exist keep their records; an unused one that is no tunnel shows an error page of Cloudflare. The free plan of Cloudflare is enough for one person. On another computer with the same `ee` store, set `domain` in `tunnel.toml`; no second setup is needed.
+
+Who gets in:
+
+- A random address has 80 random bits. It appears in no public list, so only people with the link find it. It is new each time; an old link never works again.
+- A fixed name can be guessed. So the link has a key, which moves to a cookie at the first visit. Programs send it as the header `X-Tunnel-Key`. The app never sees the key.
+- A tunnel leads to one port of this computer, never to another port or machine.
+- When `magic tunnel` ends, also by a crash, the address is dead at once. After a lost connection or sleep it comes back under the same address.
+
+What the app sees: `Host` and `Origin` are `localhost:<port>`, which dev servers such as Vite want. `X-Forwarded-For`, `-Host` and `-Proto` come from the relay; what a visitor sends in them is dropped. HTTP streams, uploads and WebSockets work.
+
+Limits: TLS ends at Cloudflare, so Cloudflare could read the traffic, as with every such service. One WebSocket message has at most 1 MiB, one tunnel at most 100 open requests. Plain TCP (SSH, databases) does not work. Cloudflare limits an upload to 100 MB on the free plan. Pages of a tunnel are on your domain: a cookie that is set for the whole `example.com` reaches them, so use a domain of its own if you have a site with a login there.
+
+Config `$XDG_CONFIG_HOME/magic/tunnel.toml` has `domain`. The token is the `ee` file `tunnel`; only its hash is at Cloudflare. Exit codes: 0 ended, 1 error, 2 usage, 3 not set up or `ee` locked.
 
 <a id="shot"></a>
 

@@ -31,5 +31,6 @@ mod teach;
 mod teach_market;
 mod teach_new;
 mod transcribe;
+mod tunnel;
 mod update;
 mod voice;

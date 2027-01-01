@@ -763,6 +763,17 @@ fn write_secret_in(ctx: &mut Ctx, name: &str, data: &[u8], keys: Unlocker) -> Re
     seal_new(ctx, name, data, keys)
 }
 
+/// Overwrites the stored file `name`; the old content must be readable with the same key.
+fn replace_secret_in(ctx: &Ctx, name: &str, data: &[u8], keys: Unlocker) -> Result<(), EeError> {
+    read_secret_in(ctx, name, keys)?;
+    let keys = keys(ctx)?;
+    let _lock = store::lock(&ctx.paths.store, name)
+        .map_err(|e| EeError::new(Exit::Error, format!("{name}: {e}")))?;
+    let sealed = crypt::seal(name, data, &keys[0])?;
+    let file = format!("{name}.age");
+    store::atomic_write(&ctx.paths.store, &file, &sealed, FailPoint::None).map_err(err_io)
+}
+
 /// The store context `dispatch` builds: paths, mode 0700, stale temp sweep, config, entries.
 fn setup() -> Result<Ctx, EeError> {
     let paths = Paths::from_env().ok_or_else(|| EeError::new(Exit::Error, "HOME is not set"))?;
@@ -808,13 +819,26 @@ pub(crate) fn read_secret(name: &str) -> Result<Zeroizing<Vec<u8>>, EeError> {
 /// Stores `data` as the new ee file `name`, as `ee new <name> --from` does (key setup on a
 /// tty, refuses an existing file, auto-sync when `op.auto_sync` is on). Locked = exit 3.
 pub(crate) fn write_secret(name: &str, data: &[u8]) -> Result<(), EeError> {
+    put_secret(name, data, false)
+}
+
+/// Like `write_secret`, but a stored file `name` gets the new content.
+pub(crate) fn replace_secret(name: &str, data: &[u8]) -> Result<(), EeError> {
+    put_secret(name, data, true)
+}
+
+fn put_secret(name: &str, data: &[u8], replace: bool) -> Result<(), EeError> {
     let mut ctx = setup()?;
     let prompt = TtyPrompt;
     let os = keycmd::store_from_env();
     keycmd::ensure_key(&mut ctx, &prompt, os.as_deref())?;
     #[cfg(feature = "onepassword")]
     let before = auto_on(&ctx).then(|| sync::snapshot(&ctx));
-    write_secret_in(&mut ctx, name, data, &|c| unlock_keys(c, &prompt))?;
+    if replace && has_secret(name) {
+        replace_secret_in(&ctx, name, data, &|c| unlock_keys(c, &prompt))?;
+    } else {
+        write_secret_in(&mut ctx, name, data, &|c| unlock_keys(c, &prompt))?;
+    }
     #[cfg(feature = "onepassword")]
     if let Some(before) = before {
         ctx.reload();
@@ -1203,6 +1227,10 @@ mod tests {
             &read_secret_in(&ctx, "drive-a", &keys).unwrap()[..],
             b"password=00\n"
         );
+        // only on request, and only with the right key
+        assert!(replace_secret_in(&ctx, "drive-a", b"y", &env_unlock(None)).is_err());
+        replace_secret_in(&ctx, "drive-a", b"y", &keys).unwrap();
+        assert_eq!(&read_secret_in(&ctx, "drive-a", &keys).unwrap()[..], b"y");
     }
 
     #[test]

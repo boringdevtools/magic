@@ -10,9 +10,9 @@ workspace = true
 [features]
 default = ["portal", "keyring", "onepassword"]
 # Wayland capture via xdg-desktop-portal ScreenCast (+ RemoteDesktop for --control); pure-Rust D-Bus, frames read by gst-launch-1.0.
-portal = ["dep:ashpd", "dep:tokio"]
+portal = ["dep:ashpd"]
 # OS keyring slot for the ee master key (Secret Service on Linux, Keychain on macOS).
-keyring = ["dep:secret-service", "dep:security-framework", "dep:tokio"]
+keyring = ["dep:secret-service", "dep:security-framework"]
 # ee sync, ee op and `ee key store --op` through the 1Password CLI (no extra crates;
 # runtime opt-in: nothing calls `op` until `ee op setup` or `ee sync`).
 onepassword = []
@@ -42,13 +42,17 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 httparse = "1"
 rustls-pki-types = "1"
 toml_edit = "0.25"
+tokio = { version = "1", features = ["rt", "time", "net", "io-util", "io-std", "sync", "macros", "signal"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-webpki-roots"] }
+hyper = { version = "1", features = ["client", "http1"] }
+http-body-util = "0.1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 [target.'cfg(unix)'.dependencies]
 nix = { version = "0.31", features = ["signal", "fs", "resource", "process", "user", "term"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.14", default-features = false, features = ["tokio", "screencast", "remote_desktop"], optional = true }
-tokio = { version = "1", features = ["rt", "time"], optional = true }
 linux-keyutils = "=0.2.5"
 secret-service = { version = "6.0.0", default-features = false, features = ["rt-tokio", "crypto-rust"], optional = true }
 

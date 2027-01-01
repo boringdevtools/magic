@@ -8,14 +8,15 @@ use serde_json::{Map, Value as Json, json};
 
 use super::edit::{self, Change, Step};
 use crate::cmd::{
-    app, backup, config, drive, drop, palette, search, shot, slack, sync, teach, transcribe, voice,
+    app, backup, config, drive, drop, palette, search, shot, slack, sync, teach, transcribe,
+    tunnel, voice,
 };
 
 const GROUPS: &str = include_str!("magic.toml");
 pub const COSPACE: &str = "cospace";
 
 /// The files of magic, and what to do after a change that does not count by itself.
-const FILES: [(&str, &str); 15] = [
+const FILES: [(&str, &str); 16] = [
     ("palette", ""),
     ("claude", ""),
     ("github", ""),
@@ -36,6 +37,7 @@ const FILES: [(&str, &str); 15] = [
         "A running drive needs `systemctl --user restart magic-drive@NAME`.",
     ),
     ("drop", "It needs `systemctl --user restart magic-drop`."),
+    ("tunnel", ""),
     ("repo", ""),
 ];
 
@@ -691,6 +693,7 @@ fn magic_problems(id: &str, text: &str, home: &Path) -> Vec<String> {
         "transcribe" => lines(transcribe::config::parse(text).1),
         "voice" => lines(voice::config::parse(text).1),
         "drop" => lines(drop::config::parse(text).1),
+        "tunnel" => lines(tunnel::config::parse(text).1),
         "slack" => one(toml::from_str::<slack::auth::Config>(text)
             .map(|_| ())
             .map_err(Into::into)),
@@ -1159,6 +1162,7 @@ mod tests {
             top("drop"),
             ["dir", "port", "max_mb", "notify"].map(String::from).into()
         );
+        assert_eq!(top("tunnel"), ["domain"].map(String::from).into());
     }
 
     #[test]
