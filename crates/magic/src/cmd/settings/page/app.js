@@ -261,6 +261,9 @@ function textInput(field, value, save, props) {
 }
 
 const lists = new Map();
+// A name such as `accent` stands for a color of the theme in use.
+const shown = (color) => (all.colors && Object.hasOwn(all.colors, color) ? all.colors[color] : color);
+
 function suggestions(field) {
   let values = field.suggest;
   let id = typeof values === "string" ? values : undefined;
@@ -354,7 +357,8 @@ const controls = {
   },
   color(field, value, save) {
     const now = value ?? field.default ?? "";
-    const hex = /^#[\da-f]{3}$/i.test(now) ? now.replace(/[\da-f]/gi, "$&$&") : now;
+    const real = shown(now);
+    const hex = /^#[\da-f]{3}$/i.test(real) ? real.replace(/[\da-f]/gi, "$&$&") : real;
     const fill = h("i");
     fill.style.background = hex;
     const picker = h("input", {
@@ -397,7 +401,7 @@ const simple = (field) => field.type in controls;
 function chip(field, value) {
   if (isHidden(value)) return h("span", { class: "chip" }, "hidden");
   const color = field.of === "color" && h("span", { class: "swatch small" }, h("i"));
-  if (color) color.firstChild.style.background = value;
+  if (color) color.firstChild.style.background = shown(value);
   return h("span", { class: `chip${field.of === "command" ? " mono" : ""}`, title: value }, color, typeof value === "string" ? value : toml(value));
 }
 
@@ -551,7 +555,7 @@ function entry(store, field, path, crumb, count) {
   const el = h("div", { class: "entry", "data-place": place });
   const act = (op, to) => run(el, () => store.change(op, path, to));
   const color = typeof value?.color === "string" && h("span", { class: "swatch small" }, h("i"));
-  if (color) color.firstChild.style.background = value.color;
+  if (color) color.firstChild.style.background = shown(value.color);
   el.append(
     h("div", { class: "top" },
       h("button", { class: "fold", type: "button", "aria-expanded": String(on), onclick: () => fold(place, !on) },

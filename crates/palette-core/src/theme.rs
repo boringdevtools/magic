@@ -20,8 +20,17 @@ pub const EXTRA_THEMES: &[&str] = &["kaihuman", COSPACE];
 /// The colors of the desktop, from the file that `cospace theme` writes; without it those of its theme `ink`.
 pub const COSPACE: &str = "cospace";
 
-/// The color tokens from the `colors.json` of cospace; `None` if it is not one.
-pub fn cospace_colors(json: &str) -> Option<[[u8; 4]; 15]> {
+/// How the windows of cospace itself look.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Desktop {
+    /// The color tokens.
+    pub colors: [[u8; 4]; 15],
+    /// Of the corners of its popups. One without the setting has square ones.
+    pub radius: f32,
+}
+
+/// From the `colors.json` of cospace; `None` if it is not one.
+pub fn cospace(json: &str) -> Option<Desktop> {
     let all: serde_json::Value = serde_json::from_str(json).ok()?;
     let get = |name: &str| parse_color(all["colors"][name].as_str()?);
     let (bg, fg, accent) = (get("background")?, get("foreground")?, get("accent")?);
@@ -32,14 +41,15 @@ pub fn cospace_colors(json: &str) -> Option<[[u8; 4]; 15]> {
         };
         [at(0), at(1), at(2), 255]
     };
-    Some([
-        bg,
-        share(fg, 0.04),
-        share(fg, 0.09),
-        share(fg, 0.16),
-        share(fg, 0.30),
+    let colors = [
+        // As its popups: a little off the background of the windows below.
+        share(fg, 0.05),
+        share(fg, 0.07),
+        share(fg, 0.13),
+        share(fg, 0.15),
+        share(fg, 0.24),
         fg,
-        share(fg, 0.62),
+        share(fg, 0.66),
         accent,
         bg,
         get("green")?,
@@ -47,8 +57,14 @@ pub fn cospace_colors(json: &str) -> Option<[[u8; 4]; 15]> {
         get("red")?,
         get("blue")?,
         accent,
-        share(accent, 0.18),
-    ])
+        share(accent, 0.26),
+    ];
+    // Around a window of cospace is a line, so a popup is that much rounder.
+    let radius = match all["radius"].as_f64() {
+        Some(own) if own > 0.0 => (own as f32 + 2.0).min(32.0),
+        _ => 0.0,
+    };
+    Some(Desktop { colors, radius })
 }
 
 /// Color tokens, in cascivo role order (`bg` … `selection`).
@@ -415,13 +431,16 @@ mod tests {
     fn colors_of_cospace() {
         let json = r##"{"theme":"paper","light":true,"colors":{"background":"#f8f4e3","foreground":"#0c0b07",
             "accent":"#0060c2","green":"#067132","orange":"#a54b00","red":"#bb061e","blue":"#0060c2"}}"##;
-        let c = cospace_colors(json).unwrap();
+        let Desktop { colors: c, radius } = cospace(json).unwrap();
+        assert_eq!(radius, 0.0, "an older cospace is square");
+        let round = json.replacen('{', r#"{"radius":10,"#, 1);
+        assert_eq!(cospace(&round).unwrap().radius, 12.0);
         let at = |n: &str| c[COLOR_TOKENS.iter().position(|t| *t == n).unwrap()];
-        assert_eq!(at("bg"), [0xf8, 0xf4, 0xe3, 255]);
+        assert_eq!(at("bg"), [0xec, 0xe8, 0xd8, 255]);
         assert_eq!(at("accent"), [0x00, 0x60, 0xc2, 255]);
         assert_eq!(at("danger"), [0xbb, 0x06, 0x1e, 255]);
-        assert_eq!(cospace_colors("{}"), None);
-        assert_eq!(cospace_colors("{"), None);
+        assert_eq!(cospace("{}"), None);
+        assert_eq!(cospace("{"), None);
     }
 
     #[test]

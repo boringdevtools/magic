@@ -69,7 +69,7 @@ fn desktop_colors() -> PathBuf {
 
 /// The theme for `setting`; problems go to stderr once per call.
 pub fn resolve(setting: Option<&ThemeSetting>) -> Theme {
-    let desktop = || theme::cospace_colors(&std::fs::read_to_string(desktop_colors()).ok()?);
+    let desktop = || theme::cospace(&std::fs::read_to_string(desktop_colors()).ok()?);
     let (t, problems) = Theme::from_setting_in(setting, system_dark, desktop);
     for p in problems {
         eprintln!("magic-palette: palette.toml: {p}");

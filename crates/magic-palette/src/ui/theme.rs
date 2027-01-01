@@ -61,14 +61,14 @@ pub const PALETTES: &[(&str, [u32; 15])] = &[
 #[rustfmt::skip]
 pub const EXTRA: &[(&str, [u32; 15])] = &[
     ("kaihuman", [0x0d0d0d, 0x111111, 0x1c1c1c, 0x2a2a2a, 0x333333, 0xf5f5f5, 0x8a8a8a, 0x7dd3a7, 0x0d0d0d, 0x7dd3a7, 0xe5c07b, 0xe06c75, 0x61afef, 0x7dd3a7, 0x171717]),
-    ("cospace", [0x080a0d, 0x111316, 0x1d1f22, 0x2d2f32, 0x4e5053, 0xf2f3f5, 0x999a9d, 0x49a6fe, 0x080a0d, 0x5ad87e, 0xfe973b, 0xfa686a, 0x49a6fe, 0x49a6fe, 0x142638]),
+    ("cospace", [0x141619, 0x181a1d, 0x26282b, 0x2b2d30, 0x404245, 0xf2f3f5, 0xa2a4a6, 0x49a6fe, 0x080a0d, 0x5ad87e, 0xfe973b, 0xfa686a, 0x49a6fe, 0x49a6fe, 0x19334c]),
 ];
 
 /// Per-theme style defaults: font, font size, radius, look. Themes not listed get
 /// `sans-serif` / 15 / 12 / card.
 const STYLES: &[(&str, &str, f32, f32, Look)] = &[
     ("kaihuman", "monospace", 13.0, 0.0, Look::Flat),
-    ("cospace", "monospace", 13.0, 0.0, Look::Flat),
+    ("cospace", "monospace", 13.0, 12.0, Look::Card),
 ];
 
 /// A resolved theme: palette + overrides. Building the CSS is the only cost; a switch rebuilds
@@ -240,20 +240,20 @@ impl Theme {
         Theme::from_setting_in(setting, system_dark, || None)
     }
 
-    /// The same, with what `cospace` asks for the colors of the desktop, asked only for that theme.
+    /// The same, with what `cospace` asks for the look of the desktop, asked only for that theme.
     pub fn from_setting_in(
         setting: Option<&ThemeSetting>,
         system_dark: impl FnOnce() -> Option<bool>,
-        desktop: impl FnOnce() -> Option<[[u8; 4]; 15]>,
+        desktop: impl FnOnce() -> Option<cfg::Desktop>,
     ) -> (Theme, Vec<String>) {
         let names: Vec<&str> = Theme::names().collect();
         let (name, mut problems) = cfg::pick_name(setting, &names, system_dark);
         let mut t = Theme::named(&name).unwrap_or_else(Theme::dark);
         if name == cfg::COSPACE
-            && let Some(colors) = desktop()
+            && let Some(its) = desktop()
         {
-            t.dark = luma(colors[0]) < 0.5;
-            t.colors = colors;
+            t.dark = luma(its.colors[0]) < 0.5;
+            (t.colors, t.radius) = (its.colors, its.radius);
         }
         if let Some(map) = setting.and_then(ThemeSetting::overrides) {
             let (o, p) = cfg::parse_overrides(map);
@@ -846,10 +846,10 @@ mod tests {
             "[theme]\nname = \"cospace\"\n[theme.overrides]\naccent = \"#a54b00\"\n",
         );
         let setting = setting.unwrap().theme;
-        let desktop = || cfg::cospace_colors(json);
+        let desktop = || cfg::cospace(json);
         let (t, p) = Theme::from_setting_in(setting.as_ref(), || None, desktop);
         assert!(p.is_empty() && !t.dark, "{p:?}");
-        assert_eq!(t.color("bg"), Some([0xf8, 0xf4, 0xe3, 255]));
+        assert_eq!(t.color("bg"), Some([0xec, 0xe8, 0xd8, 255]));
         assert_eq!(t.color("accent"), Some([0xa5, 0x4b, 0x00, 255]));
         bad.extend(contract(&t));
         // An override that fails as text is made readable too.

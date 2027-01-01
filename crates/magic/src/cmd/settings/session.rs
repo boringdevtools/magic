@@ -61,7 +61,16 @@ impl Session {
                 "themes": palette::theme::names(),
             },
             "notice": all.notice,
+            "colors": self.colors(),
         })
+    }
+
+    /// What the names of colors (`accent`, `red`) mean in the theme of cospace that is in use.
+    fn colors(&self) -> Json {
+        let file = self.places.state.join("cospace/theme/colors.json");
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        let mut all: Json = serde_json::from_str(&text).unwrap_or_default();
+        all.get_mut("colors").map_or(Json::Null, Json::take)
     }
 
     fn doc(&self, doc: &Doc) -> Json {
@@ -235,6 +244,7 @@ mod tests {
             home: dir.into(),
             config: dir.join(".config"),
             data: dir.join("data"),
+            state: dir.join("state"),
             cospace: None,
         })
     }
@@ -244,6 +254,17 @@ mod tests {
             json!({ "doc": doc, "path": path, "op": "set", "value": value, "was": was }),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn names_of_colors_are_those_of_the_theme() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(session(dir.path()).all()["colors"], Json::Null);
+        let theme = dir.path().join("state/cospace/theme");
+        std::fs::create_dir_all(&theme).unwrap();
+        let file = r##"{"theme":"ink","colors":{"accent":"#49a6fe"}}"##;
+        std::fs::write(theme.join("colors.json"), file).unwrap();
+        assert_eq!(session(dir.path()).all()["colors"]["accent"], "#49a6fe");
     }
 
     #[test]
