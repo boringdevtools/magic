@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.42](https://github.com/boringdevtools/magic/compare/v0.1.41...v0.1.42) - 2027-01-02
+
+### Added
+
+- magic tunnel, a public https address for a local port, encrypted end to end ([#123](https://github.com/boringdevtools/magic/pull/123))
+
 ## [0.1.41](https://github.com/boringdevtools/magic/compare/v0.1.40...v0.1.41) - 2027-01-01
 
 ### Added
