@@ -221,6 +221,9 @@ pub trait Mode: Send {
         sink.done(None);
     }
 
+    /// The palette closed: forget what belongs to one visit.
+    fn closed(&mut self) {}
+
     /// The merged link lists changed (settings reload, a plugin `ready.contribute`).
     fn links_changed(&mut self, links: &Links) {
         let _ = links;

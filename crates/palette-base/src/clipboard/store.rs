@@ -4,7 +4,9 @@
 //! read-modify-write so the two never overwrite each other's rows for longer than one event.
 //!
 //! Image copies keep their bytes in `<state>/clipboard/<sha256>.<ext>` (dir 0700, files 0600);
-//! the JSON line holds only the metadata. Every rewrite removes blob files no entry names.
+//! the JSON line holds only the metadata. The formatted version of a text copy (`text/html`) is
+//! such a file too, so listing the history never reads it. Every rewrite removes blob files no
+//! entry names. Copied files are an entry whose text is their paths, one per line.
 
 use std::io::Write;
 use std::path::Path;
@@ -89,7 +91,9 @@ pub fn write_private_with(
 }
 
 /// Longest text kept (the watcher reads at most this plus one byte and drops the rest).
-pub const MAX_TEXT: usize = 64 * 1024;
+pub const MAX_TEXT: usize = 1024 * 1024;
+/// Longest `text/html` kept beside a text; a longer one is dropped, the text stays.
+pub const MAX_HTML: usize = 1024 * 1024;
 pub const DEFAULT_MAX: usize = 200;
 pub const DEFAULT_DAYS: u32 = 7;
 
@@ -128,17 +132,12 @@ impl Img {
     /// Metadata for `bytes` offered as `mime` (`None`: not a known image MIME type). The
     /// dimensions come from the header only (0 when it cannot be read).
     pub fn of(bytes: &[u8], mime: &str) -> Option<Img> {
-        use sha2::Digest;
         image_ext(mime)?;
         let (w, h) = imagesize::blob_size(bytes)
             .map(|s| (s.width as u32, s.height as u32))
             .unwrap_or((0, 0));
-        let hash = sha2::Sha256::digest(bytes)
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
         Some(Img {
-            hash,
+            hash: sha256(bytes),
             mime: mime.to_string(),
             w,
             h,
@@ -160,13 +159,43 @@ pub fn blob_path(store: &Path, img: &Img) -> std::path::PathBuf {
     blob_dir(store).join(img.file_name())
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Copies are not kept until the user says so again.
+pub fn paused(store: &Path) -> bool {
+    pause_file(store).exists()
+}
+
+pub fn set_paused(store: &Path, on: bool) -> std::io::Result<()> {
+    let file = pause_file(store);
+    if on {
+        return write_private(&file, b"");
+    }
+    match std::fs::remove_file(file) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
+fn pause_file(store: &Path) -> std::path::PathBuf {
+    store.with_file_name("clipboard.paused")
+}
+
+pub fn html_path(store: &Path, hash: &str) -> std::path::PathBuf {
+    blob_dir(store).join(format!("{hash}.html"))
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
     /// Empty for an image entry.
     pub text: String,
     /// Unix seconds of the last copy.
     pub ts: i64,
     pub pinned: bool,
+    /// The user's own name for it; searched and shown instead of the text.
+    pub name: Option<String>,
+    /// sha256 of the `text/html` of the same copy, see [`html_path`].
+    pub html: Option<String>,
+    /// `text` is paths of copied files, one per line.
+    pub files: bool,
     pub img: Option<Img>,
 }
 
@@ -175,8 +204,25 @@ impl Entry {
         Entry {
             text: text.to_string(),
             ts,
-            pinned: false,
-            img: None,
+            ..Entry::default()
+        }
+    }
+
+    /// The blob files this entry needs.
+    fn blobs(&self) -> impl Iterator<Item = String> {
+        let html = self.html.as_ref().map(|h| format!("{h}.html"));
+        self.img
+            .as_ref()
+            .map(Img::file_name)
+            .into_iter()
+            .chain(html)
+    }
+
+    /// What the user gave an earlier copy of the same thing stays with it.
+    fn inherit(&mut self, old: &Entry) {
+        self.pinned |= old.pinned;
+        if self.name.is_none() {
+            self.name.clone_from(&old.name);
         }
     }
 
@@ -209,7 +255,7 @@ impl Store {
     pub fn add_entry(&mut self, mut e: Entry, now: i64, max: usize, days: u32) {
         let key = e.key().into_owned();
         if let Some(i) = self.entries.iter().position(|x| x.key() == key) {
-            e.pinned = self.entries.remove(i).pinned;
+            e.inherit(&self.entries.remove(i));
         }
         self.entries.insert(0, e);
         self.trim(now, max, days);
@@ -235,6 +281,27 @@ impl Store {
         if let Some(e) = self.entries.iter_mut().find(|e| e.key() == key) {
             e.pinned = !e.pinned;
         }
+    }
+
+    /// An empty `name` takes the name away. A named entry is pinned: it is meant to stay.
+    pub fn rename(&mut self, key: &str, name: &str) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.key() == key) {
+            let name = name.trim();
+            e.name = (!name.is_empty()).then(|| name.to_string());
+            e.pinned |= e.name.is_some();
+        }
+    }
+
+    /// `text` instead of the entry `old` (none = a new entry), as the newest one.
+    pub fn rewrite(&mut self, old: Option<&str>, text: &str, now: i64, max: usize, days: u32) {
+        if text.trim().is_empty() || text.len() > MAX_TEXT {
+            return;
+        }
+        let mut e = Entry::text(text, now);
+        if let Some(i) = old.and_then(|k| self.entries.iter().position(|x| x.key() == k)) {
+            e.inherit(&self.entries.remove(i));
+        }
+        self.add_entry(e, now, max, days);
     }
 
     pub fn remove(&mut self, key: &str) {
@@ -287,6 +354,47 @@ impl Store {
         record_locked(path, Entry::text(text, now), now, max, days)
     }
 
+    /// [`Store::record`] of a text that also came as `text/html`.
+    pub fn record_html(
+        path: &Path,
+        text: &str,
+        html: &[u8],
+        now: i64,
+        max: usize,
+        days: u32,
+    ) -> std::io::Result<()> {
+        if html.is_empty() || html.len() > MAX_HTML {
+            return Store::record(path, text, now, max, days);
+        }
+        if text.trim().is_empty() || text.len() > MAX_TEXT {
+            return Ok(());
+        }
+        let _g = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+        let hash = sha256(html);
+        write_blob(path, &html_path(path, &hash), html)?;
+        let mut e = Entry::text(text, now);
+        e.html = Some(hash);
+        record_locked(path, e, now, max, days)
+    }
+
+    /// Copied files, as their absolute paths.
+    pub fn record_files(
+        path: &Path,
+        files: &[String],
+        now: i64,
+        max: usize,
+        days: u32,
+    ) -> std::io::Result<()> {
+        let text = files.join("\n");
+        if text.is_empty() || text.len() > MAX_TEXT {
+            return Ok(());
+        }
+        let _g = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut e = Entry::text(&text, now);
+        e.files = true;
+        record_locked(path, e, now, max, days)
+    }
+
     /// The watcher's image write: the blob file (`create_new` 0600 in a 0700 dir, kept when the
     /// same bytes are already there), then [`Store::record`]'s streamed rewrite. `None` from
     /// [`Img::of`] (not an image type) or empty bytes = nothing recorded.
@@ -305,22 +413,11 @@ impl Store {
             return Ok(None);
         }
         let _g = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
-        let dir = blob_dir(path);
-        std::fs::create_dir_all(&dir)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
-        }
-        let blob = dir.join(img.file_name());
-        if std::fs::metadata(&blob).map(|m| m.len()).ok() != Some(img.size) {
-            write_private(&blob, bytes)?;
-        }
+        write_blob(path, &blob_path(path, &img), bytes)?;
         let e = Entry {
-            text: String::new(),
             ts: now,
-            pinned: false,
             img: Some(img.clone()),
+            ..Entry::default()
         };
         record_locked(path, e, now, max, days)?;
         Ok(Some(img))
@@ -338,9 +435,30 @@ impl Store {
         let mut s = Store::load(path);
         f(&mut s);
         s.save(path)?;
-        gc_blobs(path, s.entries.iter().filter_map(|e| e.img.as_ref()));
+        gc_blobs(path, s.entries.iter().flat_map(Entry::blobs));
         Ok(())
     }
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    let hash = sha2::Sha256::digest(bytes);
+    hash.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Unless the same bytes are there already: the name is their hash.
+pub(super) fn write_blob(store: &Path, blob: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let dir = blob_dir(store);
+    std::fs::create_dir_all(&dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    if std::fs::metadata(blob).map(|m| m.len()).ok() != Some(bytes.len() as u64) {
+        write_private(blob, bytes)?;
+    }
+    Ok(())
 }
 
 /// [`Store::record`] under the lock: `first` to the front, the rest streamed, then blob GC.
@@ -355,16 +473,20 @@ fn record_locked(
     let key = first.key().into_owned();
     let open = || std::fs::File::open(path).ok().map(std::io::BufReader::new);
     if let Some(r) = open() {
-        each_entry(r, |e| first.pinned |= e.pinned && e.key() == key);
+        each_entry(r, |e| {
+            if e.key() == key {
+                first.inherit(&e);
+            }
+        });
     }
     let cutoff = now - i64::from(days) * 86_400;
-    let mut imgs: Vec<Img> = Vec::new();
+    let mut blobs: Vec<String> = Vec::new();
     write_private_with(path, |w| {
         w.write_all(HEADER)?;
         let mut kept = usize::from(!first.pinned);
         if first.pinned || max > 0 {
             write_entry(w, &first)?;
-            imgs.extend(first.img.clone());
+            blobs.extend(first.blobs());
         }
         let mut res = Ok(());
         if let Some(r) = open() {
@@ -379,26 +501,24 @@ fn record_locked(
                     kept += 1;
                 }
                 res = write_entry(w, &e);
-                imgs.extend(e.img);
+                blobs.extend(e.blobs());
             });
         }
         res
     })?;
-    gc_blobs(path, imgs.iter());
+    gc_blobs(path, blobs.into_iter());
     Ok(())
 }
 
 /// Remove blob files (`<64 hex>.<ext>`) that no kept entry names. Other files are left alone.
-fn gc_blobs<'a>(path: &Path, kept: impl Iterator<Item = &'a Img>) {
-    let names: std::collections::HashSet<String> = kept.map(Img::file_name).collect();
+fn gc_blobs(path: &Path, kept: impl Iterator<Item = String>) {
+    let names: std::collections::HashSet<String> = kept.collect();
     let Ok(rd) = std::fs::read_dir(blob_dir(path)) else {
         return;
     };
     for f in rd.flatten() {
         let name = f.file_name().to_string_lossy().into_owned();
-        let ours = name
-            .split_once('.')
-            .is_some_and(|(h, _)| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+        let ours = name.split_once('.').is_some_and(|(h, _)| is_hash(h));
         if ours && !names.contains(&name) {
             let _ = std::fs::remove_file(f.path());
         }
@@ -412,11 +532,26 @@ fn write_entry(w: &mut dyn Write, e: &Entry) -> std::io::Result<()> {
         w.write_all(b"{\"i\":")?;
         let v = serde_json::json!({"h": i.hash, "m": i.mime, "w": i.w, "ht": i.h, "b": i.size});
         serde_json::to_writer(&mut *w, &v)?;
-        return writeln!(w, ",\"ts\":{},\"p\":{}}}", e.ts, e.pinned);
+    } else {
+        w.write_all(b"{\"t\":")?;
+        serde_json::to_writer(&mut *w, &e.text)?;
     }
-    w.write_all(b"{\"t\":")?;
-    serde_json::to_writer(&mut *w, &e.text)?;
+    if let Some(name) = &e.name {
+        w.write_all(b",\"n\":")?;
+        serde_json::to_writer(&mut *w, name)?;
+    }
+    if let Some(html) = &e.html {
+        write!(w, ",\"h\":\"{html}\"")?;
+    }
+    if e.files {
+        w.write_all(b",\"f\":true")?;
+    }
     writeln!(w, ",\"ts\":{},\"p\":{}}}", e.ts, e.pinned)
+}
+
+/// A file name in the blob folder, so nothing else may stand in the store.
+fn is_hash(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 /// The entry in one JSON object (`t` moved out, not copied).
@@ -425,18 +560,16 @@ fn entry(mut e: Value) -> Option<Entry> {
         e["ts"].as_i64().unwrap_or(0),
         e["p"].as_bool().unwrap_or(false),
     );
+    let name = e["n"].as_str().map(str::to_string);
     if let Some(i) = e.get("i") {
-        let hash = i["h"].as_str()?;
+        let hash = i["h"].as_str().filter(|h| is_hash(h))?;
         let mime = i["m"].as_str()?;
-        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return None;
-        }
         image_ext(mime)?;
         let n = |k: &str| i[k].as_u64().unwrap_or(0);
         return Some(Entry {
-            text: String::new(),
             ts,
             pinned,
+            name,
             img: Some(Img {
                 hash: hash.to_ascii_lowercase(),
                 mime: mime.to_string(),
@@ -444,8 +577,11 @@ fn entry(mut e: Value) -> Option<Entry> {
                 h: n("ht") as u32,
                 size: n("b"),
             }),
+            ..Entry::default()
         });
     }
+    let html = e["h"].as_str().filter(|h| is_hash(h)).map(str::to_string);
+    let files = e["f"] == true;
     let Value::String(text) = e.get_mut("t")?.take() else {
         return None;
     };
@@ -453,6 +589,9 @@ fn entry(mut e: Value) -> Option<Entry> {
         text,
         ts,
         pinned,
+        name,
+        html,
+        files,
         img: None,
     })
 }
@@ -505,6 +644,62 @@ pub(crate) mod tests {
         let v1 = r#"{"v":1,"items":[{"t":"old","ts":3,"p":true}]}"#;
         assert_eq!(Store::from_json(v1).entries[0].text, "old");
         assert!(Store::from_json(v1).entries[0].pinned);
+    }
+
+    #[test]
+    fn names_html_and_files_survive() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("c.json");
+        let html = |s: &Store| html_path(&p, s.entries[0].html.as_ref().unwrap());
+        Store::record_html(&p, "bold", b"<b>bold</b>", 1, 9, 7).unwrap();
+        Store::update(&p, |s| s.rename("bold", " my name ")).unwrap();
+        let s = Store::load(&p);
+        assert_eq!(s.entries[0].name.as_deref(), Some("my name"));
+        assert!(s.entries[0].pinned, "a name keeps it");
+        let first = html(&s);
+        assert_eq!(std::fs::read(&first).unwrap(), b"<b>bold</b>");
+        // Copied again with another format: name and pin stay, the old file goes.
+        Store::record_html(&p, "bold", b"<i>bold</i>", 2, 9, 7).unwrap();
+        let s = Store::load(&p);
+        assert_eq!(s.entries.len(), 1);
+        assert_eq!(s.entries[0].name.as_deref(), Some("my name"));
+        assert!(s.entries[0].pinned && html(&s).exists() && !first.exists());
+        // As plain text it has no format any more.
+        Store::record(&p, "bold", 3, 9, 7).unwrap();
+        assert_eq!(Store::load(&p).entries[0].html, None);
+        assert!(blobs(&p).is_empty());
+        let big = vec![b'x'; MAX_HTML + 1];
+        Store::record_html(&p, "big", &big, 4, 9, 7).unwrap();
+        assert_eq!(Store::load(&p).entries[0].html, None, "too long");
+
+        let files = ["/a b/ü.pdf".to_string(), "/c".to_string()];
+        Store::record_files(&p, &files, 5, 9, 7).unwrap();
+        let e = &Store::load(&p).entries[0];
+        assert!(e.files && e.text == "/a b/ü.pdf\n/c");
+        // A name can be taken away; the pin is the user's.
+        Store::update(&p, |s| s.rename("bold", "")).unwrap();
+        let s = Store::load(&p);
+        let bold = s.entries.iter().find(|e| e.text == "bold").unwrap();
+        assert!(bold.name.is_none() && bold.pinned);
+    }
+
+    #[test]
+    fn rewrite_replaces_and_keeps_name_and_pin() {
+        let mut s = Store::default();
+        s.add("one", 1, 9, 7);
+        s.add("two", 2, 9, 7);
+        s.rename("one", "first");
+        s.rewrite(Some("one"), "one!", 3, 9, 7);
+        let all: Vec<_> = s.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(all, ["one!", "two"]);
+        assert!(s.entries[0].pinned && s.entries[0].name.as_deref() == Some("first"));
+        s.rewrite(None, "new", 4, 9, 7);
+        s.rewrite(Some("two"), "  ", 5, 9, 7);
+        assert_eq!(s.entries.len(), 3, "an empty text changes nothing");
+        // Into a text that is there already: one entry.
+        s.rewrite(Some("new"), "two", 6, 9, 7);
+        let all: Vec<_> = s.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(all, ["two", "one!"]);
     }
 
     #[test]
@@ -806,10 +1001,9 @@ pub(crate) mod tests {
             let bytes = png(5, 5, n);
             Store::record_image(&p, &bytes, "image/png", ts, 5, 7).unwrap();
             let e = Entry {
-                text: String::new(),
                 ts,
-                pinned: false,
                 img: Img::of(&bytes, "image/png"),
+                ..Entry::default()
             };
             want.add_entry(e, ts, 5, 7);
             Store::record(&p, "same text", ts, 5, 7).unwrap();

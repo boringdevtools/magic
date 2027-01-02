@@ -536,7 +536,69 @@ fn e2e_clipboard_wl_copy_3() {
     let entries = Store::load(&file).entries;
     let texts: Vec<&str> = entries.iter().map(|e| e.text.as_str()).collect();
     assert_eq!(texts, ["third copy", "second copy", "first copy"]);
-    assert_eq!(rows(&entries, "", 0).len(), 3);
+    assert_eq!(rows(&entries, "", 0, &[]).len(), 3);
+    let log = quit(d, &sock_path);
+    assert!(!log.contains("clipboard history off"), "{log}");
+}
+
+/// An old entry comes back with all its formats, and the copy that this makes is not recorded as
+/// a new one; while paused nothing is kept.
+#[test]
+fn e2e_clipboard_formats_come_back() {
+    use palette_base::clipboard::store::{Store, set_paused};
+    if !have("wl-copy") {
+        eprintln!("skip: wl-copy not installed");
+        return;
+    }
+    let Some(sway) = Sway::start() else { return };
+    let root = tempfile::tempdir().unwrap();
+    let r = root.path();
+    let dirs = setup(r, "");
+    let file = dirs.state.join("magic/palette/clipboard.json");
+    let d = spawn_daemon(&sway, &dirs, r, Path::new("/bin/true"));
+    let sock_path = sway.runtime.path().join("magic/palette.sock");
+    std::thread::sleep(Duration::from_millis(500));
+    let doc = r.join("a b.txt");
+    std::fs::write(&doc, "x").unwrap();
+    let uri = format!("file://{}", doc.display().to_string().replace(' ', "%20"));
+    sway.run("wl-copy", &["--type", "text/uri-list", &uri]);
+    wait_for("the file", Duration::from_secs(5), || {
+        Store::load(&file).entries.first().is_some_and(|e| e.files)
+    });
+    sway.run("wl-copy", &["newer"]);
+    wait_for("the text", Duration::from_secs(5), || {
+        Store::load(&file).entries.len() == 2
+    });
+    let paste = |mime: &str| {
+        let o = sway.cmd("wl-paste").args(["-n", "-t", mime]).output();
+        String::from_utf8_lossy(&o.unwrap().stdout).into_owned()
+    };
+    // The palette: the file, then Enter.
+    sock::send(&sock_path, &Cmd::Toggle).expect("socket");
+    wait_for("show", Duration::from_secs(5), || d.log().contains("show "));
+    sway.run("wtype", &["-s", "500", ">v a b.txt"]);
+    std::thread::sleep(Duration::from_millis(400));
+    sway.run("wtype", &["-s", "500", "-k", "Return"]);
+    let gnome = "x-special/gnome-copied-files";
+    wait_for("the file again", Duration::from_secs(5), || {
+        paste(gnome) == format!("copy\n{uri}")
+    });
+    assert_eq!(paste("text/uri-list").trim_end(), uri);
+    assert_eq!(paste("text/plain"), doc.display().to_string());
+    std::thread::sleep(Duration::from_millis(300));
+    let first = &Store::load(&file).entries[0];
+    assert_eq!(first.text, "newer", "the own copy is no new one");
+
+    set_paused(&file, true).unwrap();
+    sway.run("wl-copy", &["private"]);
+    std::thread::sleep(Duration::from_millis(400));
+    set_paused(&file, false).unwrap();
+    sway.run("wl-copy", &["after"]);
+    wait_for("kept again", Duration::from_secs(5), || {
+        Store::load(&file).entries[0].text == "after"
+    });
+    let all = Store::load(&file).entries;
+    assert!(all.iter().all(|e| e.text != "private"));
     let log = quit(d, &sock_path);
     assert!(!log.contains("clipboard history off"), "{log}");
 }

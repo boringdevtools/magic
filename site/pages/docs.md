@@ -1022,6 +1022,8 @@ On Wayland compositors with the layer-shell protocol (Hyprland, sway, river, KDE
 
 Type to search. `>` plus a prefix switches the mode (`>k 5 km`, `>v`, `>h firefox`); `?` lists every mode and key. Apps, calc, quicklinks, bookmarks and offers answer in the root search without a prefix.
 
+Clipboard history (`>v`) keeps text with its formatting, pictures and copied files while the palette daemon runs. Enter pastes an entry as it was copied, Shift+Enter without formatting. Ctrl+M marks entries: Enter then pastes all marked ones, one below the other. Ctrl+E edits an entry in a window (close it, and the new text is copied), Ctrl+N writes a new one, Ctrl+T gives it a name to find it by, Ctrl+P pins it, Ctrl+D deletes it, Ctrl+O opens a link. Ctrl+K lists all of this, and `Stop keeping what I copy`. Pinned and named entries never expire. Copies that a password manager marks as secret are not kept. In cospace an entry is pasted into a terminal with Ctrl+Shift+V.
+
 ```cv
 structured-list Key,Action | Up / Down,move (the list wraps); in a text of several lines first between its lines | Enter,run the selected row | Shift+Enter,new line (in the modes for longer text: ask; translate; Claude Code; web search) | Ctrl+K,actions panel of the selected row (type to filter; Ctrl+K or Esc closes) | Tab or Right,open the entries under the selected row | Alt+P,pin or unpin (pins lead the empty list) | Alt+1 .. Alt+9,choose row 1 to 9 (a plain digit in a choice step) | Backspace on an empty query,leave the mode | Ctrl+Left / Ctrl+Right,move by words (Ctrl+Backspace / Ctrl+Delete delete one) | Esc,back one step; at the root hide
 ```
@@ -1061,7 +1063,7 @@ alias = "iss"
 [clipboard]
 history = true # false = no history
 max = 200 # 1 to 1000
-days = 30
+days = 30 # 7 without this line
 max_image_mb = 10 # bigger image copies are not kept; 1 to 100
 [input]
 paste_key = "ctrl+v" # key sent when a row pastes

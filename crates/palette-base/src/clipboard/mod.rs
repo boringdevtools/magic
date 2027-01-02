@@ -1,18 +1,31 @@
 //! Built-in mode `v` (id `clipboard`): history of text and image copies (plan palette-7 F3). The
 //! watcher in `magic-palette` records into [`store::Store`]; this mode lists it (ephemeral rows,
 //! preview = the full text, or the image + metadata), Enter pastes via `type_text` (the daemon
-//! copies when no tool exists; images: copy with their MIME type + the paste key, in-process),
-//! actions pin / copy / delete / clear, images also open / save as.
+//! copies when no tool exists; images, files and formatted text: copy with their MIME types + the
+//! paste key, in-process), or all marked entries one below the other. Actions: copy, paste plain,
+//! mark, edit, new, name, pin, delete, pause, clear; images also open / save as, links open.
 
+mod edit;
+mod parts;
 pub mod store;
+
+pub use parts::{HTML, URIS, paths_of};
 
 use std::path::{Path, PathBuf};
 
 use palette_core::modes::{ActionReq, Ctx, Mode, ModeMeta, Query, Sink};
-use palette_core::proto::{Effect, Item, ItemAction, PreviewFormat, TypeHow};
+use palette_core::proto::{
+    Badge, Effect, Item, ItemAction, PreviewFormat, PromptStep, StepKind, Tone, TypeHow,
+};
 
-use palette_core::fx::type_text::PasteKey;
+use palette_core::fx::clip;
+use palette_core::fx::type_text::{self, PasteKey};
 use store::{Entry, Img, Store};
+
+/// The row on top while nothing is kept.
+const PAUSED: &str = "clip:paused";
+/// A preview message may have 64 KiB.
+const PREVIEW: usize = 60 * 1024;
 
 /// Stable row id: FNV-1a of the text (the text itself can be 64 KiB).
 pub fn row_id(text: &str) -> String {
@@ -22,6 +35,30 @@ pub fn row_id(text: &str) -> String {
         h = h.wrapping_mul(0x100000001b3);
     }
     format!("clip:{h:016x}")
+}
+
+/// `report.pdf`, or `3 files: a.pdf, b.pdf, c.pdf`.
+fn files_title(paths: &str) -> String {
+    let name = |p: &str| {
+        p.rsplit('/')
+            .find(|n| !n.is_empty())
+            .unwrap_or("/")
+            .to_string()
+    };
+    let names: Vec<String> = paths.lines().map(name).collect();
+    match names.as_slice() {
+        [one] => one.clone(),
+        all => title(&format!("{} files: {}", all.len(), all.join(", "))),
+    }
+}
+
+/// The whole text is one address.
+fn link(e: &Entry) -> Option<&str> {
+    let t = e.text.trim();
+    let web = ["https://", "http://"]
+        .iter()
+        .any(|s| t.strip_prefix(s).is_some_and(|rest| !rest.is_empty()));
+    (web && !e.files && !t.contains(char::is_whitespace)).then_some(t)
 }
 
 fn title(text: &str) -> String {
@@ -72,12 +109,45 @@ fn age(secs: i64) -> String {
     }
 }
 
+fn entry_title(e: &Entry) -> String {
+    match (&e.name, &e.img) {
+        (Some(name), _) => name.clone(),
+        (None, Some(img)) => image_title(img),
+        (None, None) if e.files => files_title(&e.text),
+        (None, None) => title(&e.text),
+    }
+}
+
+/// `pinned · 5 min ago · 12 chars`; a named entry says here what it is.
+fn subtitle(e: &Entry, now: i64) -> String {
+    let what = match (&e.name, &e.img) {
+        (Some(_), Some(img)) => image_title(img),
+        (None, Some(_)) => String::new(),
+        (Some(_), None) if e.files => files_title(&e.text),
+        (Some(_), None) => title(&e.text),
+        (None, None) if e.files => {
+            let dir = Path::new(e.text.lines().next().unwrap_or("")).parent();
+            dir.map_or(String::new(), |d| d.display().to_string())
+        }
+        (None, None) => format!("{} chars", e.text.chars().count()),
+    };
+    let pinned = if e.pinned { "pinned" } else { "" };
+    let all = [pinned.to_string(), age(now - e.ts), what];
+    let all: Vec<String> = all.into_iter().filter(|p| !p.is_empty()).collect();
+    all.join(" · ")
+}
+
 /// Rows for `query` (case-insensitive substring), most recently copied first (by `ts`, pinned
-/// entries included; ties keep store order).
-pub fn rows(entries: &[Entry], query: &str, now: i64) -> Vec<Item> {
+/// entries included; ties keep store order). `marked` = [`Entry::key`]s in the order of marking.
+pub fn rows(entries: &[Entry], query: &str, now: i64, marked: &[String]) -> Vec<Item> {
     let q = query.trim().to_lowercase();
     let hit = |e: &&Entry| {
+        let named = e
+            .name
+            .as_ref()
+            .is_some_and(|n| n.to_lowercase().contains(&q));
         q.is_empty()
+            || named
             || match &e.img {
                 Some(i) => {
                     image_title(i).to_lowercase().replace('×', "x").contains(&q)
@@ -90,74 +160,81 @@ pub fn rows(entries: &[Entry], query: &str, now: i64) -> Vec<Item> {
     hits.sort_by_key(|e| std::cmp::Reverse(e.ts));
     hits.into_iter()
         .enumerate()
-        .map(|(i, e)| Item {
-            id: row_key(e),
-            title: match &e.img {
-                Some(img) => image_title(img),
-                None => title(&e.text),
-            },
-            subtitle: Some(format!(
-                "{}{}",
-                if e.pinned { "pinned · " } else { "" },
-                match &e.img {
-                    Some(_) => age(now - e.ts),
-                    None => format!("{} · {} chars", age(now - e.ts), e.text.chars().count()),
-                }
-            )),
-            section: Some("Recent".into()),
-            // Plugin order: the host must not re-rank or filter what this mode already did.
-            score: Some(-(i as f64)),
-            ephemeral: true,
-            preview: true,
-            actions: actions(e),
-            ..Item::default()
+        .map(|(i, e)| {
+            let mark = marked.iter().position(|k| *k == e.key());
+            Item {
+                id: row_key(e),
+                title: entry_title(e),
+                subtitle: Some(subtitle(e, now)),
+                section: Some("Recent".into()),
+                badge: mark.map(|n| Badge {
+                    text: (n + 1).to_string(),
+                    tone: Tone::Info,
+                }),
+                // Plugin order: the host must not re-rank or filter what this mode already did.
+                score: Some(-(i as f64)),
+                ephemeral: true,
+                preview: true,
+                actions: actions(e, mark.is_some()),
+                ..Item::default()
+            }
         })
         .collect()
 }
 
-fn actions(e: &Entry) -> Vec<ItemAction> {
-    let mut v = vec![
-        ItemAction {
-            id: "copy".into(),
-            title: "Copy".into(),
-            key: Some("ctrl+c".into()),
-            ..Default::default()
-        },
-        ItemAction {
-            id: "pin".into(),
-            title: if e.pinned { "Unpin" } else { "Pin" }.into(),
-            key: Some("ctrl+p".into()),
-            ..Default::default()
-        },
-        ItemAction {
-            id: "delete".into(),
-            title: "Delete".into(),
-            key: Some("ctrl+d".into()),
-            ..Default::default()
-        },
-    ];
-    if e.img.is_some() {
-        v.push(ItemAction {
-            id: "open".into(),
-            title: "Open image".into(),
-            key: Some("ctrl+o".into()),
-            ..Default::default()
-        });
-        v.push(ItemAction {
-            id: "save".into(),
-            title: "Save as… (download dir)".into(),
-            key: Some("ctrl+s".into()),
-            ..Default::default()
-        });
+fn actions(e: &Entry, marked: bool) -> Vec<ItemAction> {
+    let act = |id: &str, title: &str, key: &str| ItemAction {
+        id: id.into(),
+        title: title.into(),
+        key: (!key.is_empty()).then(|| key.into()),
+        ..Default::default()
+    };
+    let mut v = vec![act("copy", "Copy", "ctrl+c")];
+    if e.html.is_some() {
+        v.push(act("plain", "Paste without formatting", "shift+enter"));
+    } else if e.files {
+        v.push(act("plain", "Paste the path", "shift+enter"));
     }
+    if e.img.is_none() {
+        let title = if marked {
+            "Take the mark away"
+        } else {
+            "Mark, to paste several at once"
+        };
+        v.push(act("mark", title, "ctrl+m"));
+        if link(e).is_some() {
+            v.push(act("link", "Open link", "ctrl+o"));
+        }
+        if !e.files {
+            v.push(act("edit", "Edit", "ctrl+e"));
+        }
+    }
+    v.push(act("new", "Write a new entry", "ctrl+n"));
+    v.push(act("name", "Name…", "ctrl+t"));
+    v.push(act("pin", if e.pinned { "Unpin" } else { "Pin" }, "ctrl+p"));
+    v.push(act("delete", "Delete", "ctrl+d"));
+    if e.img.is_some() {
+        v.push(act("open", "Open image", "ctrl+o"));
+        v.push(act("save", "Save as… (download dir)", "ctrl+s"));
+    }
+    v.push(act("pause", "Stop keeping what I copy", ""));
     v.push(ItemAction {
-        id: "clear".into(),
-        title: "Clear history (keeps pinned)".into(),
         confirm: Some("Clear the clipboard history?".into()),
         destructive: true,
-        ..Default::default()
+        ..act("clear", "Clear history (keeps pinned)", "")
     });
     v
+}
+
+fn paused_row() -> Item {
+    Item {
+        id: PAUSED.into(),
+        title: "What you copy is not kept now".into(),
+        subtitle: Some("Enter: keep it again".into()),
+        score: Some(1.0),
+        ephemeral: true,
+        ..Item::default()
+    }
 }
 
 /// Preview markdown of an image entry: the picture (the UI serves `file://` blobs of the store
@@ -166,26 +243,13 @@ pub fn image_preview(file: &Path, i: &Img, now: i64, ts: i64) -> String {
     format!(
         "![{}]({})\n\n- {}\n- copied {}\n- file `{}…{}`",
         image_title(i),
-        file_url(file),
+        parts::uri(file),
         image_title(i),
         age(now - ts),
         &i.hash[..12],
         file.extension()
             .map_or(String::new(), |e| format!(".{}", e.to_string_lossy()))
     )
-}
-
-/// `file://` URL of an absolute path, bytes outside `A-Za-z0-9/._~-` percent-encoded.
-pub fn file_url(p: &Path) -> String {
-    let mut u = String::from("file://");
-    for b in p.to_string_lossy().bytes() {
-        if b.is_ascii_alphanumeric() || b"/._~-".contains(&b) {
-            u.push(b as char);
-        } else {
-            u.push_str(&format!("%{b:02X}"));
-        }
-    }
-    u
 }
 
 /// `clipboard-2026-12-15T10-30-00.png` from the copy time (UTC).
@@ -213,6 +277,8 @@ struct Clipboard {
     max: usize,
     days: u32,
     paste: PasteKey,
+    /// [`Entry::key`]s in the order of marking; they paste together.
+    marked: Vec<String>,
 }
 
 impl Clipboard {
@@ -242,7 +308,10 @@ impl Mode for Clipboard {
         if !self.history {
             return sink.empty("Clipboard history is off ([clipboard] history = false)");
         }
-        let rows = rows(&self.visible(), &q.text, now());
+        let mut rows = rows(&self.visible(), &q.text, now(), &self.marked);
+        if q.text.trim().is_empty() && store::paused(&self.file) {
+            rows.insert(0, paused_row());
+        }
         if rows.is_empty() {
             sink.empty(if q.text.trim().is_empty() {
                 "Nothing copied yet (history needs a Wayland compositor with data-control)"
@@ -262,72 +331,174 @@ impl Mode for Clipboard {
                 let md = image_preview(&store::blob_path(&self.file, &i), &i, now(), ts);
                 sink.preview(item, None, PreviewFormat::Md, md, Vec::new())
             }
-            Some(e) => sink.preview(item, None, PreviewFormat::Plain, e.text, Vec::new()),
+            Some(mut e) => {
+                if e.text.len() > PREVIEW {
+                    e.text.truncate(e.text.floor_char_boundary(PREVIEW));
+                    e.text.push('…');
+                }
+                sink.preview(item, None, PreviewFormat::Plain, e.text, Vec::new())
+            }
             None => sink.done(None),
         }
     }
 
+    /// Marks are of one visit: later nobody remembers them.
+    fn closed(&mut self) {
+        self.marked.clear();
+    }
+
     fn action(&mut self, a: &ActionReq, sink: Sink) {
         let id = a.item.as_deref().unwrap_or("");
-        let entry = self.find(id);
-        if let Some(Entry {
-            img: Some(i), ts, ..
-        }) = &entry
-            && a.action != "pin"
-            && a.action != "delete"
-            && a.action != "clear"
-        {
-            return self.image_action(&a.action, i, *ts, sink);
+        if id == PAUSED {
+            return match store::set_paused(&self.file, false) {
+                Ok(()) => sink.done(Some("What you copy is kept again".into())),
+                Err(e) => sink.error(e.to_string()),
+            };
         }
+        let entry = self.find(id);
+        // A toast keeps the palette open and lists again.
+        let changed = |done: std::io::Result<()>, toast: &str| match done {
+            Ok(()) => sink.done(Some(toast.into())),
+            Err(e) => sink.error(format!("could not save: {e}")),
+        };
         match (a.action.as_str(), entry) {
-            ("clear", _) => {
-                let _ = Store::update(&self.file, Store::clear_unpinned);
-                sink.done(Some("Cleared".into()));
-            }
-            ("pin", Some(e)) => {
-                let _ = Store::update(&self.file, |s| s.toggle_pin(&e.key()));
-                sink.send(palette_core::proto::PluginMsg::Effect {
-                    rid: None,
-                    effect: Effect::Refresh {
-                        mode: "clipboard".into(),
-                    },
-                });
+            ("clear", _) => changed(Store::update(&self.file, Store::clear_unpinned), "Cleared"),
+            ("pause", _) => changed(
+                store::set_paused(&self.file, true),
+                "What you copy is not kept any more",
+            ),
+            ("new", _) => {
+                edit::start(&self.file, None, String::new(), self.max, self.days);
                 sink.done(None);
             }
+            ("default" | "copy", _) if !self.marked.is_empty() => {
+                let text = self.marked_text();
+                self.give(a.action == "copy", text, sink);
+            }
+            ("pin", Some(e)) => changed(
+                Store::update(&self.file, |s| s.toggle_pin(&e.key())),
+                if e.pinned {
+                    "Not pinned any more"
+                } else {
+                    "Pinned"
+                },
+            ),
             ("delete", Some(e)) => {
-                let _ = Store::update(&self.file, |s| s.remove(&e.key()));
-                sink.send(palette_core::proto::PluginMsg::Effect {
-                    rid: None,
-                    effect: Effect::Refresh {
-                        mode: "clipboard".into(),
+                self.marked.retain(|k| *k != e.key());
+                changed(Store::update(&self.file, |s| s.remove(&e.key())), "Deleted");
+            }
+            ("name", Some(e)) => sink.prompt(
+                "Name of the entry",
+                "named",
+                a.item.clone(),
+                vec![PromptStep {
+                    name: "name".into(),
+                    label: "Name, to find it by; empty takes it away".into(),
+                    kind: StepKind::Text,
+                    placeholder: Some(entry_title(&Entry {
+                        name: None,
+                        ..e.clone()
+                    })),
+                    value: e.name,
+                    choices: Vec::new(),
+                    word: None,
+                }],
+            ),
+            ("named", Some(e)) => {
+                let name = a.inputs.get("name").map_or("", |n| n.trim());
+                changed(
+                    Store::update(&self.file, |s| s.rename(&e.key(), name)),
+                    if name.is_empty() {
+                        "Without a name"
+                    } else {
+                        "Named and pinned"
                     },
-                });
+                );
+            }
+            (
+                action,
+                Some(Entry {
+                    img: Some(i), ts, ..
+                }),
+            ) => self.image_action(action, &i, ts, sink),
+            ("mark", Some(e)) => {
+                let key = e.key().into_owned();
+                match self.marked.iter().position(|k| *k == key) {
+                    Some(i) => drop(self.marked.remove(i)),
+                    None => self.marked.push(key),
+                }
+                sink.done(Some(match self.marked.len() {
+                    0 => "Nothing marked".into(),
+                    n => format!("{n} marked: Enter pastes them one below the other"),
+                }));
+            }
+            ("link", Some(e)) => {
+                if let Some(url) = link(&e) {
+                    sink.effect(Effect::OpenUrl { url: url.into() });
+                }
                 sink.done(None);
             }
-            ("copy", Some(e)) => {
-                sink.effect(Effect::Copy {
-                    text: e.text,
-                    keep: false,
-                    secret: false,
-                });
-                sink.done(Some("Copied".into()));
-            }
-            (_, Some(e)) => {
-                sink.effect(Effect::TypeText {
-                    text: e.text,
-                    how: TypeHow::Paste,
-                });
+            ("edit", Some(e)) => {
+                let old = Some(e.key().into_owned());
+                edit::start(&self.file, old, e.text, self.max, self.days);
                 sink.done(None);
             }
+            ("plain", Some(e)) => self.give(false, e.text, sink),
+            (action, Some(e)) => match parts::parts(&self.file, &e) {
+                Some(parts) => self.give_parts(action == "copy", parts, &e, sink),
+                None => self.give(action == "copy", e.text, sink),
+            },
             _ => sink.done(None),
         }
     }
 }
 
 impl Clipboard {
+    /// The marked texts, one below the other.
+    fn marked_text(&self) -> String {
+        let all = self.visible();
+        let marked = self.marked.iter();
+        let texts = marked.filter_map(|k| all.iter().find(|e| e.key() == k.as_str()));
+        let texts: Vec<&str> = texts.map(|e| e.text.trim_end_matches('\n')).collect();
+        texts.join("\n")
+    }
+
+    /// Paste `text`, or only copy it.
+    fn give(&self, copy: bool, text: String, sink: Sink) {
+        if copy {
+            sink.effect(Effect::Copy {
+                text,
+                keep: false,
+                secret: false,
+            });
+            return sink.done(Some("Copied".into()));
+        }
+        sink.effect(Effect::TypeText {
+            text,
+            how: TypeHow::Paste,
+        });
+        sink.done(None);
+    }
+
+    /// [`Clipboard::give`] in all formats (in-process: no effect carries them).
+    fn give_parts(&self, copy: bool, parts: clip::Parts, e: &Entry, sink: Sink) {
+        if e.files && !e.text.lines().any(|p| Path::new(p).exists()) {
+            return sink.error("The files are not there any more");
+        }
+        let done = if copy {
+            clip::copy_parts(parts, &e.text).map(|()| Some("Copied".into()))
+        } else {
+            type_text::paste_parts(parts, &e.text, self.paste).map(|_| None)
+        };
+        match done {
+            Ok(toast) => sink.done(toast),
+            Err(e) => sink.error(e),
+        }
+    }
+
     /// Enter / copy / open / save of an image entry (in-process: no effect carries bytes).
     fn image_action(&self, action: &str, i: &Img, ts: i64, sink: Sink) {
-        use palette_core::fx::{clip, open, save, type_text};
+        use palette_core::fx::{open, save};
         let file = store::blob_path(&self.file, i);
         if !matches!(action, "open" | "save") {
             store::skip_next_image(&i.hash);
@@ -367,6 +538,7 @@ pub fn new(ctx: Ctx) -> Box<dyn Mode> {
             .map_or(store::DEFAULT_MAX, |m| m as usize),
         days: cfg.days.unwrap_or(store::DEFAULT_DAYS),
         paste,
+        marked: Vec::new(),
     })
 }
 
@@ -384,6 +556,7 @@ mod tests {
             max: store::DEFAULT_MAX,
             days: store::DEFAULT_DAYS,
             paste: PasteKey::default(),
+            marked: Vec::new(),
         }
     }
 
@@ -429,7 +602,7 @@ mod tests {
         s.toggle_pin("alpha one");
         // store order out of step with the timestamps: rows still follow `ts`
         s.entries.swap(0, 2);
-        let r = rows(&s.entries, "", 100);
+        let r = rows(&s.entries, "", 100, &[]);
         let titles: Vec<_> = r.iter().map(|i| i.title.as_str()).collect();
         assert_eq!(titles, ["gamma", "beta two…", "alpha one"]);
         assert!(r.iter().all(|i| i.section.as_deref() == Some("Recent")));
@@ -438,7 +611,7 @@ mod tests {
             r.iter()
                 .all(|i| i.ephemeral && i.preview && i.score.is_some())
         );
-        let f = rows(&s.entries, "TWO", 100);
+        let f = rows(&s.entries, "TWO", 100, &[]);
         assert_eq!(f.len(), 1);
         assert!(
             f[0].actions
@@ -495,6 +668,134 @@ mod tests {
         assert!(Store::load(&m.file).entries.is_empty());
     }
 
+    /// What one action answers.
+    fn run(m: &mut Clipboard, action: &str, item: &str, name: Option<&str>) -> Vec<PluginMsg> {
+        let (sink, rx) = Sink::pair(2, "clipboard");
+        let name = name.map(|n| ("name".to_string(), n.to_string()));
+        let req = ActionReq {
+            id: 2,
+            action: action.into(),
+            item: Some(item.into()),
+            inputs: name.into_iter().collect(),
+        };
+        m.action(&req, sink);
+        msgs(&rx)
+    }
+
+    fn listed(m: &mut Clipboard, q: &str) -> Vec<Item> {
+        let (sink, rx) = Sink::pair(1, "clipboard");
+        let text = q.to_string();
+        m.query(
+            &Query {
+                text,
+                ..Default::default()
+            },
+            sink,
+        );
+        let all = msgs(&rx).into_iter().flat_map(|p| match p {
+            PluginMsg::Items { items, .. } => items,
+            _ => Vec::new(),
+        });
+        all.collect()
+    }
+
+    fn pasted(msgs: &[PluginMsg]) -> &str {
+        match &msgs[0] {
+            PluginMsg::Effect {
+                effect: Effect::TypeText { text, .. },
+                ..
+            } => text,
+            o => panic!("{o:?}"),
+        }
+    }
+
+    #[test]
+    fn marked_entries_paste_together_in_their_order() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = mode(d.path());
+        for (i, t) in ["one\n", "two", "three"].iter().enumerate() {
+            Store::record(&m.file, t, now() - 9 + i as i64, 9, 7).unwrap();
+        }
+        let (one, two, three) = (row_id("one\n"), row_id("two"), row_id("three"));
+        run(&mut m, "mark", &three, None);
+        run(&mut m, "mark", &two, None);
+        let done = run(&mut m, "mark", &one, None);
+        assert!(matches!(&done[0], PluginMsg::Done { toast: Some(t), .. } if t.starts_with("3 ")));
+        run(&mut m, "mark", &two, None);
+        let badge = |i: &Item| i.badge.as_ref().map(|b| b.text.clone());
+        let badges: Vec<_> = listed(&mut m, "").iter().map(badge).collect();
+        assert_eq!(badges, [Some("1".into()), None, Some("2".into())]);
+        // Enter on any row
+        assert_eq!(pasted(&run(&mut m, "default", &two, None)), "three\none");
+        m.closed();
+        assert_eq!(pasted(&run(&mut m, "default", &two, None)), "two");
+    }
+
+    #[test]
+    fn a_name_is_shown_found_and_pins() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = mode(d.path());
+        Store::record(&m.file, "DE12 3456", now(), 9, 7).unwrap();
+        let id = row_id("DE12 3456");
+        let ask = run(&mut m, "name", &id, None);
+        assert!(matches!(&ask[0], PluginMsg::Prompt { action, steps, .. }
+            if action == "named" && steps[0].placeholder.as_deref() == Some("DE12 3456")));
+        run(&mut m, "named", &id, Some("My IBAN"));
+        let found = &listed(&mut m, "iban")[0];
+        assert_eq!(found.title, "My IBAN");
+        let sub = found.subtitle.as_deref();
+        assert_eq!(sub, Some("pinned · just now · DE12 3456"));
+        assert_eq!(listed(&mut m, "3456").len(), 1);
+        assert_eq!(pasted(&run(&mut m, "default", &id, None)), "DE12 3456");
+    }
+
+    #[test]
+    fn pause_shows_a_row_that_ends_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = mode(d.path());
+        Store::record(&m.file, "a", now(), 9, 7).unwrap();
+        run(&mut m, "pause", &row_id("a"), None);
+        assert!(store::paused(&m.file));
+        let ids: Vec<String> = listed(&mut m, "").into_iter().map(|i| i.id).collect();
+        assert_eq!(ids, [PAUSED.to_string(), row_id("a")]);
+        assert_eq!(listed(&mut m, "a").len(), 1);
+        run(&mut m, "default", PAUSED, None);
+        assert!(!store::paused(&m.file));
+        assert_eq!(listed(&mut m, "").len(), 1);
+    }
+
+    #[test]
+    fn files_links_and_formatted_text() {
+        let d = tempfile::tempdir().unwrap();
+        let mut m = mode(d.path());
+        let gone = ["/gone/a.pdf".to_string(), "/gone/b.pdf".to_string()];
+        Store::record_files(&m.file, &gone, now() - 3, 9, 7).unwrap();
+        Store::record_html(&m.file, "hi", b"<b>hi</b>", now() - 2, 9, 7).unwrap();
+        Store::record(&m.file, "https://a.b/c ", now() - 1, 9, 7).unwrap();
+        let r = listed(&mut m, "");
+        let has = |i: &Item, id: &str| i.actions.iter().any(|a| a.id == id);
+        assert!(has(&r[0], "link") && !has(&r[0], "plain"));
+        assert!(has(&r[1], "plain") && !has(&r[1], "link"));
+        assert_eq!(r[2].title, "2 files: a.pdf, b.pdf");
+        assert!(r[2].subtitle.as_deref().unwrap().ends_with("· /gone"));
+        assert!(!has(&r[2], "edit"));
+        let open = run(&mut m, "link", &r[0].id, None);
+        assert!(
+            matches!(&open[0], PluginMsg::Effect { effect: Effect::OpenUrl { url }, .. }
+            if url == "https://a.b/c")
+        );
+        assert_eq!(pasted(&run(&mut m, "plain", &r[1].id, None)), "hi");
+        let paste = run(&mut m, "default", &r[2].id, None);
+        assert!(matches!(&paste[0], PluginMsg::Error { .. }), "{paste:?}");
+        assert_eq!(
+            pasted(&run(&mut m, "plain", &r[2].id, None)),
+            gone.join("\n")
+        );
+        for text in ["see https://a.b", "https://", "http"] {
+            assert_eq!(link(&Entry::text(text, 0)), None);
+        }
+    }
+
     #[test]
     fn image_rows_preview_and_actions() {
         let d = tempfile::tempdir().unwrap();
@@ -505,21 +806,26 @@ mod tests {
             .unwrap();
         Store::record(&m.file, "some text", now(), 9, 7).unwrap();
         let s = Store::load(&m.file);
-        let r = rows(&s.entries, "", now());
+        let r = rows(&s.entries, "", now(), &[]);
         assert_eq!(r[1].title, "Image 1920×1080 · PNG · 33 B");
         assert_eq!(r[1].subtitle.as_deref(), Some("just now"));
         let id = r[1].id.clone();
         assert!(id.starts_with("clip:img:"));
         let ids: Vec<&str> = r[1].actions.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, ["copy", "pin", "delete", "open", "save", "clear"]);
+        assert_eq!(
+            ids,
+            [
+                "copy", "new", "name", "pin", "delete", "open", "save", "pause", "clear"
+            ]
+        );
         assert!(
             !r[0].actions.iter().any(|a| a.id == "open"),
             "text rows: no open"
         );
         // query matches the kind and the size, 1920x1080 typed with an x
-        assert_eq!(rows(&s.entries, "png", now()).len(), 1);
-        assert_eq!(rows(&s.entries, "1920x1080", now()).len(), 1);
-        assert_eq!(rows(&s.entries, "image", now()).len(), 1);
+        assert_eq!(rows(&s.entries, "png", now(), &[]).len(), 1);
+        assert_eq!(rows(&s.entries, "1920x1080", now(), &[]).len(), 1);
+        assert_eq!(rows(&s.entries, "image", now(), &[]).len(), 1);
         // preview = markdown with the blob as a file:// image
         let (sink, rx) = Sink::pair(1, "clipboard");
         m.preview(&id, sink);
@@ -576,7 +882,7 @@ mod tests {
         assert_eq!(human_size(245_760), "240 KB");
         assert_eq!(save_name(&i, 0), "clipboard-1970-01-01T00-00-00.jpg");
         assert_eq!(
-            file_url(Path::new("/home/a b/ü.png")),
+            parts::uri(Path::new("/home/a b/ü.png")),
             "file:///home/a%20b/%C3%BC.png"
         );
     }
