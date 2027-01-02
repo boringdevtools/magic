@@ -110,6 +110,9 @@ enum Cmd {
     /// drop receive files from an iPhone over HTTPS
     #[command(disable_help_flag = true)]
     Drop(Raw),
+    /// give a local port a public https address, through your own relay
+    #[command(disable_help_flag = true)]
+    Tunnel(Raw),
     /// update magic to the latest release
     #[command(disable_help_flag = true)]
     Update(Raw),
@@ -214,6 +217,7 @@ fn real_main() -> anyhow::Result<()> {
         Cmd::Settings(r) => cmd::settings::run(r.args),
         Cmd::Mcp(r) => cmd::mcp::run(r.args),
         Cmd::Drop(r) => cmd::drop::run(r.args),
+        Cmd::Tunnel(r) => cmd::tunnel::run(r.args),
         Cmd::Update(r) => cmd::update::run(r.args),
         Cmd::Doctor(r) => cmd::doctor::run(r.args),
         Cmd::Init { shell } => cmd::init::run(vec![shell]),

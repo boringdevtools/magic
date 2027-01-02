@@ -29,6 +29,7 @@ pub mod sync;
 pub mod teach;
 pub mod term;
 pub mod transcribe;
+pub mod tunnel;
 pub mod update;
 pub mod voice;
 pub mod vv;

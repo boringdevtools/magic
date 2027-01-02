@@ -455,6 +455,17 @@ fields = [
 ]
 
 [[group]]
+id = "tunnel"
+doc = "tunnel"
+section = "Files and sync"
+title = "Tunnel"
+about = "For `magic tunnel`. `magic tunnel setup` sets it and uploads the relay."
+at = ""
+fields = [
+  { key = "domain", title = "Domain of the relay", type = "text", default = "", about = "Its DNS is at Cloudflare, such as example.com. Tunnels are below tunnel.example.com." },
+]
+
+[[group]]
 id = "repo"
 doc = "repo"
 section = "Files and sync"

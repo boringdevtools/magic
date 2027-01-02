@@ -45,6 +45,7 @@ to your rc file. Flags: `--no-shell`, `--bin-dir DIR`, `--uninstall`; pin with `
 | `sy`   | `magic sync`       | [Mirror a folder on every change](https://magic.boringdevtools.com/docs/#sync)                       |
 | `bk`   | `magic backup`     | [Encrypted backup of dotfiles, keys and history](https://magic.boringdevtools.com/docs/#backup)      |
 |        | `magic drop`       | [Send files from an iPhone over your own network](https://magic.boringdevtools.com/docs/#drop)       |
+|        | `magic tunnel`     | [Give a local port a public https address](https://magic.boringdevtools.com/docs/#tunnel)            |
 
 ## More
 
@@ -82,6 +83,8 @@ Your AI agent can do the same and work the desktop too: `magic mcp setup` gives 
 Your cospace and magic settings on every computer: `magic config init` keeps them in a private GitHub repository and in step
 ([Docs › config](https://magic.boringdevtools.com/docs/#config)).
 Files from an iPhone: `magic drop` receives what a Share Sheet Shortcut sends over HTTPS on your network ([Docs › drop](https://magic.boringdevtools.com/docs/#drop)).
+
+A public address for a local port, like ngrok but encrypted up to your computer, over a small relay in your own Fly.io account that cannot read it: `magic tunnel 3000` ([Docs › tunnel](https://magic.boringdevtools.com/docs/#tunnel)).
 Monitors and sound: `mon` arranges monitors (`mon align` stops the pointer from jumping between them) and `au` picks speakers and microphone; both remember your choice, and
 `mon install` / `au install` apply it on hotplug ([Docs › mon](https://magic.boringdevtools.com/docs/#mon)).
 Pictures and videos: `magic media` chooses from lists, `magic media small demo.mp4 10mb` fits an upload limit; the original is never

@@ -1,0 +1,7 @@
+{
+  "name": "magic-tunnel-dns",
+  "private": true,
+  "dependencies": {
+    "cf": "1.4.0"
+  }
+}
