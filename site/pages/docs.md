@@ -235,7 +235,7 @@ Web apps (PWAs) as native apps in Google Chrome on Linux. The list is `~/.config
 [[app]]
 name = "WhatsApp"
 url = "https://web.whatsapp.com/"
-profile = "Work"   # Chrome profile, by its name or folder; leave it out for the usual one
+profile = "Work" # Chrome profile, by its name or folder; leave it out for the usual one
 ```
 
 ```cv
@@ -511,18 +511,26 @@ Limits: the phone and Linux see the plaintext. At rest only disk encryption and 
 
 ## tunnel: a public address for a local port
 
-`magic tunnel 3000` gives `localhost:3000` an address such as `https://k7m2…-tunnel.example.com` until Ctrl+C. It is like ngrok, but the relay is a small Worker in your own Cloudflare account: no other service, and only your token opens tunnels.
+`magic tunnel 3000` gives `localhost:3000` an address such as `https://k7m2….tunnel.example.com` until Ctrl+C. It is like ngrok, with two differences: the relay is a small machine in your own Fly.io account, and it cannot read anything. The encryption ends on your computer, not at the relay.
 
 ```cv
-structured-list Command,Action | magic tunnel <port>,share localhost:<port> under a new random address | magic tunnel <port> --name shop,the fixed address shop-tunnel.<domain>; visitors need the key in the printed link | --open,no key for a fixed name (webhooks) | --lock,a key for a random address too | --for 2h,end by itself | --keep-host,the app sees the public host name | --json --while-stdin,for programs: one line with the url and the end when stdin closes | magic tunnel setup --domain <domain>,create or update the relay | magic tunnel setup --new-token,the same with a new token; the old one stops working | magic tunnel status,does the relay answer? | magic tunnel remove,delete the relay and its DNS record
+structured-list Command,Action | magic tunnel <port>,share localhost:<port> under a new random address | magic tunnel <port> --name shop,the fixed address shop.tunnel.<domain>; visitors need the key in the printed link | --open,no key for a fixed name (webhooks) | --lock,a key for a random address too | --for 2h,end by itself | --keep-host,the app sees the public host name | --json --while-stdin,for programs: one line with the url and the end when stdin closes | magic tunnel setup --domain <domain>,create or update the relay and get the certificate | magic tunnel setup --new-token,the same with a new token; the old one stops working | magic tunnel status,does the relay answer? how old is the certificate? | magic tunnel renew,a new certificate now; else it comes by itself | magic tunnel remove,delete the relay and its DNS records
 ```
 
-Setup, once (needs Node.js and a domain whose DNS is at Cloudflare):
+Setup, once (needs Node.js, a Fly.io account with a payment card, and a domain whose DNS is at Cloudflare):
 
-1. `magic tunnel setup --domain example.com`. It shows what it will create and asks first: the Worker `magic-tunnel` for `*-tunnel.example.com`, and the DNS record `*.example.com` if there is none. Cloudflare's CLI `cf` opens the browser when you are not signed in.
-2. `magic tunnel 3000`.
+1. Make a token at <https://fly.io/user/personal_access_tokens>.
+2. `magic tunnel setup --domain example.com`. It shows what it will create and asks first. Then it asks for the token, which it does not keep. Cloudflare's CLI `cf` opens the browser when you are not signed in.
+3. `magic tunnel 3000`.
 
-The DNS record makes every unused name of the domain resolve. Names that exist keep their records; an unused one that is no tunnel shows an error page of Cloudflare. The free plan of Cloudflare is enough for one person. On another computer with the same `ee` store, set `domain` in `tunnel.toml`; no second setup is needed.
+It creates an app with one small machine and its own IPv4 address at Fly.io, the DNS records of `*.tunnel.example.com` and `tunnel.example.com`, and a certificate from Let's Encrypt. Fly.io's prices make that about 2 dollars a month for the address and up to about 2.20 for the machine, which stops when nobody uses it. On another computer with the same `ee` store, set `domain` in `tunnel.toml`; no second setup is needed.
+
+Who can see what:
+
+- Pages, addresses after the host name, uploads, cookies, keys and WebSocket messages: only the visitor's browser and your computer. The certificate's key never leaves your computers. The relay gets no key that opens the traffic.
+- Fly.io, and every network between: the name of the tunnel (`k7m2….tunnel.example.com`), the IP addresses, and when and how much is sent. Browsers send the name unencrypted, and the relay needs it.
+- There is no plain http, not even to redirect.
+- Only your Let's Encrypt account may get a certificate for these names, and only through the DNS of your domain. So Fly.io cannot get one. Who controls your domain at Cloudflare could; such a certificate would show in the public lists of certificates.
 
 Who gets in:
 
@@ -531,11 +539,11 @@ Who gets in:
 - A tunnel leads to one port of this computer, never to another port or machine.
 - When `magic tunnel` ends, also by a crash, the address is dead at once. After a lost connection or sleep it comes back under the same address.
 
-What the app sees: `Host` and `Origin` are `localhost:<port>`, which dev servers such as Vite want. `X-Forwarded-For`, `-Host` and `-Proto` come from the relay; what a visitor sends in them is dropped. HTTP streams, uploads and WebSockets work.
+What the app sees: `Host` and `Origin` are `localhost:<port>`, which dev servers such as Vite want. `X-Forwarded-For`, `-Host` and `-Proto` come from `magic`; what a visitor sends in them is dropped. HTTP/2, streams, uploads and WebSockets work.
 
-Limits: TLS ends at Cloudflare, so Cloudflare could read the traffic, as with every such service. One WebSocket message has at most 1 MiB, one tunnel at most 100 open requests. Plain TCP (SSH, databases) does not work. Cloudflare limits an upload to 100 MB on the free plan. Pages of a tunnel are on your domain: a cookie that is set for the whole `example.com` reaches them, so use a domain of its own if you have a site with a login there.
+Limits: 128 connections per tunnel at once. Plain TCP (SSH, databases) does not work. Pages of a tunnel are on your domain: a cookie that is set for the whole `example.com` reaches them, so use a domain of its own if you have a site with a login there.
 
-Config `$XDG_CONFIG_HOME/magic/tunnel.toml` has `domain`. The token is the `ee` file `tunnel`; only its hash is at Cloudflare. Exit codes: 0 ended, 1 error, 2 usage, 3 not set up or `ee` locked.
+Config `$XDG_CONFIG_HOME/magic/tunnel.toml` has `domain`. The token and the keys are the `ee` file `tunnel`; Fly.io has the hash of the token. Exit codes: 0 ended, 1 error, 2 usage, 3 not set up or `ee` locked.
 
 <a id="shot"></a>
 
@@ -1058,8 +1066,13 @@ max_image_mb = 10 # bigger image copies are not kept; 1 to 100
 [input]
 paste_key = "ctrl+v" # key sent when a row pastes
 [search]
-dirs = ["~/Documents", "~/notes"] # default: those of ~/Documents ~/notes ~/Notes ~/Desktop that exist
-exclude = ["*.log"] # name globs; VCS dirs, node_modules, target, hidden names and simple .gitignore lines are always out
+dirs = [
+  "~/Documents",
+  "~/notes",
+] # default: those of ~/Documents ~/notes ~/Notes ~/Desktop that exist
+exclude = [
+  "*.log",
+] # name globs; VCS dirs, node_modules, target, hidden names and simple .gitignore lines are always out
 max_size_kb = 1024 # contents of larger files are not searched
 hidden = false
 [theme]
@@ -1157,35 +1170,35 @@ magic palette edit --wait --title Commit "$f"  # blocks until the window closes
 
 ```toml
 [defaults]
-model = "sonnet"              # local sessions of profiles without their own model
-chrome_bin = "google-chrome"  # default: google-chrome, google-chrome-stable, chromium, chromium-browser (first on PATH)
+model = "sonnet" # local sessions of profiles without their own model
+chrome_bin = "google-chrome" # default: google-chrome, google-chrome-stable, chromium, chromium-browser (first on PATH)
 
 [[profile]]
-name = "work"                 # letters, digits, - _; unique
+name = "work" # letters, digits, - _; unique
 config_dir = "~/.claude-work" # CLAUDE_CONFIG_DIR; ~/.claude = Claude's default (no variable set)
-chrome_profile = "Profile 1"  # cloud sessions open in this Chrome profile (unset: default browser)
-model = "opus"                # listed first in the model question
+chrome_profile = "Profile 1" # cloud sessions open in this Chrome profile (unset: default browser)
+model = "opus" # listed first in the model question
 
 [[profile]]
 name = "me"
 config_dir = "~/.claude"
 
 [[preset]]
-name = "demo"                 # letters, digits, - _; unique; `>c demo <text>` picks it
-title = "Demo skill"          # row title (default: the name)
-profile = "work"              # a [[profile]] name (default: the only profile, else Claude's default)
-where = "local"               # local | cloud
+name = "demo" # letters, digits, - _; unique; `>c demo <text>` picks it
+title = "Demo skill" # row title (default: the name)
+profile = "work" # a [[profile]] name (default: the only profile, else Claude's default)
+where = "local" # local | cloud
 repo = "~/github.com/acme/demo" # local: a folder; cloud: owner/name or a github.com url
-model = "opus"                # local only (default: the profile's model, then [defaults])
-prompt = "/my-demo-skill"     # the typed text is appended after a space
-ask_text = true               # nothing typed: ask for the text (default: start at once)
+model = "opus" # local only (default: the profile's model, then [defaults])
+prompt = "/my-demo-skill" # the typed text is appended after a space
+ask_text = true # nothing typed: ask for the text (default: start at once)
 
 [[preset]]
 name = "triage"
 where = "cloud"
 repo = "acme/api"
 prompt = "Triage the open issues"
-chrome_profile = "Profile 2"  # overrides the profile's chrome_profile
+chrome_profile = "Profile 2" # overrides the profile's chrome_profile
 ```
 
 - Presets (`[[preset]]`) start a defined session with one Enter. They lead `>c` and show in the main search by name or title. Text typed after the preset name (`demo fix the login bug`, in `>c` or the main search) is appended to `prompt`; in `>c` the other presets take the whole query. With nothing typed and `ask_text = true` the palette asks for the text. Local = your terminal in `repo` running `claude --model <m> '<prompt> <text>'`; cloud = `claude.ai/code` with the repo and the prompt. A preset with a problem (unknown profile, `model` on a cloud preset, no `repo`, bad `where`, a repeated name) shows one `claude.toml preset problem` row in `>c`; the others still work. Preset launches are listed with the recent sessions (`demo · work · local · opus · <repo>`).
@@ -1198,21 +1211,23 @@ chrome_profile = "Profile 2"  # overrides the profile's chrome_profile
 # me = "your-login"          # default: gh api user, asked once a day
 # notify = false             # default true: `status --notify` sends a desktop notification
 [[watch]]
-name = "Ready for review"     # section title
+name = "Ready for review" # section title
 repos = ["owner/a", "owner/b"]
 labels = ["ready-for-review"] # all must match; [] = any
-approve = true                # take part in "approve all" (needed: set it on a watch to enable approve all)
+approve = true # take part in "approve all" (needed: set it on a watch to enable approve all)
 
 [[watch]]
 name = "Dependencies"
 repos = ["owner/a"]
-authors = ["app/renovate"]    # bots as gh prints them; optional: exclude_authors = [...], draft = false, state = "open"
+authors = [
+  "app/renovate",
+] # bots as gh prints them; optional: exclude_authors = [...], draft = false, state = "open"
 
 [[watch]]
 name = "Bot PRs"
 repos = ["owner/c"]
 labels = ["bot-approve"]
-force = true                  # approve these whatever the state or CI (badge "force approve")
+force = true # approve these whatever the state or CI (badge "force approve")
 ```
 
 - `magic palette github status` prints how many PRs you can approve, per watch with `approve = true`, from the same cache (it calls `gh` only when the cache is older than 5 min; `--sync` forces it; never more than one sync at a time). `--json` prints `{total, fetchedAt, error, watches: [{name, approvable, prs: [{repo, number, title, url}]}]}`. `--notify` also sends one desktop notification (`notify-send -u critical`, so it stays until dismissed; macOS `osascript`; silent if absent) for approvable PRs not notified before (each PR once; one that leaves and comes back notifies again; `notify = false` in github.toml turns it off); stdout is unchanged. `--waybar` prints one line for a waybar `custom` module and always exits 0. The text always starts with the pull-request glyph `` (Nerd Font), so the module never disappears: class `pending` = glyph + count (`{"text":" 3","class":"pending","tooltip":"3 PRs to approve: owner/a#12, …","alt":"pending"}`), `error` = glyph + `!` with the error in the tooltip (also on stderr), `none` = glyph only (`"tooltip":"No PRs to approve"`). Style the classes, e.g. `#custom-prs.none { color: #6c7086; }`, `#custom-prs.pending { color: #e5484d; }`, `#custom-prs.error { color: #f5a524; }`. A module:
@@ -1331,7 +1346,7 @@ path = "stamp"
 runtime = "exec"
 summary = "The current time, Enter copies"
 version = "0.1.0"
-sha256 = "0000000000000000000000000000000000000000000000000000000000000000"    # any 64 hex digits, then the value lint prints
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000" # any 64 hex digits, then the value lint prints
 ```
 
 `magic palette plugin lint .` in the repository prints the correct `sha256` when the index holds a different one (exit 4; a value that is not 64 hex digits is only an error, exit 1); re-hash after every change. Users then run `magic palette marketplace add owner/repo` and `magic palette plugin install stamp`. See [publishing.md](https://github.com/boringdevtools/magic/blob/main/docs/plugins/publishing.md) and [testing.md](https://github.com/boringdevtools/magic/blob/main/docs/plugins/testing.md).

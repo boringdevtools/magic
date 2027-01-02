@@ -84,7 +84,7 @@ Your cospace and magic settings on every computer: `magic config init` keeps the
 ([Docs › config](https://magic.boringdevtools.com/docs/#config)).
 Files from an iPhone: `magic drop` receives what a Share Sheet Shortcut sends over HTTPS on your network ([Docs › drop](https://magic.boringdevtools.com/docs/#drop)).
 
-A public address for a local port, like ngrok but with a relay in your own Cloudflare account: `magic tunnel 3000` ([Docs › tunnel](https://magic.boringdevtools.com/docs/#tunnel)).
+A public address for a local port, like ngrok but encrypted up to your computer, over a small relay in your own Fly.io account that cannot read it: `magic tunnel 3000` ([Docs › tunnel](https://magic.boringdevtools.com/docs/#tunnel)).
 Monitors and sound: `mon` arranges monitors (`mon align` stops the pointer from jumping between them) and `au` picks speakers and microphone; both remember your choice, and
 `mon install` / `au install` apply it on hotplug ([Docs › mon](https://magic.boringdevtools.com/docs/#mon)).
 Pictures and videos: `magic media` chooses from lists, `magic media small demo.mp4 10mb` fits an upload limit; the original is never

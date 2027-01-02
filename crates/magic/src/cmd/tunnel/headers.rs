@@ -1,6 +1,15 @@
 //! What changes in the headers on the way in and out, and the key of a locked tunnel (pure).
 
-use super::proto::Open;
+/// What a visitor asked for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Visit {
+    /// Path and query.
+    pub path: String,
+    /// The visitor's address, from the relay.
+    pub ip: String,
+    pub headers: Vec<(String, String)>,
+    pub ws: bool,
+}
 
 /// The cookie that keeps the key after the first visit.
 const COOKIE: &str = "__Host-magic-tunnel";
@@ -14,10 +23,17 @@ const HEADER: &str = "x-tunnel-key";
 pub struct Site {
     /// `localhost:3000`, for the `Host` header.
     pub local: String,
-    /// `https://abc-tunnel.example.com`.
+    /// `https://abc.tunnel.example.com`.
     pub public: String,
     /// The app sees the public host instead of `local`.
     pub keep_host: bool,
+}
+
+impl Site {
+    /// `abc.tunnel.example.com`, with the port if it is not 443.
+    pub fn public_host(&self) -> &str {
+        self.public.split("://").nth(1).unwrap_or("")
+    }
 }
 
 const HOP: [&str; 9] = [
@@ -48,8 +64,9 @@ fn without_hop(headers: &[(String, String)]) -> Vec<(String, String)> {
 }
 
 /// The headers for the app. Nothing a visitor says about where they come from gets through.
-pub fn to_app(open: &Open, site: &Site) -> Vec<(String, String)> {
+pub fn to_app(open: &Visit, site: &Site) -> Vec<(String, String)> {
     let mut out = Vec::new();
+    let mut jar: Vec<String> = Vec::new();
     for (k, v) in without_hop(&open.headers) {
         let dropped = k == "host"
             || k == "forwarded"
@@ -64,10 +81,11 @@ pub fn to_app(open: &Open, site: &Site) -> Vec<(String, String)> {
             continue;
         }
         let v = match k.as_str() {
-            "cookie" => match without_cookie(&v) {
-                Some(rest) => rest,
-                None => continue,
-            },
+            // HTTP/2 may split them over several headers; HTTP/1 wants one.
+            "cookie" => {
+                jar.extend(without_cookie(&v));
+                continue;
+            }
             "origin" | "referer" if !site.keep_host => {
                 swap(&v, &site.public, &format!("http://{}", site.local))
             }
@@ -75,7 +93,10 @@ pub fn to_app(open: &Open, site: &Site) -> Vec<(String, String)> {
         };
         out.push((k, v));
     }
-    let public_host = site.public.split("://").nth(1).unwrap_or("");
+    if !jar.is_empty() {
+        out.push(("cookie".into(), jar.join("; ")));
+    }
+    let public_host = site.public_host();
     let host = if site.keep_host {
         public_host
     } else {
@@ -158,7 +179,7 @@ fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |n, (x, y)| n | (x ^ y)) == 0
 }
 
-pub fn gate(open: &Open, key: Option<&str>) -> Gate {
+pub fn gate(open: &Visit, key: Option<&str>) -> Gate {
     let Some(key) = key else { return Gate::Pass };
     let has = |name: &str, f: &dyn Fn(&str) -> bool| {
         open.headers
@@ -198,19 +219,17 @@ mod tests {
     fn site(keep_host: bool) -> Site {
         Site {
             local: "localhost:3000".into(),
-            public: "https://abc-tunnel.example.com".into(),
+            public: "https://abc.tunnel.example.com".into(),
             keep_host,
         }
     }
 
-    fn open(path: &str, headers: &[(&str, &str)]) -> Open {
-        Open {
-            method: "GET".into(),
+    fn open(path: &str, headers: &[(&str, &str)]) -> Visit {
+        Visit {
             path: path.into(),
             ip: "203.0.113.9".into(),
             headers: pairs(headers),
             ws: false,
-            body: false,
         }
     }
 
@@ -241,7 +260,7 @@ mod tests {
         );
         let h = to_app(&o, &site(false));
         assert_eq!(get(&h, "x-forwarded-for"), ["203.0.113.9"]);
-        assert_eq!(get(&h, "x-forwarded-host"), ["abc-tunnel.example.com"]);
+        assert_eq!(get(&h, "x-forwarded-host"), ["abc.tunnel.example.com"]);
         assert_eq!(get(&h, "x-forwarded-proto"), ["https"]);
         assert_eq!(get(&h, "host"), ["localhost:3000"]);
         assert_eq!(get(&h, "accept"), ["*/*"]);
@@ -280,24 +299,24 @@ mod tests {
         let o = open(
             "/",
             &[
-                ("Origin", "https://abc-tunnel.example.com"),
-                ("Referer", "https://abc-tunnel.example.com/a?b"),
+                ("Origin", "https://abc.tunnel.example.com"),
+                ("Referer", "https://abc.tunnel.example.com/a?b"),
             ],
         );
         let h = to_app(&o, &site(false));
         assert_eq!(get(&h, "origin"), ["http://localhost:3000"]);
         assert_eq!(get(&h, "referer"), ["http://localhost:3000/a?b"]);
         let h = to_app(&o, &site(true));
-        assert_eq!(get(&h, "origin"), ["https://abc-tunnel.example.com"]);
-        assert_eq!(get(&h, "host"), ["abc-tunnel.example.com"]);
+        assert_eq!(get(&h, "origin"), ["https://abc.tunnel.example.com"]);
+        assert_eq!(get(&h, "host"), ["abc.tunnel.example.com"]);
         // A foreign origin stays foreign.
         let evil = open(
             "/",
-            &[("Origin", "https://abc-tunnel.example.com.evil.org")],
+            &[("Origin", "https://abc.tunnel.example.com.evil.org")],
         );
         assert_eq!(
             get(&to_app(&evil, &site(false)), "origin"),
-            ["https://abc-tunnel.example.com.evil.org"]
+            ["https://abc.tunnel.example.com.evil.org"]
         );
     }
 
@@ -315,7 +334,7 @@ mod tests {
         );
         assert_eq!(
             get(&h, "location"),
-            ["https://abc-tunnel.example.com/login"]
+            ["https://abc.tunnel.example.com/login"]
         );
         assert_eq!(
             get(&h, "set-cookie"),

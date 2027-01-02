@@ -1,11 +1,14 @@
 //! `magic tunnel`: a public https address for a port of this computer, through a small relay in
-//! the owner's own Cloudflare account. Design and decisions: `docs/plans/tunnel-plan.md`.
+//! the owner's own Fly.io account that cannot read what goes through. Design and decisions: `docs/plans/tunnel-plan.md`.
 
+mod cert;
 mod client;
 pub mod config;
 mod headers;
+mod keys;
 mod proto;
 mod relay;
+mod site;
 
 use std::io::{IsTerminal, Write};
 use std::net::SocketAddr;
@@ -21,11 +24,13 @@ use super::drive::{Coded, coded};
 use client::{Job, Refused, Relay};
 use config::Config;
 use headers::{PARAM, Site};
+use keys::{Age, Keys};
+use site::Door;
 
 const USAGE: &str = "usage: magic tunnel <port>              share localhost:<port>, until Ctrl+C
        magic tunnel http 127.0.0.1:<port>   the same
 
-  --name NAME      a fixed address NAME-tunnel.<domain>; such a name can be guessed,
+  --name NAME      a fixed address NAME.tunnel.<domain>; such a name can be guessed,
                    so visitors need the key in the link (see --open)
   --lock           the same key for a random address
   --open           no key, also with --name (for webhooks)
@@ -34,13 +39,15 @@ const USAGE: &str = "usage: magic tunnel <port>              share localhost:<po
   --json           print {\"url\": …} and no requests
   --while-stdin    end when stdin is closed (for programs that start this)
 
-       magic tunnel setup --domain DOMAIN [--new-token] [--yes]
-                   put the relay into your Cloudflare account (again after an update)
-       magic tunnel status                  does the relay answer?
-       magic tunnel remove [--yes]          take the relay and its DNS record away
+       magic tunnel setup --domain DOMAIN [--region fra] [--org personal] [--new-token] [--yes]
+                   put the relay into your Fly.io account (again after an update)
+       magic tunnel status                  does the relay answer? how old is the certificate?
+       magic tunnel renew                   a new certificate now (else it comes by itself)
+       magic tunnel remove [--yes]          take the relay and its DNS records away
 
 Without --name the address is random and new each time: only who has the link finds it.
-Config: $XDG_CONFIG_HOME/magic/tunnel.toml (domain). The token is the ee file `tunnel`.
+Everything is encrypted between the visitor and this computer; the relay has no key.
+Config: $XDG_CONFIG_HOME/magic/tunnel.toml (domain). The keys are the ee file `tunnel`.
 Exit: 0 ended, 1 error, 2 usage, 3 not set up or locked.";
 
 #[derive(Debug, Default, PartialEq)]
@@ -60,10 +67,13 @@ enum Action {
     Share(Share),
     Setup {
         domain: Option<String>,
+        region: String,
+        org: String,
         new_token: bool,
         yes: bool,
     },
     Status,
+    Renew,
     Remove {
         yes: bool,
     },
@@ -110,12 +120,20 @@ fn parse(args: &[String]) -> Result<Action, String> {
             .ok_or(format!("{flag} needs a value"))
     }
     let (mut yes, mut new_token, mut domain) = (false, false, None);
+    let (mut region, mut org) = ("fra".to_owned(), "personal".to_owned());
     match first {
-        "setup" | "status" | "remove" => {
+        "setup" | "status" | "renew" | "remove" => {
             it.next();
             while let Some(a) = it.next() {
                 match a {
-                    "--yes" if first != "status" => yes = true,
+                    "--yes" if matches!(first, "setup" | "remove") => yes = true,
+                    "--region" | "--org" if first == "setup" => {
+                        let v = value(&mut it, a)?;
+                        if !name_ok(&v) {
+                            return Err(format!("{a} {v}: expected a short name"));
+                        }
+                        *(if a == "--org" { &mut org } else { &mut region }) = v;
+                    }
                     "--new-token" if first == "setup" => new_token = true,
                     "--domain" if first == "setup" => {
                         let d = value(&mut it, a)?.to_ascii_lowercase();
@@ -130,10 +148,13 @@ fn parse(args: &[String]) -> Result<Action, String> {
             return Ok(match first {
                 "setup" => Action::Setup {
                     domain,
+                    region,
+                    org,
                     new_token,
                     yes,
                 },
                 "status" => Action::Status,
+                "renew" => Action::Renew,
                 _ => Action::Remove { yes },
             });
         }
@@ -189,10 +210,13 @@ pub fn run(args: Vec<String>) -> Result<()> {
         Action::Share(s) => share(s),
         Action::Setup {
             domain,
+            region,
+            org,
             new_token,
             yes,
-        } => setup(domain, new_token, yes),
+        } => setup(domain, region, org, new_token, yes),
         Action::Status => status(),
+        Action::Renew => renew(),
         Action::Remove { yes } => remove(yes),
     };
     if let Err(c) = done {
@@ -224,7 +248,7 @@ fn domain() -> Result<String, Coded> {
     match load().domain {
         d if d.is_empty() => Err(coded(
             3,
-            "not set up: run `magic tunnel setup --domain example.com` with a domain of your Cloudflare account",
+            "not set up: run `magic tunnel setup --domain example.com` with a domain whose DNS is at Cloudflare",
         )),
         d => Ok(d),
     }
@@ -256,60 +280,100 @@ fn test_relay() -> Result<Option<SocketAddr>, Coded> {
     }
 }
 
+fn relay_at(domain: &str, local: Option<SocketAddr>, keys: &Keys) -> Relay {
+    Relay {
+        host: format!("relay.{}", relay::zone(domain)),
+        local,
+        token: Arc::new(keys.token.clone()),
+        cert: keys.relay_cert.clone().into(),
+    }
+}
+
+/// The keys, with a certificate that still counts. One that ends soon is replaced while the
+/// tunnel is open, for the next time.
+fn usable_keys(domain: &str) -> Result<Keys, Coded> {
+    let (mut keys, from_file) = Keys::complete()?;
+    match keys.age() {
+        Age::Due if from_file => {
+            let (domain, mut keys) = (domain.to_owned(), keys.clone());
+            std::thread::spawn(move || {
+                if let Err(e) = relay::renew(&domain, &mut keys, false) {
+                    eprintln!(
+                        "magic tunnel: the certificate ends soon ({e}): run `magic tunnel renew`"
+                    );
+                }
+            });
+        }
+        Age::Over if from_file => {
+            eprintln!("The certificate has ended, getting a new one…");
+            relay::renew(domain, &mut keys, std::io::stderr().is_terminal())?;
+        }
+        _ => {}
+    }
+    Ok(keys)
+}
+
 fn share(s: Share) -> Result<(), Coded> {
     let local = test_relay()?;
-    // The domain first: without it the token is no use and ee need not ask.
-    let (scheme, domain) = match local {
-        Some(a) => ("http", format!("localhost:{}", a.port())),
-        None => ("https", domain()?),
+    // The domain first: without it the keys are no use and ee need not ask.
+    let domain = match local {
+        Some(_) => "localhost".into(),
+        None => domain()?,
     };
-    let token = relay::token()?;
+    let keys = usable_keys(&domain)?;
+    let tls = keys
+        .server_config()
+        .map_err(|e| coded(1, format!("the certificate is not usable: {e}")))?;
     let name = s.name.clone().unwrap_or_else(random_word);
-    let public = format!("{scheme}://{name}-tunnel.{domain}");
-    let key = s.locked.then(|| Arc::new(Zeroizing::new(random_word())));
+    let port = local.map_or(String::new(), |a| format!(":{}", a.port()));
+    let public = format!("https://{name}.{}{port}", relay::zone(&domain));
+    let key = s.locked.then(|| Zeroizing::new(random_word()));
     let url = match &key {
         Some(k) => format!("{public}/?{PARAM}={}", k.as_str()),
         None => public.clone(),
     };
-    let job = Arc::new(Job {
-        relay: Relay {
-            host: format!("relay-tunnel.{domain}"),
-            local,
-            token: Arc::new(token),
-        },
+    let job = Job {
+        relay: relay_at(&domain, local, &keys),
         name,
         run: random_hex(16),
-        port: s.port,
-        site: Site {
-            local: format!("localhost:{}", s.port),
-            public,
-            keep_host: s.keep_host,
-        },
-        key,
-        log: !s.json,
-    });
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|e| coded(1, e.to_string()))?
-        .block_on(async {
-            tokio::select! {
-                r = hold(&job, &url, &s) => r,
-                r = ended(&s) => r,
-            }
-        })
+        door: Arc::new(Door {
+            tls,
+            site: Site {
+                local: format!("localhost:{}", s.port),
+                public,
+                keep_host: s.keep_host,
+            },
+            port: s.port,
+            key,
+            log: !s.json,
+            room: Arc::new(tokio::sync::Semaphore::new(site::MAX_REQUESTS)),
+        }),
+    };
+    runtime()?.block_on(async {
+        tokio::select! {
+            r = hold(&job, &url, &s) => r,
+            r = ended(&s) => r,
+        }
+    })
     // Leaving `block_on` closes the socket: the relay forgets the name at once.
 }
 
+fn runtime() -> Result<tokio::runtime::Runtime, Coded> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| coded(1, e.to_string()))
+}
+
 /// Connects, says the address once, and connects again whenever the connection is lost.
-async fn hold(job: &Arc<Job>, url: &str, s: &Share) -> Result<(), Coded> {
+async fn hold(job: &Job, url: &str, s: &Share) -> Result<(), Coded> {
     let mut ws = match client::connect(job).await {
         Ok(ws) => ws,
         Err(Refused::Final(e) | Refused::Later(e)) => return Err(coded(1, e)),
     };
     say(url, s).map_err(|e| coded(1, e.to_string()))?;
     loop {
-        let why = client::serve(job.clone(), ws).await;
+        let why = client::serve(job, ws).await;
         if !s.json {
             eprintln!("Connection lost ({why}), connecting again…");
         }
@@ -400,36 +464,101 @@ fn confirm(question: &str, yes: bool) -> Result<(), Coded> {
     }
 }
 
-fn setup(domain: Option<String>, new_token: bool, yes: bool) -> Result<(), Coded> {
+/// Reads a line that the terminal does not show.
+fn ask_hidden(question: &str) -> std::io::Result<String> {
+    use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
+    eprint!("{question}");
+    std::io::stderr().flush()?;
+    let stdin = std::io::stdin();
+    let before = tcgetattr(&stdin)?;
+    let mut quiet = before.clone();
+    quiet.local_flags.remove(LocalFlags::ECHO);
+    tcsetattr(&stdin, SetArg::TCSAFLUSH, &quiet)?;
+    let mut line = String::new();
+    let read = stdin.read_line(&mut line);
+    tcsetattr(&stdin, SetArg::TCSAFLUSH, &before)?;
+    eprintln!();
+    read.map(|_| line)
+}
+
+fn setup(
+    domain: Option<String>,
+    region: String,
+    org: String,
+    new_token: bool,
+    yes: bool,
+) -> Result<(), Coded> {
     let domain = match domain {
         Some(d) => d,
         None => self::domain()?,
     };
+    let zone = relay::zone(&domain);
     eprintln!(
-        "In your Cloudflare account this creates or updates:
-  the Worker magic-tunnel, for addresses *-tunnel.{domain}
-  the DNS record *.{domain}, if there is none (names that exist keep theirs)
-Only a hash of the token goes there; the token stays in the ee file `tunnel`."
+        "This creates or updates:
+  at Fly.io       the app {} with one small machine in {region} and its own IPv4 address
+                  (about 2 dollars a month for the address, up to about 2.20 for the machine)
+  at Cloudflare   DNS records for *.{zone}, and one that lets only your account
+                  get certificates for it
+  Let's Encrypt   a certificate for *.{zone}; this accepts their terms,
+                  https://letsencrypt.org/repository/
+The keys stay in the ee file `tunnel`. The relay gets none that opens the traffic.",
+        relay::app_name(&domain)
     );
     if new_token {
         eprintln!("The old token stops working, also on your other computers.");
     }
     confirm("Go on?", yes)?;
-    let token = relay::setup(&relay::Setup {
+    let keys = relay::setup(&relay::Setup {
         domain: domain.clone(),
+        region,
+        org,
         new_token,
     })?;
     relay::save_domain(&config_path(), &domain)?;
-    relay::wait(&domain, &token)?;
+    eprintln!("Waiting for the relay…");
+    let relay = relay_at(&domain, test_relay()?, &keys);
+    let began = std::time::Instant::now();
+    while let Err(Refused::Final(e) | Refused::Later(e)) =
+        runtime()?.block_on(client::status(&relay))
+    {
+        if began.elapsed() > Duration::from_secs(120) {
+            return Err(coded(
+                1,
+                format!(
+                    "the relay is uploaded but does not answer yet ({e}). A new address can take some minutes: try `magic tunnel status`."
+                ),
+            ));
+        }
+        std::thread::sleep(Duration::from_secs(3));
+    }
     eprintln!("Ready. Try: magic tunnel 3000");
     Ok(())
 }
 
 fn status() -> Result<(), Coded> {
     let domain = domain()?;
-    let token = relay::token()?;
-    relay::status(&domain, &token).map_err(|e| coded(1, e))?;
-    println!("The relay answers: relay-tunnel.{domain}");
+    let (keys, _) = Keys::complete()?;
+    let relay = relay_at(&domain, test_relay()?, &keys);
+    runtime()?
+        .block_on(client::status(&relay))
+        .map_err(|(Refused::Final(e) | Refused::Later(e))| coded(1, e))?;
+    println!("The relay answers: {}", relay.host);
+    println!(
+        "{}",
+        match keys.age() {
+            Age::Fresh => "The certificate is good.",
+            Age::Due => "The certificate ends soon; the next tunnel gets a new one.",
+            Age::Over => "The certificate has ended; the next tunnel gets a new one.",
+        }
+    );
+    Ok(())
+}
+
+fn renew() -> Result<(), Coded> {
+    let domain = domain()?;
+    let (mut keys, _) = Keys::complete()?;
+    relay::renew(&domain, &mut keys, true)?;
+    eprintln!("There is a new certificate.");
     Ok(())
 }
 
@@ -437,13 +566,15 @@ fn remove(yes: bool) -> Result<(), Coded> {
     let domain = domain()?;
     confirm(
         &format!(
-            "Delete the Worker magic-tunnel and the DNS record that setup made for *.{domain}?"
+            "Delete the app {} at Fly.io and the DNS records that setup made for {}?",
+            relay::app_name(&domain),
+            relay::zone(&domain)
         ),
         yes,
     )?;
     relay::remove(&domain)?;
     relay::save_domain(&config_path(), "")?;
-    eprintln!("Removed. The token is still in ee: `ee rm tunnel` deletes it.");
+    eprintln!("Removed. The keys are still in ee: `ee rm tunnel` deletes them.");
     Ok(())
 }
 
@@ -526,10 +657,14 @@ mod tests {
             p("setup --domain Example.com --new-token"),
             Ok(Action::Setup {
                 domain: Some("example.com".into()),
+                region: "fra".into(),
+                org: "personal".into(),
                 new_token: true,
                 yes: false
             })
         );
+        assert_eq!(p("renew"), Ok(Action::Renew));
+        assert!(p("setup --domain a.com --region ../x").is_err());
         assert!(p("setup --domain nope").is_err());
         assert!(p("status --yes").is_err());
         assert!(shared("3000 --for 2h").lasts == Some(Duration::from_secs(7200)));

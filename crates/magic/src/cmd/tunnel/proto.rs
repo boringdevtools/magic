@@ -1,148 +1,98 @@
-//! Frames between this computer and the relay (`relay/worker.js`), one per binary WebSocket
-//! message: a type byte, the stream (u32, big endian), then the payload.
+//! Frames between this computer and the relay (`relay/relay.js`), inside TLS: a type byte, the
+//! stream (u32, big endian), the length of the payload (u32), the payload.
 //!
-//! The relay opens a stream per request of a visitor. Bodies go in `Data` frames in both
-//! directions, at most `WINDOW` bytes ahead of what the other side gave back with `Credit`.
-//! After a `Head` with status 101 the stream is a WebSocket: `Text`, `Binary`, `Close`.
+//! The first frame is `HELLO` with a JSON object (version, token, name, run); the relay answers
+//! `HELLO` or `REFUSED` with one word. Then it opens a stream per connection of a visitor. What
+//! goes through a stream is the visitor's own TLS. Each side sends at most `WINDOW` bytes ahead
+//! of what the other gave back with `CREDIT`.
 
-use serde::{Deserialize, Serialize};
+use tokio::io::{AsyncRead, AsyncReadExt};
 
-pub const WINDOW: usize = 1 << 20;
-pub const CHUNK: usize = 1 << 16;
-pub const MAX_MESSAGE: usize = 1 << 20;
+pub const VERSION: u32 = 1;
+pub const WINDOW: usize = 512 * 1024;
+pub const CHUNK: usize = 16 * 1024;
+const MAX_FRAME: usize = 64 * 1024;
 
-/// What a visitor asked for.
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct Open {
-    pub method: String,
-    /// Path and query.
-    pub path: String,
-    /// The visitor's address, from Cloudflare.
-    pub ip: String,
-    pub headers: Vec<(String, String)>,
-    pub ws: bool,
-    pub body: bool,
+pub const OPEN: u8 = 1;
+pub const DATA: u8 = 2;
+pub const END: u8 = 3;
+pub const RESET: u8 = 4;
+pub const CREDIT: u8 = 5;
+pub const PING: u8 = 6;
+pub const HELLO: u8 = 8;
+// 7 = PONG and 9 = REFUSED only come from the relay and need no name here.
+
+pub struct Frame {
+    pub kind: u8,
+    pub id: u32,
+    pub payload: Vec<u8>,
 }
 
-#[derive(Debug, Serialize, PartialEq)]
-pub struct Head {
-    pub status: u16,
-    pub headers: Vec<(String, String)>,
+pub async fn read(from: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Frame> {
+    let mut head = [0u8; 9];
+    from.read_exact(&mut head).await?;
+    let word = |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
+    let size = word(5) as usize;
+    if size > MAX_FRAME {
+        return Err(std::io::Error::other("the relay speaks another language"));
+    }
+    let mut payload = vec![0; size];
+    from.read_exact(&mut payload).await?;
+    Ok(Frame {
+        kind: head[0],
+        id: word(1),
+        payload,
+    })
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
-pub struct Closed {
-    pub code: u16,
-    pub reason: String,
-}
-
-#[derive(Debug, PartialEq)]
-pub enum In {
-    Open(Box<Open>),
-    Data(Vec<u8>),
-    End,
-    Reset,
-    Credit(u32),
-    Text(String),
-    Binary(Vec<u8>),
-    Close(Closed),
-}
-
-/// `None` for anything that is no frame of this version.
-pub fn decode(b: &[u8]) -> Option<(u32, In)> {
-    let (head, payload) = b.split_at_checked(5)?;
-    let id = u32::from_be_bytes(head[1..].try_into().ok()?);
-    let frame = match head[0] {
-        1 => In::Open(serde_json::from_slice(payload).ok()?),
-        2 => In::Data(payload.to_vec()),
-        3 => In::End,
-        4 => In::Reset,
-        5 => In::Credit(u32::from_be_bytes(payload.try_into().ok()?)),
-        6 => In::Text(String::from_utf8(payload.to_vec()).ok()?),
-        7 => In::Binary(payload.to_vec()),
-        8 => In::Close(serde_json::from_slice(payload).ok()?),
-        _ => return None,
-    };
-    Some((id, frame))
-}
-
-fn frame(kind: u8, id: u32, payload: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(5 + payload.len());
+pub fn frame(kind: u8, id: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(9 + payload.len());
     out.push(kind);
     out.extend(id.to_be_bytes());
+    out.extend((payload.len() as u32).to_be_bytes());
     out.extend(payload);
     out
 }
 
-pub fn head(id: u32, head: &Head) -> Vec<u8> {
-    frame(1, id, &serde_json::to_vec(head).unwrap_or_default())
-}
-pub fn data(id: u32, bytes: &[u8]) -> Vec<u8> {
-    frame(2, id, bytes)
-}
-pub fn end(id: u32) -> Vec<u8> {
-    frame(3, id, &[])
-}
-pub fn reset(id: u32) -> Vec<u8> {
-    frame(4, id, &[])
-}
 pub fn credit(id: u32, bytes: usize) -> Vec<u8> {
-    frame(5, id, &(bytes as u32).to_be_bytes())
-}
-pub fn text(id: u32, text: &str) -> Vec<u8> {
-    frame(6, id, text.as_bytes())
-}
-pub fn binary(id: u32, bytes: &[u8]) -> Vec<u8> {
-    frame(7, id, bytes)
-}
-pub fn close(id: u32, code: u16, reason: &str) -> Vec<u8> {
-    let closed = Closed {
-        code,
-        reason: reason.into(),
-    };
-    frame(8, id, &serde_json::to_vec(&closed).unwrap_or_default())
+    frame(CREDIT, id, &(bytes as u32).to_be_bytes())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn frames_round_trip() {
-        assert_eq!(
-            decode(&data(7, b"abc")),
-            Some((7, In::Data(b"abc".to_vec())))
-        );
-        assert_eq!(
-            decode(&credit(u32::MAX, 70_000)),
-            Some((u32::MAX, In::Credit(70_000)))
-        );
-        assert_eq!(decode(&end(1)), Some((1, In::End)));
-        assert_eq!(decode(&reset(1)), Some((1, In::Reset)));
-        assert_eq!(decode(&text(1, "ä")), Some((1, In::Text("ä".into()))));
-        assert_eq!(
-            decode(&close(1, 1000, "bye")),
-            Some((
-                1,
-                In::Close(Closed {
-                    code: 1000,
-                    reason: "bye".into()
-                })
-            ))
-        );
+    fn block<T>(f: impl Future<Output = T>) -> T {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     #[test]
-    fn nonsense_is_no_frame() {
-        for b in [
-            &b""[..],
-            b"\x02\0\0",
-            b"\x09\0\0\0\x01",
-            b"\x01\0\0\0\x01{}",
-            b"\x05\0\0\0\x01\x01",
-            b"\x06\0\0\0\x01\xff",
-        ] {
-            assert_eq!(decode(b), None, "{b:?}");
-        }
+    fn frames_round_trip() {
+        block(async {
+            let bytes = [frame(DATA, u32::MAX, b"abc"), credit(7, 70_000)].concat();
+            let mut from = bytes.as_slice();
+            let a = read(&mut from).await.unwrap();
+            assert_eq!(
+                (a.kind, a.id, a.payload.as_slice()),
+                (DATA, u32::MAX, &b"abc"[..])
+            );
+            let b = read(&mut from).await.unwrap();
+            assert_eq!(
+                (b.kind, b.id, b.payload),
+                (CREDIT, 7, vec![0, 1, 0x11, 0x70])
+            );
+            assert!(read(&mut from).await.is_err());
+        });
+    }
+
+    #[test]
+    fn a_huge_frame_is_refused_before_it_is_read() {
+        block(async {
+            let head = [2, 0, 0, 0, 1, 0xff, 0xff, 0xff, 0xff];
+            assert!(read(&mut head.as_slice()).await.is_err());
+        });
     }
 }

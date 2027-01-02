@@ -2,7 +2,7 @@
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Config {
-    /// A domain in the owner's Cloudflare account; empty before `setup`.
+    /// A domain whose DNS is at Cloudflare; empty before `setup`.
     pub domain: String,
 }
 

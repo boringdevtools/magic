@@ -9,13 +9,13 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | (MIT OR Apache-2.0) AND Unicode-3.0 | 1 |
 | (MIT OR Apache-2.0) AND Unicode-DFS-2016 | 1 |
 | 0BSD OR MIT OR Apache-2.0 | 1 |
-| Apache-2.0 | 40 |
+| Apache-2.0 | 42 |
 | Apache-2.0 / MIT | 1 |
 | Apache-2.0 AND ISC | 1 |
 | Apache-2.0 AND MIT | 1 |
 | Apache-2.0 OR BSL-1.0 | 1 |
 | Apache-2.0 OR GPL-2.0-only | 1 |
-| Apache-2.0 OR ISC OR MIT | 1 |
+| Apache-2.0 OR ISC OR MIT | 3 |
 | Apache-2.0 OR MIT | 73 |
 | Apache-2.0 WITH LLVM-exception | 1 |
 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | 8 |
@@ -28,9 +28,9 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | BSD-3-Clause/MIT | 1 |
 | CDLA-Permissive-2.0 | 2 |
 | ISC | 6 |
-| MIT | 293 |
+| MIT | 295 |
 | MIT AND Unicode-DFS-2016 | 1 |
-| MIT OR Apache-2.0 | 310 |
+| MIT OR Apache-2.0 | 309 |
 | MIT OR Apache-2.0 OR BSD-1-Clause | 1 |
 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | 2 |
 | MIT OR Apache-2.0 OR MPL-2.0 | 1 |
@@ -39,7 +39,6 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | MIT OR Zlib OR Apache-2.0 | 2 |
 | MIT/Apache-2.0 | 28 |
 | MPL-2.0 | 27 |
-| UNKNOWN | 30 |
 | Unicode-3.0 | 22 |
 | Unlicense OR MIT | 10 |
 | Unlicense/MIT | 2 |
@@ -125,7 +124,6 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | cc | 1.12.0 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/cc-rs |
 | cargo | cfg-if | 1.0.5 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/cfg-if |
 | cargo | cfg_aliases | 0.2.2 | MIT | no | no | https://github.com/katharostech/cfg_aliases |
-| cargo | chacha20 | 0.10.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/stream-ciphers |
 | cargo | chacha20 | 0.9.1 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/stream-ciphers |
 | cargo | chacha20poly1305 | 0.10.1 | Apache-2.0 OR MIT | no | no | https://github.com/RustCrypto/AEADs/tree/master/chacha20poly1305 |
 | cargo | cipher | 0.4.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/traits |
@@ -242,7 +240,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | futures-macro | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
 | cargo | futures-sink | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
 | cargo | futures-task | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
-| cargo | futures-util | 0.3.34 | MIT OR Apache-2.0 | yes | no | https://github.com/rust-lang/futures-rs |
+| cargo | futures-util | 0.3.34 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/futures-rs |
 | cargo | generic-array | 0.14.7 | MIT | no | no | https://github.com/fizyk20/generic-array.git |
 | cargo | gethostname | 1.1.0 | Apache-2.0 | no | no | https://codeberg.org/swsnr/gethostname.rs.git |
 | cargo | getrandom | 0.2.17 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/getrandom |
@@ -253,6 +251,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | glifo | 0.5.0 | Apache-2.0 OR MIT | no | no | https://github.com/linebender/vello |
 | cargo | group | 0.13.0 | MIT/Apache-2.0 | no | no | https://github.com/zkcrypto/group |
 | cargo | guillotiere | 0.7.0 | MIT/Apache-2.0 | no | no | https://github.com/nical/guillotiere |
+| cargo | h2 | 0.4.21 | MIT | no | no | https://github.com/hyperium/h2 |
 | cargo | harfrust | 0.15.0 | MIT | no | no | https://github.com/harfbuzz/harfrust |
 | cargo | hashbrown | 0.17.2 | MIT OR Apache-2.0 | no | no | https://github.com/rust-lang/hashbrown |
 | cargo | hashlink | 0.12.3 | MIT OR Apache-2.0 | no | no | https://github.com/djc/hashlink |
@@ -270,9 +269,12 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | http-body | 1.1.0 | MIT | no | no | https://github.com/hyperium/http-body |
 | cargo | http-body-util | 0.1.5 | MIT | yes | no | https://github.com/hyperium/http-body |
 | cargo | httparse | 1.10.1 | MIT OR Apache-2.0 | yes | no | https://github.com/seanmonstar/httparse |
+| cargo | httpdate | 1.0.4 | MIT OR Apache-2.0 | no | no | https://github.com/pyfisch/httpdate |
 | cargo | hybrid-array | 0.2.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hybrid-array |
 | cargo | hybrid-array | 0.4.15 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hybrid-array |
 | cargo | hyper | 1.13.1 | MIT | yes | no | https://github.com/hyperium/hyper |
+| cargo | hyper-rustls | 0.27.11 | Apache-2.0 OR ISC OR MIT | no | no | https://github.com/rustls/hyper-rustls |
+| cargo | hyper-util | 0.1.23 | MIT | yes | no | https://github.com/hyperium/hyper-util |
 | cargo | i18n-config | 0.4.8 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-config |
 | cargo | i18n-embed | 0.16.0 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-embed |
 | cargo | i18n-embed-fl | 0.10.1 | MIT | no | no | https://github.com/kellpossible/cargo-i18n/tree/master/i18n-embed-fl |
@@ -300,6 +302,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | inout | 0.1.4 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | inout | 0.2.6 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
 | cargo | instability | 0.3.14 | MIT | no | no | https://github.com/ratatui/instability |
+| cargo | instant-acme | 0.8.6 | Apache-2.0 | yes | no | https://github.com/djc/instant-acme |
 | cargo | intl-memoizer | 0.5.3 | Apache-2.0 OR MIT | no | no | https://github.com/projectfluent/fluent-rs |
 | cargo | intl_pluralrules | 7.0.2 | Apache-2.0/MIT | no | no | https://github.com/zbraniecki/pluralrules |
 | cargo | io_tee | 0.1.1 | MIT OR Apache-2.0 | no | no | https://github.com/TheOnlyMrCat/io_tee |
@@ -397,6 +400,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | once_cell | 1.21.4 | MIT OR Apache-2.0 | no | no | https://github.com/matklad/once_cell |
 | cargo | once_cell_polyfill | 1.70.2 | MIT OR Apache-2.0 | no | no | https://github.com/polyfill-rs/once_cell_polyfill |
 | cargo | opaque-debug | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/utils |
+| cargo | openssl-probe | 0.2.2 | MIT OR Apache-2.0 | no | no | https://github.com/rustls/openssl-probe |
 | cargo | orbclient | 0.4.6 | MIT | no | no | https://gitlab.redox-os.org/redox-os/orbclient |
 | cargo | ordered-float | 4.6.0 | MIT | no | no | https://github.com/reem/rust-ordered-float |
 | cargo | ordered-stream | 0.2.0 | MIT OR Apache-2.0 | no | no | https://github.com/danieldg/ordered-stream |
@@ -460,10 +464,8 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | quote | 1.0.47 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/quote |
 | cargo | r-efi | 5.3.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | no | no | https://github.com/r-efi/r-efi |
 | cargo | r-efi | 6.0.0 | MIT OR Apache-2.0 OR LGPL-2.1-or-later | no | no | https://github.com/r-efi/r-efi |
-| cargo | rand | 0.10.5 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rand |
 | cargo | rand | 0.8.8 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rand |
 | cargo | rand_chacha | 0.3.1 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rand |
-| cargo | rand_core | 0.10.1 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rand_core |
 | cargo | rand_core | 0.6.4 | MIT OR Apache-2.0 | no | no | https://github.com/rust-random/rand |
 | cargo | ratatui | 0.30.2 | MIT | yes | no | https://github.com/ratatui/ratatui |
 | cargo | ratatui-core | 0.1.2 | MIT | no | no | https://github.com/ratatui/ratatui |
@@ -494,12 +496,16 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | rustix | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/bytecodealliance/rustix |
 | cargo | rustix | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | no | no | https://github.com/bytecodealliance/rustix |
 | cargo | rustls | 0.23.46 | Apache-2.0 OR ISC OR MIT | yes | no | https://github.com/rustls/rustls |
+| cargo | rustls-native-certs | 0.8.5 | Apache-2.0 OR ISC OR MIT | no | no | https://github.com/rustls/rustls-native-certs |
 | cargo | rustls-pki-types | 1.16.0 | MIT OR Apache-2.0 | yes | no | https://github.com/rustls/pki-types |
+| cargo | rustls-platform-verifier | 0.7.1 | MIT OR Apache-2.0 | no | no | https://github.com/rustls/rustls-platform-verifier |
+| cargo | rustls-platform-verifier-android | 0.2.0 | MIT OR Apache-2.0 | no | no | https://github.com/rustls/rustls-platform-verifier |
 | cargo | rustls-webpki | 0.103.17 | ISC | no | no | https://github.com/rustls/webpki |
 | cargo | rustversion | 1.0.23 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/rustversion |
 | cargo | ryu | 1.0.23 | Apache-2.0 OR BSL-1.0 | no | no | https://github.com/dtolnay/ryu |
 | cargo | salsa20 | 0.10.2 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/stream-ciphers |
 | cargo | same-file | 1.0.6 | Unlicense/MIT | no | no | https://github.com/BurntSushi/same-file |
+| cargo | schannel | 0.1.31 | MIT | no | no | https://github.com/steffengy/schannel-rs |
 | cargo | scoped-tls | 1.0.1 | MIT/Apache-2.0 | no | no | https://github.com/alexcrichton/scoped-tls |
 | cargo | scopeguard | 1.2.0 | MIT OR Apache-2.0 | no | no | https://github.com/bluss/scopeguard |
 | cargo | scrypt | 0.11.0 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/password-hashes/tree/master/scrypt |
@@ -519,7 +525,6 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | serde_repr | 0.1.21 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/serde-repr |
 | cargo | serde_spanned | 1.1.3 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | servo_arc | 0.6.0 | MIT OR Apache-2.0 | no | no | https://github.com/servo/stylo |
-| cargo | sha1 | 0.11.0 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
 | cargo | sha2 | 0.10.9 | MIT OR Apache-2.0 | yes | no | https://github.com/RustCrypto/hashes |
 | cargo | sha2 | 0.11.3 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
 | cargo | sha3 | 0.10.9 | MIT OR Apache-2.0 | no | no | https://github.com/RustCrypto/hashes |
@@ -564,6 +569,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | syn | 1.0.109 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/syn |
 | cargo | syn | 2.0.119 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/syn |
 | cargo | syn | 3.0.10 | MIT OR Apache-2.0 | no | no | https://github.com/dtolnay/syn |
+| cargo | sync_wrapper | 1.0.3 | Apache-2.0 | no | no | https://github.com/Actyx/sync_wrapper |
 | cargo | synstructure | 0.13.2 | MIT | no | no | https://github.com/mystor/synstructure |
 | cargo | synstructure | 0.14.0 | MIT | no | no | https://github.com/mystor/synstructure |
 | cargo | sysinfo | 0.40.4 | MIT | yes | no | https://github.com/GuillaumeGomez/sysinfo |
@@ -593,19 +599,19 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | to_shmem_derive | 0.3.0 | MPL-2.0 | no | no | https://github.com/servo/stylo |
 | cargo | tokio | 1.54.1 | MIT | yes | no | https://github.com/tokio-rs/tokio |
 | cargo | tokio-macros | 2.7.2 | MIT | no | no | https://github.com/tokio-rs/tokio |
-| cargo | tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | no | no | https://github.com/rustls/tokio-rustls |
-| cargo | tokio-tungstenite | 0.30.0 | MIT | yes | no | https://github.com/snapview/tokio-tungstenite |
+| cargo | tokio-rustls | 0.26.6 | MIT OR Apache-2.0 | yes | no | https://github.com/rustls/tokio-rustls |
+| cargo | tokio-util | 0.7.20 | MIT | no | no | https://github.com/tokio-rs/tokio |
 | cargo | toml | 0.5.11 | MIT/Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | toml | 1.2.3+spec-1.1.0 | MIT OR Apache-2.0 | yes | no | https://github.com/toml-rs/toml |
 | cargo | toml_datetime | 1.1.3+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | toml_edit | 0.25.21+spec-1.1.0 | MIT OR Apache-2.0 | yes | no | https://github.com/toml-rs/toml |
 | cargo | toml_parser | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
 | cargo | toml_writer | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/toml-rs/toml |
+| cargo | tower-service | 0.3.3 | MIT | no | no | https://github.com/tower-rs/tower |
 | cargo | tracing | 0.1.44 | MIT | no | no | https://github.com/tokio-rs/tracing |
 | cargo | tracing-core | 0.1.36 | MIT | no | no | https://github.com/tokio-rs/tracing |
 | cargo | try-lock | 0.2.5 | MIT | no | no | https://github.com/seanmonstar/try-lock |
 | cargo | ttf-parser | 0.25.1 | MIT OR Apache-2.0 | no | no | https://github.com/harfbuzz/ttf-parser |
-| cargo | tungstenite | 0.30.0 | MIT OR Apache-2.0 | no | no | https://github.com/snapview/tungstenite-rs |
 | cargo | type-map | 0.5.1 | MIT/Apache-2.0 | no | no | https://github.com/kardeiz/type-map |
 | cargo | typenum | 1.20.1 | MIT OR Apache-2.0 | no | no | https://github.com/paholg/typenum |
 | cargo | ucd-trie | 0.1.8 | MIT OR Apache-2.0 | no | no | https://github.com/BurntSushi/ucd-generate |
@@ -660,7 +666,7 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | cargo | web-sys | 0.3.107 | MIT OR Apache-2.0 | no | no | https://github.com/wasm-bindgen/wasm-bindgen/tree/master/crates/web-sys |
 | cargo | web-time | 1.1.0 | MIT OR Apache-2.0 | no | no | https://github.com/daxpedda/web-time |
 | cargo | web_atoms | 0.3.0 | MIT OR Apache-2.0 | no | no | https://github.com/servo/html5ever |
-| cargo | webpki-roots | 0.26.11 | CDLA-Permissive-2.0 | no | no | https://github.com/rustls/webpki-roots |
+| cargo | webpki-root-certs | 1.0.12 | CDLA-Permissive-2.0 | no | no | https://github.com/rustls/webpki-roots |
 | cargo | webpki-roots | 1.0.12 | CDLA-Permissive-2.0 | no | no | https://github.com/rustls/webpki-roots |
 | cargo | weezl | 0.1.12 | MIT OR Apache-2.0 | no | no | https://github.com/image-rs/weezl |
 | cargo | wezterm-bidi | 0.2.3 | MIT AND Unicode-DFS-2016 | no | no | https://github.com/wez/wezterm |
@@ -753,36 +759,6 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | npm | @babel/helper-validator-identifier | 7.29.7 | MIT | no | yes | https://github.com/babel/babel#readme |
 | npm | @babel/runtime | 7.29.15 | MIT | no | yes | https://babel.dev/docs/en/next/babel-runtime |
 | npm | @blazediff/core | 1.10.0 | MIT | no | yes | https://blazediff.dev |
-| npm | @cloudflare/workerd-darwin-64 | 1.20261217.1 | UNKNOWN | no | yes | platform build of workerd |
-| npm | @cloudflare/workerd-darwin-arm64 | 1.20261217.1 | UNKNOWN | no | yes | platform build of workerd |
-| npm | @cloudflare/workerd-linux-64 | 1.20261217.1 | UNKNOWN | no | yes | platform build of workerd |
-| npm | @cloudflare/workerd-linux-arm64 | 1.20261217.1 | UNKNOWN | no | yes | platform build of workerd |
-| npm | @cloudflare/workerd-windows-64 | 1.20261217.1 | UNKNOWN | no | yes | platform build of workerd |
-| npm | @img/sharp-darwin-arm64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-darwin-x64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-freebsd-wasm32 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-libvips-darwin-arm64 | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-darwin-arm64 |
-| npm | @img/sharp-libvips-darwin-x64 | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-darwin-x64 |
-| npm | @img/sharp-libvips-linux-arm | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-linux-arm |
-| npm | @img/sharp-libvips-linux-arm64 | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-linux-arm64 |
-| npm | @img/sharp-libvips-linux-ppc64 | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-linux-ppc64 |
-| npm | @img/sharp-libvips-linux-riscv64 | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-linux-riscv64 |
-| npm | @img/sharp-libvips-linux-s390x | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-linux-s390x |
-| npm | @img/sharp-libvips-linux-x64 | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-linux-x64 |
-| npm | @img/sharp-libvips-linuxmusl-arm64 | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-linuxmusl-arm64 |
-| npm | @img/sharp-libvips-linuxmusl-x64 | 1.3.4 | UNKNOWN | no | yes | platform build of @img/sharp-linuxmusl-x64 |
-| npm | @img/sharp-linux-arm | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-linux-arm64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-linux-ppc64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-linux-riscv64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-linux-s390x | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-linux-x64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-linuxmusl-arm64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-linuxmusl-x64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-webcontainers-wasm32 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-win32-arm64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-win32-ia32 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
-| npm | @img/sharp-win32-x64 | 0.35.5 | UNKNOWN | no | yes | platform build of sharp |
 | npm | @jridgewell/resolve-uri | 3.1.3 | MIT | no | yes | https://github.com/jridgewell/resolve-uri#readme |
 | npm | @jridgewell/sourcemap-codec | 1.6.0 | MIT | no | yes | https://github.com/jridgewell/sourcemaps/tree/main/packages/sourcemap-codec |
 | npm | @jridgewell/trace-mapping | 0.3.31 | MIT | no | yes | https://github.com/jridgewell/sourcemaps/tree/main/packages/trace-mapping |
@@ -846,7 +822,6 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | npm | @types/chai | 5.2.3 | MIT | no | yes | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/chai |
 | npm | @types/deep-eql | 4.0.2 | MIT | no | yes | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/deep-eql |
 | npm | @types/estree | 1.0.11 | MIT | no | yes | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/estree |
-| npm | @types/node | 26.6.12 | MIT | no | yes | https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/node |
 | npm | @typescript/typescript-aix-ppc64 | 7.0.2 | Apache-2.0 | no | yes | platform build of typescript |
 | npm | @typescript/typescript-darwin-arm64 | 7.0.2 | Apache-2.0 | no | yes | platform build of typescript |
 | npm | @typescript/typescript-darwin-x64 | 7.0.2 | Apache-2.0 | no | yes | platform build of typescript |
@@ -952,7 +927,6 @@ Machine-readable: `third-party-licenses.json`. Dev: only needed to build or test
 | npm | totalist | 3.0.1 | MIT | no | yes | https://github.com/lukeed/totalist#readme |
 | npm | turbo | 2.11.10 | MIT | yes | yes | https://turborepo.dev |
 | npm | typescript | 7.0.2 | Apache-2.0 | yes | yes | https://www.typescriptlang.org/ |
-| npm | undici-types | 8.9.0 | MIT | no | yes | https://undici.nodejs.org |
 | npm | vite-plus | 1.5.1 | MIT | yes | yes | https://viteplus.dev/guide |
 | npm | vitest | 5.1.0 | MIT | no | yes | https://vitest.dev |
 | npm | why-is-node-running | 3.2.1 | MIT | no | yes | https://github.com/mafintosh/why-is-node-running |

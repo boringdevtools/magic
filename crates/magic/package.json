@@ -12,8 +12,5 @@
   "dependencies": {
     "@boringdevtools/magic-sys": "workspace:*",
     "@boringdevtools/palette-core": "workspace:*"
-  },
-  "devDependencies": {
-    "miniflare": "catalog:"
   }
 }
