@@ -150,6 +150,27 @@ pub fn copy_file(file: &Path, mime: &str) -> FxResult<()> {
     )
 }
 
+/// One copy in several formats: `(MIME type, bytes)`, the best one first.
+pub type Parts = Vec<(String, Vec<u8>)>;
+type Offer = Box<dyn Fn(Parts) -> FxResult<()> + Send + Sync>;
+
+/// Who can offer [`Parts`]: the daemon while it watches the clipboard. `wl-copy` has one format.
+static OFFER: std::sync::Mutex<Option<Offer>> = std::sync::Mutex::new(None);
+
+pub fn set_offer(offer: Option<Offer>) {
+    *OFFER.lock().unwrap_or_else(|e| e.into_inner()) = offer;
+}
+
+/// All formats, or `text` alone where nobody can offer them.
+pub fn copy_parts(parts: Parts, text: &str) -> FxResult<()> {
+    let offer = OFFER.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(Ok(())) = offer.as_ref().map(|f| f(parts)) {
+        return Ok(());
+    }
+    drop(offer);
+    copy(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

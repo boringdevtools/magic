@@ -504,6 +504,9 @@ impl Engine {
             .retain(|_, r| matches!(r.kind, ReqKind::Action { .. }));
         self.a_flush();
         self.b_reset();
+        for m in &mut self.modes {
+            m.closed();
+        }
     }
 
     fn reset_view(&mut self) {

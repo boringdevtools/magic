@@ -37,6 +37,8 @@ pub enum PasteKey {
     #[default]
     CtrlV,
     ShiftInsert,
+    /// Terminals, see [`PasteKey::for_program`].
+    CtrlShiftV,
 }
 
 impl PasteKey {
@@ -47,6 +49,36 @@ impl PasteKey {
             Some("shift+insert") => Ok(PasteKey::ShiftInsert),
             Some(_) => Err("palette.toml: input.paste_key: \"ctrl+v\" or \"shift+insert\"".into()),
         }
+    }
+
+    /// In a terminal Ctrl+V goes to the program in it, and Ctrl+Shift+V pastes text.
+    fn for_program(self, app_id: &str) -> PasteKey {
+        const TERMINALS: [&str; 9] = [
+            "ghostty",
+            "foot",
+            "kitty",
+            "alacritty",
+            "term",
+            "konsole",
+            "ptyxis",
+            "org.gnome.console",
+            "com.cospace.scratch",
+        ];
+        let id = app_id.to_lowercase();
+        match self {
+            PasteKey::CtrlV if TERMINALS.iter().any(|t| id.contains(t)) => PasteKey::CtrlShiftV,
+            key => key,
+        }
+    }
+
+    /// For the window that had the focus before the palette; only cospace says which one that is.
+    fn for_focused(self) -> PasteKey {
+        if self != PasteKey::CtrlV || !magic_sys::cospace::detect() {
+            return self;
+        }
+        let state = magic_sys::cospace::state().ok();
+        let app_id = state.as_ref().and_then(|s| Some(&s.focused()?.app_id));
+        app_id.map_or(self, |id| self.for_program(id))
     }
 }
 
@@ -67,6 +99,9 @@ pub fn plan(how: TypeHow, text: &str, tools: Tools, paste: PasteKey) -> Option<V
             (TypeHow::Paste, PasteKey::ShiftInsert) => v(&[
                 "wtype", "-s", "500", "-M", "shift", "-k", "Insert", "-m", "shift",
             ]),
+            (TypeHow::Paste, PasteKey::CtrlShiftV) => v(&[
+                "wtype", "-s", "500", "-M", "ctrl", "-M", "shift", "v", "-m", "shift", "-m", "ctrl",
+            ]),
         }]);
     }
     if tools.ydotool {
@@ -83,6 +118,9 @@ pub fn plan(how: TypeHow, text: &str, tools: Tools, paste: PasteKey) -> Option<V
             (TypeHow::Paste, PasteKey::ShiftInsert) => {
                 v(&["ydotool", "key", "42:1", "110:1", "110:0", "42:0"])
             }
+            (TypeHow::Paste, PasteKey::CtrlShiftV) => v(&[
+                "ydotool", "key", "29:1", "42:1", "47:1", "47:0", "42:0", "29:0",
+            ]),
         }]);
     }
     None
@@ -136,11 +174,26 @@ pub fn will_copy(how: TypeHow, text: &str, tools: Tools, paste: PasteKey) -> boo
 
 /// Result value for the plugin: `{"typed":true}` or `{"typed":false,"copied":true}`.
 pub fn run(how: TypeHow, text: &str, paste: PasteKey) -> FxResult<serde_json::Value> {
+    let paste = match how {
+        TypeHow::Paste => paste.for_focused(),
+        TypeHow::Type => paste,
+    };
     run_with(how, text, paste, detect(), super::clip::copy)
 }
 
+/// Paste a copy in all its formats: the program takes the one it likes best.
+pub fn paste_parts(
+    parts: super::clip::Parts,
+    text: &str,
+    paste: PasteKey,
+) -> FxResult<serde_json::Value> {
+    let copy = |t: &str| super::clip::copy_parts(parts.clone(), t);
+    run_with(TypeHow::Paste, text, paste.for_focused(), detect(), copy)
+}
+
 /// Paste `file` as `mime` (an image from the clipboard history): copy it, then the paste key,
-/// like [`TypeHow::Paste`]. No key tool = only copied (`{"typed":false,"copied":true}`).
+/// like [`TypeHow::Paste`], and with Ctrl+V in a terminal too: there the program in it takes the
+/// picture (Claude Code), the terminal cannot. No key tool = only copied (`{"typed":false,"copied":true}`).
 pub fn paste_file(
     file: &std::path::Path,
     mime: &str,
@@ -278,6 +331,21 @@ mod tests {
             Ok(PasteKey::ShiftInsert)
         );
         assert!(PasteKey::parse(Some("alt+v")).is_err());
+    }
+
+    #[test]
+    fn terminals_paste_with_ctrl_shift_v() {
+        for id in ["com.mitchellh.ghostty", "foot", "org.wezfurlong.wezterm"] {
+            assert_eq!(PasteKey::CtrlV.for_program(id), PasteKey::CtrlShiftV);
+            let set = PasteKey::ShiftInsert;
+            assert_eq!(set.for_program(id), set, "what the user chose stays");
+        }
+        for id in ["google-chrome", "code", ""] {
+            assert_eq!(PasteKey::CtrlV.for_program(id), PasteKey::CtrlV);
+        }
+        let p = plan(TypeHow::Paste, "x", W, PasteKey::CtrlShiftV).unwrap();
+        let want = "wtype -s 500 -M ctrl -M shift v -m shift -m ctrl";
+        assert_eq!(p[0].join(" "), want);
     }
 
     #[test]

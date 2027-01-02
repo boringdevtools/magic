@@ -5,12 +5,15 @@
 //! Strictly event driven: the thread sits in `blocking_dispatch` (0 wakeups while idle). Each
 //! `selection` event receives the data through a socket pair read on a short-lived worker
 //! thread (text: 2 s deadline, at most `MAX_TEXT + 1` bytes; image: 5 s, at most
-//! `[clipboard] max_image_mb` + 1 byte, bigger = dropped). [`offer_choice`]: text wins when the
-//! offer has a text type (office apps add a picture of the cells), else the first image type in
-//! `IMAGE_MIMES` order. Never sets a selection. Offers with `x-kde-passwordManagerHint` and the
+//! `[clipboard] max_image_mb` + 1 byte, bigger = dropped). [`offer_choice`]: copied files first,
+//! then text when the offer has a text type (office apps add a picture of the cells), with its
+//! `text/html` if there is one, else the first image type in `IMAGE_MIMES` order. Sets a selection
+//! only for [`clip::copy_parts`] (an old entry with its formats). While [`store::paused`], nothing
+//! is read. Offers with `x-kde-passwordManagerHint` and the
 //! daemon's own secret copies ([`skip_next`]) are skipped. `[clipboard] history = false` = never
 //! connects.
 
+use std::fs::File;
 use std::io::Read;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
@@ -19,8 +22,10 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use palette_base::clipboard::store::{
-    DEFAULT_DAYS, DEFAULT_MAX, DEFAULT_MAX_IMAGE_MB, IMAGE_MIMES, MAX_TEXT, Store,
+    self, DEFAULT_DAYS, DEFAULT_MAX, DEFAULT_MAX_IMAGE_MB, IMAGE_MIMES, MAX_HTML, MAX_TEXT, Store,
 };
+use palette_base::clipboard::{HTML, URIS, paths_of};
+use palette_core::fx::clip::{self, Parts};
 use palette_core::paths::Paths;
 use palette_core::settings::{ClipboardCfg, Settings};
 use smithay_client_toolkit::reexports::client::{
@@ -30,11 +35,11 @@ use smithay_client_toolkit::reexports::client::{
 };
 use wayland_protocols::ext::data_control::v1::client::{
     ext_data_control_device_v1 as ext_dev, ext_data_control_manager_v1 as ext_mgr,
-    ext_data_control_offer_v1 as ext_offer,
+    ext_data_control_offer_v1 as ext_offer, ext_data_control_source_v1 as ext_source,
 };
 use wayland_protocols_wlr::data_control::v1::client::{
     zwlr_data_control_device_v1 as wlr_dev, zwlr_data_control_manager_v1 as wlr_mgr,
-    zwlr_data_control_offer_v1 as wlr_offer,
+    zwlr_data_control_offer_v1 as wlr_offer, zwlr_data_control_source_v1 as wlr_source,
 };
 
 /// Text MIME types in preference order.
@@ -98,12 +103,17 @@ pub fn offer_mime_choice(mimes: &[String]) -> Option<&str> {
 /// What to request from an offer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Pick<'a> {
+    /// Files, if the list names nothing else.
+    Files,
     Text(&'a str),
     Image(&'a str),
 }
 
-/// Text when the offer has a text type, else the preferred image type, else nothing.
+/// Files, then text when the offer has a text type, else the preferred image type, else nothing.
 pub fn offer_choice(mimes: &[String]) -> Option<Pick<'_>> {
+    if mimes.iter().any(|m| m == URIS) {
+        return Some(Pick::Files);
+    }
     if let Some(t) = offer_mime_choice(mimes) {
         return Some(Pick::Text(t));
     }
@@ -154,24 +164,37 @@ fn take_skip(text: &str) -> bool {
     }
 }
 
-/// Record `text` unless it is a skipped own secret copy.
-fn record(path: &Path, text: &str, max: usize, days: u32) {
+/// Record `text`, with its `text/html` if it has one, unless it is a skipped own copy.
+fn record(path: &Path, text: &str, html: Option<&[u8]>, max: usize, days: u32) {
     if take_skip(text) {
         return;
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    if let Err(e) = Store::record(path, text, now, max, days) {
+    let done = match html {
+        Some(html) => Store::record_html(path, text, html, now(), max, days),
+        None => Store::record(path, text, now(), max, days),
+    };
+    if let Err(e) = done {
         eprintln!("magic-palette: clipboard history: {e}");
     }
 }
 
-fn record_image(path: &Path, bytes: &[u8], mime: &str, max: usize, days: u32) {
-    let now = std::time::SystemTime::now()
+fn record_files(path: &Path, files: &[String], max: usize, days: u32) {
+    if take_skip(&files.join("\n")) {
+        return;
+    }
+    if let Err(e) = Store::record_files(path, files, now(), max, days) {
+        eprintln!("magic-palette: clipboard history: {e}");
+    }
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    if let Err(e) = Store::record_image(path, bytes, mime, now, max, days) {
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+fn record_image(path: &Path, bytes: &[u8], mime: &str, max: usize, days: u32) {
+    if let Err(e) = Store::record_image(path, bytes, mime, now(), max, days) {
         eprintln!("magic-palette: clipboard history: {e}");
     }
 }
@@ -214,7 +237,9 @@ pub fn spawn() {
     let _ = std::thread::Builder::new()
         .name("clip-watch".into())
         .spawn(move || {
-            if let Err(e) = run(file, max, days, max_image) {
+            let end = run(file, max, days, max_image);
+            clip::set_offer(None);
+            if let Err(e) = end {
                 eprintln!("magic-palette: clipboard history off: {e}");
             }
         });
@@ -242,50 +267,76 @@ struct W {
 }
 
 impl W {
-    /// A new regular selection: request text or an image on a socket pair, read it on a worker
-    /// thread.
-    fn selection(&self, mimes: &[String], receive: impl FnOnce(&str, std::os::fd::BorrowedFd)) {
-        if is_secret(mimes) {
+    /// A new regular selection: request each format on a socket pair of its own, read them on a
+    /// worker thread.
+    fn selection(&self, mimes: &[String], mut receive: impl FnMut(&str, std::os::fd::BorrowedFd)) {
+        if is_secret(mimes) || store::paused(&self.file) {
             return;
         }
         let Some(pick) = offer_choice(mimes) else {
             return;
         };
-        let (Pick::Text(mime) | Pick::Image(mime)) = pick;
-        let Ok((ours, theirs)) = UnixStream::pair() else {
-            return;
+        let mut ask = |mime: &str| {
+            let (ours, theirs) = UnixStream::pair().ok()?;
+            receive(mime, theirs.as_fd());
+            Some(ours)
         };
-        receive(mime, theirs.as_fd());
-        let _ = self.conn.flush();
-        drop(theirs);
         let (file, max, days, max_image) = (self.file.clone(), self.max, self.days, self.max_image);
-        let image = matches!(pick, Pick::Image(_)).then(|| mime.to_string());
-        let _ = std::thread::Builder::new()
-            .name("clip-read".into())
-            .spawn(move || {
-                let wait = if image.is_some() {
-                    IMAGE_DEADLINE
-                } else {
-                    READ_DEADLINE
-                };
-                let r = Deadline {
-                    sock: ours,
-                    deadline: Instant::now() + wait,
-                };
-                match image {
-                    Some(mime) => {
-                        if let Some(bytes) = read_bytes_capped(r, max_image) {
-                            record_image(&file, &bytes, &mime, max, days);
-                        }
-                    }
-                    None => {
-                        if let Some(text) = read_capped(r) {
-                            record(&file, &text, max, days);
-                        }
-                    }
+        let until = |wait: Duration| {
+            let deadline = Instant::now() + wait;
+            move |sock: UnixStream| Deadline { sock, deadline }
+        };
+        let read: Box<dyn FnOnce() + Send> = if let Pick::Image(mime) = pick {
+            let (sock, mime) = (ask(mime), mime.to_string());
+            Box::new(move || {
+                let open = until(IMAGE_DEADLINE);
+                if let Some(bytes) = sock.and_then(|s| read_bytes_capped(open(s), max_image)) {
+                    record_image(&file, &bytes, &mime, max, days);
                 }
-            });
+            })
+        } else {
+            // In the order in which they are read: a program may send one after the other.
+            let uris = (pick == Pick::Files).then(|| ask(URIS)).flatten();
+            let text = offer_mime_choice(mimes).and_then(&mut ask);
+            let html = mimes.iter().any(|m| m == HTML) && text.is_some();
+            let html = html.then(|| ask(HTML)).flatten();
+            Box::new(move || {
+                let open = until(READ_DEADLINE);
+                let uris = uris.and_then(|s| read_capped(open(s)));
+                if let Some(files) = uris.and_then(|u| paths_of(&u)) {
+                    return record_files(&file, &files, max, days);
+                }
+                if let Some(text) = text.and_then(|s| read_capped(open(s))) {
+                    let html = html.and_then(|s| read_bytes_capped(open(s), MAX_HTML));
+                    record(&file, &text, html.as_deref(), max, days);
+                }
+            })
+        };
+        let _ = self.conn.flush();
+        let name = std::thread::Builder::new().name("clip-read".into());
+        let _ = name.spawn(read);
     }
+}
+
+/// Lets [`clip::copy_parts`] put a copy with several formats on the clipboard. It comes back as a
+/// selection, which is not recorded.
+macro_rules! offer_through {
+    ($conn:ident, $qh:ident, $mgr:ident, $dev:ident) => {
+        let (conn, qh) = ($conn.clone(), $qh.clone());
+        clip::set_offer(Some(Box::new(move |parts: Parts| {
+            let text = parts.iter().find(|p| TEXT_MIMES.contains(&p.0.as_str()));
+            if let Some(text) = text.and_then(|p| std::str::from_utf8(&p.1).ok()) {
+                skip_next(text);
+            }
+            let mimes: Vec<String> = parts.iter().map(|p| p.0.clone()).collect();
+            let source = $mgr.create_data_source(&qh, std::sync::Arc::new(parts));
+            for mime in mimes {
+                source.offer(mime);
+            }
+            $dev.set_selection(Some(&source));
+            conn.flush().map_err(|e| format!("Wayland: {e}"))
+        })));
+    };
 }
 
 fn run(file: PathBuf, max: usize, days: u32, max_image: usize) -> Result<(), String> {
@@ -297,9 +348,11 @@ fn run(file: PathBuf, max: usize, days: u32, max_image: usize) -> Result<(), Str
         .bind(&qh, 1..=1, ())
         .map_err(|_| "no wl_seat".to_string())?;
     if let Ok(m) = globals.bind::<ext_mgr::ExtDataControlManagerV1, _, _>(&qh, 1..=1, ()) {
-        m.get_data_device(&seat, &qh, ());
+        let dev = m.get_data_device(&seat, &qh, ());
+        offer_through!(conn, qh, m, dev);
     } else if let Ok(m) = globals.bind::<wlr_mgr::ZwlrDataControlManagerV1, _, _>(&qh, 1..=2, ()) {
-        m.get_data_device(&seat, &qh, ());
+        let dev = m.get_data_device(&seat, &qh, ());
+        offer_through!(conn, qh, m, dev);
     } else {
         return Err("the compositor has no ext/wlr data-control".into());
     }
@@ -343,7 +396,33 @@ impl Dispatch<wl_seat::WlSeat, ()> for W {
 
 /// Manager, device and offer dispatch for one protocol family (ext and wlr are identical).
 macro_rules! family {
-    ($mgr:ident :: $Mgr:ident, $dev:ident :: $Dev:ident, $offer:ident :: $Offer:ident) => {
+    ($mgr:ident :: $Mgr:ident, $dev:ident :: $Dev:ident, $offer:ident :: $Offer:ident,
+     $source:ident :: $Source:ident) => {
+        impl Dispatch<$source::$Source, std::sync::Arc<Parts>> for W {
+            fn event(
+                _: &mut Self,
+                source: &$source::$Source,
+                ev: $source::Event,
+                parts: &std::sync::Arc<Parts>,
+                _: &Connection,
+                _: &QueueHandle<Self>,
+            ) {
+                match ev {
+                    $source::Event::Send { mime_type, fd } => {
+                        let parts = parts.clone();
+                        // The other program may take its time to read.
+                        std::thread::spawn(move || {
+                            if let Some(p) = parts.iter().find(|p| p.0 == mime_type) {
+                                let _ = std::io::Write::write_all(&mut File::from(fd), &p.1);
+                            }
+                        });
+                    }
+                    $source::Event::Cancelled => source.destroy(),
+                    _ => {}
+                }
+            }
+        }
+
         impl Dispatch<$mgr::$Mgr, ()> for W {
             fn event(
                 _: &mut Self,
@@ -402,12 +481,14 @@ macro_rules! family {
 family!(
     ext_mgr::ExtDataControlManagerV1,
     ext_dev::ExtDataControlDeviceV1,
-    ext_offer::ExtDataControlOfferV1
+    ext_offer::ExtDataControlOfferV1,
+    ext_source::ExtDataControlSourceV1
 );
 family!(
     wlr_mgr::ZwlrDataControlManagerV1,
     wlr_dev::ZwlrDataControlDeviceV1,
-    wlr_offer::ZwlrDataControlOfferV1
+    wlr_offer::ZwlrDataControlOfferV1,
+    wlr_source::ZwlrDataControlSourceV1
 );
 
 #[cfg(test)]
@@ -450,6 +531,8 @@ mod tests {
             Some(Pick::Text("text/plain;charset=utf-8"))
         );
         assert_eq!(f(&v(&["image/x-unknown", "text/html"])), None);
+        let files = v(&["text/plain", "text/uri-list", "image/png"]);
+        assert_eq!(f(&files), Some(Pick::Files));
         assert_eq!(f(&[]), None);
     }
 
@@ -507,7 +590,7 @@ mod tests {
     }
 
     #[test]
-    fn read_stops_at_64k_plus_1() {
+    fn read_stops_after_the_longest_text() {
         assert_eq!(
             read_capped(&b"hello"[..]).as_deref(),
             Some("hello"),
@@ -550,11 +633,11 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("clipboard.json");
         skip_next("hunter2-own-secret");
-        record(&f, "hunter2-own-secret", 200, 7);
+        record(&f, "hunter2-own-secret", None, 200, 7);
         assert!(Store::load(&f).entries.is_empty());
         // The mark is used up: the same text copied later by someone else is kept.
-        record(&f, "hunter2-own-secret", 200, 7);
-        record(&f, "plain", 200, 7);
+        record(&f, "hunter2-own-secret", None, 200, 7);
+        record(&f, "plain", None, 200, 7);
         let texts: Vec<String> = Store::load(&f)
             .entries
             .into_iter()
