@@ -4,7 +4,8 @@ name: magic-release
 #   magic-<version>-<target>.tar.gz (+ .sha256) containing magic-<version>-<target>/magic and, next
 #   to it, magic-palette (the palette daemon; install.sh and `magic update` install both)
 # and attaches them to the GitHub release. Normally called by release-plz.yml with the tag it
-# created; a manual `v*` tag push works too. Push to main deploys site/ to Cloudflare Pages.
+# created; a manual `v*` tag push works too. Push to main deploys site/ to Cloudflare Pages; so does a run by
+# hand on main, for example to test a new Cloudflare token.
 # magic is static musl on linux; magic-palette needs glibc (Blitz/SCTK/winit, fontconfig), so it is
 # built natively as <arch>-unknown-linux-gnu on ubuntu-22.04 (glibc 2.35). On macOS the palette is
 # best effort: a failed build still ships the archive without it.
@@ -13,6 +14,7 @@ on:
     tags: ["v[0-9]*"]
     branches: [main]
     paths: ["site/**", ".github/workflows/magic-release.yml"]
+  workflow_dispatch:
   workflow_call:
     inputs:
       tag:
